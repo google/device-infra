@@ -101,12 +101,12 @@ public class AdbInitializeTemplateImpl extends AdbInitializeTemplate {
   }
 
   @Override
-  protected void manageAdbServer(String adbPath, String stockAdbPath) {
+  protected void manageAdbServer(String adbPath, String stockAdbPath, int adbServerPort) {
     CommandExecutor commandExecutor = new CommandExecutor();
     // Sets ADB path for adb.waterfall fallback.
     commandExecutor.updateBaseEnvironment("ANDROID_ADB", stockAdbPath);
     AdbInitializerHelper.manageAdbServer(
-        adbPath, commandExecutor, localFileUtil, systemUtil, ifKillAdbServer());
+        adbPath, commandExecutor, localFileUtil, systemUtil, ifKillAdbServer(), adbServerPort);
   }
 
   @Override
