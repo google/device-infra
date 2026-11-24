@@ -279,19 +279,47 @@ export declare interface HostOverview {
 
 /**
  * Types of proxy supported by devices for remote control.
- * Backend uses string-based enums, frontend uses enum values.
+ * The values are the proto enum names, which is how the backend serializes
+ * them and how the frontend sends them. Members are declared in proto order.
  */
 export enum DeviceProxyType {
-  NONE = 0, // DEVICE_PROXY_TYPE_UNSPECIFIED
+  /** No explicit proxy type: the backend picks the default for the device. */
+  DEVICE_PROXY_TYPE_UNSPECIFIED = 'DEVICE_PROXY_TYPE_UNSPECIFIED',
   /**
    * Represents ADB + Video streaming capability, typically provided by ACID.
    * This type is available if 'AcidRemoteDriver' is listed in device's supportedDrivers.
    */
-  ADB_AND_VIDEO = 1,
-  ADB_ONLY = 2,
-  USB_IP = 3,
-  SSH = 4,
-  VIDEO = 5,
+  ADB_AND_VIDEO = 'ADB_AND_VIDEO',
+  ADB_ONLY = 'ADB_ONLY',
+  USB_IP = 'USB_IP',
+  SSH = 'SSH',
+  VIDEO = 'VIDEO',
+}
+
+/**
+ * What a Run as candidate is. The values are the proto enum names.
+ */
+export enum RunAsCandidateType {
+  RUN_AS_CANDIDATE_TYPE_UNSPECIFIED = 'RUN_AS_CANDIDATE_TYPE_UNSPECIFIED',
+  /** The signed-in user. */
+  USER = 'USER',
+  /** A group the signed-in user is a member of. */
+  GROUP = 'GROUP',
+}
+
+/**
+ * An identity a remote control session can run as, described by the backend
+ * for display.
+ */
+export declare interface RunAsCandidate {
+  /**
+   * The owner or executor as configured on the device. It is shown as is and
+   * sent back as `runAs`.
+   */
+  name: string;
+  /** The tooltip of the candidate, for example `group1 (MDB group)`. */
+  tooltip: string;
+  type: RunAsCandidateType;
 }
 
 /**
@@ -328,14 +356,15 @@ export declare interface DeviceEligibilityResult {
    */
   supportedProxyTypes: DeviceProxyType[];
   /**
-   * Candidates for 'Run As' for this device.
+   * Options for 'Run As' for this device, in display order: the signed-in
+   * user first.
    */
-  runAsCandidates?: string[];
+  runAsOptions: RunAsCandidate[];
   /**
    * If the device is a composite device (e.g. testbed), this field contains
-   * eligibility details for its sub-devices.
+   * eligibility details for its sub-devices. Empty for other devices.
    */
-  subDeviceResults?: SubDeviceEligibilityResult[];
+  subDeviceResults: SubDeviceEligibilityResult[];
 }
 
 /**
@@ -343,30 +372,37 @@ export declare interface DeviceEligibilityResult {
  */
 export enum EligibilityStatus {
   /**
-   * All devices are eligible and have a common proxy.
-   * If the user has partial permission, the dialog will show the permission denied device card and allow
-   * the user to proceed.
-   * UI Action: Open configuration dialog immediately.
-   * If the user has partial permission, the status should be READY and allow
-   * the user to proceed, but show a warning in the dialog.
+   * Default value. The backend returns it only for a request without targets,
+   * which the frontend never sends.
+   */
+  ELIGIBILITY_STATUS_UNSPECIFIED = 'ELIGIBILITY_STATUS_UNSPECIFIED',
+
+  /**
+   * At least one selected device is eligible and all eligible devices share a
+   * common proxy. Ineligible devices are returned in `results` so the dialog
+   * can show them as skipped while starting sessions on the eligible ones.
+   * UI Action: Open the configuration dialog.
    */
   READY = 'READY',
 
   /**
-   * Some selected devices are not eligible (e.g. status is busy, missing; no acid support; etc).
+   * None of the selected devices are eligible (e.g. status is busy, missing; no
+   * acid support; etc). This includes a selection whose devices could each
+   * start alone but cannot start together, such as two testbeds.
    * UI Action: Show dialog listing ineligible devices and reasons.
    */
   BLOCK_DEVICES_INELIGIBLE = 'BLOCK_DEVICES_INELIGIBLE',
 
   /**
-   * All devices are eligible individually, but for multiple devices, they share no common proxy type,
-   * or for a single device, it has no supported proxy type.
+   * At least one selected device is eligible, but for multiple eligible
+   * devices, they share no common proxy type, or for a single eligible device,
+   * it has no supported proxy type.
    * UI Action: Show dialog listing supported proxies for each device.
    */
   BLOCK_NO_COMMON_PROXY = 'BLOCK_NO_COMMON_PROXY',
 
   /**
-   * User has no permission for any of the selected devices.
+   * The request has no authenticated user, so no device is checked.
    * UI Action: Show global permission denied error.
    */
   BLOCK_ALL_PERMISSION_DENIED = 'BLOCK_ALL_PERMISSION_DENIED',
@@ -382,12 +418,15 @@ export declare interface SessionOptions {
    */
   commonProxyTypes: DeviceProxyType[];
   /**
-   * List of identities that have permission to access ALL ELIGIBLE devices.
+   * List of identities that have permission to access ALL ELIGIBLE devices,
+   * in the order of the first eligible device. With one eligible device,
+   * these are that device's own `runAsOptions`. Empty when the eligible
+   * devices share none.
    */
-  commonRunAsCandidates: string[];
+  commonRunAsOptions: RunAsCandidate[];
   /**
-   * Maximum allowed session duration in hours.
-   * If the dimension pool value is shared then the value is 3 hours else 12 hours.
+   * Maximum allowed session duration in hours: 3 if any eligible device is in
+   * a shared pool, otherwise 12. Skipped devices do not shorten it.
    */
   maxDurationHours: number;
 }
@@ -402,8 +441,9 @@ export declare interface CheckRemoteControlEligibilityResponse {
   status: EligibilityStatus;
 
   /**
-   * Consolidated list of results for ALL requested devices.
-   * Always populated.
+   * Results for all requested devices, in request order. Empty when the
+   * request has no targets, or no authenticated user
+   * (BLOCK_ALL_PERMISSION_DENIED).
    */
   results: DeviceEligibilityResult[];
 
@@ -449,7 +489,19 @@ export declare interface RemoteControlDevicesRequest {
  * Response for RemoteControlDevices API.
  */
 export declare interface RemoteControlDevicesResponse {
-  sessions: Array<{deviceId: string; sessionUrl: string}>;
+  sessions: RemoteControlSessionResult[];
+}
+
+/**
+ * The result of starting a remote control session on one device. Corresponds
+ * to RemoteControlDevicesResponse.SessionResult in host_service.proto.
+ */
+export declare interface RemoteControlSessionResult {
+  deviceId: string;
+  /** The ACID session URL. Absent when the session could not be started. */
+  sessionUrl?: string;
+  /** Why the session could not be started. Absent on success. */
+  errorMessage?: string;
 }
 
 /**
@@ -460,3 +512,4 @@ export declare interface HostOverviewPageData {
   readonly overviewContent: HostOverview;
 }
 
+// The remote control request and response types above mirror host_service.proto.

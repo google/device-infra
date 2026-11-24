@@ -21,9 +21,11 @@ import {
   StopLabServerResponse,
 } from '../../models/host_action';
 import {
+  DeviceProxyType,
   DeviceSummary,
   HostOverview,
   HostOverviewPageData,
+  RunAsCandidateType,
 } from '../../models/host_overview';
 
 import {HOST_SERVICE} from './host_service';
@@ -265,10 +267,10 @@ describe('HttpHostService', () => {
     service.checkRemoteControlEligibility('test-host', []).subscribe((res) => {
       expect(res.results.length).toBe(1);
       expect(res.results[0].supportedProxyTypes).toEqual([]);
-      expect(res.results[0].runAsCandidates).toEqual([]);
+      expect(res.results[0].runAsOptions).toEqual([]);
       expect(res.results[0].subDeviceResults).toEqual([]);
       expect(res.sessionOptions?.commonProxyTypes).toEqual([]);
-      expect(res.sessionOptions?.commonRunAsCandidates).toEqual([]);
+      expect(res.sessionOptions?.commonRunAsOptions).toEqual([]);
     });
     const req = httpMock.expectOne(
       'http://testdomain.com/v6/hosts/test-host/checkRemoteControlEligibility',
@@ -286,5 +288,104 @@ describe('HttpHostService', () => {
       'http://testdomain.com/v6/hosts/test-host/checkRemoteControlEligibility',
     );
     emptyReq.flush({});
+  });
+
+  it('should return proxy type names from the backend as DeviceProxyType values', () => {
+    const backendProxyTypes = ['ADB_AND_VIDEO', 'ADB_ONLY', 'USB_IP'];
+    const modelProxyTypes = [
+      DeviceProxyType.ADB_AND_VIDEO,
+      DeviceProxyType.ADB_ONLY,
+      DeviceProxyType.USB_IP,
+    ];
+    service.checkRemoteControlEligibility('test-host', []).subscribe((res) => {
+      expect(res.results[0].supportedProxyTypes).toEqual(modelProxyTypes);
+      expect(res.results[1].supportedProxyTypes).toEqual([
+        DeviceProxyType.DEVICE_PROXY_TYPE_UNSPECIFIED,
+      ]);
+      expect(res.sessionOptions?.commonProxyTypes).toEqual(modelProxyTypes);
+    });
+    const req = httpMock.expectOne(
+      'http://testdomain.com/v6/hosts/test-host/checkRemoteControlEligibility',
+    );
+    req.flush({
+      status: 'READY',
+      results: [
+        {
+          deviceId: 'dev-1',
+          isEligible: true,
+          supportedProxyTypes: backendProxyTypes,
+        },
+        {
+          deviceId: 'testbed-1',
+          isEligible: true,
+          supportedProxyTypes: ['DEVICE_PROXY_TYPE_UNSPECIFIED'],
+        },
+      ],
+      sessionOptions: {
+        commonProxyTypes: backendProxyTypes,
+        maxDurationHours: 12,
+      },
+    });
+  });
+
+  describe('Run as candidates of checkRemoteControlEligibility', () => {
+    const url =
+      'http://testdomain.com/v6/hosts/test-host/checkRemoteControlEligibility';
+
+    it('keeps the candidates that the backend describes', () => {
+      const described = [
+        {name: 'group-a', tooltip: 'Team A', type: 'USER'},
+        {name: 'user1', tooltip: 'user1 (owner)', type: 'GROUP'},
+      ];
+      service
+        .checkRemoteControlEligibility('test-host', [])
+        .subscribe((res) => {
+          expect(res.results[0].runAsOptions).toEqual([
+            {
+              name: 'group-a',
+              tooltip: 'Team A',
+              type: RunAsCandidateType.USER,
+            },
+            {
+              name: 'user1',
+              tooltip: 'user1 (owner)',
+              type: RunAsCandidateType.GROUP,
+            },
+          ]);
+        });
+
+      httpMock.expectOne(url).flush({
+        results: [
+          {
+            deviceId: 'dev-1',
+            isEligible: true,
+            runAsOptions: described,
+          },
+        ],
+        sessionOptions: {commonRunAsOptions: described},
+      });
+    });
+
+    it('keeps the common candidates that the backend describes', () => {
+      const described = [{name: 'group-a', tooltip: 'Team A', type: 'GROUP'}];
+      service
+        .checkRemoteControlEligibility('test-host', [])
+        .subscribe((res) => {
+          expect(res.sessionOptions?.commonRunAsOptions).toEqual([
+            {
+              name: 'group-a',
+              tooltip: 'Team A',
+              type: RunAsCandidateType.GROUP,
+            },
+          ]);
+        });
+
+      httpMock.expectOne(url).flush({
+        results: [
+          {deviceId: 'dev-1', isEligible: true, runAsOptions: described},
+        ],
+        sessionOptions: {commonRunAsOptions: described},
+      });
+    });
   });
 });

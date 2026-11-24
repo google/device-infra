@@ -1,395 +1,671 @@
-<div class="rc-modal-container" [formGroup]="form">
+<!--
+  The dialog opens with the focus on this container, and a click on its text
+  brings the focus back. Enter starts the session only then: on a control,
+  Enter keeps its own meaning.
+-->
+<div
+  class="rc-modal-container"
+  [formGroup]="form"
+  tabindex="-1"
+  (keydown.enter)="$event.target === $event.currentTarget ? startSession() : null"
+>
   <!-- Header -->
   <div class="modal-header">
-    <div>
-      <h3>Remote Control</h3>
-      <p>Configure session for {{ deviceList().length }} device{{ deviceList().length > 1 ? 's' : '' }}</p>
+    <div class="header-text">
+      <h3 class="dialog-title">Remote control</h3>
+      <p class="dialog-subtitle">{{ dialogSubtitle() }}</p>
     </div>
-    <button mat-icon-button mat-dialog-close class="close-button">
+    <button
+      type="button"
+      mat-dialog-close
+      class="gm3-icon-btn"
+      aria-label="Close"
+    >
       <mat-icon>close</mat-icon>
     </button>
   </div>
 
   <!-- Body -->
-  <mat-dialog-content class="modal-body custom-scrollbar">
-    <!-- Device List Section -->
-    <section>
-      <div class="section-header">
-        <h4>
-          <span class="indicator"></span>
-          Target Devices
-          <span class="badge">{{ deviceList().length }}</span>
-        </h4>
-
-        <!-- Global Selector -->
-        @if (deviceList().length > 1) {
-          @if (isAllDefaultIdentities()) {
-            <div class="global-selector static">
-              <div class="static-wrapper">
-                <mat-icon>group_work</mat-icon>
-                <span>All devices run as: <strong>Default</strong></span>
-              </div>
-            </div>
-          } @else {
-            <div
-              class="global-selector"
-              [class.mixed]="form.get('globalRunAs')?.value === MIXED_RUN_AS"
-            >
-              <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                <div matPrefix class="prefix-wrapper">
-                  <mat-icon>group_work</mat-icon>
-                  <label>All devices run as:</label>
-                </div>
-                <mat-select
-                  formControlName="globalRunAs"
-                  [matTooltip]="getGlobalRunAsDisplay()"
-                >
-                  <mat-option [value]="MIXED_RUN_AS" disabled class="hidden-option">Mixed</mat-option>
-                  <mat-option value="">Default</mat-option>
-                  @for (opt of globalRunAsOptions(); track opt) {
-                    <mat-option [value]="opt">{{ opt }}</mat-option>
-                  }
-                </mat-select>
-              </mat-form-field>
-            </div>
+  <div class="modal-body custom-scrollbar">
+    <!-- Target Device(s) Section -->
+    <section class="rc-section">
+      <div class="section-header-row">
+        <div class="section-title-group">
+          <span class="gm3-section-label">
+            @if (isMultiDevice()) {
+              Target devices
+            } @else if (isTestbedTarget()) {
+              Target testbed
+            } @else {
+              Target device
+            }
+          </span>
+          @if (isMultiDevice()) {
+            <span class="count-pill">{{ deviceList().length }}</span>
           }
-        }
+        </div>
       </div>
 
-      <div class="device-grid" [class]="deviceGridClass()">
+      @if (!isMultiDevice()) {
         @for (item of deviceList(); track item.summary.id; let i = $index) {
-          <div class="device-card" [class.no-access]="!item.hasAccess">
-            @if (!item.hasAccess) {
-              <button class="remove-btn" (click)="removeDevice(i)" title="Remove device">
-                <mat-icon>close</mat-icon>
+          <div class="single-device-card" [class.is-skipped]="!item.isEligible">
+            <div class="single-device-top">
+              <div class="device-identity-group">
+                <div class="device-icon-badge">
+                  <mat-icon>{{ item.subDevices.length > 0 ? 'hub' : 'smartphone' }}</mat-icon>
+                </div>
+                <div class="device-meta">
+                  <div class="device-id" [title]="item.summary.id">{{ item.summary.id }}</div>
+                  <div class="device-submeta">
+                    @if (item.summary.model) {
+                      <span class="device-model" [title]="item.summary.model">
+                        {{ item.summary.model }}
+                      </span>
+                    }
+                    @if (item.isEligible) {
+                      <span class="device-ready-status">
+                        <span class="status-dot-inline"></span>
+                        <span>Ready</span>
+                      </span>
+                    }
+                  </div>
+                </div>
+              </div>
+
+              <div class="device-action-slot">
+                <ng-container *ngTemplateOutlet="deviceAction; context: {$implicit: i, runAsId: 'rc-run-as-single'}" />
+              </div>
+            </div>
+
+            @if (item.subDevices.length > 0) {
+              <div class="sub-device-section">
+                <button
+                  type="button"
+                  class="sub-device-toggle"
+                  (click)="toggleSubDevices()"
+                  [attr.aria-expanded]="subDevicesExpanded()"
+                >
+                  <span class="sub-device-toggle-left">
+                    <span class="sub-device-title">Sub-devices</span>
+                    <span class="sub-device-ready-pill">
+                      {{ item.readySubDeviceCount }} of {{ item.subDevices.length }} ready
+                    </span>
+                  </span>
+                  <mat-icon class="sub-device-chevron">
+                    {{ subDevicesExpanded() ? 'expand_less' : 'expand_more' }}
+                  </mat-icon>
+                </button>
+
+                @if (subDevicesExpanded()) {
+                  <div class="sub-device-list">
+                    @for (sub of item.subDevices; track sub.deviceId) {
+                      <div class="sub-device-row">
+                        <div class="sub-device-row-left">
+                          <mat-icon
+                            class="sub-status-icon"
+                            [class.is-ready]="sub.isEligible"
+                            [class.is-skipped]="!sub.isEligible"
+                          >
+                            {{ sub.isEligible ? 'check_circle' : 'remove_circle_outline' }}
+                          </mat-icon>
+                          <span
+                            class="sub-device-id"
+                            [class.is-skipped]="!sub.isEligible"
+                            [title]="sub.deviceId"
+                          >
+                            {{ sub.deviceId }}
+                          </span>
+                        </div>
+                        @if (sub.isEligible) {
+                          <span class="sub-ready-label">Ready</span>
+                        } @else {
+                          <span class="sub-reason-chip">
+                            {{ sub.ineligibilityReason?.message || 'Ineligible' }}
+                          </span>
+                        }
+                      </div>
+                    }
+                  </div>
+                }
+
+                @if (item.subDeviceSkippedWarning; as warningText) {
+                  <app-rc-notice class="sub-device-warning">{{ warningText }}</app-rc-notice>
+                }
+              </div>
+            }
+          </div>
+        }
+      } @else {
+        <div class="multi-device-list">
+          @for (item of deviceList(); track item.summary.id; let i = $index) {
+            <div class="device-row" [class.is-skipped]="!item.isEligible">
+              <div class="device-row-left">
+                <span
+                  class="row-status-dot"
+                  [class.is-ready]="item.isEligible"
+                  [class.is-skipped]="!item.isEligible"
+                ></span>
+                <span class="row-device-id" [title]="item.summary.id">{{ item.summary.id }}</span>
+                @if (item.summary.model) {
+                  <span class="row-device-model" [title]="item.summary.model">{{ item.summary.model }}</span>
+                }
+              </div>
+
+              @if (!item.isEligible || showRowRunAsPickers()) {
+                <div class="device-row-right">
+                  <ng-container *ngTemplateOutlet="deviceAction; context: {$implicit: i, runAsId: 'rc-run-as-' + i}" />
+                </div>
+              }
+            </div>
+          }
+        </div>
+
+        @if (showRunAsBar()) {
+          <div id="rc-run-as-bar" class="run-as-bar">
+            @if (isAllDefaultIdentities()) {
+              <div class="identity-static-row">
+                <span class="identity-label">Run all as</span>
+                <span class="gm3-identity-readonly">Default</span>
+              </div>
+            } @else if (!isPerDeviceRunAs()) {
+              @let globalRunAs = sharedRunAs() ?? '';
+              <div class="identity-select-row">
+                <span id="rc-global-run-as-label" class="identity-select-label">Run all as</span>
+                <mat-select
+                  id="rc-global-run-as"
+                  class="gm3-select identity-select"
+                  panelClass="gm3-select-panel"
+                  aria-labelledby="rc-global-run-as-label"
+                  hideSingleSelectionIndicator
+                  [value]="globalRunAs"
+                  (selectionChange)="applyRunAsToAll($event.value)"
+                  [matTooltip]="globalRunAsTooltipByName[globalRunAs]"
+                >
+                  <mat-select-trigger>
+                    <span class="gm3-select-value">
+                      <span class="gm3-select-value-name">{{ globalRunAs || 'Default' }}</span>
+                    </span>
+                  </mat-select-trigger>
+                  <mat-option
+                    value=""
+                    class="gm3-option"
+                    aria-label="Default"
+                  >
+                    <ng-container *ngTemplateOutlet="optionRow; context: {$implicit: {name: 'Default', description: 'ACID picks from the device owners'}}" />
+                  </mat-option>
+                  @for (opt of globalRunAsOptions; track opt.name) {
+                    <mat-option
+                      [value]="opt.name"
+                      class="gm3-option"
+                      [attr.aria-label]="opt.tooltip"
+                    >
+                      <ng-container *ngTemplateOutlet="optionRow; context: {$implicit: {name: opt.name, icon: RUN_AS_CANDIDATE_ICONS[opt.type]}}" />
+                    </mat-option>
+                  }
+                </mat-select>
+              </div>
+            } @else {
+              <span id="rc-run-as-status" class="run-as-bar-status">
+                {{ runAsBarStatusText() }}
+              </span>
+            }
+
+            @if (canFollowRunAllAs()) {
+              <button
+                type="button"
+                id="rc-run-as-mode-btn"
+                class="gm3-btn gm3-btn-text run-as-mode-btn"
+                (click)="toggleRunAsMode()"
+              >
+                {{ isPerDeviceRunAs() ? 'Use same for all' : 'Set per device' }}
               </button>
             }
-
-            <div class="card-header">
-              <div class="icon-wrapper">
-                <mat-icon>smartphone</mat-icon>
-                <!-- Simplified status dot -->
-                <div class="status-dot"></div>
-              </div>
-              <div class="info">
-                <h5 [title]="item.summary.id">{{ item.summary.id }}</h5>
-                <p [title]="item.summary.model">{{ item.summary.model || 'Unknown' }}</p>
-              </div>
-            </div>
-
-            <div class="card-action" [formGroup]="getDeviceControl(i)">
-              @if (item.hasAccess) {
-                @if (item.validIdentities.length > 0) {
-                  <div class="identity-select-wrapper">
-                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                      <div matPrefix class="label">
-                        <mat-icon>person</mat-icon>
-                        <span>Run as:</span>
-                      </div>
-                      <mat-select formControlName="runAs" [matTooltip]="getDeviceControl(i).get('runAs')?.value">
-                        <mat-option value="">Default</mat-option>
-                        @for (uid of item.validIdentities; track uid) {
-                          <mat-option [value]="uid">{{ uid }}</mat-option>
-                        }
-                      </mat-select>
-                    </mat-form-field>
-                  </div>
-                } @else {
-                  <div class="static-identity">
-                    <mat-icon>person</mat-icon>
-                    <span>Run as: <strong>Default</strong></span>
-                  </div>
-                }
-              } @else {
-                <div class="access-denied-badge">
-                  <mat-icon>block</mat-icon> Access Denied
-                </div>
-              }
-            </div>
-
-            @if (item.subDevices && item.subDevices.length > 0) {
-              <div class="sub-device-section">
-                <div class="sub-device-header" (click)="toggleSubDevices(item.summary.id)">
-                  <span class="title">SUB-DEVICES</span>
-                  <span class="badge">{{ item.readySubDeviceCount }} / {{ item.subDevices.length }} Ready</span>
-                  <mat-icon class="expand-icon" [class.rotated]="!isExpanded(item.summary.id)">expand_less</mat-icon>
-                </div>
-
-                <!-- Sub-device list -->
-                <div class="sub-device-list" [hidden]="!isExpanded(item.summary.id)">
-                  @for (sub of item.subDevices; track sub.deviceId) {
-                    <div class="sub-device-row">
-                      <div class="left">
-                        @if (sub.isEligible) {
-                          <mat-icon class="status-icon success">check_circle</mat-icon>
-                        } @else {
-                          <mat-icon class="status-icon error">error</mat-icon>
-                        }
-                        <span class="sub-device-id">{{ sub.deviceId }}</span>
-                      </div>
-                      @if (!sub.isEligible) {
-                        <div class="right error-reason">
-                          {{ sub.ineligibilityReason?.message || 'Unknown reason' }}
-                        </div>
-                      }
-                    </div>
-                  }
-                </div>
-
-                <div class="note-footer">
-                  <mat-icon>info</mat-icon>
-                  <span>Only <strong>valid (ready)</strong> sub-devices will be included in the remote control session.</span>
-                </div>
-              </div>
-            }
           </div>
         }
-      </div>
+      }
+
+      @if (readyDevices().length === 0) {
+        <p class="gm3-field-support is-error device-list-error" role="alert">
+          None of the selected devices can start a session.
+        </p>
+      }
     </section>
 
-    <!-- Duration Section -->
-    <section>
-      <div class="section-label-row">
-        <label>
-          <mat-icon>timer</mat-icon>
-          Duration
-          <mat-icon class="help-icon" [matTooltip]="'Session duration. Max ' + maxDurationHours() + 'h.'">help_outline</mat-icon>
-        </label>
-        <div class="end-time-badge">{{ endTime() }}</div>
-      </div>
-
-      <div class="duration-box">
-        <div class="slider-row">
-          <mat-slider min="10" [max]="maxDurationHours() * 60" step="10" class="slider">
-            <input #sliderInput matSliderThumb [value]="durationMinutes()" (input)="updateDuration(+sliderInput.value)">
-          </mat-slider>
-
-          <div class="inputs">
-            <div class="input-wrapper"
-                 [class.invalid]="isControlInvalid('durationH') || isDurationCombinedInvalid()">
-              <input type="number" formControlName="durationH" min="0" [max]="maxDurationHours()">
-              <span>h</span>
-            </div>
-            <span class="colon">:</span>
-            <div class="input-wrapper"
-                 [class.invalid]="isControlInvalid('durationM') || isDurationCombinedInvalid()">
-              <input type="number" formControlName="durationM" min="0" max="59">
-              <span>m</span>
-            </div>
-          </div>
-        </div>
-
-        <mat-chip-listbox
-          class="chips-row"
-          hideSingleSelectionIndicator
-          requireSelection
-          formControlName="durationMinutes">
-          @for (chip of durationChips(); track chip.value) {
-            <mat-chip-option [value]="chip.value" (click)="updateDuration(chip.value)">
-              {{ chip.label }}
-            </mat-chip-option>
-          }
-        </mat-chip-listbox>
-
-        @if (isDurationCombinedInvalid()) {
-          <div class="duration-error">
-            @if (form.get('durationH')?.errors?.['integer'] || form.get('durationM')?.errors?.['integer']) {
-              <span>Decimals are not allowed. Please enter integers.</span>
-            }
-            @else if (form.get('durationH')?.errors?.['min'] || form.get('durationM')?.errors?.['min']) {
-              <span>Duration cannot be negative.</span>
-            }
-            @else if (form.get('durationMinutes')?.errors?.['min']) {
-              <span>Duration must be at least 10 minutes.</span>
-            }
-            @else if (form.get('durationMinutes')?.errors?.['max'] || form.get('durationH')?.errors?.['max']) {
-              <span>Duration cannot exceed {{ maxDurationHours() }} hours.</span>
-            }
-            @else {
-              <span>Please enter a valid duration.</span>
-            }
-          </div>
-        }
-
-        <div class="note-footer">
-          <mat-icon>info</mat-icon>
-          <span>During the session, the device(s) will be marked as <strong>BUSY</strong> and unavailable for automated tests.</span>
+    <!-- Session Duration Section -->
+    <section class="rc-section">
+      <div class="section-header-row">
+        <label for="rc-duration-h" class="gm3-section-label">Session duration</label>
+        <div class="end-time-indicator">
+          <mat-icon aria-hidden="true">schedule</mat-icon>
+          <span>{{ endTime() }}</span>
         </div>
       </div>
-    </section>
 
-    <!-- Flash Section -->
-    <section class="flash-section" [class.active]="form.get('enableFlash')?.value">
-      <div class="flash-header">
-        <div class="header-left-group">
-          <div class="header-icon-circle">
-            <mat-icon>system_update</mat-icon>
-          </div>
-          <div class="header-text-group">
-            <span class="header-title">Flash Device</span>
-            <span class="header-subtitle">Install a build before starting</span>
-          </div>
-        </div>
-        <toggle-switch formControlName="enableFlash"></toggle-switch>
-      </div>
-
-      @if (form.get('enableFlash')?.value) {
-        <div class="flash-fields">
-          @if (eligibleSubDevices().length > 0) {
-            <div class="flash-field-group full-width">
-              <label class="field-label" id="branch-label">
-                Device to Flash <span class="required">*</span>
-                <mat-icon class="help-icon" matTooltip="Select a sub device to flash.">help_outline</mat-icon>
-              </label>
-              <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-width">
-                <mat-icon matPrefix>smartphone</mat-icon>
-                <mat-select formControlName="flashSubDeviceId" placeholder="Select a device">
-                  @for (sub of eligibleSubDevices(); track sub.deviceId) {
-                    <mat-option [value]="sub.deviceId">{{ sub.deviceId }}</mat-option>
-                  }
-                </mat-select>
-              </mat-form-field>
-              @if (form.get('flashSubDeviceId')?.invalid && form.get('flashSubDeviceId')?.touched) {
-                <mat-error style="font-size: 0.75rem; margin-top: 0.25rem;">Device selection is required</mat-error>
-              }
-            </div>
-          }
-
-          <div class="row">
-            <div class="flash-field-group">
-              <label class="field-label" id="branch-label">
-                Branch Name <span class="required">*</span>
-                <mat-icon class="help-icon" matTooltip="Android build branch name, e.g., git_main.">help_outline</mat-icon>
-              </label>
-              <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                <mat-icon matPrefix>fork_right</mat-icon>
-                <input matInput formControlName="flashBranch" placeholder="git_main" aria-labelledby="branch-label">
-                @if (form.get('flashBranch')?.invalid && form.get('flashBranch')?.touched) {
-                  <mat-error>Branch is required</mat-error>
+      <div class="duration-card">
+        <div class="duration-controls-row">
+          <div class="duration-chips" role="group" aria-label="Duration presets">
+            @for (chip of durationChips; track chip.value) {
+              <button
+                type="button"
+                class="gm3-chip"
+                [class.is-selected]="durationMinutes() === chip.value"
+                [attr.aria-pressed]="durationMinutes() === chip.value"
+                (click)="updateDuration(chip.value)"
+              >
+                @if (durationMinutes() === chip.value) {
+                  <mat-icon class="chip-check" aria-hidden="true">check</mat-icon>
                 }
-              </mat-form-field>
-            </div>
-
-            <div class="flash-field-group">
-              <label class="field-label" id="build-id-label">
-                Build ID <span class="required">*</span>
-                <mat-icon class="help-icon" matTooltip="The specific build number to flash, e.g., 12345678 or P12345678.">help_outline</mat-icon>
-              </label>
-              <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                <mat-icon matPrefix>numbers</mat-icon>
-                <input matInput formControlName="flashBuildId" placeholder="12345678" aria-labelledby="build-id-label">
-                @if (form.get('flashBuildId')?.invalid && form.get('flashBuildId')?.touched) {
-                  <mat-error>Build ID is required</mat-error>
-                }
-              </mat-form-field>
-            </div>
+                <span>{{ chip.label }}</span>
+              </button>
+            }
           </div>
 
-          <div class="flash-field-group full-width">
-            <label class="field-label" id="target-label">
-              Target <span class="required">*</span>
-              <mat-icon class="help-icon" matTooltip="The build target name, e.g., husky-next-userdebug.">help_outline</mat-icon>
+          <div class="gm3-duration-field">
+            <label for="rc-duration-h" class="gm3-duration-segment">
+              <input
+                id="rc-duration-h"
+                type="number"
+                [formControl]="durationHoursControl"
+                (change)="onDurationPartsChange()"
+                min="0"
+                [max]="maxDurationHours"
+                class="gm3-duration-num"
+                placeholder="0"
+                aria-label="Duration hours"
+              />
+              <span class="gm3-duration-unit">hr</span>
             </label>
-            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-width">
-              <mat-icon matPrefix>track_changes</mat-icon>
-              <input matInput formControlName="flashTarget" placeholder="product-userdebug" aria-labelledby="target-label">
-              @if (form.get('flashTarget')?.invalid && form.get('flashTarget')?.touched) {
-                <mat-error>Target is required</mat-error>
-              }
-            </mat-form-field>
+            <span class="gm3-duration-divider" aria-hidden="true"></span>
+            <label for="rc-duration-m" class="gm3-duration-segment">
+              <input
+                id="rc-duration-m"
+                type="number"
+                [formControl]="durationMinutesControl"
+                (change)="onDurationPartsChange()"
+                min="0"
+                max="59"
+                step="5"
+                class="gm3-duration-num"
+                placeholder="0"
+                aria-label="Duration minutes"
+              />
+              <span class="gm3-duration-unit">min</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="duration-slider-row">
+          <span class="slider-bound">10m</span>
+          <mat-slider
+            min="10"
+            [max]="maxDurationMinutes"
+            step="10"
+            class="gm3-mat-slider"
+          >
+            <input
+              #durationSlider="matSliderThumb"
+              matSliderThumb
+              [value]="durationMinutes()"
+              (input)="updateDuration(durationSlider.value)"
+              aria-label="Session duration in minutes"
+            />
+          </mat-slider>
+          <span class="slider-bound">{{ maxDurationHours }}h</span>
+        </div>
+
+        <p class="duration-caption">
+          Reserved as Busy and paused from automated test allocation during the session.
+        </p>
+      </div>
+
+      @if (maxDurationHours <= 3) {
+        <app-rc-notice tone="neutral" class="shared-pool-note">
+          Maximum session duration is 3 hours because a shared pool device is included.
+        </app-rc-notice>
+      }
+    </section>
+
+    <!-- Flash Build Before Session (flat hairline disclosure row) -->
+    <section class="gm3-disclosure-section">
+      <label class="disclosure-switch-row">
+        <div class="disclosure-row-left">
+          <mat-icon class="disclosure-icon" aria-hidden="true">system_update</mat-icon>
+          <div class="disclosure-text">
+            <div class="disclosure-title">Flash build before session</div>
+            <div class="disclosure-subtitle">
+              Install an Android build
+              onto ready devices only
+            </div>
+          </div>
+        </div>
+        <span class="gm3-switch">
+          <input
+            type="checkbox"
+            id="rc-flash-toggle"
+            formControlName="enableFlash"
+            aria-label="Flash build before session"
+          />
+          <span class="gm3-switch-track">
+            <span class="gm3-switch-thumb">
+              <mat-icon aria-hidden="true">check</mat-icon>
+            </span>
+          </span>
+        </span>
+      </label>
+
+      @if (flashEnabled()) {
+        <div class="flash-fields-body" formGroupName="flash">
+          @if (eligibleSubDevices().length > 0) {
+            <div class="flash-subdevice-block">
+              <span id="rc-flash-subdevice-label" class="gm3-field-label">
+                Sub-device to flash <span class="required-mark">*</span>
+              </span>
+              <div
+                id="rc-flash-subdevice"
+                class="flash-subdevice-chips"
+                role="radiogroup"
+                aria-labelledby="rc-flash-subdevice-label"
+              >
+                @for (sub of eligibleSubDevices(); track sub.deviceId) {
+                  <label class="flash-subdevice-chip">
+                    <input
+                      type="radio"
+                      name="subDeviceId"
+                      formControlName="subDeviceId"
+                      class="flash-subdevice-radio"
+                      [value]="sub.deviceId"
+                    />
+                    <mat-icon class="flash-subdevice-check" aria-hidden="true">check</mat-icon>
+                    <span class="flash-subdevice-id">{{ sub.deviceId }}</span>
+                  </label>
+                }
+              </div>
+            </div>
+          }
+
+          <div class="flash-build-inputs-block">
+            <div class="flash-inputs-grid">
+              <div class="flash-input-col">
+                <label for="rc-build-branch" class="gm3-field-label">
+                  Branch <span class="required-mark">*</span>
+                </label>
+                <input
+                  id="rc-build-branch"
+                  type="text"
+                  formControlName="branch"
+                  class="gm3-field"
+                  [class.is-invalid]="flashFieldInvalid().branch"
+                  placeholder="git_main"
+                />
+              </div>
+
+              <div class="flash-input-col">
+                <label for="rc-build-id" class="gm3-field-label">
+                  Build ID <span class="required-mark">*</span>
+                </label>
+                <input
+                  id="rc-build-id"
+                  type="text"
+                  formControlName="buildId"
+                  class="gm3-field mono-field"
+                  [class.is-invalid]="flashFieldInvalid().buildId"
+                  placeholder="12345678"
+                />
+              </div>
+
+              <div class="flash-input-col">
+                <label for="rc-build-target" class="gm3-field-label">
+                  Build target <span class="required-mark">*</span>
+                </label>
+                <input
+                  id="rc-build-target"
+                  type="text"
+                  formControlName="target"
+                  class="gm3-field"
+                  [class.is-invalid]="flashFieldInvalid().target"
+                  placeholder="husky-userdebug"
+                />
+              </div>
+            </div>
+
+            @if (missingBuildFieldsMessage(); as supportMsg) {
+              <p
+                class="gm3-field-support"
+                [class.is-error]="hasTouchedMissingBuildField()"
+              >
+                {{ supportMsg }}
+              </p>
+            }
           </div>
 
-          <div class="note-footer">
-            <mat-icon>info</mat-icon>
-            <span>Need help finding a build? Visit <a href="http://go/ab" target="_blank">go/ab</a>.</span>
-          </div>
+          @if (flashWarningMessage(); as flashWarn) {
+            <app-rc-notice>{{ flashWarn }}</app-rc-notice>
+          }
         </div>
       }
     </section>
 
-    <!-- Advanced Settings -->
-    <section class="advanced-section">
-      <div class="advanced-header" role="button" tabindex="0" (click)="showAdvancedSettings.set(!showAdvancedSettings())" (keydown.enter)="showAdvancedSettings.set(!showAdvancedSettings())" (keydown.space)="showAdvancedSettings.set(!showAdvancedSettings())">
-        <div class="header-left-group">
-          <div class="header-icon-circle">
-            <mat-icon>tune</mat-icon>
+    <!-- Advanced Settings (flat hairline disclosure row) -->
+    <section class="gm3-disclosure-section">
+      <div class="gm3-disclosure-header">
+        <button
+          type="button"
+          class="gm3-disclosure-trigger"
+          [attr.aria-expanded]="showAdvancedSettings()"
+          (click)="toggleAdvancedSettings()"
+        >
+          <div class="disclosure-row-left">
+            <mat-icon class="disclosure-icon" aria-hidden="true">tune</mat-icon>
+            <div class="disclosure-text">
+              <div class="disclosure-title">Advanced settings</div>
+              @if (!showAdvancedSettings()) {
+                <div class="disclosure-subtitle summary-text">{{ advancedSummary() }}</div>
+              }
+            </div>
           </div>
-          <div class="header-text-group">
-            <span class="header-title">Advanced Settings</span>
-            <span class="header-subtitle">{{ getSettingsSummary() }}</span>
-          </div>
-        </div>
-        <mat-icon class="chevron" [class.rotated]="showAdvancedSettings()">expand_more</mat-icon>
+          <mat-icon
+            class="disclosure-chevron"
+            [class.is-open]="showAdvancedSettings()"
+            aria-hidden="true"
+          >
+            expand_more
+          </mat-icon>
+        </button>
+
+        @if (showAdvancedSettings() && isAdvancedCustomized()) {
+          <button
+            type="button"
+            class="reset-link-btn"
+            (click)="resetAdvancedSettings()"
+          >
+            Reset
+          </button>
+        }
       </div>
 
       @if (showAdvancedSettings()) {
-        <div class="advanced-panel">
-          <div class="field-group">
-            <div class="field-label-wrapper">
-              <label class="field-label">
-                Connection Proxy
-              </label>
-            </div>
-            <mat-form-field appearance="outline" class="proxy-select" subscriptSizing="dynamic">
-              <mat-icon matPrefix>settings_ethernet</mat-icon>
-              <mat-select formControlName="proxyType">
-                <mat-option [value]="DeviceProxyType.NONE">Auto (Default)</mat-option>
-                @for (mode of commonProxyModes(); track mode) {
-                  <mat-option [value]="mode">{{ PROXY_TYPE_LABELS[mode] }}</mat-option>
-                }
-              </mat-select>
-            </mat-form-field>
+        <div class="gm3-disclosure-body">
+          <div class="gm3-setting-row">
+            <span id="rc-proxy-type-label" class="setting-label">Connection proxy</span>
+            <mat-select
+              id="rc-proxy-type"
+              formControlName="proxyType"
+              class="gm3-select proxy-select"
+              panelClass="gm3-select-panel gm3-select-panel-end"
+              aria-labelledby="rc-proxy-type-label"
+              hideSingleSelectionIndicator
+            >
+              <mat-option [value]="DeviceProxyType.DEVICE_PROXY_TYPE_UNSPECIFIED" class="gm3-option">
+                <ng-container *ngTemplateOutlet="optionRow; context: {$implicit: {name: 'Auto (Default)'}}" />
+              </mat-option>
+              @for (mode of commonProxyModes; track mode) {
+                <mat-option [value]="mode" class="gm3-option">
+                  <ng-container
+                    *ngTemplateOutlet="optionRow; context: {$implicit: {name: PROXY_TYPE_LABELS[mode] || 'Unknown'}}"
+                  />
+                </mat-option>
+              }
+            </mat-select>
           </div>
 
-          <div class="divider"></div>
-
-          <div class="row">
-            <div class="field">
-              <div class="field-label-wrapper">
-                <label class="field-label">
-                  Resolution
-                  <mat-icon class="help-icon" matTooltip="Control video quality. 'Default' uses the device's native screen resolution.">help_outline</mat-icon>
-                </label>
-              </div>
-              <mat-button-toggle-group formControlName="videoResolution" hideSingleSelectionIndicator>
-                <mat-button-toggle value="default">Default (Native)</mat-button-toggle>
-                <mat-button-toggle value="high">High</mat-button-toggle>
-                <mat-button-toggle value="low">Low</mat-button-toggle>
-              </mat-button-toggle-group>
-            </div>
-
-            <div class="field">
-              <div class="field-label-wrapper">
-                <label class="field-label">
-                  Max Video Size
-                  <mat-icon class="help-icon" matTooltip="Limits max video dimension (width/height) to save bandwidth.">help_outline</mat-icon>
-                </label>
-              </div>
-              <div class="limit-video-box">
-                <mat-icon>compress</mat-icon>
-                <span class="limit-label">Limit to 1024px</span>
-                <toggle-switch formControlName="limitVideoSize"></toggle-switch>
-              </div>
+          <div class="gm3-setting-row">
+            <span class="setting-label">Stream quality</span>
+            <div class="gm3-segmented" role="group" aria-label="Stream quality">
+              @for (option of videoResolutionOptions; track option.value) {
+                <button
+                  type="button"
+                  class="gm3-segmented-btn"
+                  [class.is-active]="videoResolution() === option.value"
+                  [attr.aria-pressed]="videoResolution() === option.value"
+                  (click)="setVideoResolution(option.value)"
+                >
+                  @if (videoResolution() === option.value) {
+                    <mat-icon class="seg-check" aria-hidden="true">check</mat-icon>
+                  }
+                  <span>{{ option.label }}</span>
+                </button>
+              }
             </div>
           </div>
+
+          <label class="gm3-setting-row gm3-setting-row-divider switch-setting-row">
+            <div class="setting-text">
+              <div class="setting-label">Cap video resolution at 1024px</div>
+              <div class="disclosure-subtitle">Lowers bandwidth and frame latency over remote links</div>
+            </div>
+            <span class="gm3-switch">
+              <input
+                type="checkbox"
+                id="rc-video-limit-toggle"
+                formControlName="limitVideoSize"
+                aria-label="Cap video resolution at 1024px"
+              />
+              <span class="gm3-switch-track">
+                <span class="gm3-switch-thumb">
+                  <mat-icon aria-hidden="true">check</mat-icon>
+                </span>
+              </span>
+            </span>
+          </label>
         </div>
       }
     </section>
-
-  </mat-dialog-content>
+  </div>
 
   <!-- Footer -->
-  <mat-dialog-actions class="modal-footer">
-    <a href="http://go/acid-real-devices" target="_blank" class="help-link">
-      <mat-icon>help</mat-icon> Need Help?
-    </a>
-    <div class="buttons">
-      <button mat-button mat-dialog-close>Cancel</button>
-      <button mat-flat-button color="primary" (click)="startSession()" [disabled]="form.invalid">
-        {{ form.get('enableFlash')?.value ? 'Flash & Start' : 'Start Session' }}
-      </button>
+  <div class="modal-footer">
+    @if (skippedDevicesWarningMessage(); as skippedMsg) {
+      <app-rc-notice>{{ skippedMsg }}</app-rc-notice>
+    }
+
+    <div class="footer-action-row">
+
+      <div class="footer-buttons">
+        <button type="button" mat-dialog-close class="gm3-btn gm3-btn-text">
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="gm3-btn gm3-btn-primary"
+          [disabled]="!canStartSession()"
+          (click)="startSession()"
+        >
+          {{ primaryButtonLabel() }}
+        </button>
+      </div>
     </div>
-  </mat-dialog-actions>
+  </div>
 </div>
 
+<!--
+  The action side of a device row: the Run as choice of a ready device, or the
+  reason a device is skipped with a button that removes it from the list. The
+  context gives the index of the row and the element ID of its Run as select.
+  The row itself is read from the device list, because that keeps its type: the
+  variables of a template context have none.
+-->
+<ng-template #deviceAction let-index let-runAsId="runAsId">
+  @let item = deviceList()[index];
+  @if (item.isEligible) {
+    @if (item.runAsOptions.length > 0) {
+      @let runAs = runAsFor(item.summary.id);
+      <div class="identity-select-row">
+        <span [id]="runAsId + '-label'" class="identity-select-label">Run as</span>
+        <mat-select
+          [id]="runAsId"
+          [value]="runAs"
+          (selectionChange)="setDeviceRunAs(item.summary.id, $event.value)"
+          class="gm3-select identity-select"
+          panelClass="gm3-select-panel gm3-select-panel-end"
+          [aria-labelledby]="runAsId + '-label'"
+          hideSingleSelectionIndicator
+          [matTooltip]="item.runAsTooltipByName[runAs]"
+        >
+          <mat-select-trigger>
+            <span class="gm3-select-value">
+              <span class="gm3-select-value-name">{{ runAs || 'Default' }}</span>
+            </span>
+          </mat-select-trigger>
+          <mat-option
+            value=""
+            class="gm3-option"
+            aria-label="Default"
+          >
+            <ng-container *ngTemplateOutlet="optionRow; context: {$implicit: {name: 'Default', description: 'ACID picks from the device owners'}}" />
+          </mat-option>
+          @for (opt of item.runAsOptions; track opt.name) {
+            <mat-option
+              [value]="opt.name"
+              class="gm3-option"
+              [attr.aria-label]="opt.tooltip"
+            >
+              <ng-container *ngTemplateOutlet="optionRow; context: {$implicit: {name: opt.name, icon: RUN_AS_CANDIDATE_ICONS[opt.type]}}" />
+            </mat-option>
+          }
+        </mat-select>
+      </div>
+    } @else {
+      <div class="identity-static-row">
+        <span class="identity-label">Run as</span>
+        <span class="gm3-identity-readonly">Default</span>
+      </div>
+    }
+  } @else {
+    <div class="skipped-action-group">
+      <span class="gm3-status-pill critical">
+        <mat-icon>block</mat-icon>
+        <span>{{ item.skipReason }}</span>
+      </span>
+      <button
+        type="button"
+        class="gm3-icon-btn remove-device-btn"
+        (click)="removeDevice(index)"
+        title="Remove device from session"
+        aria-label="Remove device from session"
+      >
+        <mat-icon>close</mat-icon>
+      </button>
+    </div>
+  }
+</ng-template>
 
+<!-- Menu row: a check mark on the selected row, an optional person or group
+     icon, and the name with optional supporting text. -->
+<ng-template #optionRow let-option>
+  <span class="gm3-option-row">
+    <mat-icon class="gm3-option-check" fontIcon="check" aria-hidden="true" />
+    @if (option.icon) {
+      <mat-icon
+        class="gm3-option-icon"
+        [fontIcon]="option.icon"
+        aria-hidden="true"
+      />
+    }
+    <span class="gm3-option-text">
+      <span class="gm3-option-name">{{ option.name }}</span>
+      @if (option.description) {
+        <span class="gm3-option-description">{{ option.description }}</span>
+      }
+    </span>
+  </span>
+</ng-template>

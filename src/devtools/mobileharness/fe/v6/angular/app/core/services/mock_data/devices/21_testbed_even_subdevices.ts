@@ -1,6 +1,6 @@
 import {DeviceConfig} from '../../../models/device_config_models';
 import {DeviceOverview, TestbedConfig} from '../../../models/device_overview';
-import {MockDeviceScenario} from '../models';
+import {MOCK_CALLER_IDENTITIES, MockDeviceScenario} from '../models';
 
 const DEVICE_ID = 'TESTBED-EVEN-002';
 const HOST_NAME = 'host-tb-2.example.com';
@@ -9,7 +9,7 @@ const HOST_NAME = 'host-tb-2.example.com';
 const CONFIG: DeviceConfig = {
   permissions: {
     owners: ['testbed-owner-2'],
-    executors: ['testbed-runner-2'],
+    executors: ['testbed-runner-2', ...MOCK_CALLER_IDENTITIES],
   },
   wifi: {type: 'none', ssid: '', psk: '', scanSsid: false},
   dimensions: {supported: [], required: []},
@@ -52,7 +52,7 @@ const OVERVIEW: DeviceOverview = {
   },
   permissions: CONFIG.permissions!,
   capabilities: {
-    supportedDrivers: ['MoblyTest'],
+    supportedDrivers: ['AcidRemoteDriver', 'MoblyTest'],
     supportedDecorators: [],
   },
   dimensions: {
@@ -113,6 +113,7 @@ const OVERVIEW: DeviceOverview = {
         {name: 'num_cpus', value: '8'},
         {name: 'sign', value: 'dev-keys'},
         {name: 'type', value: 'komodo'},
+        {name: 'communication_type', value: 'ADB'},
       ],
     },
     {
@@ -126,6 +127,7 @@ const OVERVIEW: DeviceOverview = {
         {name: 'num_cpus', value: '8'},
         {name: 'sign', value: 'dev-keys'},
         {name: 'type', value: 'caiman'},
+        {name: 'communication_type', value: 'ADB'},
       ],
     },
   ],

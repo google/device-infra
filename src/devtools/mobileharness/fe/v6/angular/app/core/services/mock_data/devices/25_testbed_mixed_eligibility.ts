@@ -4,7 +4,7 @@
 
 import {DeviceConfig} from '../../../models/device_config_models';
 import {DeviceOverview, TestbedConfig} from '../../../models/device_overview';
-import {MockDeviceScenario} from '../models';
+import {MOCK_CALLER_IDENTITIES, MockDeviceScenario} from '../models';
 
 const DEVICE_ID = 'TESTBED-MIXED-ELIGIBILITY';
 const HOST_NAME = 'host-tb-mixed.example.com';
@@ -12,7 +12,7 @@ const HOST_NAME = 'host-tb-mixed.example.com';
 const CONFIG: DeviceConfig = {
   permissions: {
     owners: ['testbed-owner'],
-    executors: ['testbed-runner'],
+    executors: ['testbed-runner', ...MOCK_CALLER_IDENTITIES],
   },
   wifi: {type: 'none', ssid: '', psk: '', scanSsid: false},
   dimensions: {supported: [], required: []},
@@ -54,7 +54,7 @@ const OVERVIEW: DeviceOverview = {
   },
   permissions: CONFIG.permissions,
   capabilities: {
-    supportedDrivers: ['MoblyTest'],
+    supportedDrivers: ['AcidRemoteDriver', 'MoblyTest'],
     supportedDecorators: [],
   },
   dimensions: {
@@ -70,7 +70,10 @@ const OVERVIEW: DeviceOverview = {
     {
       id: DEVICE_ID + '_sub_1',
       types: [{type: 'AndroidRealDevice', isAbnormal: false}],
-      dimensions: [{name: 'model', value: 'Pixel 8'}],
+      dimensions: [
+        {name: 'model', value: 'Pixel 8'},
+        {name: 'communication_type', value: 'ADB'},
+      ],
     },
     {
       id: DEVICE_ID + '_sub_2',

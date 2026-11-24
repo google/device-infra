@@ -4,7 +4,7 @@
 
 import {DeviceConfig} from '../../../models/device_config_models';
 import {DeviceOverview} from '../../../models/device_overview';
-import {MockDeviceScenario} from '../models';
+import {MOCK_CALLER_IDENTITIES, MockDeviceScenario} from '../models';
 
 const DEVICE_ID = 'WIFI_DIMENSIONS_ONLY_DEVICE';
 
@@ -31,16 +31,23 @@ const OVERVIEW: DeviceOverview = {
   },
   permissions: {
     owners: ['admin'],
-    executors: ['admin'],
+    executors: ['admin', ...MOCK_CALLER_IDENTITIES],
   },
   capabilities: {
-    supportedDrivers: ['AndroidInstrumentation'],
+    supportedDrivers: ['AcidRemoteDriver', 'AndroidInstrumentation'],
     supportedDecorators: ['AndroidScreenshotDecorator'],
   },
   dimensions: {
     supported: {
       'From Device Config': {
         dimensions: [{name: 'pool', value: 'restricted-pool'}],
+      },
+      'Detected by OmniLab': {
+        dimensions: [
+          {name: 'communication_type', value: 'USB'},
+          {name: 'communication_type', value: 'ADB'},
+          {name: 'sdk_version', value: '34'},
+        ],
       },
     },
     required: {
@@ -55,7 +62,7 @@ const OVERVIEW: DeviceOverview = {
 const CONFIG: DeviceConfig = {
   permissions: {
     owners: ['admin'],
-    executors: ['admin'],
+    executors: ['admin', ...MOCK_CALLER_IDENTITIES],
   },
   wifi: {
     type: 'pre-configured',

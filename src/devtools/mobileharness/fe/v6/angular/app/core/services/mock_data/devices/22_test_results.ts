@@ -9,7 +9,7 @@ import {
   RecoveryTaskStats,
   TestResultStats,
 } from '../../../models/device_stats';
-import {MockDeviceScenario} from '../models';
+import {MOCK_CALLER_IDENTITIES, MockDeviceScenario} from '../models';
 
 const DEVICE_ID = 'DEVICE_WITH_TEST_RESULTS';
 
@@ -393,10 +393,15 @@ const OVERVIEW: DeviceOverview = {
   },
   permissions: {
     owners: ['user-a', 'group-infra-team', 'derekchen'],
-    executors: ['test-runner-service-account', 'auto-recovery-service'],
+    executors: [
+      'test-runner-service-account',
+      'auto-recovery-service',
+      ...MOCK_CALLER_IDENTITIES,
+    ],
   },
   capabilities: {
     supportedDrivers: [
+      'AcidRemoteDriver',
       'AndroidGUnit',
       'AndroidInstrumentation',
       'AndroidMonkey',
@@ -432,6 +437,9 @@ const OVERVIEW: DeviceOverview = {
           },
           {name: 'battery_level', value: '97'},
           {name: 'battery_status', value: 'ok'},
+          {name: 'communication_type', value: 'USB'},
+          {name: 'communication_type', value: 'ADB'},
+          {name: 'sdk_version', value: '34'},
         ],
       },
     },
@@ -452,7 +460,11 @@ const OVERVIEW: DeviceOverview = {
 const CONFIG: DeviceConfig = {
   permissions: {
     owners: ['user-a', 'group-infra-team', 'derekchen'],
-    executors: ['test-runner-service-account', 'auto-recovery-service'],
+    executors: [
+      'test-runner-service-account',
+      'auto-recovery-service',
+      ...MOCK_CALLER_IDENTITIES,
+    ],
   },
   wifi: {
     type: 'pre-configured',

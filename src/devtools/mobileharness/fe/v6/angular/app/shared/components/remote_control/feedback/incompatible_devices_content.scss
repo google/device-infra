@@ -1,4 +1,3 @@
-@use '@angular/material' as mat;
 @use '../../../styles/common';
 
 .requirements-box {
@@ -17,7 +16,6 @@
     align-items: center;
     gap: 0.5rem;
 
-    mat-icon,
     .material-icons {
       color: #2563eb; // text-blue-600
       font-size: 1rem;
@@ -32,7 +30,7 @@
     margin: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: 0.5rem;
 
     li {
       display: flex;
@@ -58,6 +56,12 @@
         font-family: 'Roboto Mono', monospace;
         font-size: 0.75rem;
         line-height: 1rem;
+
+        &.type-code {
+          background-color: #fff7ed;
+          border-color: #ffedd5;
+          color: #9a3412;
+        }
       }
 
       .status-badge {
@@ -84,7 +88,6 @@
     align-items: center;
     gap: 0.5rem;
 
-    mat-icon,
     .material-icons {
       color: #ef4444; // text-red-500
       font-size: 1rem;
