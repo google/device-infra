@@ -525,6 +525,10 @@ public class JobRunner implements Runnable {
             for (AllocationWithStats allocationWithStats : deviceAllocator.pollAllocations()) {
               handleNewAllocation(allocationWithStats, startDeviceAllocationTime);
             }
+            if (jobInfo.tests().allDone() && !testManager.isAnyTestRunning()) {
+              jobInfo.log().atInfo().alsoTo(logger).log("Job done");
+              break;
+            }
 
             if (!hasAllocation) {
               if (!jobInfo.properties().getBoolean(Job.HAS_ASSOCIATED_ALLOCATION).orElse(false)) {
