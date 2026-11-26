@@ -22,7 +22,6 @@ import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorS
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableList;
@@ -32,6 +31,7 @@ import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceStatus;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.DeviceProxyType;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.IneligibilityReasonCode;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.RunAsCandidate;
 import com.google.devtools.mobileharness.fe.v6.service.shared.auth.DeviceAccessResolver;
 import com.google.devtools.mobileharness.fe.v6.service.shared.auth.GroupMembershipProvider;
 import org.junit.Before;
@@ -56,11 +56,11 @@ public final class RemoteControlEligibilityCheckerTest {
   @Before
   public void setUp() {
     deviceAccessResolver = new DeviceAccessResolver(groupMembershipProvider, executor);
-    checker = new RemoteControlEligibilityChecker(deviceAccessResolver, executor);
+    checker = new RemoteControlEligibilityChecker(deviceAccessResolver);
   }
 
   @Test
-  public void checkEligibility_deviceBusy_returnsIneligible() throws Exception {
+  public void checkTechnicalEligibility_deviceBusy_returnsIneligible() {
     RemoteControlEligibilityContext context =
         RemoteControlEligibilityContext.builder()
             .setDeviceStatus(DeviceStatus.BUSY)
@@ -69,15 +69,16 @@ public final class RemoteControlEligibilityCheckerTest {
             .setUsername("user")
             .build();
 
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
+    RemoteControlEligibilityResult result = checker.checkTechnicalEligibility(context);
 
     assertThat(result.isEligible()).isFalse();
     assertThat(result.reasonCode()).hasValue(IneligibilityReasonCode.DEVICE_NOT_IDLE);
     assertThat(result.reasonMessage()).hasValue("Not IDLE");
+    assertThat(result.runAsCandidates()).isEmpty();
   }
 
   @Test
-  public void checkEligibility_noAcidDriver_returnsIneligible() throws Exception {
+  public void checkTechnicalEligibility_noAcidDriver_returnsIneligible() {
     RemoteControlEligibilityContext context =
         RemoteControlEligibilityContext.builder()
             .setDeviceStatus(DeviceStatus.IDLE)
@@ -86,7 +87,7 @@ public final class RemoteControlEligibilityCheckerTest {
             .setUsername("user")
             .build();
 
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
+    RemoteControlEligibilityResult result = checker.checkTechnicalEligibility(context);
 
     assertThat(result.isEligible()).isFalse();
     assertThat(result.reasonCode()).hasValue(IneligibilityReasonCode.ACID_NOT_SUPPORTED);
@@ -94,152 +95,54 @@ public final class RemoteControlEligibilityCheckerTest {
   }
 
   @Test
-  public void checkEligibility_multiSelectNoAndroidReal_returnsIneligible() throws Exception {
+  public void checkTechnicalEligibility_failedDevice_returnsIneligible() {
     RemoteControlEligibilityContext context =
         RemoteControlEligibilityContext.builder()
-            .setIsMultipleSelection(true)
             .setDeviceStatus(DeviceStatus.IDLE)
             .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
-            .setTypes(ImmutableSet.of("UsbDevice"))
-            .setDimensions(ImmutableMap.of("communication_type", "USB"))
+            .setTypes(ImmutableSet.of("FailedDevice"))
+            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
             .setUsername("user")
             .build();
 
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
+    RemoteControlEligibilityResult result = checker.checkTechnicalEligibility(context);
 
     assertThat(result.isEligible()).isFalse();
     assertThat(result.reasonCode()).hasValue(IneligibilityReasonCode.DEVICE_TYPE_NOT_SUPPORTED);
+    assertThat(result.reasonMessage()).hasValue("Device type not supported");
   }
 
   @Test
-  public void checkEligibility_macosHostSingleSelect_returnsEligible() throws Exception {
+  public void checkTechnicalEligibility_abnormalTestbedDevice_returnsIneligible() {
     RemoteControlEligibilityContext context =
         RemoteControlEligibilityContext.builder()
-            .setIsMultipleSelection(false)
+            .setDeviceStatus(DeviceStatus.IDLE)
+            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
+            .setTypes(ImmutableSet.of("AbnormalTestbedDevice"))
+            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
+            .setUsername("user")
+            .build();
+
+    RemoteControlEligibilityResult result = checker.checkTechnicalEligibility(context);
+
+    assertThat(result.isEligible()).isFalse();
+    assertThat(result.reasonCode()).hasValue(IneligibilityReasonCode.DEVICE_TYPE_NOT_SUPPORTED);
+    assertThat(result.reasonMessage()).hasValue("Device type not supported");
+  }
+
+  @Test
+  public void checkTechnicalEligibility_macosHost_returnsEligible() {
+    RemoteControlEligibilityContext context =
+        RemoteControlEligibilityContext.builder()
             .setDeviceStatus(DeviceStatus.IDLE)
             .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
             .setDimensions(ImmutableMap.of("host_os", "Mac OS X", "communication_type", "ADB"))
             .setUsername("user")
             .build();
 
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
+    RemoteControlEligibilityResult result = checker.checkTechnicalEligibility(context);
 
     assertThat(result.isEligible()).isTrue();
-    assertThat(result.supportedProxyTypes())
-        .containsExactly(DeviceProxyType.ADB_AND_VIDEO, DeviceProxyType.ADB_ONLY);
-  }
-
-  @Test
-  public void checkEligibility_validAndroidDevice_returnsEligibleWithProxies() throws Exception {
-    RemoteControlEligibilityContext context =
-        RemoteControlEligibilityContext.builder()
-            .setDeviceStatus(DeviceStatus.IDLE)
-            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
-            .setTypes(ImmutableSet.of("AndroidRealDevice"))
-            .setDimensions(ImmutableMap.of("communication_type", "ADB", "sdk_version", "30"))
-            .setUsername("user")
-            .build();
-
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
-
-    assertThat(result.isEligible()).isTrue();
-    assertThat(result.supportedProxyTypes())
-        .containsExactly(
-            DeviceProxyType.ADB_AND_VIDEO, DeviceProxyType.ADB_ONLY, DeviceProxyType.USB_IP);
-  }
-
-  @Test
-  public void checkEligibility_noMatchingCandidates_returnsEligibleWithEmptyCandidates()
-      throws Exception {
-    RemoteControlEligibilityContext context =
-        RemoteControlEligibilityContext.builder()
-            .setUsername("user")
-            .setOwnersAndExecutors(ImmutableList.of("owner", "executor"))
-            .setDeviceStatus(DeviceStatus.IDLE)
-            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
-            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
-            .build();
-
-    when(groupMembershipProvider.isMemberOfAny(anyString(), any()))
-        .thenReturn(immediateFuture(false));
-
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
-
-    assertThat(result.isEligible()).isTrue();
-    assertThat(result.reasonCode()).isEmpty();
-    assertThat(result.runAsCandidates()).isEmpty();
-  }
-
-  @Test
-  public void checkEligibility_authorizedByGroup_returnsEligible() throws Exception {
-    RemoteControlEligibilityContext context =
-        RemoteControlEligibilityContext.builder()
-            .setUsername("user")
-            .setOwnersAndExecutors(ImmutableList.of("group1"))
-            .setDeviceStatus(DeviceStatus.IDLE)
-            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
-            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
-            .build();
-
-    when(groupMembershipProvider.isMemberOfAny(eq("user"), eq(ImmutableList.of("group1"))))
-        .thenReturn(immediateFuture(true));
-
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
-
-    assertThat(result.isEligible()).isTrue();
-    assertThat(result.runAsCandidates()).containsExactly("group1");
-  }
-
-  @Test
-  public void checkEligibility_technicalFailureButAuthorized_populatesCandidates()
-      throws Exception {
-    RemoteControlEligibilityContext context =
-        RemoteControlEligibilityContext.builder()
-            .setUsername("user")
-            .setOwnersAndExecutors(ImmutableList.of("user"))
-            .setDeviceStatus(DeviceStatus.BUSY)
-            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
-            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
-            .build();
-
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
-
-    assertThat(result.isEligible()).isFalse();
-    assertThat(result.reasonCode()).hasValue(IneligibilityReasonCode.DEVICE_NOT_IDLE);
-    assertThat(result.runAsCandidates()).isEmpty();
-  }
-
-  @Test
-  public void checkEligibility_noPermissionsDefined_returnsEligibleForUser() throws Exception {
-    RemoteControlEligibilityContext context =
-        RemoteControlEligibilityContext.builder()
-            .setUsername("user")
-            .setOwnersAndExecutors(ImmutableList.of())
-            .setDeviceStatus(DeviceStatus.IDLE)
-            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
-            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
-            .build();
-
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
-
-    assertThat(result.isEligible()).isTrue();
-    assertThat(result.runAsCandidates()).containsExactly("user");
-  }
-
-  @Test
-  public void checkEligibility_noUsername_returnsTechnicalEligible() throws Exception {
-    RemoteControlEligibilityContext context =
-        RemoteControlEligibilityContext.builder()
-            .setUsername("")
-            .setDeviceStatus(DeviceStatus.IDLE)
-            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
-            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
-            .build();
-
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
-
-    assertThat(result.isEligible()).isTrue();
-    assertThat(result.runAsCandidates()).isEmpty();
   }
 
   @Test
@@ -289,25 +192,142 @@ public final class RemoteControlEligibilityCheckerTest {
   }
 
   @Test
-  public void checkEligibility_emptyOwnersAndExecutors_returnsEligibleWithUser() throws Exception {
+  public void checkTechnicalEligibility_subDeviceSupportsMoreto_returnsEligible() {
+    RemoteControlEligibilityContext context =
+        RemoteControlEligibilityContext.builder()
+            .setIsSubDevice(true)
+            .setDeviceStatus(DeviceStatus.IDLE)
+            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
+            .setDimensions(ImmutableMap.of("device_supports_moreto", "true"))
+            .build();
+
+    RemoteControlEligibilityResult result = checker.checkTechnicalEligibility(context);
+
+    assertThat(result.isEligible()).isTrue();
+  }
+
+  @Test
+  public void enrichEligibleResult_validAndroidDevice_returnsEligibleWithProxies()
+      throws Exception {
     RemoteControlEligibilityContext context =
         RemoteControlEligibilityContext.builder()
             .setDeviceStatus(DeviceStatus.IDLE)
             .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
-            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
+            .setTypes(ImmutableSet.of("AndroidRealDevice"))
+            .setDimensions(ImmutableMap.of("communication_type", "ADB", "sdk_version", "30"))
             .setUsername("user")
-            .setOwnersAndExecutors(ImmutableList.of())
             .build();
 
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
+    RemoteControlEligibilityResult result = checker.enrichEligibleResult(context).get();
 
     assertThat(result.isEligible()).isTrue();
-    assertThat(result.runAsCandidates()).containsExactly("user");
+    assertThat(result.supportedProxyTypes())
+        .containsExactly(
+            DeviceProxyType.ADB_AND_VIDEO, DeviceProxyType.ADB_ONLY, DeviceProxyType.USB_IP);
   }
 
   @Test
-  public void calculateSupportedProxies_nonAndroidDeviceWithAdbComm_addsAdbProxies()
+  public void enrichEligibleResult_noMatchingCandidates_returnsEligibleWithEmptyCandidates()
       throws Exception {
+    RemoteControlEligibilityContext context =
+        RemoteControlEligibilityContext.builder()
+            .setUsername("user")
+            .setOwnersAndExecutors(ImmutableList.of("owner", "executor"))
+            .setDeviceStatus(DeviceStatus.IDLE)
+            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
+            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
+            .build();
+
+    when(groupMembershipProvider.isMemberOfAny(anyString(), any()))
+        .thenReturn(immediateFuture(false));
+
+    RemoteControlEligibilityResult result = checker.enrichEligibleResult(context).get();
+
+    assertThat(result.isEligible()).isTrue();
+    assertThat(result.reasonCode()).isEmpty();
+    assertThat(result.runAsCandidates()).isEmpty();
+  }
+
+  @Test
+  public void enrichEligibleResult_authorizedByGroup_returnsEligible() throws Exception {
+    RemoteControlEligibilityContext context =
+        RemoteControlEligibilityContext.builder()
+            .setUsername("user")
+            .setOwnersAndExecutors(ImmutableList.of("group1"))
+            .setDeviceStatus(DeviceStatus.IDLE)
+            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
+            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
+            .build();
+
+    when(groupMembershipProvider.isMemberOfAny(eq("user"), eq(ImmutableList.of("group1"))))
+        .thenReturn(immediateFuture(true));
+
+    RemoteControlEligibilityResult result = checker.enrichEligibleResult(context).get();
+
+    assertThat(result.isEligible()).isTrue();
+    assertThat(result.runAsCandidates()).containsExactly(groupCandidate("group1"));
+  }
+
+  @Test
+  public void enrichEligibleResult_callerListedAfterGroup_returnsCallerFirst() throws Exception {
+    RemoteControlEligibilityContext context =
+        RemoteControlEligibilityContext.builder()
+            .setUsername("user")
+            .setOwnersAndExecutors(ImmutableList.of("group1", "user", "group2"))
+            .setDeviceStatus(DeviceStatus.IDLE)
+            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
+            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
+            .build();
+    when(groupMembershipProvider.isMemberOfAny(eq("user"), any()))
+        .thenReturn(immediateFuture(true));
+
+    RemoteControlEligibilityResult result = checker.enrichEligibleResult(context).get();
+
+    assertThat(result.runAsCandidates())
+        .containsExactly(userCandidate("user"), groupCandidate("group1"), groupCandidate("group2"))
+        .inOrder();
+  }
+
+  @Test
+  public void enrichEligibleResult_memberOfOneGroup_leavesOutOtherGroup() throws Exception {
+    RemoteControlEligibilityContext context =
+        RemoteControlEligibilityContext.builder()
+            .setUsername("user")
+            .setOwnersAndExecutors(ImmutableList.of("group1", "group2"))
+            .setDeviceStatus(DeviceStatus.IDLE)
+            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
+            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
+            .build();
+    when(groupMembershipProvider.isMemberOfAny(eq("user"), eq(ImmutableList.of("group1"))))
+        .thenReturn(immediateFuture(false));
+    when(groupMembershipProvider.isMemberOfAny(eq("user"), eq(ImmutableList.of("group2"))))
+        .thenReturn(immediateFuture(true));
+
+    RemoteControlEligibilityResult result = checker.enrichEligibleResult(context).get();
+
+    assertThat(result.isEligible()).isTrue();
+    assertThat(result.runAsCandidates()).containsExactly(groupCandidate("group2"));
+  }
+
+  @Test
+  public void enrichEligibleResult_noPermissionsDefined_returnsEligibleForUser() throws Exception {
+    RemoteControlEligibilityContext context =
+        RemoteControlEligibilityContext.builder()
+            .setUsername("user")
+            .setOwnersAndExecutors(ImmutableList.of())
+            .setDeviceStatus(DeviceStatus.IDLE)
+            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
+            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
+            .build();
+
+    RemoteControlEligibilityResult result = checker.enrichEligibleResult(context).get();
+
+    assertThat(result.isEligible()).isTrue();
+    assertThat(result.runAsCandidates()).containsExactly(userCandidate("user"));
+  }
+
+  @Test
+  public void enrichEligibleResult_nonAndroidDeviceWithAdbComm_addsAdbProxies() throws Exception {
     RemoteControlEligibilityContext context =
         RemoteControlEligibilityContext.builder()
             .setDeviceStatus(DeviceStatus.IDLE)
@@ -317,7 +337,7 @@ public final class RemoteControlEligibilityCheckerTest {
             .setUsername("user")
             .build();
 
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
+    RemoteControlEligibilityResult result = checker.enrichEligibleResult(context).get();
 
     assertThat(result.supportedProxyTypes())
         .containsExactly(
@@ -325,46 +345,7 @@ public final class RemoteControlEligibilityCheckerTest {
   }
 
   @Test
-  public void checkEligibility_multiSelectTestbedAndAndroidReal_returnsIneligible()
-      throws Exception {
-    RemoteControlEligibilityContext context =
-        RemoteControlEligibilityContext.builder()
-            .setIsMultipleSelection(true)
-            .setDeviceStatus(DeviceStatus.IDLE)
-            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
-            .setTypes(ImmutableSet.of("AndroidRealDevice", "TestbedDevice"))
-            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
-            .setUsername("user")
-            .build();
-
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
-
-    assertThat(result.isEligible()).isFalse();
-    assertThat(result.reasonCode()).hasValue(IneligibilityReasonCode.DEVICE_TYPE_NOT_SUPPORTED);
-  }
-
-  @Test
-  @SuppressWarnings("DoNotMockAutoValue")
-  public void checkEligibility_usernameBecomesEmpty_returnsEmptyCandidates() throws Exception {
-    RemoteControlEligibilityContext mockContext = mock(RemoteControlEligibilityContext.class);
-    when(mockContext.username()).thenReturn("user", "");
-    when(mockContext.deviceStatus()).thenReturn(DeviceStatus.IDLE);
-    when(mockContext.drivers()).thenReturn(ImmutableSet.of("AcidRemoteDriver"));
-    when(mockContext.types()).thenReturn(ImmutableSet.of("AndroidRealDevice"));
-    when(mockContext.dimensions()).thenReturn(ImmutableMap.of("communication_type", "ADB"));
-    when(mockContext.ownersAndExecutors()).thenReturn(ImmutableList.of());
-    when(mockContext.isMultipleSelection()).thenReturn(false);
-    when(mockContext.isSubDevice()).thenReturn(false);
-    when(mockContext.hasCommSubDevice()).thenReturn(false);
-
-    RemoteControlEligibilityResult result = checker.checkEligibility(mockContext).get();
-
-    assertThat(result.isEligible()).isTrue();
-    assertThat(result.runAsCandidates()).isEmpty();
-  }
-
-  @Test
-  public void calculateSupportedProxies_androidDeviceMissingSdkVersion_doesNotAddAdbAndVideo()
+  public void enrichEligibleResult_androidDeviceMissingSdkVersion_doesNotAddAdbAndVideo()
       throws Exception {
     RemoteControlEligibilityContext context =
         RemoteControlEligibilityContext.builder()
@@ -375,14 +356,15 @@ public final class RemoteControlEligibilityCheckerTest {
             .setUsername("user")
             .build();
 
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
+    RemoteControlEligibilityResult result = checker.enrichEligibleResult(context).get();
 
     assertThat(result.supportedProxyTypes())
         .containsExactly(DeviceProxyType.ADB_ONLY, DeviceProxyType.USB_IP);
   }
 
   @Test
-  public void checkEligibility_nonEmptyOwners_userIsMember_addsOwnerAsCandidate() throws Exception {
+  public void enrichEligibleResult_nonEmptyOwners_userIsMember_addsOwnerAsCandidate()
+      throws Exception {
     RemoteControlEligibilityContext context =
         RemoteControlEligibilityContext.builder()
             .setDeviceStatus(DeviceStatus.IDLE)
@@ -396,43 +378,27 @@ public final class RemoteControlEligibilityCheckerTest {
     when(groupMembershipProvider.isMemberOfAny("user", ImmutableList.of("owner1")))
         .thenReturn(immediateFuture(true));
 
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
+    RemoteControlEligibilityResult result = checker.enrichEligibleResult(context).get();
 
     assertThat(result.isEligible()).isTrue();
-    assertThat(result.runAsCandidates()).containsExactly("owner1");
+    assertThat(result.runAsCandidates()).containsExactly(groupCandidate("owner1"));
   }
 
-  @Test
-  public void checkEligibility_multiSelectAndroidRealOnly_returnsEligible() throws Exception {
-    RemoteControlEligibilityContext context =
-        RemoteControlEligibilityContext.builder()
-            .setIsMultipleSelection(true)
-            .setUsername("user")
-            .setOwnersAndExecutors(ImmutableList.of())
-            .setDeviceStatus(DeviceStatus.IDLE)
-            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
-            .setTypes(ImmutableSet.of("AndroidRealDevice"))
-            .setDimensions(ImmutableMap.of("communication_type", "ADB"))
-            .build();
-
-    RemoteControlEligibilityResult result = checker.checkEligibility(context).get();
-
-    assertThat(result.isEligible()).isTrue();
+  /** Returns the expected candidate for the caller's own account. */
+  private static RunAsCandidate userCandidate(String name) {
+    return RunAsCandidate.newBuilder()
+        .setName(name)
+        .setTooltip(name)
+        .setType(RunAsCandidate.Type.USER)
+        .build();
   }
 
-  @Test
-  public void checkTechnicalEligibility_subDeviceSupportsMoreto_returnsEligible() {
-    RemoteControlEligibilityContext context =
-        RemoteControlEligibilityContext.builder()
-            .setIsMultipleSelection(false)
-            .setIsSubDevice(true)
-            .setDeviceStatus(DeviceStatus.IDLE)
-            .setDrivers(ImmutableSet.of("AcidRemoteDriver"))
-            .setDimensions(ImmutableMap.of("device_supports_moreto", "true"))
-            .build();
-
-    RemoteControlEligibilityResult result = checker.checkTechnicalEligibility(context);
-
-    assertThat(result.isEligible()).isTrue();
+  /** Returns the expected candidate for a group that the caller belongs to. */
+  private static RunAsCandidate groupCandidate(String name) {
+    return RunAsCandidate.newBuilder()
+        .setName(name)
+        .setTooltip(name + " (MDB group)")
+        .setType(RunAsCandidate.Type.GROUP)
+        .build();
   }
 }

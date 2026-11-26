@@ -95,7 +95,6 @@ public final class RemoteControlButtonBuilderTest {
         ArgumentCaptor.forClass(RemoteControlEligibilityContext.class);
     verify(checker).checkTechnicalEligibility(contextCaptor.capture());
     RemoteControlEligibilityContext context = contextCaptor.getValue();
-    assertThat(context.isMultipleSelection()).isFalse();
     assertThat(context.isSubDevice()).isFalse();
     assertThat(context.hasCommSubDevice()).isFalse();
     assertThat(context.deviceStatus()).isEqualTo(DeviceStatus.IDLE);

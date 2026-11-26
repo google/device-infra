@@ -401,8 +401,8 @@ message CheckRemoteControlEligibilityRequest {
 message CheckRemoteControlEligibilityResponse {
   // The overall verdict dictating the frontend flow.
   EligibilityStatus status = 1;
-  // Consolidated list of results for ALL requested devices.
-  // Always populated.
+  // Results for all requested devices, in request order. Empty when the request
+  // has no targets, or no authenticated user (BLOCK_ALL_PERMISSION_DENIED).
   repeated DeviceEligibilityResult results = 2;
   // Session options derived from the intersection of all ELIGIBLE devices.
   // Present only if status is 'READY'.
@@ -553,3 +553,6 @@ message TroubleshootScriptAction {
   optional bool enabled = 4;
   optional string constraint_tooltip = 5;
 }
+
+// The remote control request and response messages are mirrored in
+// host_overview.ts.

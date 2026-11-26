@@ -142,7 +142,6 @@ public final class GetHostDeviceSummariesHandler {
               .map(subDeviceInfo -> {
                 RemoteControlEligibilityContext context =
                     RemoteControlEligibilityContext.builder()
-                        .setIsMultipleSelection(false)
                         .setIsSubDevice(true)
                         .setDeviceStatus(deviceInfo.getDeviceStatus())
                         .setDrivers(
