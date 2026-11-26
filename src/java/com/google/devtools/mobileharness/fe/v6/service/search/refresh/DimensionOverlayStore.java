@@ -23,6 +23,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Ticker;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.util.concurrent.FutureCallback;
@@ -36,14 +37,13 @@ import com.google.devtools.mobileharness.fe.v6.service.search.pull.DimensionOver
 import com.google.devtools.mobileharness.fe.v6.service.search.pull.FleetDataSource;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -89,13 +89,54 @@ public final class DimensionOverlayStore {
    */
   public ListenableFuture<ImmutableMap<String, DimensionOverlay>> loadOverlaysAsync(
       Fleet fleet, Set<DeviceKeyDescriptor> keys, Executor executor) {
-    if (keys.isEmpty()) {
+    ImmutableList<ListenableFuture<Map.Entry<String, DimensionOverlay>>> futures =
+        startOverlayLoads(fleet, keys, executor);
+    if (futures.isEmpty()) {
       return immediateFuture(ImmutableMap.of());
+    }
+    return Futures.transform(
+        Futures.allAsList(futures),
+        entries -> ImmutableMap.<String, DimensionOverlay>builder().putAll(entries).buildOrThrow(),
+        executor);
+  }
+
+  /**
+   * Asynchronously loads requested overlay keys for the given fleet using a single batched pull for
+   * cold keys, returning only the keys that loaded successfully and omitting any key whose load
+   * failed.
+   */
+  public ListenableFuture<ImmutableMap<String, DimensionOverlay>> loadOverlaysBestEffortAsync(
+      Fleet fleet, Set<DeviceKeyDescriptor> keys, Executor executor) {
+    ImmutableList<ListenableFuture<Map.Entry<String, DimensionOverlay>>> futures =
+        startOverlayLoads(fleet, keys, executor);
+    if (futures.isEmpty()) {
+      return immediateFuture(ImmutableMap.of());
+    }
+    return Futures.whenAllComplete(futures)
+        .call(
+            () -> {
+              ImmutableMap.Builder<String, DimensionOverlay> loaded = ImmutableMap.builder();
+              for (ListenableFuture<Map.Entry<String, DimensionOverlay>> future : futures) {
+                try {
+                  loaded.put(Futures.getDone(future));
+                } catch (ExecutionException | RuntimeException ignored) {
+                  // Omit only the failed key so cached and succeeded keys remain usable.
+                }
+              }
+              return loaded.buildOrThrow();
+            },
+            executor);
+  }
+
+  private ImmutableList<ListenableFuture<Map.Entry<String, DimensionOverlay>>> startOverlayLoads(
+      Fleet fleet, Set<DeviceKeyDescriptor> keys, Executor executor) {
+    if (keys.isEmpty()) {
+      return ImmutableList.of();
     }
 
     FleetDataSource dataSource = dataSources.get(fleet);
     if (dataSource == null) {
-      return immediateFuture(ImmutableMap.of());
+      return ImmutableList.of();
     }
 
     Cache<String, DimensionOverlay> cache =
@@ -110,7 +151,8 @@ public final class DimensionOverlayStore {
     ConcurrentMap<String, ListenableFuture<DimensionOverlay>> inFlightMap =
         inFlight.computeIfAbsent(fleet, f -> new ConcurrentHashMap<>());
 
-    List<ListenableFuture<Map.Entry<String, DimensionOverlay>>> futures = new ArrayList<>();
+    ImmutableList.Builder<ListenableFuture<Map.Entry<String, DimensionOverlay>>> futures =
+        ImmutableList.builder();
     Set<String> seenKeyIds = new HashSet<>();
     Map<String, SettableFuture<DimensionOverlay>> newlyStarted = new LinkedHashMap<>();
     ImmutableSet.Builder<DeviceKeyDescriptor> keysToPull = ImmutableSet.builder();
@@ -193,10 +235,7 @@ public final class DimensionOverlayStore {
       }
     }
 
-    return Futures.transform(
-        Futures.allAsList(futures),
-        entries -> ImmutableMap.<String, DimensionOverlay>builder().putAll(entries).buildOrThrow(),
-        executor);
+    return futures.build();
   }
 
   private static void failBatch(

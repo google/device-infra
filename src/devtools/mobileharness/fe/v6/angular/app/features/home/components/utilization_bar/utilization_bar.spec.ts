@@ -142,4 +142,32 @@ describe('UtilizationBar Component', () => {
     expect(component.metrics().idlePct).toBe(30);
     expect(component.metrics().othersPct).toBe(20);
   });
+
+  it('should mark buckets without a search target as not-drillable in full and mini modes', () => {
+    const partialUtilization: DeviceUtilization = {
+      busy: mockUtilization.busy,
+      idle: {count: 30},
+      others: {count: 20},
+    };
+    fixture.componentRef.setInput('utilization', partialUtilization);
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    const busySegment = compiled.querySelector('.progress-segment.color-busy')!;
+    const idleSegment = compiled.querySelector('.progress-segment.color-idle')!;
+    const othersLegend = compiled.querySelector('.legend-right')!;
+    expect(busySegment.classList.contains('not-drillable')).toBeFalse();
+    expect(idleSegment.classList.contains('not-drillable')).toBeTrue();
+    expect(idleSegment.getAttribute('href')).toBeNull();
+    expect(othersLegend.classList.contains('not-drillable')).toBeTrue();
+    expect(othersLegend.getAttribute('href')).toBeNull();
+
+    fixture.componentRef.setInput('mode', 'mini');
+    fixture.detectChanges();
+
+    const miniItems = compiled.querySelectorAll('.util-legend-item');
+    expect(miniItems[0].classList.contains('not-drillable')).toBeFalse();
+    expect(miniItems[1].classList.contains('not-drillable')).toBeTrue();
+    expect(miniItems[2].classList.contains('not-drillable')).toBeTrue();
+  });
 });
