@@ -757,6 +757,10 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
       throw e;
     }
     initialized = true;
+    // Clear any previous init failure/backoff history once a non-FailedDevice initializes cleanly.
+    if (!isFailedDevice()) {
+      FailedDeviceTable.getInstance().remove(device.getDeviceControlId());
+    }
     lastCheckDeviceTime = clock.instant();
     deviceStat.onReady();
     extendExpireTime();
@@ -784,11 +788,19 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
 
   /** Turn this device into a FailedDevice waiting for recovery job. */
   void transformToFailedDevice() {
+    if (isFailedDevice()) {
+      return;
+    }
     if (DeviceUtil.isFailedDeviceCreationEnabled()) {
       // After adding the device id to the FailedDeviceTable, this runner will be soon killed by the
       // manager and be replaced by another runner with a new FailedDevice.
       FailedDeviceTable.getInstance().add(device.getDeviceControlId());
     }
+  }
+
+  private boolean isFailedDevice() {
+    return device.getDeviceTypes().contains("FailedDevice")
+        || device.getClass().getSimpleName().equals("FailedDevice");
   }
 
   /** Updates the device status and billing statistic. */
