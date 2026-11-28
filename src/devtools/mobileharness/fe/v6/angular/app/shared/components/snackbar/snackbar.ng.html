@@ -1,6 +1,8 @@
-<div class="snackbar-content">
+<div class="snackbar-content" [class]="data.type">
   <div class="main-content">
-    <mat-icon [class.spin-animation]="shouldSpin()">{{ data.icon }}</mat-icon>
+    @if (showIcon) {
+      <mat-icon class="status-icon" [class.spin-animation]="spinIcon">{{ data.icon }}</mat-icon>
+    }
     <span>{{ data.message }}</span>
   </div>
   <button mat-icon-button (click)="dismiss()" class="close-button" aria-label="Close">
