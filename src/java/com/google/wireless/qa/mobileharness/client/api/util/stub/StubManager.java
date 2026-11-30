@@ -129,7 +129,7 @@ public class StubManager {
 
   @VisibleForTesting
   PrepareTestStub getPrepareTestStub(
-      LabServerLocator labServerLocator, MobileHarnessServerEnvironment mhEnvironment) {
+      LabServerLocator labServerLocator, @Nullable MobileHarnessServerEnvironment mhEnvironment) {
     return grpcStubManager.getPrepareTestStub(getLabServerGrpcTarget(labServerLocator));
   }
 
@@ -158,7 +158,7 @@ public class StubManager {
 
   @VisibleForTesting
   VersionStub getLabVersionStub(
-      LabServerLocator labServerLocator, MobileHarnessServerEnvironment mhEnvironment) {
+      LabServerLocator labServerLocator, @Nullable MobileHarnessServerEnvironment mhEnvironment) {
     return grpcStubManager.getVersionStub(getLabServerGrpcTarget(labServerLocator));
   }
 
