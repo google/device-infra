@@ -24,12 +24,16 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.devtools.mobileharness.fe.v6.service.device.provider.DeviceOpsStubProvider;
+import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.CommandResult;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.GetHostDebugInfoRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.GetHostDebugInfoResponse;
+import com.google.devtools.mobileharness.fe.v6.service.util.FeatureManager;
+import com.google.devtools.mobileharness.fe.v6.service.util.FeatureManagerFactory;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.devtools.mobileharness.infra.lab.rpc.stub.DeviceOpsStub;
 import com.google.inject.Guice;
@@ -37,6 +41,7 @@ import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
 import com.google.protobuf.util.Timestamps;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ;
+import io.grpc.Status;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.concurrent.ExecutionException;
@@ -56,9 +61,11 @@ public final class GetHostDebugInfoHandlerTest {
   @Rule public final MockitoRule mocks = MockitoJUnit.rule();
 
   @Bind @Mock private DeviceOpsStubProvider deviceOpsStubProvider;
+  @Bind @Mock private FeatureManagerFactory featureManagerFactory;
   @Bind @Mock private InstantSource instantSource;
 
   @Mock private DeviceOpsStub deviceOpsStub;
+  @Mock private FeatureManager featureManager;
 
   @Inject private GetHostDebugInfoHandler handler;
 
@@ -71,6 +78,8 @@ public final class GetHostDebugInfoHandlerTest {
     when(instantSource.millis()).thenReturn(NOW.toEpochMilli());
     when(deviceOpsStubProvider.createStub(anyString(), any(UniverseScope.class)))
         .thenReturn(deviceOpsStub);
+    when(featureManagerFactory.create(any(UniverseScope.class))).thenReturn(featureManager);
+    when(featureManager.isHostDebugFeatureEnabled()).thenReturn(true);
   }
 
   @Test
@@ -129,5 +138,22 @@ public final class GetHostDebugInfoHandlerTest {
         assertThrows(
             ExecutionException.class, () -> handler.getHostDebugInfo(request, universe).get());
     assertThat(exception).hasCauseThat().isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void getHostDebugInfo_featureDisabled_throwsUnimplemented() {
+    when(featureManager.isHostDebugFeatureEnabled()).thenReturn(false);
+    GetHostDebugInfoRequest request =
+        GetHostDebugInfoRequest.newBuilder().setHostName("test_host").build();
+
+    ExecutionException exception =
+        assertThrows(
+            ExecutionException.class,
+            () -> handler.getHostDebugInfo(request, UniverseScope.SELF).get());
+
+    assertThat(exception).hasCauseThat().isInstanceOf(FeServiceException.class);
+    assertThat(((FeServiceException) exception.getCause()).getCode())
+        .isEqualTo(Status.Code.UNIMPLEMENTED);
+    verifyNoInteractions(deviceOpsStubProvider);
   }
 }
