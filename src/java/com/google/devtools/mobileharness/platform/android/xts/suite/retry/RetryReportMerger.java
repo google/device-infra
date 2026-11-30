@@ -410,17 +410,29 @@ public class RetryReportMerger {
       // Try best to determine if the entire module was retried or skipped.
       return moduleFromRetry;
     }
+    // Keeps a done non-TF module done after an interrupted partial retry, since all its tests still
+    // have results. Otherwise it can never be done again: unlike TF, a non-TF module without tests
+    // to run gets no job in a NOT_EXECUTED retry.
+    boolean keepDoneFromPrevSession =
+        moduleFromPrevSession.getIsNonTfModule()
+            && moduleFromPrevSession.getDone()
+            && !moduleFromRetry.getDone();
+    if (keepDoneFromPrevSession) {
+      logger.atInfo().log(
+          "Keeping non-TF module %s done after its partial retry, dropping retry reason [%s]",
+          moduleId, moduleFromRetry.getReason().getMsg());
+    }
     Module.Builder mergedModuleBuilder =
         Module.newBuilder()
             .setAbi(moduleFromRetry.getAbi())
             .setName(moduleFromRetry.getName())
-            .setDone(moduleFromRetry.getDone())
+            .setDone(moduleFromRetry.getDone() || keepDoneFromPrevSession)
             .setRuntimeMillis(
                 moduleFromPrevSession.getRuntimeMillis() + moduleFromRetry.getRuntimeMillis())
             .setPrepTimeMillis(moduleFromRetry.getPrepTimeMillis())
             .setTeardownTimeMillis(moduleFromRetry.getTeardownTimeMillis());
 
-    if (moduleFromRetry.hasReason()) {
+    if (moduleFromRetry.hasReason() && !keepDoneFromPrevSession) {
       mergedModuleBuilder.setReason(moduleFromRetry.getReason());
     }
     if (moduleFromRetry.hasIsNonTfModule()) {
