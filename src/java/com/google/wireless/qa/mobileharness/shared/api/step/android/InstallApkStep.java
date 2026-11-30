@@ -21,7 +21,10 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Ascii;
 import com.google.common.base.Splitter;
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.ListMultimap;
+import com.google.common.collect.MultimapBuilder;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.io.Files;
 import com.google.devtools.common.metrics.stability.converter.ErrorModelConverter;
@@ -37,12 +40,16 @@ import com.google.devtools.mobileharness.platform.android.lightning.bundletool.B
 import com.google.devtools.mobileharness.platform.android.lightning.bundletool.JavaSystemProperties;
 import com.google.devtools.mobileharness.platform.android.lightning.systemsetting.SystemSettingManager;
 import com.google.devtools.mobileharness.platform.android.lightning.systemstate.SystemStateManager;
+import com.google.devtools.mobileharness.platform.android.packagemanager.AndroidPackageManagerUtil;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidVersion;
+import com.google.devtools.mobileharness.platform.android.shared.autovalue.UtilArgs;
 import com.google.devtools.mobileharness.platform.android.shared.constant.PackageConstants;
 import com.google.devtools.mobileharness.platform.android.systemsetting.AndroidSystemSettingUtil;
 import com.google.devtools.mobileharness.platform.android.systemsetting.AppOperationMode;
 import com.google.devtools.mobileharness.platform.android.user.AndroidUserUtil;
 import com.google.devtools.mobileharness.shared.util.base.StrUtil;
+import com.google.devtools.mobileharness.shared.util.concurrent.Callables;
+import com.google.devtools.mobileharness.shared.util.concurrent.MobileHarnessRunnable;
 import com.google.devtools.mobileharness.shared.util.file.checksum.ChecksumUtil;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
@@ -93,6 +100,8 @@ public class InstallApkStep implements InstallApkStepConstants {
 
   private final ChecksumUtil checksumUtil;
 
+  private final AndroidPackageManagerUtil androidPackageManagerUtil;
+
   @Inject
   InstallApkStep(
       LocalFileUtil localFileUtil,
@@ -102,7 +111,8 @@ public class InstallApkStep implements InstallApkStepConstants {
       AndroidUserUtil androidUserUtil,
       AndroidSystemSettingUtil systemSettingUtil,
       SystemStateManager systemStateManager,
-      ChecksumUtil checksumUtil) {
+      ChecksumUtil checksumUtil,
+      AndroidPackageManagerUtil androidPackageManagerUtil) {
     this.localFileUtil = localFileUtil;
     this.testMessageUtil = testMessageUtil;
     this.apkInstaller = apkInstaller;
@@ -111,6 +121,7 @@ public class InstallApkStep implements InstallApkStepConstants {
     this.systemSettingUtil = systemSettingUtil;
     this.systemStateManager = systemStateManager;
     this.checksumUtil = checksumUtil;
+    this.androidPackageManagerUtil = androidPackageManagerUtil;
   }
 
   /**
@@ -205,17 +216,35 @@ public class InstallApkStep implements InstallApkStepConstants {
             : Optional.empty();
     int deviceSdkVersion = systemSettingManager.getDeviceSdkVersion(device);
 
-    for (PackageToInstall pkg : coordinator.getAllPackages()) {
-      installPackage(
-          device,
-          deviceSdkVersion,
-          pkg,
-          testInfo,
-          spec,
-          installTimeout,
-          pkg.packageName.equals(PackageConstants.PACKAGE_NAME_GMS)
-              ? sleepAfterInstallGms
-              : Optional.empty());
+    if (!coordinator.getAllPackages().isEmpty()) {
+      InstallApkStepSpec finalSpec = spec;
+      ListMultimap<String, Integer> disabledPackageUsers =
+          MultimapBuilder.linkedHashKeys().arrayListValues().build();
+      Callables.runAll(
+          (MobileHarnessRunnable)
+              () -> {
+                // A preinstalled package that installs apks on its own, such as Play Store, can
+                // replace an apk installed below while this step is running.
+                disablePackages(
+                    testInfo,
+                    deviceId,
+                    deviceSdkVersion,
+                    finalSpec.getPackagesToDisableBeforeInstallList(),
+                    disabledPackageUsers);
+                for (PackageToInstall pkg : coordinator.getAllPackages()) {
+                  installPackage(
+                      device,
+                      deviceSdkVersion,
+                      pkg,
+                      testInfo,
+                      finalSpec,
+                      installTimeout,
+                      pkg.packageName.equals(PackageConstants.PACKAGE_NAME_GMS)
+                          ? sleepAfterInstallGms
+                          : Optional.empty());
+                }
+              },
+          () -> enablePackages(testInfo, deviceId, disabledPackageUsers));
     }
 
     if (spec.getRebootAfterAllBuildApksInstallation()) {
@@ -225,6 +254,71 @@ public class InstallApkStep implements InstallApkStepConstants {
     return coordinator.getAllPackages().stream()
         .map(pkg -> pkg.packageName)
         .collect(toImmutableList());
+  }
+
+  /**
+   * Disables each of the given packages for every user that has it enabled, and adds the package
+   * and the user to {@code disabledPackageUsers} as soon as the package is disabled for the user.
+   */
+  private void disablePackages(
+      TestInfo testInfo,
+      String deviceId,
+      int deviceSdkVersion,
+      List<String> packageNames,
+      ListMultimap<String, Integer> disabledPackageUsers)
+      throws MobileHarnessException, InterruptedException {
+    if (packageNames.isEmpty()) {
+      return;
+    }
+    List<Integer> userIds = androidUserUtil.listUsers(deviceId, deviceSdkVersion);
+    for (String packageName : packageNames) {
+      for (int userId : userIds) {
+        UtilArgs utilArgs =
+            UtilArgs.builder().setSerial(deviceId).setUserId(String.valueOf(userId)).build();
+        if (!androidPackageManagerUtil.isPackageEnabled(utilArgs, packageName)) {
+          continue;
+        }
+        androidPackageManagerUtil.userDisablePackage(utilArgs, packageName);
+        disabledPackageUsers.put(packageName, userId);
+      }
+    }
+    testInfo
+        .log()
+        .atInfo()
+        .alsoTo(logger)
+        .log(
+            "Disabled packages %s for the listed users while installing apks, Device ID = %s",
+            disabledPackageUsers, deviceId);
+  }
+
+  /**
+   * Enables the given packages for the given users, attempting every package and user even if
+   * enabling an earlier one fails or the thread is interrupted.
+   */
+  private void enablePackages(
+      TestInfo testInfo, String deviceId, ListMultimap<String, Integer> packageUsers)
+      throws MobileHarnessException, InterruptedException {
+    if (packageUsers.isEmpty()) {
+      return;
+    }
+    testInfo
+        .log()
+        .atInfo()
+        .alsoTo(logger)
+        .log(
+            "Enabling packages %s for the listed users after installing apks, Device ID = %s",
+            packageUsers, deviceId);
+    Callables.runAll(
+        packageUsers.entries().stream()
+            .<MobileHarnessRunnable>map(entry ->
+                () ->
+                    androidPackageManagerUtil.enablePackage(
+                        UtilArgs.builder()
+                            .setSerial(deviceId)
+                            .setUserId(String.valueOf(entry.getValue()))
+                            .build(),
+                        entry.getKey()))
+            .toArray(MobileHarnessRunnable[]::new));
   }
 
   private void installPackage(
@@ -437,6 +531,8 @@ public class InstallApkStep implements InstallApkStepConstants {
                 jobInfo.params().getBool(PARAM_REBOOT_AFTER_ALL_BUILD_APKS_INSTALLATION, false))
             .setBypassLowTargetSdkBlock(
                 jobInfo.params().getBool(PARAM_BYPASS_LOW_TARGET_SDK_BLOCK, false));
+    spec.addAllPackagesToDisableBeforeInstall(
+        jobInfo.params().getList(PARAM_PACKAGES_TO_DISABLE_BEFORE_INSTALL, ImmutableList.of()));
     if (jobInfo.params().has(PARAM_INSTALL_APK_TIMEOUT_SEC)) {
       spec.setInstallApkTimeoutSec(jobInfo.params().getLong(PARAM_INSTALL_APK_TIMEOUT_SEC));
     }
