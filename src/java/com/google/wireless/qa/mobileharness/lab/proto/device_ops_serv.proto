@@ -93,6 +93,35 @@ message RunTroubleshootScriptResponse {
   optional string stderr = 3;
 }
 
+message PrepareDevicesRequest {
+  // Control IDs or UUIDs of the devices to prepare. Must not be empty.
+  repeated string device_ids = 1;
+}
+
+message DevicePrepareResult {
+  enum Status {
+    UNKNOWN = 0;
+    // Accepted: the lab pulls the latest config in the background, then
+    // prepares this device again with it. This happens right away if the
+    // device is idle; if it is running a test, allocated, or initializing, it
+    // happens after that finishes.
+    ACCEPTED = 1;
+    // Not prepared, e.g., the device is a FailedDevice or the lab is draining.
+    SKIPPED = 2;
+    // The device is not found on this lab.
+    NOT_FOUND = 3;
+  }
+  optional string device_id = 1;
+  optional Status status = 2;
+  // Human-readable details, e.g., why the device is skipped.
+  optional string message = 3;
+}
+
+message PrepareDevicesResponse {
+  // One result for each distinct device ID in the request, in request order.
+  repeated DevicePrepareResult results = 1;
+}
+
 // Lab service for FE to take the screenshot.
 service DeviceOpsService {
   // Sends the screenshot file info to the lab.
@@ -109,4 +138,16 @@ service DeviceOpsService {
   // Runs a troubleshooting script on the lab host.
   rpc RunTroubleshootScript(RunTroubleshootScriptRequest)
       returns (RunTroubleshootScriptResponse) {}
+
+  // Prepares the given devices again with the latest config, without
+  // interrupting running tests.
+  //
+  // Asynchronous: returns right after validating the request and looking up
+  // the devices. In the background, the lab pulls the latest config from the
+  // config storage and then prepares the accepted devices again. Progress is
+  // observable through the device status (INIT, then IDLE).
+  //
+  // The caller must make sure the latest config is already visible to the lab,
+  // e.g., by calling this only after its config update has returned.
+  rpc PrepareDevices(PrepareDevicesRequest) returns (PrepareDevicesResponse) {}
 }

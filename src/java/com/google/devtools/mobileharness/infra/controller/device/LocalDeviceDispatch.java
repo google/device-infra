@@ -308,7 +308,8 @@ public class LocalDeviceDispatch {
                 dispatchResult.deviceType(),
                 globalInternalBus,
                 deviceStat,
-                externalDeviceManager);
+                externalDeviceManager,
+                deviceManager::isInDrainingMode);
         Future<?> future =
             threadPool.submit(
                 threadRenaming(
