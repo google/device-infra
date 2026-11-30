@@ -42,6 +42,7 @@ import com.google.devtools.mobileharness.infra.client.api.controller.allocation.
 import com.google.devtools.mobileharness.infra.client.api.mode.ats.AtsMode;
 import com.google.devtools.mobileharness.infra.client.api.mode.ats.AtsModeModule;
 import com.google.devtools.mobileharness.infra.client.longrunningservice.Annotations.OlcServicesForWorker;
+import com.google.devtools.mobileharness.infra.lab.rpc.stub.grpc.DeviceOpsGrpcStub;
 import com.google.devtools.mobileharness.shared.usmf.UsmfBinary;
 import com.google.devtools.mobileharness.shared.usmf.UsmfEnvironment;
 import com.google.devtools.mobileharness.shared.usmf.builtin.adb.MockAdbController;
@@ -63,6 +64,10 @@ import com.google.devtools.mobileharness.shared.version.proto.VersionServiceProt
 import com.google.devtools.mobileharness.shared.version.proto.VersionServiceProto.GetVersionResponse;
 import com.google.devtools.mobileharness.shared.version.rpc.stub.grpc.VersionGrpcStub;
 import com.google.inject.Guice;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.CommandExecutionResult;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoRequest.GetDeviceDebugInfoCommand;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoResponse;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobLocator;
 import com.google.wireless.qa.mobileharness.shared.proto.Job.JobType;
@@ -232,6 +237,8 @@ public class LabServerIntegrationTest {
 
     checkGetVersion();
 
+    checkDeviceOpsService();
+
     checkAllocateDevice();
 
     checkLabServerLog();
@@ -264,6 +271,21 @@ public class LabServerIntegrationTest {
         .comparingExpectedFieldsOnly()
         .isEqualTo(
             GetVersionResponse.newBuilder().setVersion(Version.LAB_VERSION.toString()).build());
+  }
+
+  /** Checks that the lab server serves DeviceOpsService over gRPC. */
+  private void checkDeviceOpsService() throws Exception {
+    GetDeviceDebugInfoResponse response =
+        new DeviceOpsGrpcStub(labServerChannel)
+            .getDeviceDebugInfo(
+                GetDeviceDebugInfoRequest.newBuilder()
+                    .addCommand(GetDeviceDebugInfoCommand.ADB)
+                    .build());
+
+    assertThat(response.getDeviceDebugInfoList())
+        .comparingElementsUsing(
+            Correspondence.transforming(CommandExecutionResult::getCommand, "has command"))
+        .containsExactly("adb devices -l");
   }
 
   private void checkAllocateDevice() throws Exception {

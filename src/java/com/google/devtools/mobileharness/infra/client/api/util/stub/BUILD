@@ -108,6 +108,13 @@ java_library(
 java_library(
     name = "stub_utils",
     srcs = ["StubUtils.java"],
+    visibility = [
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/device/provider:__pkg__",
+        "//src/java/com/google/devtools/mobileharness/infra/client/api/util/serverlocator:__pkg__",
+        "//src/java/com/google/devtools/mobileharness/shared/util/comm/relay:__subpackages__",
+        "//src/java/com/google/wireless/qa/mobileharness/client/api/util/stub:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/infra/client/api/util/stub:__pkg__",
+    ],
     deps = [
         "//src/devtools/mobileharness/api/model/proto:lab_java_proto",
         "//src/devtools/mobileharness/infra/container/proto:test_engine_java_proto",
