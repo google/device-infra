@@ -50,6 +50,19 @@ java_library(
 )
 
 java_library(
+    name = "device_ops",
+    srcs = ["DeviceOpsGrpcImpl.java"],
+    deps = [
+        "//src/java/com/google/devtools/common/metrics/stability/rpc/grpc:service_util",
+        "//src/java/com/google/devtools/mobileharness/infra/controller/device",
+        "//src/java/com/google/devtools/mobileharness/infra/lab/rpc/service:device_ops",
+        "//src/java/com/google/wireless/qa/mobileharness/lab/proto:device_ops_serv_grpc",
+        "//src/java/com/google/wireless/qa/mobileharness/lab/proto:device_ops_serv_java_proto",
+        "@grpc-java//stub",
+    ],
+)
+
+java_library(
     name = "stat",
     srcs = ["StatGrpcImpl.java"],
     deps = [
