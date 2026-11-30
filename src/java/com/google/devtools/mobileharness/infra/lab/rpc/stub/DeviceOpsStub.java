@@ -23,6 +23,8 @@ import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDeb
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceLogRequest;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceLogResponse;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.RunTroubleshootScriptRequest;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.RunTroubleshootScriptResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.TakeScreenshotRequest;
@@ -98,4 +100,28 @@ public interface DeviceOpsStub extends NonThrowingAutoCloseable {
   /** Runs a troubleshoot script asynchronously. */
   ListenableFuture<RunTroubleshootScriptResponse> runTroubleshootScriptAsync(
       RunTroubleshootScriptRequest request);
+
+  /**
+   * Asks the lab to pull the latest config and re-prepare the given devices. Returns after the lab
+   * accepts the request; the devices are re-prepared in the background.
+   */
+  PrepareDevicesResponse prepareDevices(PrepareDevicesRequest request)
+      throws RpcExceptionWithErrorId;
+
+  default PrepareDevicesResponse prepareDevices(
+      PrepareDevicesRequest request, @Nullable String impersonationUser)
+      throws RpcExceptionWithErrorId {
+    return prepareDevices(request);
+  }
+
+  /** Asks the lab to re-prepare the given devices asynchronously. */
+  ListenableFuture<PrepareDevicesResponse> prepareDevicesAsync(PrepareDevicesRequest request);
+
+  /**
+   * Asks the lab to re-prepare the given devices asynchronously with optional client RPC authority.
+   */
+  default ListenableFuture<PrepareDevicesResponse> prepareDevicesAsync(
+      PrepareDevicesRequest request, boolean useClientRpcAuthority) {
+    return prepareDevicesAsync(request);
+  }
 }
