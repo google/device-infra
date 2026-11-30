@@ -131,12 +131,12 @@ public final class DeviceHealthTest {
   }
 
   @Test
-  public void of_busyDeviceWithAbnormalType_isAutoRecovery() {
+  public void of_busyDeviceWithAbnormalType_isInAutoRecovery() {
     DeviceHealth health = DeviceHealth.of(device(DeviceStatus.BUSY, "FailedDevice"));
 
     assertThat(health.state()).isEqualTo(State.AUTO_RECOVERY);
     assertThat(health.category()).isEqualTo(HealthCategory.HEALTH_CATEGORY_IN_AUTO_RECOVERY);
-    assertThat(health.title()).isEqualTo("Auto Recovery");
+    assertThat(health.title()).isEqualTo("In Auto Recovery");
   }
 
   @Test

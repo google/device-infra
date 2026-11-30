@@ -82,7 +82,7 @@ public final class HealthAndActivityBuilderTest {
                 "In Transition (Cleanup)",
                 UiState.TRANSITIONING),
             new Case(
-                device(DeviceStatus.BUSY, "FailedDevice"), "Auto Recovery", UiState.RECOVERING),
+                device(DeviceStatus.BUSY, "FailedDevice"), "In Auto Recovery", UiState.RECOVERING),
             new Case(
                 device(DeviceStatus.IDLE, "AndroidRealDevice").toBuilder()
                     .setHealthCategory(HealthCategory.HEALTH_CATEGORY_NEED_MANUAL_REPAIR)

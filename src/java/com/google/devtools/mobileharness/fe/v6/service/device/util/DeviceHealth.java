@@ -28,7 +28,7 @@ import java.util.List;
 
 /**
  * The health of one device: one of the four standard health categories (In Service, In Transition,
- * Auto Recovery, Needs Manual Repair), or Quarantined for an idle device that is withheld from
+ * In Auto Recovery, Needs Manual Repair), or Quarantined for an idle device that is withheld from
  * tests, together with its title, such as {@code In Service (Idle)}.
  *
  * <p>The category is the upstream {@link DeviceInfo#getHealthCategory()} when the data source sets
@@ -36,6 +36,24 @@ import java.util.List;
  * every device family (Android, iOS, emulator/virtual, testbed, misc) and every deployment.
  */
 public final class DeviceHealth {
+
+  /** Health title for an idle device manually withheld from test allocation. */
+  public static final String TITLE_QUARANTINED = "Quarantined";
+
+  /** Health title for a healthy device ready for new tasks. */
+  public static final String TITLE_IN_SERVICE_IDLE = "In Service (Idle)";
+
+  /** Health title for a healthy device currently running a task. */
+  public static final String TITLE_IN_SERVICE_BUSY = "In Service (Busy)";
+
+  /** Health title for a device running an automated recovery task. */
+  public static final String TITLE_IN_AUTO_RECOVERY = "In Auto Recovery";
+
+  /** Health title for a device in an error state requiring manual intervention. */
+  public static final String TITLE_NEEDS_MANUAL_REPAIR = "Needs Manual Repair";
+
+  /** Health title when a device's health cannot be determined. */
+  public static final String TITLE_UNKNOWN = "Unknown";
 
   /** Which health state the device is in. */
   public enum State {
@@ -106,7 +124,7 @@ public final class DeviceHealth {
 
   /**
    * The health title: {@code Quarantined}, {@code In Service (Idle)}, {@code In Service (Busy)},
-   * {@code In Transition (<detail>)} such as {@code In Transition (Cleanup)}, {@code Auto
+   * {@code In Transition (<detail>)} such as {@code In Transition (Cleanup)}, {@code In Auto
    * Recovery}, {@code Needs Manual Repair}, or {@code Unknown}.
    */
   public String title() {
@@ -159,13 +177,13 @@ public final class DeviceHealth {
 
   private static String formatTitle(State state, String status) {
     return switch (state) {
-      case QUARANTINED -> "Quarantined";
-      case IN_SERVICE_IDLE -> "In Service (Idle)";
-      case IN_SERVICE_BUSY -> "In Service (Busy)";
+      case QUARANTINED -> TITLE_QUARANTINED;
+      case IN_SERVICE_IDLE -> TITLE_IN_SERVICE_IDLE;
+      case IN_SERVICE_BUSY -> TITLE_IN_SERVICE_BUSY;
       case IN_TRANSITION -> "In Transition (" + transitionDetail(status) + ")";
-      case AUTO_RECOVERY -> "Auto Recovery";
-      case NEEDS_MANUAL_REPAIR -> "Needs Manual Repair";
-      case UNKNOWN -> "Unknown";
+      case AUTO_RECOVERY -> TITLE_IN_AUTO_RECOVERY;
+      case NEEDS_MANUAL_REPAIR -> TITLE_NEEDS_MANUAL_REPAIR;
+      case UNKNOWN -> TITLE_UNKNOWN;
     };
   }
 

@@ -939,7 +939,7 @@ public final class FleetIndexBuilderTest {
     assertThat(snapshot.devices().get(2).values("device_field::health"))
         .containsExactly("In Transition (Cleanup)");
     assertThat(snapshot.devices().get(3).values("device_field::health"))
-        .containsExactly("Auto Recovery");
+        .containsExactly("In Auto Recovery");
     assertThat(snapshot.index().valueCount("device_field::health", "needs manual repair"))
         .isEqualTo(2);
   }

@@ -658,7 +658,7 @@ public final class GetDeviceOverviewHandlerTest {
 
   @Test
   public void healthAndActivity_inAutoRecovery_busyWithAbnormalType() throws Exception {
-    // BUSY + abnormal type = Auto Recovery (upstream standard: any BUSY device with unhealthy
+    // BUSY + abnormal type = In Auto Recovery (upstream standard: any BUSY device with unhealthy
     // device types is treated as in automated recovery, without inspecting the running job).
     DeviceInfo recoveringDevice =
         DEFAULT_DEVICE_INFO.toBuilder()
@@ -672,7 +672,7 @@ public final class GetDeviceOverviewHandlerTest {
     mockDeviceInfo(recoveringDevice);
     HealthAndActivityInfo info = getHealthAndActivity();
 
-    assertThat(info.getTitle()).isEqualTo("Auto Recovery");
+    assertThat(info.getTitle()).isEqualTo("In Auto Recovery");
     assertThat(info.getUiState()).isEqualTo(UiState.RECOVERING);
     assertThat(info.getState()).isEqualTo(HealthState.OUT_OF_SERVICE_RECOVERING);
     assertThat(info.getDeviceStatus().getIsCritical()).isFalse();
@@ -789,7 +789,7 @@ public final class GetDeviceOverviewHandlerTest {
     mockDeviceInfo(device);
     HealthAndActivityInfo info = getHealthAndActivity();
 
-    assertThat(info.getTitle()).isEqualTo("Auto Recovery");
+    assertThat(info.getTitle()).isEqualTo("In Auto Recovery");
     assertThat(info.getUiState()).isEqualTo(UiState.RECOVERING);
     assertThat(info.getState()).isEqualTo(HealthState.OUT_OF_SERVICE_RECOVERING);
     assertThat(info.getCurrentTask().getType()).isEqualTo("Recovery Task");

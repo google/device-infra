@@ -31,8 +31,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
           fleet: Fleet.FLEET_SELF,
           filters: [
             {
-              key: 'field::status',
-              simple: {values: [{value: 'BUSY'}]},
+              key: 'device_field::health',
+              simple: {values: [{value: 'In Service (Busy)'}]},
             },
           ],
         },
@@ -44,8 +44,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
           fleet: Fleet.FLEET_SELF,
           filters: [
             {
-              key: 'field::status',
-              simple: {values: [{value: 'IDLE'}]},
+              key: 'device_field::health',
+              simple: {values: [{value: 'In Service (Idle)'}]},
             },
           ],
         },
@@ -57,9 +57,12 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
           fleet: Fleet.FLEET_SELF,
           filters: [
             {
-              key: 'field::status',
+              key: 'device_field::health',
               simple: {
-                values: [{value: 'BUSY'}, {value: 'IDLE'}],
+                values: [
+                  {value: 'In Service (Busy)'},
+                  {value: 'In Service (Idle)'},
+                ],
                 negated: true,
               },
             },
@@ -110,8 +113,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'Core Lab'}]},
                 },
                 {
-                  key: 'field::status',
-                  simple: {values: [{value: 'BUSY'}]},
+                  key: 'device_field::health',
+                  simple: {values: [{value: 'In Service (Busy)'}]},
                 },
               ],
             },
@@ -127,8 +130,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'Core Lab'}]},
                 },
                 {
-                  key: 'field::status',
-                  simple: {values: [{value: 'IDLE'}]},
+                  key: 'device_field::health',
+                  simple: {values: [{value: 'In Service (Idle)'}]},
                 },
               ],
             },
@@ -144,9 +147,12 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'Core Lab'}]},
                 },
                 {
-                  key: 'field::status',
+                  key: 'device_field::health',
                   simple: {
-                    values: [{value: 'BUSY'}, {value: 'IDLE'}],
+                    values: [
+                      {value: 'In Service (Busy)'},
+                      {value: 'In Service (Idle)'},
+                    ],
                     negated: true,
                   },
                 },
@@ -197,8 +203,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'Satellite Lab'}]},
                 },
                 {
-                  key: 'field::status',
-                  simple: {values: [{value: 'BUSY'}]},
+                  key: 'device_field::health',
+                  simple: {values: [{value: 'In Service (Busy)'}]},
                 },
               ],
             },
@@ -214,8 +220,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'Satellite Lab'}]},
                 },
                 {
-                  key: 'field::status',
-                  simple: {values: [{value: 'IDLE'}]},
+                  key: 'device_field::health',
+                  simple: {values: [{value: 'In Service (Idle)'}]},
                 },
               ],
             },
@@ -231,9 +237,12 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'Satellite Lab'}]},
                 },
                 {
-                  key: 'field::status',
+                  key: 'device_field::health',
                   simple: {
-                    values: [{value: 'BUSY'}, {value: 'IDLE'}],
+                    values: [
+                      {value: 'In Service (Busy)'},
+                      {value: 'In Service (Idle)'},
+                    ],
                     negated: true,
                   },
                 },
@@ -285,8 +294,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'SLaaS'}]},
                 },
                 {
-                  key: 'field::status',
-                  simple: {values: [{value: 'BUSY'}]},
+                  key: 'device_field::health',
+                  simple: {values: [{value: 'In Service (Busy)'}]},
                 },
               ],
             },
@@ -302,8 +311,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'SLaaS'}]},
                 },
                 {
-                  key: 'field::status',
-                  simple: {values: [{value: 'IDLE'}]},
+                  key: 'device_field::health',
+                  simple: {values: [{value: 'In Service (Idle)'}]},
                 },
               ],
             },
@@ -319,9 +328,12 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'SLaaS'}]},
                 },
                 {
-                  key: 'field::status',
+                  key: 'device_field::health',
                   simple: {
-                    values: [{value: 'BUSY'}, {value: 'IDLE'}],
+                    values: [
+                      {value: 'In Service (Busy)'},
+                      {value: 'In Service (Idle)'},
+                    ],
                     negated: true,
                   },
                 },
@@ -358,8 +370,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
           fleet: Fleet.FLEET_ATS,
           filters: [
             {
-              key: 'field::status',
-              simple: {values: [{value: 'BUSY'}]},
+              key: 'device_field::health',
+              simple: {values: [{value: 'In Service (Busy)'}]},
             },
           ],
         },
@@ -371,8 +383,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
           fleet: Fleet.FLEET_ATS,
           filters: [
             {
-              key: 'field::status',
-              simple: {values: [{value: 'IDLE'}]},
+              key: 'device_field::health',
+              simple: {values: [{value: 'In Service (Idle)'}]},
             },
           ],
         },
@@ -384,9 +396,12 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
           fleet: Fleet.FLEET_ATS,
           filters: [
             {
-              key: 'field::status',
+              key: 'device_field::health',
               simple: {
-                values: [{value: 'BUSY'}, {value: 'IDLE'}],
+                values: [
+                  {value: 'In Service (Busy)'},
+                  {value: 'In Service (Idle)'},
+                ],
                 negated: true,
               },
             },
@@ -436,8 +451,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'xiaomi'}]},
                 },
                 {
-                  key: 'field::status',
-                  simple: {values: [{value: 'BUSY'}]},
+                  key: 'device_field::health',
+                  simple: {values: [{value: 'In Service (Busy)'}]},
                 },
               ],
             },
@@ -453,8 +468,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'xiaomi'}]},
                 },
                 {
-                  key: 'field::status',
-                  simple: {values: [{value: 'IDLE'}]},
+                  key: 'device_field::health',
+                  simple: {values: [{value: 'In Service (Idle)'}]},
                 },
               ],
             },
@@ -470,9 +485,12 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'xiaomi'}]},
                 },
                 {
-                  key: 'field::status',
+                  key: 'device_field::health',
                   simple: {
-                    values: [{value: 'BUSY'}, {value: 'IDLE'}],
+                    values: [
+                      {value: 'In Service (Busy)'},
+                      {value: 'In Service (Idle)'},
+                    ],
                     negated: true,
                   },
                 },
@@ -522,8 +540,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'samsung'}]},
                 },
                 {
-                  key: 'field::status',
-                  simple: {values: [{value: 'BUSY'}]},
+                  key: 'device_field::health',
+                  simple: {values: [{value: 'In Service (Busy)'}]},
                 },
               ],
             },
@@ -539,8 +557,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'samsung'}]},
                 },
                 {
-                  key: 'field::status',
-                  simple: {values: [{value: 'IDLE'}]},
+                  key: 'device_field::health',
+                  simple: {values: [{value: 'In Service (Idle)'}]},
                 },
               ],
             },
@@ -556,9 +574,12 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'samsung'}]},
                 },
                 {
-                  key: 'field::status',
+                  key: 'device_field::health',
                   simple: {
-                    values: [{value: 'BUSY'}, {value: 'IDLE'}],
+                    values: [
+                      {value: 'In Service (Busy)'},
+                      {value: 'In Service (Idle)'},
+                    ],
                     negated: true,
                   },
                 },
@@ -608,8 +629,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'oppo'}]},
                 },
                 {
-                  key: 'field::status',
-                  simple: {values: [{value: 'BUSY'}]},
+                  key: 'device_field::health',
+                  simple: {values: [{value: 'In Service (Busy)'}]},
                 },
               ],
             },
@@ -625,8 +646,8 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'oppo'}]},
                 },
                 {
-                  key: 'field::status',
-                  simple: {values: [{value: 'IDLE'}]},
+                  key: 'device_field::health',
+                  simple: {values: [{value: 'In Service (Idle)'}]},
                 },
               ],
             },
@@ -642,9 +663,12 @@ export const MOCK_GLOBAL_SUMMARY: GlobalSummary = {
                   simple: {values: [{value: 'oppo'}]},
                 },
                 {
-                  key: 'field::status',
+                  key: 'device_field::health',
                   simple: {
-                    values: [{value: 'BUSY'}, {value: 'IDLE'}],
+                    values: [
+                      {value: 'In Service (Busy)'},
+                      {value: 'In Service (Idle)'},
+                    ],
                     negated: true,
                   },
                 },

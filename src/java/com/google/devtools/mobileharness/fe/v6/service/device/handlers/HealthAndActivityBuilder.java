@@ -49,7 +49,7 @@ import javax.inject.Inject;
  * Builder for the {@link HealthAndActivityInfo} proto.
  *
  * <p>Renders the health that {@link DeviceHealth} classifies: one of the four standard health
- * categories (In Service, In Transition, Auto Recovery, Needs Manual Repair), plus a Quarantined
+ * categories (In Service, In Transition, In Auto Recovery, Needs Manual Repair), plus a Quarantined
  * special case. The category is not exposed on the wire: it is surfaced to the frontend through the
  * {@code title} text and a presentation-only {@link UiState}, per the FE v6 BFF principle. The
  * title is {@link DeviceHealth#title()}, which is also the value of the {@code
@@ -180,9 +180,7 @@ public final class HealthAndActivityBuilder {
       builder.setCurrentTask(currentTask);
     }
 
-    builder.setHasDeviceError(deviceInfo.getDeviceCondition().getHasDeviceError());
-
-    return builder.build();
+    return builder.setHasDeviceError(deviceInfo.getDeviceCondition().getHasDeviceError()).build();
   }
 
   private static String transitionSubtitle(String status) {

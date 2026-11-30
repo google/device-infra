@@ -94,7 +94,8 @@ public final class DeviceKeys {
               KeyDisplay.of("Health")
                   .withDescription(
                       "Whether the device can run tests, as its device page shows it: In Service,"
-                          + " In Transition, Auto Recovery, Needs Manual Repair, or Quarantined."))
+                          + " In Transition, In Auto Recovery, Needs Manual Repair, or"
+                          + " Quarantined."))
           .setAliases("device health")
           .build();
 
