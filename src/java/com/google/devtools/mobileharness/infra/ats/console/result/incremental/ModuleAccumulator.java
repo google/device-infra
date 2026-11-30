@@ -26,6 +26,7 @@ import com.android.tradefed.metrics.proto.MetricMeasurement.Metric;
 import com.android.tradefed.result.proto.TestRecordProto.ChildReference;
 import com.android.tradefed.result.proto.TestRecordProto.DebugInfo;
 import com.android.tradefed.result.proto.TestRecordProto.TestRecord;
+import com.google.common.collect.Iterables;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.xml.XmlEscapers;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto;
@@ -38,17 +39,22 @@ import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportPr
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportUtil;
 import com.google.devtools.mobileharness.infra.ats.console.util.tradefed.TestRecordProtoUtil;
 import com.google.devtools.mobileharness.platform.android.xts.common.TestStatus;
+import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
+import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteCommonUtil;
 import com.google.protobuf.Timestamp;
+import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import javax.annotation.Nullable;
 
 /**
- * Accumulates per-shard Tradefed {@link TestRecord} entries for a single compatibility module ID
- * and materializes the merged {@link Module} proto.
+ * Accumulates per-shard Tradefed {@link TestRecord} entries for a single compatibility module ID,
+ * evaluates per-module unit-count completion, and materializes the merged {@link Module} proto.
  */
 final class ModuleAccumulator {
 
@@ -76,6 +82,13 @@ final class ModuleAccumulator {
     return findFirstMetadataValue(moduleContext, MODULE_ID_ATTR).orElse("");
   }
 
+  static Module createUnexecutedModule(String moduleId) {
+    Module.Builder moduleBuilder = Module.newBuilder().setDone(false);
+    populateModuleAbiAndName(moduleBuilder, moduleId, /* contextAbi= */ "", /* contextName= */ "");
+    CompatibilityReportUtil.populateModuleTestCounts(moduleBuilder);
+    return moduleBuilder.build();
+  }
+
   static long toEpochMillis(Timestamp timestamp) {
     return Instant.ofEpochSecond(timestamp.getSeconds(), timestamp.getNanos()).toEpochMilli();
   }
@@ -83,6 +96,11 @@ final class ModuleAccumulator {
   private final String moduleId;
   private String contextAbi = "";
   private String contextName = "";
+  private int moduleRecordCount;
+  private long completedUnits;
+  private boolean allRecordsHaveUnitsRun = true;
+  private boolean hasUninlinedChildRecord;
+  private int totalTestRunCount;
   private long runtimeMillis;
   private long prepTimeMillis;
   private boolean hasPrepTime;
@@ -95,7 +113,14 @@ final class ModuleAccumulator {
     this.moduleId = moduleId;
   }
 
-  void foldModuleRecord(TestRecord moduleRecord, Context moduleContext) {
+  void foldModuleRecord(TestRecord moduleRecord, Context moduleContext, Path moduleFile) {
+    moduleRecordCount++;
+    OptionalLong unitsRun = parseModuleUnitsRun(moduleContext, moduleFile);
+    if (unitsRun.isPresent()) {
+      addCompletedUnits(unitsRun.getAsLong(), moduleFile);
+    } else {
+      allRecordsHaveUnitsRun = false;
+    }
     if (contextAbi.isEmpty()) {
       contextAbi =
           findFirstMetadataValue(moduleContext, MODULE_ABI_ATTR).map(String::trim).orElse("");
@@ -120,18 +145,32 @@ final class ModuleAccumulator {
     boolean recordHasRunTimestamps = false;
     OptionalLong recordPrepMillis = OptionalLong.empty();
     OptionalLong recordTeardownMillis = OptionalLong.empty();
-    Map<String, Map<Long, Optional<DebugInfo>>> runAttemptsByRunId = new LinkedHashMap<>();
+    Map<String, List<RunAttemptGroup>> runGroupsByRunId = new LinkedHashMap<>();
     for (ChildReference runRef : moduleRecord.getChildrenList()) {
       if (!runRef.hasInlineTestRecord()) {
+        logger.atWarning().log(
+            "Marking module [%s] incomplete due to non-inline child run reference [%s] in [%s]",
+            moduleId, runRef.getTestRecordId(), moduleFile);
+        hasUninlinedChildRecord = true;
         continue;
       }
       TestRecord runRecord = runRef.getInlineTestRecord();
-      runAttemptsByRunId
-          .computeIfAbsent(runRecord.getTestRecordId(), k -> new LinkedHashMap<>())
-          .merge(
-              runRecord.getAttemptId(),
-              runRecord.hasDebugInfo() ? Optional.of(runRecord.getDebugInfo()) : Optional.empty(),
-              (existing, incoming) -> existing.or(() -> incoming));
+      if (!runRecord.getTestRecordId().equals(moduleId)
+          && SuiteCommonUtil.isModuleChecker(runRecord.getTestRecordId())) {
+        continue;
+      }
+      totalTestRunCount++;
+      List<RunAttemptGroup> groups =
+          runGroupsByRunId.computeIfAbsent(runRecord.getTestRecordId(), k -> new ArrayList<>());
+      DebugInfo runDebugInfo = runRecord.hasDebugInfo() ? runRecord.getDebugInfo() : null;
+      long attemptId = runRecord.getAttemptId();
+      // Tradefed auto-retries increment attempt_id monotonically; a non-increasing attempt_id
+      // (such as a synthetic attempt_id=0 teardown failure) starts an independent run sequence.
+      if (groups.isEmpty() || attemptId <= Iterables.getLast(groups).lastAttemptId) {
+        groups.add(new RunAttemptGroup(attemptId, runDebugInfo));
+      } else {
+        Iterables.getLast(groups).recordNextAttempt(attemptId, runDebugInfo);
+      }
       if (runRecord.hasStartTime() && runRecord.hasEndTime()) {
         recordHasRunTimestamps = true;
         recordRunRuntimeMillis +=
@@ -153,18 +192,18 @@ final class ModuleAccumulator {
 
       for (ChildReference testRef : runRecord.getChildrenList()) {
         if (!testRef.hasInlineTestRecord()) {
+          logger.atWarning().log(
+              "Marking module [%s] incomplete due to non-inline child test reference [%s] in [%s]",
+              moduleId, testRef.getTestRecordId(), moduleFile);
+          hasUninlinedChildRecord = true;
           continue;
         }
         convertAndMergeTestRecord(testRef.getInlineTestRecord(), moduleId, testMethodsByClass);
       }
     }
 
-    for (Map<Long, Optional<DebugInfo>> attemptsById : runAttemptsByRunId.values()) {
-      if (!attemptsById.isEmpty() && attemptsById.values().stream().allMatch(Optional::isPresent)) {
-        if (firstUnresolvedDebugInfo == null) {
-          firstUnresolvedDebugInfo = attemptsById.values().iterator().next().get();
-        }
-      }
+    if (firstUnresolvedDebugInfo == null) {
+      firstUnresolvedDebugInfo = findFirstUnresolvedDebugInfo(runGroupsByRunId);
     }
     if (recordPrepMillis.isPresent()) {
       hasPrepTime = true;
@@ -184,6 +223,11 @@ final class ModuleAccumulator {
     if (contextName.isEmpty() && !other.contextName.isEmpty()) {
       contextName = other.contextName;
     }
+    moduleRecordCount += other.moduleRecordCount;
+    addCompletedUnits(other.completedUnits, /* moduleFile= */ null);
+    allRecordsHaveUnitsRun &= other.allRecordsHaveUnitsRun;
+    hasUninlinedChildRecord |= other.hasUninlinedChildRecord;
+    totalTestRunCount += other.totalTestRunCount;
     runtimeMillis += other.runtimeMillis;
     if (other.hasPrepTime) {
       hasPrepTime = true;
@@ -208,9 +252,31 @@ final class ModuleAccumulator {
     }
   }
 
-  Module toModule() {
+  boolean isJobPlanSatisfied(int plannedUnits, boolean jobCleanlyClosed) {
+    if (isZeroUnitSkipCandidate()) {
+      // A 0-unit record does not prove the module finished without complete.pb, even with
+      // module-skipped metadata: a preflight skip only covers the units still in the shared pool,
+      // and a shard holding another unit may have been interrupted before writing its record.
+      return jobCleanlyClosed;
+    }
+    return allRecordsHaveUnitsRun ? completedUnits >= plannedUnits : jobCleanlyClosed;
+  }
+
+  boolean isUnplannedJobSatisfied(boolean jobCleanlyClosed) {
+    return jobCleanlyClosed;
+  }
+
+  Module toModule(boolean planSatisfied) {
     Module.Builder moduleBuilder = Module.newBuilder();
     populateModuleAbiAndName(moduleBuilder, moduleId, contextAbi, contextName);
+    if (planSatisfied && isZeroUnitSkipCandidate()) {
+      return CompatibilityReportUtil.createSkippedModule(
+          moduleBuilder.getAbi(),
+          moduleBuilder.getName(),
+          CompatibilityReportUtil.formatControllerSkippedReason(
+              escapeXml(moduleBuilder.getName())));
+    }
+
     moduleBuilder.setRuntimeMillis(runtimeMillis);
     if (hasPrepTime) {
       moduleBuilder.setPrepTimeMillis(prepTimeMillis);
@@ -219,10 +285,15 @@ final class ModuleAccumulator {
       moduleBuilder.setTeardownTimeMillis(teardownTimeMillis);
     }
 
-    boolean done = firstUnresolvedDebugInfo == null;
+    boolean done = planSatisfied && !hasUninlinedChildRecord && firstUnresolvedDebugInfo == null;
     moduleBuilder.setDone(done);
     if (!done) {
-      moduleBuilder.setReason(buildModuleReason(firstUnresolvedDebugInfo));
+      if (firstUnresolvedDebugInfo != null) {
+        moduleBuilder.setReason(buildModuleReason(firstUnresolvedDebugInfo));
+      } else {
+        moduleBuilder.setReason(
+            Reason.newBuilder().setMsg(CompatibilityReportUtil.INCOMPLETE_MODULE_DEFAULT_REASON));
+      }
     }
 
     for (Map.Entry<String, Map<String, Test>> classEntry : testMethodsByClass.entrySet()) {
@@ -234,6 +305,73 @@ final class ModuleAccumulator {
     }
     CompatibilityReportUtil.populateModuleTestCounts(moduleBuilder);
     return moduleBuilder.build();
+  }
+
+  // Structural candidate for a controller/preflight skip. Excludes non-inline child references
+  // because skipped run references leave totalTestRunCount == 0 and would otherwise look skipped.
+  private boolean isZeroUnitSkipCandidate() {
+    return moduleRecordCount > 0
+        && allRecordsHaveUnitsRun
+        && totalTestRunCount == 0
+        && completedUnits == 0
+        && !hasUninlinedChildRecord
+        && firstUnresolvedDebugInfo == null;
+  }
+
+  private void addCompletedUnits(long units, @Nullable Path moduleFile) {
+    if (completedUnits > Long.MAX_VALUE - units) {
+      if (moduleFile != null) {
+        logger.atWarning().log(
+            "Overflow summing %s for module [%s] in [%s]",
+            XtsConstants.MODULE_UNITS_RUN_ATTR, moduleId, moduleFile);
+      } else {
+        logger.atWarning().log(
+            "Overflow summing %s while merging module [%s]",
+            XtsConstants.MODULE_UNITS_RUN_ATTR, moduleId);
+      }
+      completedUnits = Long.MAX_VALUE;
+      allRecordsHaveUnitsRun = false;
+    } else {
+      completedUnits += units;
+    }
+  }
+
+  @Nullable
+  private static DebugInfo findFirstUnresolvedDebugInfo(
+      Map<String, List<RunAttemptGroup>> runGroupsByRunId) {
+    for (List<RunAttemptGroup> groups : runGroupsByRunId.values()) {
+      for (RunAttemptGroup group : groups) {
+        DebugInfo unresolved = group.unresolvedDebugInfo();
+        if (unresolved != null) {
+          return unresolved;
+        }
+      }
+    }
+    return null;
+  }
+
+  private static OptionalLong parseModuleUnitsRun(Context moduleContext, Path moduleFile) {
+    Optional<String> rawValueOpt =
+        findFirstMetadataValue(moduleContext, XtsConstants.MODULE_UNITS_RUN_ATTR);
+    if (rawValueOpt.isEmpty()) {
+      return OptionalLong.empty();
+    }
+    String rawValue = rawValueOpt.get().trim();
+    long parsed;
+    try {
+      parsed = Long.parseLong(rawValue);
+    } catch (NumberFormatException e) {
+      logger.atWarning().log(
+          "Invalid %s value [%s] in [%s]",
+          XtsConstants.MODULE_UNITS_RUN_ATTR, rawValue, moduleFile);
+      return OptionalLong.empty();
+    }
+    if (parsed < 0) {
+      logger.atWarning().log(
+          "Negative %s value [%d] in [%s]", XtsConstants.MODULE_UNITS_RUN_ATTR, parsed, moduleFile);
+      return OptionalLong.empty();
+    }
+    return OptionalLong.of(parsed);
   }
 
   private static OptionalLong extractIntMetric(Map<String, Metric> metricsMap, String key) {
@@ -432,5 +570,35 @@ final class ModuleAccumulator {
 
   private static String escapeXml(String text) {
     return XmlEscapers.xmlContentEscaper().escape(text);
+  }
+
+  private static final class RunAttemptGroup {
+    private long lastAttemptId;
+    @Nullable private final DebugInfo firstDebugInfo;
+    @Nullable private DebugInfo lastDebugInfo;
+    private boolean allHaveDebugInfo;
+
+    RunAttemptGroup(long attemptId, @Nullable DebugInfo debugInfo) {
+      this.lastAttemptId = attemptId;
+      this.firstDebugInfo = debugInfo;
+      this.lastDebugInfo = debugInfo;
+      this.allHaveDebugInfo = debugInfo != null;
+    }
+
+    void recordNextAttempt(long attemptId, @Nullable DebugInfo debugInfo) {
+      this.lastAttemptId = attemptId;
+      this.lastDebugInfo = debugInfo;
+      this.allHaveDebugInfo &= debugInfo != null;
+    }
+
+    @Nullable
+    DebugInfo unresolvedDebugInfo() {
+      if (lastDebugInfo == null) {
+        return null;
+      }
+      // Preserve the original failure when every attempt failed; otherwise use the final attempt's
+      // crash info (earlier clean attempts leave firstDebugInfo null).
+      return allHaveDebugInfo ? firstDebugInfo : lastDebugInfo;
+    }
   }
 }
