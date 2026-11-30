@@ -137,7 +137,8 @@ func main() {
 	start := time.Now()
 
 	// Create a new RBE client.
-	client, err := rbeclient.New(ctx, rbeclient.Opts{Instance: *casInstance, ServiceAddress: *casAddr, ServiceAccountJSON: *serviceAccount, UseApplicationDefault: *useADC, CASConcurrency: *casConcurrency})
+	clientOpts := rbeclient.Opts{Instance: *casInstance, ServiceAddress: *casAddr, ServiceAccountJSON: *serviceAccount, UseApplicationDefault: *useADC, CASConcurrency: *casConcurrency}
+	client, err := rbeclient.New(ctx, clientOpts)
 	if err != nil {
 		log.Exit(err)
 	}
