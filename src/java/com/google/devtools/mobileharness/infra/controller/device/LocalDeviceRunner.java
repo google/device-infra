@@ -928,7 +928,7 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
     }
   }
 
-  private boolean isAllocated() {
+  boolean isAllocated() {
     return allocationEndTime != null && clock.instant().isBefore(allocationEndTime);
   }
 
