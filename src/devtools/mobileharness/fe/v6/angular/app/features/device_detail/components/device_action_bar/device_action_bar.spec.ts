@@ -29,7 +29,6 @@ import {SnackBarService} from '../../../../shared/services/snackbar_service';
 import {DeviceActionBar} from './device_action_bar';
 
 @Component({
-  standalone: true,
   imports: [DeviceActionBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -424,6 +423,7 @@ describe('DeviceActionBar', () => {
       'test-host',
       '1.2.3.4',
       '',
+      undefined,
     );
   });
 
@@ -438,6 +438,7 @@ describe('DeviceActionBar', () => {
       'test-host',
       '1.2.3.4',
       '',
+      undefined,
     );
     expect(navigateSpy).toHaveBeenCalledWith(
       [],

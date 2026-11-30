@@ -215,6 +215,11 @@ message GetHostDeviceSummariesRequest {
 message GetHostDeviceSummariesResponse {
   // The list of device summaries.
   repeated DeviceSummary device_summaries = 1;
+
+  // The devices in `device_summaries` counted by health category. It comes
+  // with the device list so that the Device Breakdown and the Devices table of
+  // the page show the same devices.
+  DeviceHealthBreakdown health_breakdown = 2;
 }
 
 // Request message for GetHostDebugInfo.

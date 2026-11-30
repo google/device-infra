@@ -7,7 +7,7 @@
  */
 
 import {DeviceActions, IneligibilityReasonCode} from './device_action';
-import {HealthState, SubDeviceInfo} from './device_overview';
+import {HealthState, SubDeviceInfo, UiState} from './device_overview';
 import {HostHeaderInfo, LabServerActions} from './host_action';
 
 
@@ -204,10 +204,43 @@ export declare interface DiagnosticLink {
 }
 
 /**
+ * One health category and the number of the host's devices in it.
+ * Corresponds to DeviceHealthBreakdown.Bucket in host_resources.proto.
+ */
+export declare interface DeviceHealthBucket {
+  /** The display title of the category, e.g., "In Service". */
+  readonly title: string;
+  /** The number of devices in the category, at least one. */
+  readonly count: number;
+  /** Presentation intent that the frontend maps to a color. */
+  readonly uiState: UiState;
+  /**
+   * The tooltip of the category, e.g.,
+   * "In Service: 9 of 14 (64%), 6 Idle, 3 Busy".
+   */
+  readonly tooltip: string;
+}
+
+/**
+ * How many of a host's devices are in each health category, for the Device
+ * Breakdown in the Overview card. The backend decides the categories, their
+ * order, and their text. Corresponds to DeviceHealthBreakdown in
+ * host_resources.proto.
+ */
+export declare interface DeviceHealthBreakdown {
+  /** The number of devices on the host. Absent when the host has none. */
+  readonly total?: number;
+  /** The categories that have devices, in display order. */
+  readonly buckets?: readonly DeviceHealthBucket[];
+}
+
+/**
  * Response for GetHostDeviceSummaries API.
  */
 export declare interface GetHostDeviceSummariesResponse {
   deviceSummaries: DeviceSummary[];
+  /** The devices counted by health category. */
+  healthBreakdown?: DeviceHealthBreakdown;
 }
 
 /**

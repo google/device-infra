@@ -19,7 +19,7 @@
 
   <div class="configuration-content">
     <nav class="nav-bar" [class.disabled]="saving()">
-      @for (nav of navList; track nav.id) {
+      @for (nav of navList(); track nav.id) {
         <a
           href="#{{ nav.id }}"
           class="nav-item"
@@ -39,7 +39,7 @@
               workflow="settings"
               [permissions]="newConfig().permissions!"
               (permissionsChange)="updatePermissions($event)"
-              [uiStatus]="uiStatus.permissions"
+              [uiStatus]="uiStatus().permissions"
             ></app-permissions>
           }
           @case (ConfigSection.WIFI) {
@@ -48,7 +48,7 @@
               [wifi]="newConfig().wifi!"
               [hostName]="hostName()"
               (wifiChange)="updateWifi($event)"
-              [uiStatus]="uiStatus.wifi"
+              [uiStatus]="uiStatus().wifi"
             ></app-wifi>
           }
           @case (ConfigSection.DIMENSIONS) {
@@ -57,14 +57,14 @@
               [dimensions]="newConfig().dimensions!"
               (dimensionsChange)="updateDimensions($event)"
               (hasError)="hasError = $event"
-              [uiStatus]="{sectionStatus: uiStatus.dimensions}"
+              [uiStatus]="{sectionStatus: uiStatus().dimensions}"
             ></app-dimensions>
           }
           @case (ConfigSection.STABILITY) {
             <app-stability
               [settings]="newConfig().settings!"
               (settingsChange)="updateSettings($event)"
-              [uiStatus]="uiStatus.settings"
+              [uiStatus]="uiStatus().settings"
             ></app-stability>
           }
         }
@@ -78,14 +78,14 @@
         <ng-container footer-buttons>
           <button
             class="discard-button"
-            [disabled]="!isCategoryDirty(activeSection()) || saving() || !hasPermission()"
+            [disabled]="!isActiveCategoryDirty() || saving() || !hasPermission()"
             (click)="discard()"
           >
             Discard Changes
           </button>
           <button
             class="save-button"
-            [disabled]="!isCategoryDirty(activeSection()) || hasError || saving() || !hasPermission()"
+            [disabled]="!isActiveCategoryDirty() || hasError || saving() || !hasPermission()"
             (click)="save()"
           >
             @if (saving()) {

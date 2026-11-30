@@ -1,6 +1,6 @@
 @let host = localHost();
 <app-master-detail-layout [navList]="navList()">
-  <app-info-card #overviewSection id="overview" cardTitle="Overview" [collapsible]="false">
+  <app-info-card id="overview" cardTitle="Overview" [collapsible]="false">
     @for (link of getDiagnosticLinks('OVERVIEW'); track link.label) {
       <div operations class="operation-button">
         <a [href]="link.url" target="_blank">
@@ -11,7 +11,7 @@
       </div>
     }
     <div class="info-card-content">
-      <div class="grid-wrapper overview-columns">
+      <div class="overview-columns">
         <dl class="grid-tight">
           <dt title="HostName">Host Name</dt>
           <dd title="{{ host.hostName }}" class="overflow-ellipsis">{{ host.hostName || 'N/A' }}</dd>
@@ -58,9 +58,21 @@
           </dl>
         }
       </div>
+      <!-- The row is hidden when the device list of the host failed to load. -->
+      @let breakdown = deviceHealthBreakdown();
+      @if (breakdown || isDeviceLoading()) {
+        <div class="device-breakdown-section">
+          <dl class="grid-tight">
+            <dt>Device Breakdown</dt>
+            <dd>
+              <app-device-breakdown [breakdown]="breakdown" />
+            </dd>
+          </dl>
+        </div>
+      }
     </div>
   </app-info-card>
-  <app-info-card #overviewSection id="lab-server" cardTitle="Lab Server" [collapsible]="false">
+  <app-info-card id="lab-server" class="lab-server-card" cardTitle="Lab Server" [collapsible]="false">
     <div operations class="operation-button">
       <!--
         NOTE: Lab Server Actions were refactored to be data-driven. Instead of hardcoding
@@ -133,7 +145,7 @@
               (click)="onUpgrade()"
             >
               @if (isOpeningUpgrade()) {
-                <mat-progress-spinner mode="indeterminate" diameter="16" class="operation-spinner mr-1"></mat-progress-spinner>
+                <mat-progress-spinner mode="indeterminate" diameter="16"></mat-progress-spinner>
               }
               Update available
             </button>
@@ -198,10 +210,12 @@
       </dl>
     </div>
   </app-info-card>
-  <app-info-card #overviewSection id="device-list" cardTitle="Devices" [collapsible]="false">
+  <app-info-card id="device-list" cardTitle="Devices" [collapsible]="false">
+    <!-- The loaded rows stay under the progress bar while the host's devices reload. -->
     @if(isDeviceLoading()) {
       <mat-progress-bar mode="indeterminate" class="device-loading-bar"></mat-progress-bar>
-    } @else if(deviceDataSource.data.length > 0) {
+    }
+    @if(deviceDataSource.data.length > 0) {
       <div class="info-card-content">
           <div class="device-table-toolbar">
             @if(selection.isEmpty()) {
@@ -211,7 +225,7 @@
                 </h4>
                 <mat-form-field appearance="outline" class="device-filter-input" subscriptSizing="dynamic">
                   <mat-icon matPrefix>search</mat-icon>
-                  <input matInput [(ngModel)]="deviceFilterInput" (ngModelChange)="applyDeviceFilter()" placeholder="Filter devices..." #input aria-label="Filter devices"/>
+                  <input matInput [(ngModel)]="deviceFilterInput" (ngModelChange)="applyDeviceFilter()" placeholder="Filter devices..." aria-label="Filter devices"/>
                   <button matSuffix mat-icon-button
                           aria-label="Clear filter"
                           (click)="clearDeviceFilter()"
@@ -279,7 +293,6 @@
                       <div class="configure-menu-footer">
                         <button
                           mat-menu-item
-                          class="configure-menu-retry"
                           (click)="$event.stopPropagation(); bulkConfig.retryDimensions()"
                         >
                           <mat-icon class="material-symbols-outlined">refresh</mat-icon>
@@ -354,7 +367,7 @@
                   >
                   </mat-checkbox>
                 </th>
-                <td mat-cell *matCellDef="let row" class="sticky-start-cell">
+                <td mat-cell *matCellDef="let row">
                   <mat-checkbox
                     (click)="$event.stopPropagation()"
                     (change)="$event ? selection.toggle(row) : null"
@@ -372,7 +385,7 @@
                   @if(isTestbed(element)) {
                     <button mat-icon-button aria-label="expand row"
                       (click)="toggleRow(element); $event.stopPropagation()">
-                      <mat-icon class="expand-icon" [class.expanded]="expandedElement() === element">chevron_right</mat-icon>
+                      <mat-icon [class.expanded]="expandedElement() === element">chevron_right</mat-icon>
                     </button>
                   }
                 </td>
@@ -519,15 +532,9 @@
               </ng-container>
 
               <!-- Actions Column of Device Summary Table -->
-              <!-- TODO: remove the hide-action-column class when action buttons are implemented. -->
-              <!-- TODO: add real logic for the action buttons. -->
               <ng-container matColumnDef="actions" stickyEnd>
-                <th mat-header-cell *matHeaderCellDef class="sticky-end-header">
-                  <!-- <button mat-icon-button>
-                    <mat-icon class="material-symbols-outlined">settings</mat-icon>
-                  </button> -->
-                </th>
-                <td mat-cell *matCellDef="let element" class="sticky-end-cell">
+                <th mat-header-cell *matHeaderCellDef class="sticky-end-header"></th>
+                <td mat-cell *matCellDef="let element">
                   @if (element.actions; as elementActions) {
                     @let visibleActions = getVisibleDeviceActions(elementActions);
 
@@ -663,11 +670,9 @@
 
                              <!-- Actions Column -->
                              <ng-container matColumnDef="actions">
-                              <!-- TODO: remove the hide-action-column class when action buttons are implemented. -->
                                <th mat-header-cell *matHeaderCellDef [class.hide-action-column]="!isGoogleInternal"> Action </th>
                                <td mat-cell *matCellDef="let sub" [class.hide-action-column]="!isGoogleInternal">
-                                 <div [matTooltip]="sub.remoteControl?.isSupported ? 'Remote Control' : (sub.remoteControl?.unsupportedReason || 'Not supported')"
-                                      class="inline-block">
+                                 <div [matTooltip]="sub.remoteControl?.isSupported ? 'Remote Control' : (sub.remoteControl?.unsupportedReason || 'Not supported')">
                                    <button mat-icon-button
                                            (click)="startSubDeviceRemoteControl(sub, element)"
                                            [disabled]="!sub.remoteControl?.isSupported">
@@ -702,20 +707,20 @@
             </table>
           </div>
       </div>
-    } @else {
+    } @else if(!isDeviceLoading()) {
       <div class="info-card-content">
         <p class="no-devices-text">No devices are connected to this host.</p>
       </div>
     }
   </app-info-card>
-  <app-info-card #overviewSection id="host-properties" cardTitle="Host Properties">
+  <app-info-card id="host-properties" cardTitle="Host Properties">
     <div id="properties-content" class="info-card-content">
       @let sortedKeys = host.properties ? objectUtils.sortedObjectKeys(host.properties) : [];
       @if (sortedKeys.length > 0) {
         <div class="data-block">
           <dl class="data-block-grid">
             @for (key of sortedKeys; track key) {
-              <div class="data-block-row contents">
+              <div class="contents">
                 <dt>{{ key }}</dt>
                 <dd>{{ host.properties[key] }}</dd>
               </div>
@@ -728,20 +733,3 @@
     </div>
   </app-info-card>
 </app-master-detail-layout>
-
-@if (activeOverlay(); as overlay) {
-  <ng-template cdkConnectedOverlay
-               [cdkConnectedOverlayOrigin]="overlay.origin"
-               [cdkConnectedOverlayOpen]="true"
-               [cdkConnectedOverlayPositions]="overlayPositions"
-               (overlayOutsideClick)="closeOverlay()"
-               (detach)="closeOverlay()">
-    <div (mouseenter)="onOverlayEnter()" (mouseleave)="handleMouseLeave($event)">
-      <app-searchable-list-overlay [data]="overlay.data" (closeOverlay)="closeOverlay()"></app-searchable-list-overlay>
-    </div>
-  </ng-template>
-}
-
-
-
-
