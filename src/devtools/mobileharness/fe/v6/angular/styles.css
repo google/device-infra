@@ -21,74 +21,31 @@
   z-index: 10000 !important;
 }
 
-/* Base styles for all custom snackbars */
-.mat-mdc-snack-bar-container.custom-snackbar .mdc-snackbar__surface {
-  border-radius: 4px !important;
+/*
+ * Material 3 snackbars: every type uses the same inverse-surface container.
+ * The SnackBar component decides which types show a status icon.
+ */
+.mat-mdc-snack-bar-container.custom-snackbar {
+  --mat-snack-bar-container-color: #303030;
+  --mat-snack-bar-container-shape: 4px;
+  --mat-snack-bar-supporting-text-color: #f2f2f2;
+  --mat-snack-bar-supporting-text-line-height: 20px;
+  --mat-snack-bar-supporting-text-size: 14px;
+  max-width: min(880px, calc(100vw - 32px));
+}
+
+.mat-mdc-snack-bar-container.custom-snackbar .mat-mdc-snackbar-surface {
+  max-width: min(880px, calc(100vw - 32px));
+  padding: 0;
+  /* Material 3 elevation level 3. */
   box-shadow:
-    0 3px 5px -1px rgba(0, 0, 0, 0.2),
-    0 6px 10px 0 rgba(0, 0, 0, 0.14),
-    0 1px 18px 0 rgba(0, 0, 0, 0.12) !important;
-  padding: 0 !important;
+    0 1px 3px 0 rgba(0, 0, 0, 0.3),
+    0 4px 8px 3px rgba(0, 0, 0, 0.15);
 }
 
-.mat-mdc-snack-bar-container.custom-snackbar .mdc-snackbar__label {
-  padding: 8px 8px 8px 16px !important;
-}
-
-.custom-snackbar .snackbar-content .main-content mat-icon {
-  margin-inline-end: 12px;
-}
-
-/* Success Type */
-.snackbar-success .mdc-snackbar__surface {
-  background-color: #388e3c !important;
-}
-.snackbar-success .snackbar-content,
-.snackbar-success .snackbar-content mat-icon {
-  color: white !important;
-}
-
-/* Error Type */
-.snackbar-error .mdc-snackbar__surface {
-  background-color: #d32f2f !important;
-}
-.snackbar-error .snackbar-content,
-.snackbar-error .snackbar-content mat-icon {
-  color: white !important;
-}
-
-/* Info Type */
-.snackbar-info .mdc-snackbar__surface {
-  background-color: #1976d2 !important;
-}
-.snackbar-info .snackbar-content,
-.snackbar-info .snackbar-content mat-icon {
-  color: white !important;
-}
-
-/* Warning Type (Material 3 inverse-surface container without a leading icon gutter) */
-.mat-mdc-snack-bar-container.snackbar-warning,
-.snackbar-warning .mdc-snackbar__surface {
-  max-width: min(880px, calc(100vw - 32px)) !important;
-}
-.snackbar-warning .mdc-snackbar__surface {
-  background-color: #303030 !important;
-}
-.snackbar-warning .snackbar-content,
-.snackbar-warning .snackbar-content .close-icon {
-  color: #f2f2f2 !important;
-}
-.snackbar-warning .snackbar-content .main-content mat-icon {
-  display: none !important;
-}
-
-/* In-Progress Type */
-.snackbar-inprogress .mdc-snackbar__surface {
-  background-color: #424242 !important;
-}
-.snackbar-inprogress .snackbar-content,
-.snackbar-inprogress .snackbar-content mat-icon {
-  color: #f5f5f5 !important;
+.mat-mdc-snack-bar-container.custom-snackbar .mat-mdc-snack-bar-label {
+  padding-block: 8px;
+  padding-inline: 16px 8px;
 }
 
 .dialog-subtitle-container {

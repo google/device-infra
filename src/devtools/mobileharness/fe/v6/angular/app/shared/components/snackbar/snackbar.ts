@@ -11,6 +11,16 @@ export interface SnackBarData {
   type: 'success' | 'error' | 'info' | 'inprogress' | 'warning';
 }
 
+/**
+ * Snackbar types that show a leading status icon. Info and warning snackbars
+ * are text only, following Material 3.
+ */
+const TYPES_WITH_ICON: ReadonlySet<SnackBarData['type']> = new Set([
+  'success',
+  'error',
+  'inprogress',
+]);
+
 /** A component used to display snack bar notifications. */
 @Component({
   selector: 'app-snackbar',
@@ -25,9 +35,11 @@ export class SnackBar {
   data: SnackBarData = inject(MAT_SNACK_BAR_DATA);
   snackBarRef = inject(MatSnackBarRef);
 
-  shouldSpin(): boolean {
-    return this.data.icon === 'sync';
-  }
+  /** Whether the snackbar shows a leading status icon. */
+  protected readonly showIcon = TYPES_WITH_ICON.has(this.data.type);
+
+  /** Whether the status icon spins, which marks work in progress. */
+  protected readonly spinIcon = this.data.type === 'inprogress';
 
   dismiss() {
     this.snackBarRef.dismiss();
