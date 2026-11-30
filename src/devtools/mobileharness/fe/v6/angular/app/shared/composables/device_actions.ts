@@ -63,7 +63,11 @@ export function useDeviceActions() {
         | DeviceOverview
         | DeviceSummary
         | Array<DeviceOverview | DeviceSummary>,
-      options?: {isSubDevice?: boolean; subDeviceOnly?: SubDeviceInfo},
+      options?: {
+        isSubDevice?: boolean;
+        subDeviceOnly?: SubDeviceInfo;
+        onSuccess?: () => void;
+      },
     ) => {
       const deviceList: Array<DeviceOverview | DeviceSummary> = Array.isArray(
         devices,
@@ -83,7 +87,7 @@ export function useDeviceActions() {
             subDevices: options?.subDeviceOnly
               ? [options.subDeviceOnly]
               : d.subDevices,
-          } as RemoteControlDeviceInfo;
+          };
         } else {
           const isTestbed =
             (d.types?.some((t) => t.type === 'TestbedDevice') ?? false) &&
@@ -96,14 +100,22 @@ export function useDeviceActions() {
             subDevices: options?.subDeviceOnly
               ? [options.subDeviceOnly]
               : d.subDevices,
-          } as RemoteControlDeviceInfo;
+          };
         }
       });
 
       remoteControlService
         .startRemoteControl(hostName, selectedDevices, !!options?.isSubDevice)
-        .pipe(takeUntilDestroyed(destroyRef))
-        .subscribe();
+        .pipe(
+          takeUntilDestroyed(destroyRef),
+          filter((result) => !!result),
+          tap(() => {
+            options?.onSuccess?.();
+          }),
+        )
+        .subscribe({
+          error: () => {},
+        });
     },
 
     /**
@@ -143,10 +155,7 @@ export function useDeviceActions() {
       hostName: string,
       params?: {deviceType?: string; requiredDimensions?: string},
     ) => {
-      if (!params || !params?.deviceType) {
-        console.log(
-          `needed params for flash device is missing! params: ${JSON.stringify(params)}`,
-        );
+      if (!params || !params.deviceType) {
         dialog.open(ConfirmDialog, {
           data: {
             title: 'Cannot start flashing',
@@ -185,7 +194,7 @@ export function useDeviceActions() {
             takeUntilDestroyed(destroyRef),
             filter((result) => !!result),
             tap(() => {
-              options?.onSuccess?.();
+              options.onSuccess?.();
             }),
           ),
       ).subscribe({
@@ -213,8 +222,15 @@ export function useDeviceActions() {
       hostName: string,
       hostIp: string,
       universe?: string,
+      options?: {onSuccess?: () => void},
     ) => {
-      actionService.configureDevice(deviceId, hostName, hostIp, universe);
+      actionService.configureDevice(
+        deviceId,
+        hostName,
+        hostIp,
+        universe,
+        options?.onSuccess,
+      );
     },
 
     /**
@@ -222,13 +238,21 @@ export function useDeviceActions() {
      *
      * @param deviceId The ID of the device to prepare.
      * @param hostName The name of the host.
+     * @param options Optional callbacks for the prepare action.
      */
-    prepareDevice: (deviceId: string, hostName: string) => {
+    prepareDevice: (
+      deviceId: string,
+      hostName: string,
+      options?: {onSuccess?: () => void},
+    ) => {
       runAction(
         'prepare',
-        actionService
-          .prepareDevice(deviceId, hostName)
-          .pipe(takeUntilDestroyed(destroyRef)),
+        actionService.prepareDevice(deviceId, hostName).pipe(
+          takeUntilDestroyed(destroyRef),
+          tap(() => {
+            options?.onSuccess?.();
+          }),
+        ),
       ).subscribe({
         error: () => {},
       });

@@ -1,7 +1,8 @@
 import {Injectable} from '@angular/core';
 import {Observable, of, throwError, timer} from 'rxjs';
-import {delay, switchMap} from 'rxjs/operators';
+import {delay, switchMap, tap} from 'rxjs/operators';
 
+import {HealthState, UiState} from '../../models/device_overview';
 import {
   DecommissionHostResponse,
   GetHostDebugInfoResponse,
@@ -22,7 +23,9 @@ import {
 import {
   CheckRemoteControlEligibilityResponse,
   DeviceEligibilityResult,
+  DeviceHealthBreakdown,
   DeviceProxyType,
+  DeviceSummary,
   DeviceTarget,
   EligibilityStatus,
   GetHostDeviceSummariesResponse,
@@ -39,17 +42,102 @@ import {
 import {HostService} from './host_service';
 
 /**
- * A fake implementation of the HostService for development and testing.
- * It uses the mock data defined in the central mock_data registry.
+ * The backend's health categories in display order, with the device health
+ * states in each, so that fake device lists come with a matching breakdown.
  */
+const FAKE_HEALTH_CATEGORIES: ReadonlyArray<{
+  title: string;
+  uiState: UiState;
+  states: readonly HealthState[];
+}> = [
+  {
+    title: 'In Service',
+    uiState: 'HEALTHY',
+    states: ['IN_SERVICE_IDLE', 'IN_SERVICE_BUSY'],
+  },
+  {
+    title: 'In Transition',
+    uiState: 'TRANSITIONING',
+    states: ['OUT_OF_SERVICE_TEMP_MAINT'],
+  },
+  {
+    title: 'In Auto Recovery',
+    uiState: 'RECOVERING',
+    states: ['OUT_OF_SERVICE_RECOVERING'],
+  },
+  {
+    title: 'Needs Manual Repair',
+    uiState: 'ERROR',
+    states: ['OUT_OF_SERVICE_NEEDS_FIXING'],
+  },
+  {title: 'Quarantined', uiState: 'BLOCKED', states: ['IDLE_BUT_QUARANTINED']},
+  {title: 'Unknown', uiState: 'UI_STATE_UNSPECIFIED', states: ['UNKNOWN']},
+];
+
+/** The device statuses in canonical DeviceStatus proto order. */
+const FAKE_STATUS_ORDER: readonly string[] = [
+  'INIT',
+  'IDLE',
+  'BUSY',
+  'DYING',
+  'PREPPING',
+  'DIRTY',
+  'LAMEDUCK',
+  'MISSING',
+  'FAILED',
+];
+
+function statusOrderIndex(status: string): number {
+  const index = FAKE_STATUS_ORDER.indexOf(status);
+  return index === -1 ? FAKE_STATUS_ORDER.length : index;
+}
+
+function fakeHealthBreakdown(
+  devices: readonly DeviceSummary[],
+): DeviceHealthBreakdown {
+  const total = devices.length;
+  const statusesByTitle = new Map<string, string[]>();
+  for (const device of devices) {
+    const category =
+      FAKE_HEALTH_CATEGORIES.find((candidate) =>
+        candidate.states.includes(device.healthState.health),
+      ) ?? FAKE_HEALTH_CATEGORIES[FAKE_HEALTH_CATEGORIES.length - 1];
+    const statuses = statusesByTitle.get(category.title) ?? [];
+    statuses.push(device.deviceStatus.status);
+    statusesByTitle.set(category.title, statuses);
+  }
+  return {
+    total,
+    buckets: FAKE_HEALTH_CATEGORIES.flatMap(({title, uiState}) => {
+      const statuses = statusesByTitle.get(title);
+      if (!statuses) {
+        return [];
+      }
+      const count = statuses.length;
+      const statusBreakdown = [...new Set(statuses)]
+        .sort((a, b) => statusOrderIndex(a) - statusOrderIndex(b))
+        .map((status) => ({
+          status,
+          count: statuses.filter((other) => other === status).length,
+        }));
+      return [
+        {
+          title,
+          count,
+          uiState,
+          percent: (count * 100) / total,
+          statusBreakdown,
+        },
+      ];
+    }),
+  };
+}
+
+/** A HostService that serves the mock host scenarios, for development and tests. */
 @Injectable({
   providedIn: 'root',
 })
 export class FakeHostService extends HostService {
-  constructor() {
-    super();
-  }
-
   override getHostHeaderInfo(hostName: string): Observable<HostHeaderInfo> {
     const wrapper = MOCK_HOST_SCENARIOS.find((s) => s.hostName === hostName);
     const scenario = wrapper?.factory(this.getHostOverviewCallCount);
@@ -154,10 +242,14 @@ export class FakeHostService extends HostService {
   ): Observable<GetHostDeviceSummariesResponse> {
     const wrapper = MOCK_HOST_SCENARIOS.find((s) => s.hostName === hostName);
     const scenario = wrapper?.factory(this.getHostOverviewCallCount);
-    if (scenario && scenario.deviceSummaries) {
-      return of({deviceSummaries: scenario.deviceSummaries}).pipe(delay(1000));
-    }
-    return of({deviceSummaries: []}).pipe(delay(1000));
+    const removedDeviceIds = this.removedDeviceIds.get(hostName);
+    const deviceSummaries = (scenario?.deviceSummaries ?? []).filter(
+      (device) => !removedDeviceIds?.has(device.id),
+    );
+    return of({
+      deviceSummaries,
+      healthBreakdown: fakeHealthBreakdown(deviceSummaries),
+    }).pipe(delay(1000));
   }
 
   override getHostDebugInfo(
@@ -389,6 +481,12 @@ TX errors 0 dropped 0 overruns 0 carrier 0 collisions 0`,
   private preflightStartCallCount = 0;
   private preflightRestartCallCount = 0;
   private getHostOverviewCallCount = 0;
+  /**
+   * The devices removed from each host with `decommissionMissingDevices`, by
+   * host name. Later device lists leave them out, and the shared mock scenarios
+   * stay as they are.
+   */
+  private readonly removedDeviceIds = new Map<string, Set<string>>();
 
   override preflightLabServerLifecycle(
     hostName: string,
@@ -415,15 +513,6 @@ TX errors 0 dropped 0 overruns 0 carrier 0 collisions 0`,
     }
 
     const rotationIndex = (callCount - 1) % 4;
-
-    // for local testing only, don't remove/warm it, as this is what I want to test locally.
-    // return of({
-    //   versionIssue: {
-    //     type: 'CURRENT_VERSION_UNAVAILABLE' as const,
-    //     currentVersion: 'v4.200.0',
-    //     availableVersions: [],
-    //   },
-    // }).pipe(delay(1000));
 
     if (rotationIndex === 1) {
       return of({
@@ -463,10 +552,17 @@ TX errors 0 dropped 0 overruns 0 carrier 0 collisions 0`,
     const wrapper = MOCK_HOST_SCENARIOS.find((s) => s.hostName === hostName);
     const scenario = wrapper?.factory(this.getHostOverviewCallCount);
     if (scenario && scenario.deviceSummaries) {
-      scenario.deviceSummaries = scenario.deviceSummaries.filter(
-        (d) => !deviceIds.includes(d.id),
+      return of(undefined).pipe(
+        delay(1000),
+        tap(() => {
+          const removedDeviceIds =
+            this.removedDeviceIds.get(hostName) ?? new Set<string>();
+          for (const deviceId of deviceIds) {
+            removedDeviceIds.add(deviceId);
+          }
+          this.removedDeviceIds.set(hostName, removedDeviceIds);
+        }),
       );
-      return of(undefined).pipe(delay(1000));
     } else {
       return timer(1000).pipe(
         switchMap(() =>

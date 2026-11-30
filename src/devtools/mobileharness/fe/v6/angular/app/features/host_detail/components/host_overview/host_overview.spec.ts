@@ -25,7 +25,10 @@ import {
 import {SubDeviceInfo} from '../../../../core/models/device_overview';
 import {PreflightLabServerReleaseResponse} from '../../../../core/models/host_action';
 import {
+  DeviceHealthBreakdown,
+  DeviceHealthBucket,
   DeviceSummary,
+  GetHostDeviceSummariesResponse,
   HostOverview,
 } from '../../../../core/models/host_overview';
 import {
@@ -47,6 +50,22 @@ import {BulkConfigWifiDialog} from '../../../search_page/components/bulk_config/
 import {HostOverviewPage} from './host_overview';
 import {LabServerActionService} from './lab_server_action_service';
 import {ReleaseDialog} from './release_dialog/release_dialog';
+
+/** The breakdown of `total` devices that are all idle and in service. */
+function inServiceBreakdown(total: number): DeviceHealthBreakdown {
+  return {
+    total,
+    buckets: [
+      {
+        title: 'In Service',
+        count: total,
+        uiState: 'HEALTHY',
+        percent: 100,
+        statusBreakdown: [{status: 'IDLE', count: total}],
+      },
+    ],
+  };
+}
 
 describe('HostOverview Component', () => {
   let mockHost: HostOverview;
@@ -168,6 +187,8 @@ describe('HostOverview Component', () => {
             'getLogcat',
             'flashDevice',
             'quarantineDevice',
+            'configureDevice',
+            'prepareDevice',
           ]),
         },
       ],
@@ -494,10 +515,12 @@ describe('HostOverview Component', () => {
 
     spyOn(component, 'preflightAndOpenRelease').and.returnValue(of(undefined));
 
+    const loadDevicesSpy = spyOn(component, 'loadDevices');
     component.openFlagsDialog();
 
     expect(dialogSpy.open).toHaveBeenCalledTimes(2);
     expect(component.passThroughFlags()).toBe('--new-flags');
+    expect(loadDevicesSpy).toHaveBeenCalledTimes(1);
     expect(
       (component as unknown as {localHost(): HostOverview}).localHost()
         .labServer.passThroughFlags,
@@ -563,6 +586,119 @@ describe('HostOverview Component', () => {
       jasmine.any(Array),
       true,
     );
+  });
+
+  describe('reloading the devices after a device action', () => {
+    const mockDevice = {
+      id: 'device-1',
+      model: 'Pixel 9',
+      types: [],
+      subDevices: [],
+    } as unknown as DeviceSummary;
+    let loadDevicesSpy: jasmine.Spy;
+    let remoteControlService: jasmine.SpyObj<RemoteControlService>;
+    let deviceActionService: jasmine.SpyObj<DeviceActionService>;
+
+    beforeEach(() => {
+      loadDevicesSpy = spyOn(component, 'loadDevices');
+      remoteControlService = TestBed.inject(
+        RemoteControlService,
+      ) as jasmine.SpyObj<RemoteControlService>;
+      deviceActionService = TestBed.inject(
+        DeviceActionService,
+      ) as jasmine.SpyObj<DeviceActionService>;
+    });
+
+    it('reloads when a remote control session starts', () => {
+      remoteControlService.startRemoteControl.and.returnValue(
+        of({sessions: [{deviceId: 'device-1', sessionUrl: 'https://acid'}]}),
+      );
+
+      component.startRemoteControl([mockDevice]);
+
+      expect(loadDevicesSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('reloads when a remote control session of a sub-device starts', () => {
+      remoteControlService.startRemoteControl.and.returnValue(
+        of({sessions: [{deviceId: 'device-1', sessionUrl: 'https://acid'}]}),
+      );
+
+      component.startSubDeviceRemoteControl(
+        {id: 'sub-1', model: 'Pixel 8'} as unknown as SubDeviceInfo,
+        mockDevice,
+      );
+
+      expect(loadDevicesSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not reload when remote control is cancelled or blocked', () => {
+      remoteControlService.startRemoteControl.and.returnValue(of(undefined));
+
+      component.startRemoteControl([mockDevice]);
+
+      expect(loadDevicesSpy).not.toHaveBeenCalled();
+    });
+
+    it('does not reload when remote control fails to start', () => {
+      remoteControlService.startRemoteControl.and.returnValue(
+        throwError(() => new Error('failed')),
+      );
+
+      component.startRemoteControl([mockDevice]);
+
+      expect(loadDevicesSpy).not.toHaveBeenCalled();
+    });
+
+    it('reloads when the device configuration is saved', () => {
+      component.configureDevice(mockDevice);
+
+      expect(deviceActionService.configureDevice).toHaveBeenCalledWith(
+        'device-1',
+        component.host().hostName,
+        component.host().ip,
+        undefined,
+        jasmine.any(Function),
+      );
+      const onSuccess = deviceActionService.configureDevice.calls.mostRecent()
+        .args[4] as () => void;
+      expect(loadDevicesSpy).not.toHaveBeenCalled();
+
+      onSuccess();
+
+      expect(loadDevicesSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('reloads when the device is prepared', () => {
+      deviceActionService.prepareDevice.and.returnValue(of(undefined));
+
+      component.prepareDevice(mockDevice);
+
+      expect(loadDevicesSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not reload when preparing the device fails', () => {
+      deviceActionService.prepareDevice.and.returnValue(
+        throwError(() => new Error('failed')),
+      );
+
+      component.prepareDevice(mockDevice);
+
+      expect(loadDevicesSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not reload devices when FlagsDialog is cancelled', () => {
+    const flagsDialogRefSpy = jasmine.createSpyObj('MatDialogRef', [
+      'afterClosed',
+    ]);
+    flagsDialogRefSpy.afterClosed.and.returnValue(of('cancel'));
+    dialogSpy.open.and.returnValue(flagsDialogRefSpy);
+    const loadDevicesSpy = spyOn(component, 'loadDevices');
+
+    component.openFlagsDialog();
+
+    expect(loadDevicesSpy).not.toHaveBeenCalled();
   });
 
   it('takeScreenshot should delegate to deviceActions', () => {
@@ -799,6 +935,186 @@ describe('HostOverview Component', () => {
 
     expect(component.deviceDataSource.data).toEqual([]);
     expect(component.isDeviceLoading()).toBeFalse();
+  });
+
+  describe('Device Breakdown', () => {
+    function section(): HTMLElement | null {
+      return fixture.nativeElement.querySelector(
+        '#overview .device-breakdown-section',
+      );
+    }
+
+    function query(selector: string): HTMLElement | null {
+      return section()?.querySelector<HTMLElement>(selector) ?? null;
+    }
+
+    function totalText(): string | undefined {
+      return query('.device-breakdown-total')?.textContent?.trim();
+    }
+
+    function deviceList(total: number): GetHostDeviceSummariesResponse {
+      return {deviceSummaries: [], healthBreakdown: inServiceBreakdown(total)};
+    }
+
+    it('shows a loading state until the first device list of the host arrives', () => {
+      const devices = new Subject<GetHostDeviceSummariesResponse>();
+      spyOn(hostService, 'getHostDeviceSummaries').and.returnValue(devices);
+
+      fixture.detectChanges();
+
+      expect(query('dt')!.textContent!.trim()).toBe('Device Breakdown');
+      expect(query('.device-breakdown-loading')!.textContent!.trim()).toBe(
+        'Loading devices…',
+      );
+      expect(totalText()).toBeUndefined();
+
+      devices.next({
+        deviceSummaries: [],
+        healthBreakdown: {
+          total: 3,
+          buckets: [
+            {
+              title: 'In Service',
+              count: 2,
+              uiState: 'HEALTHY',
+              percent: (2 * 100) / 3,
+              statusBreakdown: [{status: 'IDLE', count: 2}],
+            },
+            {
+              title: 'Needs Manual Repair',
+              count: 1,
+              uiState: 'ERROR',
+              percent: 100 / 3,
+              statusBreakdown: [{status: 'MISSING', count: 1}],
+            },
+          ],
+        },
+      });
+      fixture.detectChanges();
+
+      expect(query('.device-breakdown-loading')).toBeNull();
+      expect(totalText()).toBe('3 total');
+      expect(section()!.querySelectorAll('.device-breakdown-item').length).toBe(
+        2,
+      );
+    });
+
+    it('is hidden when the device list comes without a breakdown', () => {
+      spyOn(hostService, 'getHostDeviceSummaries').and.returnValue(
+        of({deviceSummaries: []}),
+      );
+
+      fixture.detectChanges();
+
+      expect(section()).toBeNull();
+    });
+
+    it('is hidden when the first device list of the host fails to load', () => {
+      spyOn(hostService, 'getHostDeviceSummaries').and.returnValue(
+        throwError(() => new Error('unavailable')),
+      );
+
+      fixture.detectChanges();
+
+      expect(section()).toBeNull();
+    });
+
+    it('stays on screen while the same host reloads, then shows the new counts', () => {
+      const reload = new Subject<GetHostDeviceSummariesResponse>();
+      const summaries = spyOn(
+        hostService,
+        'getHostDeviceSummaries',
+      ).and.returnValue(of(deviceList(4)));
+      fixture.detectChanges();
+      summaries.and.returnValue(reload);
+
+      // A refresh of the page passes a new object for the same host.
+      fixture.componentRef.setInput('host', {...mockHost});
+      fixture.detectChanges();
+
+      expect(totalText()).toBe('4 total');
+      expect(query('.device-breakdown-loading')).toBeNull();
+
+      reload.next(deviceList(2));
+      fixture.detectChanges();
+
+      expect(totalText()).toBe('2 total');
+    });
+
+    it('stays on screen after the pass-through flags are saved', () => {
+      const summaries = spyOn(
+        hostService,
+        'getHostDeviceSummaries',
+      ).and.returnValue(of(deviceList(4)));
+      fixture.detectChanges();
+      summaries.and.returnValue(new Subject<GetHostDeviceSummariesResponse>());
+      const flagsDialogRef = jasmine.createSpyObj<MatDialogRef<unknown>>(
+        'MatDialogRef',
+        ['afterClosed'],
+      );
+      flagsDialogRef.afterClosed.and.returnValue(of('--new-flags'));
+      dialogSpy.open.and.returnValue(flagsDialogRef);
+
+      component.openFlagsDialog();
+      fixture.detectChanges();
+
+      expect(component.passThroughFlags()).toBe('--new-flags');
+      expect(totalText()).toBe('4 total');
+    });
+
+    it('shows the loading state instead of the previous host when switching to another host', () => {
+      const hostBDevices = new Subject<GetHostDeviceSummariesResponse>();
+      const summaries = spyOn(
+        hostService,
+        'getHostDeviceSummaries',
+      ).and.returnValue(of(deviceList(1)));
+      fixture.detectChanges();
+      expect(totalText()).toBe('1 total');
+      summaries.and.returnValue(hostBDevices);
+
+      fixture.componentRef.setInput('host', {
+        ...mockHost,
+        hostName: 'host-b-2.prod.example.com',
+      });
+      fixture.detectChanges();
+
+      expect(totalText()).toBeUndefined();
+      expect(query('.device-breakdown-loading')).not.toBeNull();
+
+      hostBDevices.next(deviceList(5));
+      fixture.detectChanges();
+
+      expect(totalText()).toBe('5 total');
+    });
+
+    it('ignores a late response from an earlier device load', () => {
+      const earlier = new Subject<GetHostDeviceSummariesResponse>();
+      const summaries = spyOn(
+        hostService,
+        'getHostDeviceSummaries',
+      ).and.returnValue(earlier);
+      component.loadDevices();
+      summaries.and.returnValue(of(deviceList(2)));
+      component.loadDevices();
+
+      earlier.next(deviceList(9));
+
+      expect(component.deviceHealthBreakdown()).toEqual(inServiceBreakdown(2));
+    });
+
+    it('keeps the counts when a reload of the same host fails', () => {
+      const summaries = spyOn(
+        hostService,
+        'getHostDeviceSummaries',
+      ).and.returnValue(of(deviceList(3)));
+      fixture.detectChanges();
+      summaries.and.returnValue(throwError(() => new Error('unavailable')));
+
+      component.loadDevices();
+      fixture.detectChanges();
+
+      expect(totalText()).toBe('3 total');
+    });
   });
 
   it('clears device selection when device filter changes or devices are reloaded', () => {
@@ -1298,6 +1614,221 @@ describe('HostOverview Component', () => {
       expect(snackBarSpy.showSuccess).toHaveBeenCalledWith(
         '2 devices removed successfully.\nIt may take a few minutes to take effect on the UI side.',
       );
+    });
+
+    describe('Remove Missing', () => {
+      const missingDevice1 = {
+        ...mockDevice1,
+        id: 'missing-1',
+        deviceStatus: {status: 'MISSING', isCritical: true},
+      } as unknown as DeviceSummary;
+      const missingDevice2 = {
+        ...mockDevice1,
+        id: 'missing-2',
+        deviceStatus: {status: 'MISSING', isCritical: true},
+      } as unknown as DeviceSummary;
+
+      let decommissionSpy: jasmine.Spy<
+        FakeHostService['decommissionMissingDevices']
+      >;
+
+      function devicesResponse(
+        devices: DeviceSummary[],
+      ): GetHostDeviceSummariesResponse {
+        const missing = devices.filter(
+          (device) => device.deviceStatus.status === 'MISSING',
+        ).length;
+        const buckets: DeviceHealthBucket[] = [
+          {
+            title: 'In Service',
+            count: devices.length - missing,
+            uiState: 'HEALTHY',
+            percent:
+              devices.length > 0
+                ? ((devices.length - missing) * 100) / devices.length
+                : 0,
+            statusBreakdown: [
+              {status: 'IDLE', count: devices.length - missing},
+            ],
+          },
+          {
+            title: 'Needs Manual Repair',
+            count: missing,
+            uiState: 'ERROR',
+            percent: devices.length > 0 ? (missing * 100) / devices.length : 0,
+            statusBreakdown: [{status: 'MISSING', count: missing}],
+          },
+        ];
+        return {
+          deviceSummaries: devices,
+          healthBreakdown: {
+            total: devices.length,
+            buckets: buckets.filter((bucket) => bucket.count > 0),
+          },
+        };
+      }
+
+      function render() {
+        fixture.detectChanges();
+        fixture.detectChanges();
+      }
+
+      function query(selector: string): HTMLElement | null {
+        return (fixture.nativeElement as HTMLElement).querySelector(selector);
+      }
+
+      function rowIds(): string[] {
+        return Array.from(
+          (fixture.nativeElement as HTMLElement).querySelectorAll(
+            '.device-table-container tr.element-row .id-link',
+          ),
+          (link) => link.textContent!.trim(),
+        );
+      }
+
+      /** Opens the confirmation for `devices` and returns its Remove request. */
+      function removal(devices: DeviceSummary[]): Observable<void> {
+        component.decommission(devices);
+        const dialogConfig = dialogSpy.open.calls.mostRecent().args[1] as {
+          data: {onConfirm: () => Observable<void>};
+        };
+        return dialogConfig.data.onConfirm();
+      }
+
+      beforeEach(() => {
+        decommissionSpy = spyOn(
+          hostService,
+          'decommissionMissingDevices',
+        ).and.returnValue(of(undefined));
+        getHostDeviceSummariesSpy.and.returnValue(
+          of(devicesResponse([mockDevice1, missingDevice1, missingDevice2])),
+        );
+        fixture = TestBed.createComponent(HostOverviewPage);
+        component = fixture.componentInstance;
+        fixture.componentRef.setInput('host', mockHost);
+        render();
+        getHostDeviceSummariesSpy.calls.reset();
+      });
+
+      it('reloads the devices and the Device Breakdown from the backend when the removal succeeds', () => {
+        const reload = new Subject<GetHostDeviceSummariesResponse>();
+        getHostDeviceSummariesSpy.and.returnValue(reload);
+
+        removal([missingDevice1]).subscribe();
+        render();
+
+        expect(decommissionSpy).toHaveBeenCalledOnceWith(mockHost.hostName, [
+          'missing-1',
+        ]);
+        expect(snackBarSpy.showSuccess).toHaveBeenCalledOnceWith(
+          '1 device removed successfully.\nIt may take a few minutes to take effect on the UI side.',
+        );
+        expect(getHostDeviceSummariesSpy).toHaveBeenCalledOnceWith(
+          mockHost.hostName,
+        );
+        // The loaded rows and counts stay under the progress bar meanwhile.
+        expect(query('.device-loading-bar')).not.toBeNull();
+        expect(rowIds()).toEqual(['device-1', 'missing-1', 'missing-2']);
+        expect(query('.device-breakdown-total')!.textContent!.trim()).toBe(
+          '3 total',
+        );
+
+        reload.next(devicesResponse([mockDevice1, missingDevice2]));
+        render();
+
+        expect(query('.device-loading-bar')).toBeNull();
+        expect(rowIds()).toEqual(['device-1', 'missing-2']);
+        expect(query('.device-toolbar-header')!.textContent).toContain(
+          'Total Devices (2)',
+        );
+        expect(query('.device-breakdown-total')!.textContent!.trim()).toBe(
+          '2 total',
+        );
+      });
+
+      it('shows the devices that the backend returns, without hiding the removed ones itself', () => {
+        // The backend still lists the removed device.
+        removal([missingDevice1]).subscribe();
+        render();
+
+        expect(getHostDeviceSummariesSpy).toHaveBeenCalledTimes(1);
+        expect(rowIds()).toEqual(['device-1', 'missing-1', 'missing-2']);
+        expect(query('.device-breakdown-total')!.textContent!.trim()).toBe(
+          '3 total',
+        );
+      });
+
+      it('reports the error and does not reload the devices when the removal fails', () => {
+        decommissionSpy.and.returnValue(
+          throwError(() => new Error('permission denied')),
+        );
+        const dialogFailed = jasmine.createSpy('dialogFailed');
+
+        removal([missingDevice1, missingDevice2]).subscribe({
+          error: dialogFailed,
+        });
+        render();
+
+        expect(snackBarSpy.showError).toHaveBeenCalledOnceWith(
+          'Failed to remove 2 devices: permission denied',
+        );
+        expect(snackBarSpy.showSuccess).not.toHaveBeenCalled();
+        // The confirmation dialog stays open when its request fails.
+        expect(dialogFailed).toHaveBeenCalled();
+        expect(getHostDeviceSummariesSpy).not.toHaveBeenCalled();
+        expect(rowIds()).toEqual(['device-1', 'missing-1', 'missing-2']);
+        expect(query('.device-breakdown-total')!.textContent!.trim()).toBe(
+          '3 total',
+        );
+      });
+
+      it('drops the selection of devices that the reload replaces', () => {
+        const reload = new Subject<GetHostDeviceSummariesResponse>();
+        getHostDeviceSummariesSpy.and.returnValue(reload);
+        component.selection.select(mockDevice1, missingDevice1);
+
+        removal([missingDevice1]).subscribe();
+
+        expect(component.selection.isEmpty()).toBeTrue();
+
+        // A row picked while the reload is in flight belongs to the old list.
+        component.selection.select(missingDevice1);
+        reload.next(devicesResponse([mockDevice1, missingDevice2]));
+        render();
+
+        expect(component.selection.isEmpty()).toBeTrue();
+        expect(component.decommissionMissingCount()).toBe(0);
+        expect(query('.selected-text')).toBeNull();
+      });
+
+      it('keeps the rows while the same host reloads', () => {
+        getHostDeviceSummariesSpy.and.returnValue(
+          new Subject<GetHostDeviceSummariesResponse>(),
+        );
+
+        // A refresh passes a new object for the same host.
+        fixture.componentRef.setInput('host', {...mockHost});
+        render();
+
+        expect(query('.device-loading-bar')).not.toBeNull();
+        expect(rowIds()).toEqual(['device-1', 'missing-1', 'missing-2']);
+      });
+
+      it('does not show the devices of the previous host while another host loads', () => {
+        getHostDeviceSummariesSpy.and.returnValue(
+          new Subject<GetHostDeviceSummariesResponse>(),
+        );
+
+        fixture.componentRef.setInput('host', {
+          ...mockHost,
+          hostName: 'host-b-2.prod.example.com',
+        });
+        render();
+
+        expect(query('.device-loading-bar')).not.toBeNull();
+        expect(rowIds()).toEqual([]);
+        expect(query('.no-devices-text')).toBeNull();
+      });
     });
 
     it('keeps bulk config disabled when CONFIG_SERVICE is not provided', async () => {

@@ -1,10 +1,5 @@
-import {CommonModule} from '@angular/common';
-import {
-  ChangeDetectionStrategy,
-  Component,
-  inject,
-  OnInit,
-} from '@angular/core';
+import {AsyncPipe} from '@angular/common';
+import {ChangeDetectionStrategy, Component, inject} from '@angular/core';
 import {MAT_DIALOG_DATA} from '@angular/material/dialog';
 import {tap} from 'rxjs/operators';
 
@@ -22,18 +17,18 @@ import {HostManaged} from './host_managed/host_managed';
  */
 @Component({
   selector: 'app-device-config',
-  standalone: true,
   templateUrl: './device_config.ng.html',
   styleUrl: './device_config.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, HostManaged, DeviceEmpty, DeviceSettings],
+  imports: [AsyncPipe, HostManaged, DeviceEmpty, DeviceSettings],
 })
-export class DeviceConfig implements OnInit {
+export class DeviceConfig {
   readonly data = inject<{
     deviceId: string;
     hostName: string;
     hostIp: string;
     universe?: string;
+    onSuccess?: () => void;
   }>(MAT_DIALOG_DATA);
   private readonly configService = inject(CONFIG_SERVICE);
   private readonly deviceConfigStateService = inject(DeviceConfigStateService);
@@ -50,6 +45,4 @@ export class DeviceConfig implements OnInit {
         }
       }),
     );
-
-  ngOnInit() {}
 }

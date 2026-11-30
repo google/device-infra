@@ -1,22 +1,18 @@
-import {CommonModule} from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
   computed,
   DestroyRef,
   inject,
-  Input,
   input,
-  OnInit,
+  linkedSignal,
   signal,
 } from '@angular/core';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
-import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {
   MAT_DIALOG_DATA,
   MatDialog,
-  MatDialogModule,
   MatDialogRef,
   MatDialogState,
 } from '@angular/material/dialog';
@@ -25,11 +21,6 @@ import {MatMenuModule} from '@angular/material/menu';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {finalize} from 'rxjs/operators';
 
-import {ActionErrorContent} from '@deviceinfra/app/shared/components/action_error_content/action_error_content';
-import {
-  DEFAULT_DEVICE_CONFIG,
-  DEFAULT_DEVICE_CONFIG_UI_STATUS,
-} from '../../../../../core/constants/device_config_constants';
 import {
   type CheckDeviceConfigPermissionResult,
   ConfigSection,
@@ -45,6 +36,7 @@ import {
   normalizeDeviceConfig,
   normalizeDeviceConfigUiStatus,
 } from '../../../../../core/utils/device_config_utils';
+import {ActionErrorContent} from '../../../../../shared/components/action_error_content/action_error_content';
 import {Footer} from '../../../../../shared/components/config_common/footer/footer';
 import {ConfirmDialog} from '../../../../../shared/components/confirm_dialog/confirm_dialog';
 import {Dialog} from '../../../../../shared/components/dialog/dialog';
@@ -68,14 +60,10 @@ import {Wifi} from '../steps/wifi/wifi';
  */
 @Component({
   selector: 'app-device-settings',
-  standalone: true,
   templateUrl: './device_settings.ng.html',
   styleUrl: './device_settings.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
-    FormsModule,
-    MatDialogModule,
     MatProgressSpinnerModule,
     MatButtonModule,
     MatMenuModule,
@@ -88,7 +76,7 @@ import {Wifi} from '../steps/wifi/wifi';
     Stability,
   ],
 })
-export class DeviceSettings implements OnInit {
+export class DeviceSettings {
   readonly ConfigSection = ConfigSection;
 
   private readonly dialog = inject(MatDialog); // to open confirm dialog
@@ -119,9 +107,10 @@ export class DeviceSettings implements OnInit {
   private readonly saveInterceptors = useSaveInterceptors();
   private readonly dialogData = inject(MAT_DIALOG_DATA, {optional: true}) as {
     deviceId: string;
-    config: DeviceConfig;
+    config?: DeviceConfig;
     universe?: string;
     hostName?: string;
+    onSuccess?: () => void;
   } | null;
 
   private readonly configService = inject(CONFIG_SERVICE);
@@ -141,50 +130,40 @@ export class DeviceSettings implements OnInit {
     () => this.dialogData?.hostName || this.hostNameInput(),
   );
 
-  configInternal: DeviceConfig = DEFAULT_DEVICE_CONFIG;
-
   /**
    * Input for the device configuration.
    * If any of the main sections are missing, they are filled with defaults.
    */
-  @Input()
-  set config(value: Partial<DeviceConfig>) {
-    this.configInternal = normalizeDeviceConfig(value as DeviceConfig);
-  }
+  readonly configInput = input<Partial<DeviceConfig> | undefined>(undefined, {
+    alias: 'config',
+  });
 
-  get config(): DeviceConfig {
-    return this.configInternal;
-  }
-
-  uiStatusInternal = signal<DeviceConfigUiStatus>(
-    DEFAULT_DEVICE_CONFIG_UI_STATUS,
+  readonly config = computed<DeviceConfig>(() =>
+    normalizeDeviceConfig(
+      this.dialogData?.config ?? this.configInput() ?? null,
+    ),
   );
 
   /**
    * Input for configuring the UI visibility/editability status of each section.
-   * Intercepts and normalizes raw values, and redirects the active section to
-   * the first visible item if the currently active section becomes hidden
-   * page-wise.
-   *
-   * Note: The getter and setter must remain physically adjacent in the class
-   * block. If separated by a class field, TypeScript and esbuild (under
-   * useDefineForClassFields) can fail to merge the accessor descriptors,
-   * resulting in 'uiStatus' being treated as a read-only property in the
-   * compiled open-source environment.
+   * When omitted, falls back to the cached status from DeviceConfigStateService.
    */
-  @Input()
-  set uiStatus(value: Partial<DeviceConfigUiStatus> | undefined) {
-    this.uiStatusInternal.set(normalizeDeviceConfigUiStatus(value));
-    this.adjustActiveSection();
-  }
+  readonly uiStatusInput = input<Partial<DeviceConfigUiStatus> | undefined>(
+    undefined,
+    {alias: 'uiStatus'},
+  );
 
-  get uiStatus(): DeviceConfigUiStatus {
-    return this.computedUiStatus();
-  }
+  private readonly baseUiStatus = computed<DeviceConfigUiStatus>(() => {
+    const inputStatus = this.uiStatusInput();
+    if (inputStatus !== undefined) {
+      return normalizeDeviceConfigUiStatus(inputStatus);
+    }
+    return this.deviceConfigStateService.getUiStatus(this.deviceId());
+  });
 
-  private readonly computedUiStatus = computed<DeviceConfigUiStatus>(() => {
-    const hasPerm = this.hasPermission() ?? false;
-    const internal = this.uiStatusInternal();
+  readonly uiStatus = computed<DeviceConfigUiStatus>(() => {
+    const hasPerm = this.hasPermission();
+    const internal = this.baseUiStatus();
 
     if (this.saving()) {
       const savingStatus = {
@@ -254,37 +233,50 @@ export class DeviceSettings implements OnInit {
     },
   ];
 
-  get navList() {
+  readonly navList = computed(() => {
+    const status = this.uiStatus();
     return this.allNavItems.filter((nav) => {
       switch (nav.id) {
         case ConfigSection.PERMISSIONS:
-          return this.uiStatus.permissions.visible;
+          return status.permissions.visible;
         case ConfigSection.WIFI:
-          return this.uiStatus.wifi.visible;
+          return status.wifi.visible;
         case ConfigSection.DIMENSIONS:
-          return this.uiStatus.dimensions.visible;
+          return status.dimensions.visible;
         case ConfigSection.STABILITY:
-          return this.uiStatus.settings.visible;
+          return status.settings.visible;
         default:
           return true;
       }
     });
-  }
+  });
 
-  activeSection = signal<ConfigSection>(ConfigSection.PERMISSIONS);
+  readonly activeSection = linkedSignal<
+    Array<{id: ConfigSection; icon: string; label: string}>,
+    ConfigSection
+  >({
+    source: this.navList,
+    computation: (visibleSections, previous) => {
+      const current = previous?.value ?? ConfigSection.PERMISSIONS;
+      if (
+        visibleSections.length > 0 &&
+        !visibleSections.some((nav) => nav.id === current)
+      ) {
+        return visibleSections[0].id;
+      }
+      return current;
+    },
+  });
 
-  private adjustActiveSection() {
-    const visibleSections = this.navList;
-    if (
-      visibleSections.length > 0 &&
-      !visibleSections.find((nav) => nav.id === this.activeSection())
-    ) {
-      this.activeSection.set(visibleSections[0].id);
-    }
-  }
-
-  private originalConfig: DeviceConfig = this.config;
-  readonly newConfig = signal<DeviceConfig>(DEFAULT_DEVICE_CONFIG);
+  private readonly originalConfig = linkedSignal<DeviceConfig>(
+    () => objectUtils.deepCopy(this.config()) as DeviceConfig,
+  );
+  readonly newConfig = linkedSignal<DeviceConfig>(
+    () => objectUtils.deepCopy(this.config()) as DeviceConfig,
+  );
+  readonly isActiveCategoryDirty = computed(() =>
+    this.isCategoryDirty(this.activeSection()),
+  );
 
   updatePermissions(permissions: DeviceConfig['permissions']) {
     this.newConfig.update((c) => ({...c, permissions}));
@@ -308,22 +300,6 @@ export class DeviceSettings implements OnInit {
   saving = signal<boolean>(false);
   hasPermission = signal<boolean>(false);
 
-  ngOnInit() {
-    if (this.dialogData && this.dialogData.config) {
-      this.config = this.dialogData.config;
-    }
-
-    this.uiStatusInternal.set(
-      this.deviceConfigStateService.getUiStatus(this.deviceId()),
-    );
-    this.adjustActiveSection();
-
-    this.originalConfig = objectUtils.deepCopy(this.config) as DeviceConfig;
-    this.newConfig.set(objectUtils.deepCopy(this.config) as DeviceConfig);
-
-    this.isCategoryDirty(this.activeSection());
-  }
-
   setActiveSection(event: Event, section: string | ConfigSection) {
     const targetSection = section as ConfigSection;
     event.preventDefault();
@@ -334,7 +310,7 @@ export class DeviceSettings implements OnInit {
 
     if (
       targetSection !== this.activeSection() &&
-      this.isCategoryDirty(this.activeSection())
+      this.isActiveCategoryDirty()
     ) {
       const dialogData = {
         title: 'Unsaved Changes',
@@ -354,12 +330,10 @@ export class DeviceSettings implements OnInit {
         .subscribe((result) => {
           if (result === 'primary') {
             this.newConfig.set(
-              objectUtils.deepCopy(this.originalConfig) as DeviceConfig,
+              objectUtils.deepCopy(this.originalConfig()) as DeviceConfig,
             );
             this.activeSection.set(targetSection);
           }
-
-          return;
         });
     } else {
       this.activeSection.set(targetSection);
@@ -381,22 +355,24 @@ export class DeviceSettings implements OnInit {
   }
 
   isCategoryDirty(category: ConfigSection) {
+    const original = this.originalConfig();
+    const current = this.newConfig();
     const newDimensions = {
-      supported: this.newConfig().dimensions?.supported,
-      required: this.newConfig().dimensions?.required,
+      supported: current.dimensions?.supported,
+      required: current.dimensions?.required,
     };
 
     const originalMap: Partial<Record<ConfigSection, unknown>> = {
-      [ConfigSection.PERMISSIONS]: this.originalConfig.permissions,
-      [ConfigSection.WIFI]: this.originalConfig.wifi,
-      [ConfigSection.DIMENSIONS]: this.originalConfig.dimensions,
-      [ConfigSection.STABILITY]: this.originalConfig.settings,
+      [ConfigSection.PERMISSIONS]: original.permissions,
+      [ConfigSection.WIFI]: original.wifi,
+      [ConfigSection.DIMENSIONS]: original.dimensions,
+      [ConfigSection.STABILITY]: original.settings,
     };
     const newMap: Partial<Record<ConfigSection, unknown>> = {
-      [ConfigSection.PERMISSIONS]: this.newConfig().permissions,
-      [ConfigSection.WIFI]: this.newConfig().wifi,
+      [ConfigSection.PERMISSIONS]: current.permissions,
+      [ConfigSection.WIFI]: current.wifi,
       [ConfigSection.DIMENSIONS]: newDimensions,
-      [ConfigSection.STABILITY]: this.newConfig().settings,
+      [ConfigSection.STABILITY]: current.settings,
     };
 
     return (
@@ -420,9 +396,9 @@ export class DeviceSettings implements OnInit {
         const cleared = clearEmptyDimensions(this.newConfig().dimensions);
         this.updateDimensions(cleared);
         if (!this.isCategoryDirty(section)) {
-          this.originalConfig = objectUtils.deepCopy(
-            this.newConfig(),
-          ) as DeviceConfig;
+          this.originalConfig.set(
+            objectUtils.deepCopy(this.newConfig()) as DeviceConfig,
+          );
           return;
         }
         this.save(selfLockout, true);
@@ -453,8 +429,8 @@ export class DeviceSettings implements OnInit {
           this.saving.set(false);
         }),
       )
-      .subscribe(
-        (result) => {
+      .subscribe({
+        next: (result) => {
           // we used to also return 200 OK for failures, and put the error in the
           // response body.
           // But now, because of b/535368215, we prefer to throw an error in the
@@ -464,15 +440,16 @@ export class DeviceSettings implements OnInit {
             return;
           }
 
-          this.originalConfig = objectUtils.deepCopy(
-            this.newConfig(),
-          ) as DeviceConfig;
+          this.originalConfig.set(
+            objectUtils.deepCopy(this.newConfig()) as DeviceConfig,
+          );
+          this.dialogData?.onSuccess?.();
 
           this.dialogActions.success({
             showPermissionsHint: section === ConfigSection.PERMISSIONS,
           });
         },
-        (err) => {
+        error: (err) => {
           this.dialog.open(ActionErrorContent, {
             data: {
               errorMessage: getErrorMessage(err),
@@ -481,7 +458,7 @@ export class DeviceSettings implements OnInit {
             },
           });
         },
-      );
+      });
   }
 
   private getSectionTitle(section: ConfigSection): string {
@@ -501,7 +478,7 @@ export class DeviceSettings implements OnInit {
 
   discard() {
     this.newConfig.set(
-      objectUtils.deepCopy(this.originalConfig) as DeviceConfig,
+      objectUtils.deepCopy(this.originalConfig()) as DeviceConfig,
     );
   }
 }

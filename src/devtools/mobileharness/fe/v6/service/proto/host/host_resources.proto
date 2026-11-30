@@ -343,6 +343,43 @@ message DeviceSummary {
   bool has_device_error = 11;
 }
 
+// How many of a host's devices are in each health category, for the Device
+// Breakdown in the Host Detail Overview card. Devices are classified the same
+// way as for the device page and fleet search.
+message DeviceHealthBreakdown {
+  // Per-status device count within a health bucket.
+  message StatusBreakdown {
+    // Raw device status name, matching DeviceSummary.device_status.status
+    // (e.g., "IDLE", "BUSY", "MISSING").
+    string status = 1;
+    // The number of devices in this status.
+    int32 count = 2;
+  }
+
+  // One health category and the number of the host's devices in it.
+  message Bucket {
+    // The display title of the category, e.g., "In Service".
+    string title = 1;
+    // The number of devices in the category.
+    int32 count = 2;
+    // Presentation intent that the frontend maps to a color. Unspecified for
+    // the Unknown category.
+    device.UiState ui_state = 3;
+    // Share of the host's devices in percent (0-100).
+    float percent = 4;
+    // Per-status breakdown within the category, in canonical DeviceStatus
+    // order.
+    repeated StatusBreakdown status_breakdown = 5;
+  }
+
+  // The number of devices on the host.
+  int32 total = 1;
+  // The categories that have devices, in display order: In Service, In
+  // Transition, In Auto Recovery, Needs Manual Repair, Quarantined, and
+  // Unknown.
+  repeated Bucket buckets = 2;
+}
+
 // Types of proxy supported by devices.
 enum DeviceProxyType {
   DEVICE_PROXY_TYPE_UNSPECIFIED = 0;
