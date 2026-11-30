@@ -24,9 +24,11 @@ import com.google.common.flogger.FluentLogger;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.devtools.mobileharness.fe.v6.service.device.provider.DeviceOpsStubProvider;
+import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.CommandResult;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.GetHostDebugInfoRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.GetHostDebugInfoResponse;
+import com.google.devtools.mobileharness.fe.v6.service.util.FeatureManagerFactory;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.devtools.mobileharness.infra.lab.rpc.stub.DeviceOpsStub;
 import com.google.protobuf.util.Timestamps;
@@ -41,12 +43,16 @@ public final class GetHostDebugInfoHandler {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   private final DeviceOpsStubProvider deviceOpsStubProvider;
+  private final FeatureManagerFactory featureManagerFactory;
   private final InstantSource instantSource;
 
   @Inject
   GetHostDebugInfoHandler(
-      DeviceOpsStubProvider deviceOpsStubProvider, InstantSource instantSource) {
+      DeviceOpsStubProvider deviceOpsStubProvider,
+      FeatureManagerFactory featureManagerFactory,
+      InstantSource instantSource) {
     this.deviceOpsStubProvider = deviceOpsStubProvider;
+    this.featureManagerFactory = featureManagerFactory;
     this.instantSource = instantSource;
   }
 
@@ -54,12 +60,20 @@ public final class GetHostDebugInfoHandler {
       GetHostDebugInfoRequest request, UniverseScope universe) {
     String hostName = request.getHostName();
 
-    // 1. Validate universe
+    // 1. Validate universe and feature
     if (!(universe instanceof UniverseScope.SelfUniverse)) {
       return immediateFailedFuture(
           new IllegalArgumentException(
               "GetHostDebugInfo is only supported for Scenario 1 (google_1p). Current universe: "
                   + universe));
+    }
+
+    // The UI hides host debug info when the feature is disabled (e.g., in OSS). Reject direct RPCs
+    // too, so that they can't run debug commands on the lab server.
+    if (!featureManagerFactory.create(universe).isHostDebugFeatureEnabled()) {
+      return immediateFailedFuture(
+          FeServiceException.unimplemented(
+              "GetHostDebugInfo is not supported in this environment."));
     }
 
     logger.atInfo().log("Getting host debug info for host %s in universe %s", hostName, universe);
