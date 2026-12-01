@@ -68,14 +68,6 @@ public interface ApiConfig {
   /** Gets the required dimensions of the given device. */
   List<StrPair> getRequiredDimensions(String deviceControlId);
 
-  /**
-   * Gets all over ssh devices info.
-   *
-   * @deprecated Use {@link #getOverSshDevices()} instead.
-   */
-  @Deprecated
-  Map<String, List<String>> getOverSshDevice();
-
   /** Gets all configured over-SSH devices. */
   ImmutableList<OverSshDevice> getOverSshDevices();
 

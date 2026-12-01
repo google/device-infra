@@ -43,7 +43,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -253,19 +252,6 @@ public class ApiConfigV5 implements ApiConfig {
   @Override
   public List<String> getOverTcpDeviceControlIds() {
     return labConfig.getOverTcpIpList();
-  }
-
-  @Override
-  @Deprecated
-  public Map<String, List<String>> getOverSshDevice() {
-    Map<String, List<String>> sshDeviceInfo = new HashMap<>();
-    List<OverSshDevice> sshDeviceList = labConfig.getOverSshList();
-    for (OverSshDevice device : sshDeviceList) {
-      sshDeviceInfo.putIfAbsent(
-          device.getIpAddress(),
-          ImmutableList.of(device.getUsername(), device.getPassword(), device.getSshDeviceType()));
-    }
-    return sshDeviceInfo;
   }
 
   @Override
