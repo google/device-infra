@@ -27,8 +27,14 @@ import com.google.devtools.mobileharness.api.model.proto.Device.DeviceStatus;
 import com.google.devtools.mobileharness.api.model.proto.Lab.LabLocator;
 import com.google.devtools.mobileharness.api.model.proto.Lab.LabServerFeature;
 import com.google.devtools.mobileharness.api.model.proto.Lab.LabStatus;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceGroup;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceGroupKey;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceGroupKey.HasDimensionValue;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceGroupKey.HasDimensionValue.NoDimensionValue;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceGroupResult;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceList;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.GroupedDevices;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabData;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery;
@@ -42,6 +48,7 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery.
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery.Mask.DeviceInfoMask.DimensionsMask;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery.Mask.LabInfoMask;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult.DeviceView;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult.LabView;
 import com.google.devtools.mobileharness.shared.util.filter.CompiledDeviceInfoMask;
 import com.google.devtools.mobileharness.shared.util.filter.CompiledLabInfoMask;
@@ -169,23 +176,8 @@ public final class LabInfoProviderTest {
   }
 
   @Test
-  public void createNewLabQueryResult_pushdownDisabled_callsUnmaskedOverloadAndTrimsPostBuild()
+  public void createNewLabQueryResult_maskedQuery_matchesBetweenDefaultAndMaskedBuilderProviders()
       throws Exception {
-    LabInfoProvider unmaskedOnlyProvider =
-        new LabInfoProvider() {
-          @Override
-          public LabView getLabInfos(Filter filter) {
-            return FULL_VIEW;
-          }
-
-          @Override
-          public LabView getLabInfos(
-              Filter filter,
-              CompiledLabInfoMask labInfoMask,
-              CompiledDeviceInfoMask deviceInfoMask) {
-            throw new AssertionError("Masked overload should not be called when pushdown is off");
-          }
-        };
     LabQuery query =
         LabQuery.newBuilder()
             .setMask(
@@ -198,32 +190,45 @@ public final class LabInfoProviderTest {
                             .setFieldMask(FieldMask.newBuilder().addPaths("device_status"))))
             .build();
 
-    LabQueryResult pushdownOffResult =
-        LabQueryUtils.createNewLabQueryResult(
-            query, unmaskedOnlyProvider, /* useProjectionPushdown= */ false);
-    LabQueryResult pushdownOnResult =
-        LabQueryUtils.createNewLabQueryResult(
-            query, MASKED_BUILDER_PROVIDER, /* useProjectionPushdown= */ true);
+    LabQueryResult defaultProviderResult =
+        LabQueryUtils.createNewLabQueryResult(query, FULL_VIEW_PROVIDER);
+    LabQueryResult maskedBuilderResult =
+        LabQueryUtils.createNewLabQueryResult(query, MASKED_BUILDER_PROVIDER);
 
-    assertThat(pushdownOffResult.toBuilder().clearTimestamp().build())
-        .isEqualTo(pushdownOnResult.toBuilder().clearTimestamp().build());
+    LabQueryResult expected =
+        LabQueryResult.newBuilder()
+            .setLabView(
+                LabView.newBuilder()
+                    .setLabTotalCount(1)
+                    .addLabData(
+                        LabData.newBuilder()
+                            .setLabInfo(LabInfo.newBuilder().setLabStatus(LabStatus.LAB_RUNNING))
+                            .setDeviceList(
+                                DeviceList.newBuilder()
+                                    .setDeviceTotalCount(1)
+                                    .addDeviceInfo(
+                                        DeviceInfo.newBuilder()
+                                            .setDeviceStatus(DeviceStatus.IDLE)))))
+            .build();
+    assertThat(defaultProviderResult.toBuilder().clearTimestamp().build()).isEqualTo(expected);
+    assertThat(maskedBuilderResult.toBuilder().clearTimestamp().build()).isEqualTo(expected);
   }
 
   @Test
   public void
-      createNewLabQueryResult_deviceViewGroupByWithDimensionWhitelist_matchesBetweenPushdownOnAndOff()
+      createNewLabQueryResult_deviceViewGroupByWithDimensionWhitelist_matchesBetweenDefaultAndMaskedBuilderProviders()
           throws Exception {
+    DeviceGroupOperation groupBySdk =
+        DeviceGroupOperation.newBuilder()
+            .setDeviceGroupCondition(
+                DeviceGroupCondition.newBuilder()
+                    .setSingleDimensionValue(
+                        SingleDimensionValue.newBuilder().setDimensionName("sdk")))
+            .build();
     LabQuery query =
         LabQuery.newBuilder()
             .setDeviceViewRequest(
-                DeviceViewRequest.newBuilder()
-                    .addDeviceGroupOperation(
-                        DeviceGroupOperation.newBuilder()
-                            .setDeviceGroupCondition(
-                                DeviceGroupCondition.newBuilder()
-                                    .setSingleDimensionValue(
-                                        SingleDimensionValue.newBuilder()
-                                            .setDimensionName("sdk")))))
+                DeviceViewRequest.newBuilder().addDeviceGroupOperation(groupBySdk))
             .setMask(
                 Mask.newBuilder()
                     .setLabInfoMask(
@@ -238,14 +243,67 @@ public final class LabInfoProviderTest {
                                 DimensionsMask.newBuilder().addDimensionNames("model"))))
             .build();
 
-    LabQueryResult pushdownOffResult =
-        LabQueryUtils.createNewLabQueryResult(
-            query, MASKED_BUILDER_PROVIDER, /* useProjectionPushdown= */ false);
-    LabQueryResult pushdownOnResult =
-        LabQueryUtils.createNewLabQueryResult(
-            query, MASKED_BUILDER_PROVIDER, /* useProjectionPushdown= */ true);
+    LabQueryResult defaultProviderResult =
+        LabQueryUtils.createNewLabQueryResult(query, FULL_VIEW_PROVIDER);
+    LabQueryResult maskedBuilderResult =
+        LabQueryUtils.createNewLabQueryResult(query, MASKED_BUILDER_PROVIDER);
 
-    assertThat(pushdownOffResult.toBuilder().clearTimestamp().build())
-        .isEqualTo(pushdownOnResult.toBuilder().clearTimestamp().build());
+    LabQueryResult expected =
+        LabQueryResult.newBuilder()
+            .setDeviceView(
+                DeviceView.newBuilder()
+                    .setGroupedDevices(
+                        GroupedDevices.newBuilder()
+                            .setDeviceGroupResult(
+                                DeviceGroupResult.newBuilder()
+                                    .setDeviceGroupOperation(groupBySdk)
+                                    .setDeviceGroupTotalCount(2)
+                                    .addDeviceGroup(
+                                        DeviceGroup.newBuilder()
+                                            .setDeviceGroupKey(
+                                                DeviceGroupKey.newBuilder()
+                                                    .setHasDimensionValue(
+                                                        HasDimensionValue.newBuilder()
+                                                            .setDimensionName("sdk")
+                                                            .setNoDimensionValue(
+                                                                NoDimensionValue
+                                                                    .getDefaultInstance())))
+                                            .setGroupedDevices(
+                                                GroupedDevices.newBuilder()
+                                                    .setDeviceList(
+                                                        DeviceList.newBuilder()
+                                                            .setDeviceTotalCount(0))))
+                                    .addDeviceGroup(
+                                        DeviceGroup.newBuilder()
+                                            .setDeviceGroupKey(
+                                                DeviceGroupKey.newBuilder()
+                                                    .setHasDimensionValue(
+                                                        HasDimensionValue.newBuilder()
+                                                            .setDimensionName("sdk")
+                                                            .setDimensionValue("34")))
+                                            .setGroupedDevices(
+                                                GroupedDevices.newBuilder()
+                                                    .setDeviceList(
+                                                        DeviceList.newBuilder()
+                                                            .setDeviceTotalCount(1)
+                                                            .addDeviceInfo(
+                                                                DeviceInfo.newBuilder()
+                                                                    .setDeviceStatus(
+                                                                        DeviceStatus.IDLE)
+                                                                    .setDeviceFeature(
+                                                                        DeviceFeature.newBuilder()
+                                                                            .setCompositeDimension(
+                                                                                DeviceCompositeDimension
+                                                                                    .newBuilder()
+                                                                                    .addSupportedDimension(
+                                                                                        DeviceDimension
+                                                                                            .newBuilder()
+                                                                                            .setName(
+                                                                                                "model")
+                                                                                            .setValue(
+                                                                                                "pixel")))))))))))
+            .build();
+    assertThat(defaultProviderResult.toBuilder().clearTimestamp().build()).isEqualTo(expected);
+    assertThat(maskedBuilderResult.toBuilder().clearTimestamp().build()).isEqualTo(expected);
   }
 }
