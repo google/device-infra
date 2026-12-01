@@ -20,12 +20,13 @@ import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import java.util.List;
 import java.util.Map;
 
-/** Interface for fetching and updating device and lab configurations. */
+/** Interface for fetching and updating device, lab, and global configurations. */
 public interface ConfigurationProvider {
   ListenableFuture<ConfigResult<DeviceConfig>> getDeviceConfig(
       String deviceId, UniverseScope universe);
@@ -34,6 +35,11 @@ public interface ConfigurationProvider {
       List<String> deviceIds, UniverseScope universe);
 
   ListenableFuture<ConfigResult<LabConfig>> getLabConfig(String hostName, UniverseScope universe);
+
+  default ListenableFuture<ConfigResult<GlobalConfig>> getGlobalConfig(UniverseScope universe) {
+    return immediateFailedFuture(
+        new UnsupportedOperationException("getGlobalConfig is not implemented"));
+  }
 
   ListenableFuture<Void> updateDeviceConfig(
       String deviceId, DeviceConfig deviceConfig, UniverseScope universe);
@@ -52,4 +58,15 @@ public interface ConfigurationProvider {
 
   ListenableFuture<Void> updateLabConfig(
       String hostName, LabConfig labConfig, UniverseScope universe);
+
+  default ListenableFuture<Void> updateGlobalConfig(
+      GlobalConfig globalConfig, UniverseScope universe) {
+    return immediateFailedFuture(
+        new UnsupportedOperationException("updateGlobalConfig is not implemented"));
+  }
+
+  default ListenableFuture<Void> deleteGlobalConfig(UniverseScope universe) {
+    return immediateFailedFuture(
+        new UnsupportedOperationException("deleteGlobalConfig is not implemented"));
+  }
 }
