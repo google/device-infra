@@ -25,9 +25,18 @@ option java_package = "com.google.devtools.mobileharness.fe.v6.service.proto.con
 option java_multiple_files = true;
 option java_outer_classname = "ConfigServiceProto";
 
-// Service definition for configuration management operations.
+// Service definition for device and host configuration operations across both
+// Google-internal (1P) and OSS/ATS deployments.
+//
+// Each RPC documents its deployment scope:
+//   * 1P only: served only by InternalFeServer.
+//   * 1P primary: served by both servers, and ATS dialogs use dedicated RPCs.
+//   * 1P and ATS: served by both InternalFeServer and OssFeServer.
+//   * ATS only: served only by OssFeServer (returns UNIMPLEMENTED in 1P).
 service ConfigService {
   // Retrieves the configuration for a specific device.
+  //
+  // Deployment scope: 1P primary (ATS dialogs use GetDeviceDimensionConfig).
   rpc GetDeviceConfig(GetDeviceConfigRequest)
       returns (GetDeviceConfigResponse) {
     option (google.api.http) = {
@@ -36,6 +45,8 @@ service ConfigService {
   }
 
   // Checks if the current user has permission to modify device configuration.
+  //
+  // Deployment scope: 1P only (OSS/ATS always grants access).
   rpc CheckDeviceConfigPermission(CheckDeviceConfigPermissionRequest)
       returns (CheckDeviceConfigPermissionResponse) {
     option (google.api.http) = {
@@ -45,6 +56,8 @@ service ConfigService {
   }
 
   // Updates the configuration for a specific device.
+  //
+  // Deployment scope: 1P primary (ATS dialogs use UpdateDeviceDimensionConfig).
   rpc UpdateDeviceConfig(UpdateDeviceConfigRequest)
       returns (UpdateDeviceConfigResponse) {
     option (google.api.http) = {
@@ -54,6 +67,8 @@ service ConfigService {
   }
 
   // Retrieves a list of recommended Wi-Fi networks.
+  //
+  // Deployment scope: 1P only.
   rpc GetRecommendedWifi(GetRecommendedWifiRequest)
       returns (GetRecommendedWifiResponse) {
     option (google.api.http) = {
@@ -62,6 +77,8 @@ service ConfigService {
   }
 
   // Retrieves the default DeviceConfig set at the host level.
+  //
+  // Deployment scope: 1P primary.
   rpc GetHostDefaultDeviceConfig(GetHostDefaultDeviceConfigRequest)
       returns (GetHostDefaultDeviceConfigResponse) {
     option (google.api.http) = {
@@ -71,6 +88,9 @@ service ConfigService {
   }
 
   // Retrieves the configuration and UI control status for a specific host.
+  //
+  // Deployment scope: 1P primary (ATS dialogs use GetHostWifiConfig and
+  // BatchGetHostWifiConfigs).
   rpc GetHostConfig(GetHostConfigRequest) returns (GetHostConfigResponse) {
     option (google.api.http) = {
       get: "/v6/hosts/{host_name}/config"
@@ -78,6 +98,8 @@ service ConfigService {
   }
 
   // Checks if the current user has permission to modify host configuration.
+  //
+  // Deployment scope: 1P only (OSS/ATS always grants access).
   rpc CheckHostConfigPermission(CheckHostConfigPermissionRequest)
       returns (CheckHostConfigPermissionResponse) {
     option (google.api.http) = {
@@ -87,6 +109,9 @@ service ConfigService {
   }
 
   // Updates the configuration for a specific host.
+  //
+  // Deployment scope: 1P primary (ATS dialogs use UpdateHostWifiConfig and
+  // BatchUpdateHostWifiConfigs).
   rpc UpdateHostConfig(UpdateHostConfigRequest)
       returns (UpdateHostConfigResponse) {
     option (google.api.http) = {
@@ -96,6 +121,8 @@ service ConfigService {
   }
 
   // Unlocks the host properties by disabling Config Pusher management.
+  //
+  // Deployment scope: 1P only.
   rpc UnlockHostProperties(UnlockHostPropertiesRequest)
       returns (UnlockHostPropertiesResponse) {
     option (google.api.http) = {
@@ -132,6 +159,7 @@ service ConfigService {
   // Retrieves curated dimensions available for batch configuration in the
   // selection toolbar.
   //
+  // Deployment scope: 1P and ATS.
   // Deprecated: use GetBatchConfigOptions instead.
   rpc GetConfigurableDimensions(GetConfigurableDimensionsRequest)
       returns (GetConfigurableDimensionsResponse) {
@@ -145,6 +173,7 @@ service ConfigService {
   // selected devices and across the fleet) along with the system-detected
   // dimension blocklist for Step 1 of custom dimension configuration.
   //
+  // Deployment scope: 1P and ATS.
   // Deprecated: use GetBatchConfigDimensionKeySuggestions instead.
   rpc BatchGetConfigurableDimensionKeys(
       BatchGetConfigurableDimensionKeysRequest)
@@ -158,6 +187,8 @@ service ConfigService {
 
   // Retrieves fleet-wide candidate value-sets for a specific (dimension_name,
   // dimension_list) target.
+  //
+  // Deployment scope: 1P and ATS.
   rpc GetDimensionValueSuggestions(GetDimensionValueSuggestionsRequest)
       returns (GetDimensionValueSuggestionsResponse) {
     option (google.api.http) = {
@@ -167,6 +198,8 @@ service ConfigService {
 
   // Retrieves current values and change status for the selected devices under a
   // specific (dimension_name, dimension_list) target.
+  //
+  // Deployment scope: 1P and ATS.
   rpc BatchGetDeviceDimensionConfigs(BatchGetDeviceDimensionConfigsRequest)
       returns (BatchGetDeviceDimensionConfigsResponse) {
     option (google.api.http) = {
@@ -177,6 +210,8 @@ service ConfigService {
 
   // Replaces or clears the value-set for a specific (dimension_name,
   // dimension_list) target across the selected devices.
+  //
+  // Deployment scope: 1P and ATS.
   rpc BatchUpdateDeviceDimensionConfigs(
       BatchUpdateDeviceDimensionConfigsRequest)
       returns (BatchUpdateDeviceDimensionConfigsResponse) {
@@ -187,6 +222,9 @@ service ConfigService {
   }
 
   // Retrieves fleet-wide candidate Wi-Fi networks ranked by device_count.
+  //
+  // Deployment scope: 1P and ATS (ATS manages Wi-Fi per host with
+  // GetHostWifiConfig and BatchGetHostWifiConfigs).
   rpc GetWifiSuggestions(GetWifiSuggestionsRequest)
       returns (GetWifiSuggestionsResponse) {
     option (google.api.http) = {
@@ -196,6 +234,9 @@ service ConfigService {
 
   // Retrieves current Wi-Fi configurations and change status for the selected
   // devices.
+  //
+  // Deployment scope: 1P and ATS (ATS manages Wi-Fi per host with
+  // BatchGetHostWifiConfigs and PreviewBatchHostWifiConfigUpdate).
   rpc BatchGetDeviceWifiConfigs(BatchGetDeviceWifiConfigsRequest)
       returns (BatchGetDeviceWifiConfigsResponse) {
     option (google.api.http) = {
@@ -206,10 +247,152 @@ service ConfigService {
 
   // Updates or clears the default Wi-Fi configuration across the selected
   // devices.
+  //
+  // Deployment scope: 1P and ATS (ATS manages Wi-Fi per host with
+  // BatchUpdateHostWifiConfigs).
   rpc BatchUpdateDeviceWifiConfigs(BatchUpdateDeviceWifiConfigsRequest)
       returns (BatchUpdateDeviceWifiConfigsResponse) {
     option (google.api.http) = {
       post: "/v6/devices:batchUpdateWifiConfigs"
+      body: "*"
+    };
+  }
+
+  // === Device config template ===
+
+  // Retrieves the controller's device config template with per-dimension
+  // differing device counts, curated keys, existing dimension keys on the
+  // controller, and dimension names that operators cannot configure.
+  //
+  // Deployment scope: ATS only (returns UNIMPLEMENTED in 1P).
+  rpc GetDeviceConfigTemplate(GetDeviceConfigTemplateRequest)
+      returns (GetDeviceConfigTemplateResponse) {
+    option (google.api.http) = {
+      get: "/v6/configs/device-template"
+    };
+  }
+
+  // Replaces the controller's device config template (an empty dimension list
+  // clears the template) and returns the dimension-level changes against the
+  // previous template.
+  //
+  // Deployment scope: ATS only (returns UNIMPLEMENTED in 1P).
+  rpc UpdateDeviceConfigTemplate(UpdateDeviceConfigTemplateRequest)
+      returns (UpdateDeviceConfigTemplateResponse) {
+    option (google.api.http) = {
+      post: "/v6/configs/device-template:update"
+      body: "*"
+    };
+  }
+
+  // Retrieves the existing devices whose configured values for one dimension
+  // differ from what the saved template gives a new device, grouped by their
+  // current values. A dimension the template does not set targets no values.
+  //
+  // Deployment scope: ATS only (returns UNIMPLEMENTED in 1P).
+  rpc GetDeviceConfigTemplateDrift(GetDeviceConfigTemplateDriftRequest)
+      returns (GetDeviceConfigTemplateDriftResponse) {
+    option (google.api.http) = {
+      get: "/v6/configs/device-template:drift"
+    };
+  }
+
+  // Applies template values to explicitly selected devices, one entry per
+  // dimension, writing each device configuration once.
+  //
+  // Deployment scope: ATS only (returns UNIMPLEMENTED in 1P).
+  rpc ApplyDeviceConfigTemplate(ApplyDeviceConfigTemplateRequest)
+      returns (ApplyDeviceConfigTemplateResponse) {
+    option (google.api.http) = {
+      post: "/v6/configs/device-template:apply"
+      body: "*"
+    };
+  }
+
+  // === Single-device dimensions ===
+
+  // Retrieves one device's configured supported and required dimensions with
+  // the curated keys, existing dimension keys on the controller, dimension
+  // names that operators cannot configure, and whether the current user can
+  // update the device.
+  //
+  // Deployment scope: ATS only (returns UNIMPLEMENTED in 1P).
+  rpc GetDeviceDimensionConfig(GetDeviceDimensionConfigRequest)
+      returns (GetDeviceDimensionConfigResponse) {
+    option (google.api.http) = {
+      get: "/v6/devices/{device_id}/config/dimensions"
+    };
+  }
+
+  // Replaces one device's configured supported and required dimensions while
+  // preserving subdevice_dimensions and unrelated DeviceConfig fields.
+  //
+  // Deployment scope: ATS only (returns UNIMPLEMENTED in 1P).
+  rpc UpdateDeviceDimensionConfig(UpdateDeviceDimensionConfigRequest)
+      returns (UpdateDeviceDimensionConfigResponse) {
+    option (google.api.http) = {
+      post: "/v6/devices/{device_id}/config/dimensions:update"
+      body: "*"
+    };
+  }
+
+  // === Host Wi-Fi ===
+
+  // Retrieves one host's configured Wi-Fi, whether the current user can update
+  // it, and the networks configured on other hosts.
+  //
+  // Deployment scope: ATS only (returns UNIMPLEMENTED in 1P).
+  rpc GetHostWifiConfig(GetHostWifiConfigRequest)
+      returns (GetHostWifiConfigResponse) {
+    option (google.api.http) = {
+      get: "/v6/hosts/{host_name}/config/wifi"
+    };
+  }
+
+  // Retrieves the configured Wi-Fi of the selected hosts grouped by network,
+  // the selected hosts that cannot be updated, and the networks configured on
+  // hosts outside the selection.
+  //
+  // Deployment scope: ATS only (returns UNIMPLEMENTED in 1P).
+  rpc BatchGetHostWifiConfigs(BatchGetHostWifiConfigsRequest)
+      returns (BatchGetHostWifiConfigsResponse) {
+    option (google.api.http) = {
+      post: "/v6/hosts:batchGetWifiConfigs"
+      body: "*"
+    };
+  }
+
+  // Previews setting or clearing Wi-Fi on the selected hosts: the hosts that
+  // would change grouped by their current network, the number of hosts that
+  // already match, and the hosts that cannot be updated.
+  //
+  // Deployment scope: ATS only (returns UNIMPLEMENTED in 1P).
+  rpc PreviewBatchHostWifiConfigUpdate(PreviewBatchHostWifiConfigUpdateRequest)
+      returns (PreviewBatchHostWifiConfigUpdateResponse) {
+    option (google.api.http) = {
+      post: "/v6/hosts:previewBatchWifiConfigUpdate"
+      body: "*"
+    };
+  }
+
+  // Sets or clears one host's Wi-Fi.
+  //
+  // Deployment scope: ATS only (returns UNIMPLEMENTED in 1P).
+  rpc UpdateHostWifiConfig(UpdateHostWifiConfigRequest)
+      returns (UpdateHostWifiConfigResponse) {
+    option (google.api.http) = {
+      post: "/v6/hosts/{host_name}/config/wifi:update"
+      body: "*"
+    };
+  }
+
+  // Sets or clears Wi-Fi on the selected hosts.
+  //
+  // Deployment scope: ATS only (returns UNIMPLEMENTED in 1P).
+  rpc BatchUpdateHostWifiConfigs(BatchUpdateHostWifiConfigsRequest)
+      returns (BatchUpdateHostWifiConfigsResponse) {
+    option (google.api.http) = {
+      post: "/v6/hosts:batchUpdateWifiConfigs"
       body: "*"
     };
   }
@@ -542,6 +725,11 @@ message GetDimensionValueSuggestionsRequest {
   // Which dimension list in composite_dimension to query candidate value-sets
   // from.
   DimensionList dimension_list = 2;
+
+  // Optional device being configured in a single-device dialog. When set,
+  // candidates leave this device out: each used_on_other_devices_count excludes
+  // it, and a value-set configured only on this device is not returned.
+  string target_device_id = 5;
 }
 
 // Response for GetDimensionValueSuggestions.
@@ -554,9 +742,13 @@ message GetDimensionValueSuggestionsResponse {
     // Total number of devices across the fleet configured with this exact
     // value-set.
     int32 device_count = 2;
+    // Number of devices other than request.target_device_id configured with
+    // this exact value-set (equal to device_count when target_device_id is
+    // unset).
+    int32 used_on_other_devices_count = 3;
   }
 
-  // Candidate value-sets ranked by device_count descending.
+  // Candidate value-sets ranked by used_on_other_devices_count descending.
   repeated CandidateDimensionValue candidate_values = 1;
 }
 
@@ -650,7 +842,7 @@ message BatchUpdateDeviceDimensionConfigsResponse {
   // Key is device_id. An empty map indicates all target devices succeeded.
   map<string, UpdateError> errors = 1;
 }
-// Default Wi-Fi network parameters on a device.
+// Default Wi-Fi network parameters for devices.
 // Unlike single-device WifiConfig in config_resources.proto, this message
 // carries no legacy UI "type" field.
 message DeviceWifi {
@@ -664,16 +856,16 @@ message DeviceWifi {
   bool scan_ssid = 3;
 }
 
-// Clears the default Wi-Fi network on the target devices.
+// Clears the default Wi-Fi network on the targets.
 message ClearDeviceWifi {}
 
-// Target Wi-Fi state to preview or apply in a batch operation.
+// Target Wi-Fi state to preview or apply on devices or hosts.
 message TargetDeviceWifi {
   oneof target {
-    // Removes default_wifi from the target devices (sets Wi-Fi to None).
+    // Removes the default Wi-Fi from the targets (sets Wi-Fi to None).
     ClearDeviceWifi clear_wifi = 1;
 
-    // Sets default_wifi to this network on the target devices.
+    // Sets the default Wi-Fi of the targets to this network.
     DeviceWifi wifi = 2;
   }
 }
@@ -768,4 +960,415 @@ message BatchUpdateDeviceWifiConfigsResponse {
   // Per-device error details for devices that failed to update.
   // Key is device_id. An empty map indicates all target devices succeeded.
   map<string, UpdateError> errors = 1;
+}
+
+// A configured dimension key with its values.
+message ConfiguredDimension {
+  // Dimension key name (e.g. "recovery", "skip_suw_app", "pool").
+  string name = 1;
+
+  // Which dimension list the key belongs to (supported or required).
+  DimensionList dimension_list = 2;
+
+  // Non-empty list of configured values for the key.
+  repeated string values = 3;
+}
+
+// A dimension of the controller-wide device config template.
+message TemplateDimension {
+  // Dimension key name.
+  string name = 1;
+
+  // Which dimension list the key belongs to (supported or required).
+  DimensionList dimension_list = 2;
+
+  // Non-empty list of template values for the key.
+  repeated string values = 3;
+
+  // Number of existing devices whose configured values for (name,
+  // dimension_list) differ from values (order- and duplicate-insensitive).
+  int32 differing_device_count = 4;
+}
+
+// Controller-wide template copied once into a new device's configuration when
+// it first connects.
+message DeviceConfigTemplate {
+  repeated TemplateDimension dimensions = 1;
+}
+
+// An existing dimension key discovered across device configurations on the
+// controller, offered for key autocomplete.
+message ConfigDimensionKey {
+  // Dimension key name.
+  string dimension_name = 1;
+
+  // Which dimension list the key appears in.
+  DimensionList dimension_list = 2;
+
+  // Number of devices that configure the key in dimension_list.
+  int32 device_count = 3;
+}
+
+// Request for GetDeviceConfigTemplate.
+message GetDeviceConfigTemplateRequest {}
+
+// Response for GetDeviceConfigTemplate.
+message GetDeviceConfigTemplateResponse {
+  // Saved template with per-dimension differing device counts.
+  DeviceConfigTemplate device_config_template = 1;
+
+  // Curated dimension keys offered first when adding a dimension.
+  repeated ConfigurableDimension curated_dimensions = 2;
+
+  // Existing dimension keys on the controller, ranked by device_count
+  // descending.
+  repeated ConfigDimensionKey candidate_keys = 3;
+
+  // Dimension names that operators cannot configure manually.
+  repeated string blocked_dimension_names = 4;
+
+  // Number of devices on the controller.
+  int32 device_count = 5;
+
+  // Number of distinct devices that differ on at least one template dimension.
+  int32 differing_device_count = 6;
+}
+
+// Request for UpdateDeviceConfigTemplate.
+message UpdateDeviceConfigTemplateRequest {
+  // Full desired template. An empty list clears the template.
+  repeated ConfiguredDimension dimensions = 1;
+}
+
+// A dimension-level difference between the previous and the saved template.
+message TemplateDimensionChange {
+  // Dimension key name.
+  string name = 1;
+
+  // Which dimension list the change targets.
+  DimensionList dimension_list = 2;
+
+  // Values in the previous template (empty when the dimension was added).
+  repeated string previous_values = 3;
+
+  // Values in the saved template (empty when the dimension was removed).
+  repeated string values = 4;
+
+  // Number of existing devices whose configured values differ from values.
+  int32 differing_device_count = 5;
+}
+
+// Response for UpdateDeviceConfigTemplate.
+message UpdateDeviceConfigTemplateResponse {
+  // Saved template with per-dimension differing device counts.
+  DeviceConfigTemplate device_config_template = 1;
+
+  // Dimension-level changes between the previous and the saved template.
+  repeated TemplateDimensionChange changes = 2;
+
+  // Number of distinct devices that differ on at least one dimension in
+  // changes.
+  int32 change_differing_device_count = 3;
+
+  // Number of distinct devices that differ on at least one saved template
+  // dimension.
+  int32 differing_device_count = 4;
+}
+
+// Request for GetDeviceConfigTemplateDrift.
+message GetDeviceConfigTemplateDriftRequest {
+  // Dimension key name.
+  string dimension_name = 1;
+
+  // Which dimension list the key belongs to.
+  DimensionList dimension_list = 2;
+}
+
+// Devices that share the same current values for a dimension, with the
+// difference between those values and the template values.
+message TemplateDriftGroup {
+  // Current configured values of the devices (empty when not set).
+  repeated string current_values = 1;
+
+  // Current values that the template values keep.
+  repeated string kept_values = 2;
+
+  // Current values that applying the template removes.
+  repeated string removed_values = 3;
+
+  // Template values that applying the template adds.
+  repeated string added_values = 4;
+
+  // Number of distinct hosts the devices connect to.
+  int32 host_count = 5;
+
+  // Devices in the group.
+  repeated DeviceTarget devices = 6;
+}
+
+// A device whose configuration cannot be updated.
+message ReadOnlyDevice {
+  // Device identifier.
+  string device_id = 1;
+
+  // Host name of the lab server managing the device.
+  string host_name = 2;
+
+  // Why the device configuration cannot be updated.
+  string read_only_reason = 3;
+}
+
+// Response for GetDeviceConfigTemplateDrift.
+message GetDeviceConfigTemplateDriftResponse {
+  // Values the template gives a new device for the dimension (empty when the
+  // template does not set the dimension).
+  repeated string template_values = 1;
+
+  // Updatable devices whose values differ from template_values, grouped by
+  // current values, largest group first.
+  repeated TemplateDriftGroup groups = 2;
+
+  // Number of updatable devices whose values already match template_values.
+  int32 already_matches_count = 3;
+
+  // Devices whose values differ from template_values but whose configuration
+  // cannot be updated.
+  repeated ReadOnlyDevice read_only_devices = 4;
+}
+
+// Template values to apply for one dimension on selected devices.
+message TemplateDimensionApply {
+  // Dimension key name.
+  string name = 1;
+
+  // Which dimension list the key belongs to.
+  DimensionList dimension_list = 2;
+
+  // Values to set (empty removes the dimension from the devices).
+  repeated string values = 3;
+
+  // Devices selected for this dimension.
+  repeated DeviceTarget devices = 4;
+}
+
+// Request for ApplyDeviceConfigTemplate.
+message ApplyDeviceConfigTemplateRequest {
+  // One entry per dimension. Dimensions not listed are left untouched.
+  repeated TemplateDimensionApply applies = 1;
+}
+
+// Outcome of applying one dimension.
+message TemplateDimensionApplyResult {
+  // Dimension key name.
+  string name = 1;
+
+  // Which dimension list the key belongs to.
+  DimensionList dimension_list = 2;
+
+  // Devices updated for this dimension.
+  repeated string updated_device_ids = 3;
+
+  // Errors keyed by device_id. Empty when every selected device succeeded.
+  map<string, UpdateError> errors = 4;
+}
+
+// Response for ApplyDeviceConfigTemplate.
+message ApplyDeviceConfigTemplateResponse {
+  // One result per requested dimension, in request order.
+  repeated TemplateDimensionApplyResult results = 1;
+
+  // Saved template with refreshed per-dimension differing device counts.
+  DeviceConfigTemplate device_config_template = 2;
+
+  // Number of distinct devices that differ on at least one template dimension.
+  int32 differing_device_count = 3;
+}
+
+// Request for GetDeviceDimensionConfig.
+message GetDeviceDimensionConfigRequest {
+  // Device identifier (serial or control ID).
+  string device_id = 1;
+
+  // Optional host name to disambiguate non-unique device IDs.
+  string host_name = 2;
+}
+
+// Response for GetDeviceDimensionConfig.
+message GetDeviceDimensionConfigResponse {
+  // Device identifier.
+  string device_id = 1;
+
+  // Host name of the lab server managing the device.
+  string host_name = 2;
+
+  // Configured supported and required dimensions (excluding
+  // subdevice_dimensions).
+  repeated ConfiguredDimension dimensions = 3;
+
+  // Curated dimension keys offered first when adding a dimension.
+  repeated ConfigurableDimension curated_dimensions = 4;
+
+  // Existing dimension keys on the controller for key autocomplete.
+  repeated ConfigDimensionKey candidate_keys = 5;
+
+  // Dimension names that operators cannot configure manually.
+  repeated string blocked_dimension_names = 6;
+
+  // Whether the current user can update the device's dimensions.
+  bool editable = 7;
+
+  // Why the dimensions cannot be updated, when editable is false.
+  string read_only_reason = 8;
+}
+
+// Request for UpdateDeviceDimensionConfig.
+message UpdateDeviceDimensionConfigRequest {
+  // Device identifier (serial or control ID).
+  string device_id = 1;
+
+  // Optional host name to disambiguate non-unique device IDs.
+  string host_name = 2;
+
+  // Full desired configured supported and required dimensions. Keys omitted
+  // here are removed; subdevice_dimensions and unrelated DeviceConfig fields
+  // are preserved.
+  repeated ConfiguredDimension dimensions = 3;
+}
+
+// Response for UpdateDeviceDimensionConfig.
+message UpdateDeviceDimensionConfigResponse {
+  // Saved configured supported and required dimensions.
+  repeated ConfiguredDimension dimensions = 1;
+}
+
+// A Wi-Fi network configured on other hosts, offered for one-click reuse.
+message CandidateHostWifi {
+  // Network credentials (ssid, psk, scan_ssid).
+  DeviceWifi wifi = 1;
+
+  // Number of hosts, other than the hosts being configured, that use wifi.
+  int32 used_on_other_hosts_count = 2;
+}
+
+// Hosts that share the same configured Wi-Fi.
+message HostWifiGroup {
+  // Configured Wi-Fi of the hosts (empty ssid when not set).
+  DeviceWifi current_wifi = 1;
+
+  // Hosts in the group.
+  repeated string host_names = 2;
+}
+
+// A host whose Wi-Fi cannot be updated.
+message ReadOnlyHost {
+  // Host name of the lab server.
+  string host_name = 1;
+
+  // Configured Wi-Fi of the host (empty ssid when not set or unreadable).
+  DeviceWifi current_wifi = 2;
+
+  // Why the host Wi-Fi cannot be updated.
+  string read_only_reason = 3;
+}
+
+// Request for GetHostWifiConfig.
+message GetHostWifiConfigRequest {
+  // Host name of the lab server.
+  string host_name = 1;
+}
+
+// Response for GetHostWifiConfig.
+message GetHostWifiConfigResponse {
+  // Host name of the lab server.
+  string host_name = 1;
+
+  // Configured Wi-Fi of the host (empty ssid when not set).
+  DeviceWifi current_wifi = 2;
+
+  // Whether the current user can update the host Wi-Fi.
+  bool editable = 3;
+
+  // Why the host Wi-Fi cannot be updated, when editable is false.
+  string read_only_reason = 4;
+
+  // Networks configured on other hosts, ranked by used_on_other_hosts_count
+  // descending.
+  repeated CandidateHostWifi candidate_wifis = 5;
+}
+
+// Request for BatchGetHostWifiConfigs.
+message BatchGetHostWifiConfigsRequest {
+  // Hosts selected by the operator.
+  repeated string host_names = 1;
+}
+
+// Response for BatchGetHostWifiConfigs.
+message BatchGetHostWifiConfigsResponse {
+  // Updatable selected hosts grouped by configured Wi-Fi, largest group first.
+  repeated HostWifiGroup groups = 1;
+
+  // Selected hosts whose Wi-Fi cannot be updated.
+  repeated ReadOnlyHost read_only_hosts = 2;
+
+  // Networks configured on hosts outside the selection, ranked by
+  // used_on_other_hosts_count descending.
+  repeated CandidateHostWifi candidate_wifis = 3;
+}
+
+// Request for PreviewBatchHostWifiConfigUpdate.
+message PreviewBatchHostWifiConfigUpdateRequest {
+  // Hosts selected by the operator.
+  repeated string host_names = 1;
+
+  // Wi-Fi state to preview. Required; an unset target is rejected with
+  // INVALID_ARGUMENT.
+  TargetDeviceWifi target = 2;
+}
+
+// Response for PreviewBatchHostWifiConfigUpdate.
+message PreviewBatchHostWifiConfigUpdateResponse {
+  // Updatable hosts whose Wi-Fi would change, grouped by current Wi-Fi,
+  // largest group first.
+  repeated HostWifiGroup groups = 1;
+
+  // Number of updatable hosts whose Wi-Fi already matches the target.
+  int32 already_matches_count = 2;
+
+  // Selected hosts whose Wi-Fi cannot be updated.
+  repeated ReadOnlyHost read_only_hosts = 3;
+}
+
+// Request for UpdateHostWifiConfig.
+message UpdateHostWifiConfigRequest {
+  // Host name of the lab server.
+  string host_name = 1;
+
+  // Wi-Fi state to apply. Required; an unset target is rejected with
+  // INVALID_ARGUMENT.
+  TargetDeviceWifi target = 2;
+}
+
+// Response for UpdateHostWifiConfig.
+message UpdateHostWifiConfigResponse {
+  // Saved Wi-Fi of the host (empty ssid after clearing).
+  DeviceWifi current_wifi = 1;
+}
+
+// Request for BatchUpdateHostWifiConfigs.
+message BatchUpdateHostWifiConfigsRequest {
+  // Hosts selected by the operator.
+  repeated string host_names = 1;
+
+  // Wi-Fi state to apply. Required; an unset target is rejected with
+  // INVALID_ARGUMENT.
+  TargetDeviceWifi target = 2;
+}
+
+// Response for BatchUpdateHostWifiConfigs.
+message BatchUpdateHostWifiConfigsResponse {
+  // Hosts updated successfully.
+  repeated string updated_host_names = 1;
+
+  // Errors keyed by host_name. Empty when every selected host succeeded.
+  map<string, UpdateError> errors = 2;
 }
