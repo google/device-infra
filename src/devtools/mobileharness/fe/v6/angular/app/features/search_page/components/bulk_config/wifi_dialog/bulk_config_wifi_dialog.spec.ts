@@ -143,9 +143,7 @@ describe('BulkConfigWifiDialog', () => {
 
   it('should initialize and load Step 1 candidate suggestions', () => {
     expect(mockConfigService.getWifiSuggestions).toHaveBeenCalledWith();
-    expect(
-      mockConfigService.batchGetDeviceWifiConfigs,
-    ).not.toHaveBeenCalled();
+    expect(mockConfigService.batchGetDeviceWifiConfigs).not.toHaveBeenCalled();
     expect(component.wizard.viewMode()).toBe('network');
     expect(component.networkTask.hasLoaded()).toBeTrue();
     expect(component.candidateWifis().length).toBe(2);
@@ -155,9 +153,7 @@ describe('BulkConfigWifiDialog', () => {
   });
 
   it('should call batchGetDeviceWifiConfigs with target when moving to review and display backend review items', () => {
-    expect(
-      mockConfigService.batchGetDeviceWifiConfigs,
-    ).not.toHaveBeenCalled();
+    expect(mockConfigService.batchGetDeviceWifiConfigs).not.toHaveBeenCalled();
 
     component.updateTargetWifi({ssid: 'target-office-wifi'});
     component.goToReview();
@@ -238,11 +234,11 @@ describe('BulkConfigWifiDialog', () => {
 
     const labGuest = options.find((o) => o.wifi.ssid === 'lab-guest-5g');
     expect(labGuest).toBeDefined();
-    expect(labGuest?.subtitle).toContain('1,200 devices in fleet');
+    expect(labGuest?.subtitle).toContain('Used on 1,200 devices');
 
     const cand2 = options.find((o) => o.wifi.ssid === 'candidate-net-2');
     expect(cand2).toBeDefined();
-    expect(cand2?.subtitle).toContain('350 devices in fleet');
+    expect(cand2?.subtitle).toContain('Used on 350 devices');
 
     component.searchFilter.set('candidate');
     const filtered = component.filteredWifiOptions();

@@ -134,6 +134,9 @@ export function useBulkWizardSession<
   /** Unified state machine for the batch apply mutation. */
   const applyState = signal<BulkApplyState>({status: 'idle'});
 
+  /** Number of devices submitted in the most recent `apply(...)` call. */
+  const appliedCount = signal<number>(0);
+
   /** Per-device failures returned by the backend when `applyState().status === 'errors'`. */
   const applyErrors = computed<readonly BulkApplyError[]>(() => {
     const s = applyState();
@@ -175,6 +178,7 @@ export function useBulkWizardSession<
   const setPhase = (nextPhase: TPhase): void => {
     stepTask.cancel();
     applyState.set({status: 'idle'});
+    appliedCount.set(0);
     phase.set(nextPhase);
   };
 
@@ -195,17 +199,21 @@ export function useBulkWizardSession<
     );
   };
 
-  /** Executes the batch update mutation for all WILL_UPDATE devices, locking dialog close while in-flight. */
+  /** Executes the batch update mutation for target devices (defaulting to all WILL_UPDATE devices), locking dialog close while in-flight. */
   const apply = (
     createRequest: (
       updateTargets: DeviceTarget[],
     ) => Observable<{errors?: Record<string, UpdateError>}>,
     fallbackErrorMessage: string,
+    explicitTargets?: readonly DeviceTarget[],
   ): void => {
     if (applyState().status === 'applying') return;
-    const updateTargets = extractWillUpdateTargets(reviewEntries());
+    const updateTargets = explicitTargets
+      ? [...explicitTargets]
+      : extractWillUpdateTargets(reviewEntries());
     if (updateTargets.length === 0) return;
 
+    appliedCount.set(updateTargets.length);
     applyState.set({status: 'applying'});
     dialogRef.disableClose = true;
 
@@ -242,10 +250,10 @@ export function useBulkWizardSession<
   /** Closes the dialog and reports whether at least one device was updated. */
   const close = (): void => {
     const s = applyState();
+    const targetCount = appliedCount() || reviewSummary().willUpdateCount;
     const hasUpdated =
       s.status === 'success' ||
-      (s.status === 'errors' &&
-        reviewSummary().willUpdateCount > s.errors.length);
+      (s.status === 'errors' && targetCount > s.errors.length);
     dialogRef.close(hasUpdated ? {updated: true} : undefined);
   };
 
@@ -254,6 +262,7 @@ export function useBulkWizardSession<
     stepError: stepTask.error,
     stepErrorTitle: stepErrorTitle.asReadonly(),
     reviewEntries: reviewEntries.asReadonly(),
+    appliedCount: appliedCount.asReadonly(),
     applyErrors,
     applyRpcError,
     reviewSummary,

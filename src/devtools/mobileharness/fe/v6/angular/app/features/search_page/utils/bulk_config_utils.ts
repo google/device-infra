@@ -71,16 +71,31 @@ export function formatDeviceCount(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? 'device' : 'devices'}`;
 }
 
-/** Formats badge text indicating how many selected devices have a dimension configured. */
+/** Formats a selected device count (e.g. '1 selected device', '3 selected devices'). */
+export function formatSelectedDeviceCount(count: number): string {
+  return `${count.toLocaleString()} ${count === 1 ? 'selected device' : 'selected devices'}`;
+}
+
+/** Formats a non-selected device count (e.g. '1 other device', '14 other devices'). */
+export function formatOtherDeviceCount(count: number): string {
+  return `${count.toLocaleString()} ${count === 1 ? 'other device' : 'other devices'}`;
+}
+
+/** Formats a host count with locale-aware grouping and pluralization (e.g. '1 host', '10 hosts'). */
+export function formatHostCount(count: number): string {
+  return `${count.toLocaleString()} ${count === 1 ? 'host' : 'hosts'}`;
+}
+
+/** Formats badge text indicating how many selected devices match a dimension key or value set. */
 export function formatCurrentSelectionBadge(
   count: number | undefined,
   totalSelected: number,
 ): string | null {
   if (!count || count <= 0) return null;
   if (count === totalSelected && totalSelected > 1) {
-    return `Configured on all ${totalSelected} selected`;
+    return `On all ${totalSelected.toLocaleString()} selected`;
   }
-  return `Configured on ${formatDeviceCount(count)} selected`;
+  return `On ${count.toLocaleString()} selected`;
 }
 
 /** Resolves the dialog headline across terminal apply states and active step phases. */
@@ -134,17 +149,23 @@ export function formatNothingToUpdateMessage(
 
 /**
  * Formats the supporting subtitle text displayed on the post-apply success screen
- * when some selected devices were skipped (already matched or read-only).
+ * when some selected devices were skipped (already matched, excluded, or read-only).
  * Returns an empty string when all selected devices were updated.
  */
-export function formatSuccessSupportText(summary: {
-  alreadyMatchCount: number;
-  readOnlyCount: number;
-}): string {
+export function formatSuccessSupportText(
+  summary: {
+    alreadyMatchCount: number;
+    readOnlyCount: number;
+  },
+  excludedCount = 0,
+): string {
   const {alreadyMatchCount: same, readOnlyCount: skipped} = summary;
   const extraNotes: string[] = [];
   if (same > 0) {
     extraNotes.push(`${formatDeviceCount(same)} already matched`);
+  }
+  if (excludedCount > 0) {
+    extraNotes.push(`${formatDeviceCount(excludedCount)} excluded`);
   }
   if (skipped > 0) {
     extraNotes.push(`${formatDeviceCount(skipped)} read-only`);
@@ -171,14 +192,33 @@ export function hasClosedQuotes(text: string): boolean {
 }
 
 /**
+ * Trims, drops blank entries, and deduplicates `values` while preserving
+ * first-occurrence order (matching backend `BatchDeviceConfigUtil.normalizeValues`).
+ */
+export function normalizeDimensionValues(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+/**
  * Produces a canonical order-insensitive key for a normalized set of dimension
- * values (sorted case-sensitively and joined with `'::'`).
+ * values (trimmed, deduplicated, sorted case-sensitively, and joined with `'::'`).
  */
 export function canonicalizeValueSet(values: readonly string[]): string {
-  return [...values].sort().join('::');
+  return normalizeDimensionValues(values).sort().join('::');
 }
 
 const VALID_CUSTOM_DIM_KEY_REGEX = /^[a-z0-9_\-\.]+$/;
+const RESERVED_SUBDEVICE_DIMENSIONS_KEY = 'subdevice_dimensions';
+const RESERVED_REGEX_VALUE_PREFIX = 'regex:';
+const RESERVED_EXCLUDE_VALUE = 'exclude';
 
 /** Validates a custom dimension key against the system blocklist and character rules. */
 export function validateCustomDimensionKey(
@@ -186,7 +226,10 @@ export function validateCustomDimensionKey(
   systemDimensionNames: ReadonlySet<string>,
 ): string {
   if (!cleanKey) return '';
-  if (systemDimensionNames.has(cleanKey)) {
+  if (
+    systemDimensionNames.has(cleanKey) ||
+    cleanKey === RESERVED_SUBDEVICE_DIMENSIONS_KEY
+  ) {
     return `"${cleanKey}" is automatically detected by OmniLab and cannot be configured manually.`;
   }
   if (!VALID_CUSTOM_DIM_KEY_REGEX.test(cleanKey)) {
@@ -195,60 +238,342 @@ export function validateCustomDimensionKey(
   return '';
 }
 
-/** Maps device dimension review entries into table rows with value truncation and expansion state. */
-export function buildDimensionReviewRows(
+/** Validates a single dimension value against reserved Mobile Harness matching syntax. */
+export function validateDimensionValue(rawValue: string): string {
+  const trimmed = rawValue.trim();
+  if (!trimmed) return '';
+  const low = trimmed.toLowerCase();
+  if (
+    low === RESERVED_EXCLUDE_VALUE ||
+    low.startsWith(RESERVED_REGEX_VALUE_PREFIX)
+  ) {
+    return `"${trimmed}" is reserved for job matching and cannot be stored as a value.`;
+  }
+  return '';
+}
+
+/** Visual diff classification for a single dimension value chip in bulk review. */
+export interface DimensionDiffChip {
+  readonly value: string;
+  readonly kind: 'kept' | 'removed' | 'added';
+}
+
+/** Computes ordered diff chips (`kept`, then `removed`, then `added`) between two value sets. */
+export function computeDimensionValueDiff(
+  currentValues: readonly string[],
+  targetValues: readonly string[],
+): readonly DimensionDiffChip[] {
+  const prev = normalizeDimensionValues(currentValues);
+  const next = normalizeDimensionValues(targetValues);
+  const prevSet = new Set(prev);
+  const nextSet = new Set(next);
+
+  const kept: DimensionDiffChip[] = prev
+    .filter((v) => nextSet.has(v))
+    .map((value) => ({value, kind: 'kept'}));
+  const removed: DimensionDiffChip[] = prev
+    .filter((v) => !nextSet.has(v))
+    .map((value) => ({value, kind: 'removed'}));
+  const added: DimensionDiffChip[] = next
+    .filter((v) => !prevSet.has(v))
+    .map((value) => ({value, kind: 'added'}));
+
+  return [...kept, ...removed, ...added];
+}
+
+/** A group of writable devices that share the same current value-set in bulk review. */
+export interface DimensionReviewGroup {
+  readonly key: string;
+  readonly currentValues: readonly string[];
+  readonly diffChips: readonly DimensionDiffChip[];
+  readonly devices: readonly DeviceDimensionConfigEntry[];
+  readonly hostCount: number;
+}
+
+/** Groups `WILL_UPDATE` entries by canonical current value-set, largest group first. */
+export function buildDimensionReviewGroups(
   entries: readonly DeviceDimensionConfigEntry[],
-  expandedKeys: ReadonlySet<string>,
-) {
-  return entries.map((entry) => {
-    const values = entry.values ?? [];
-    const isExpanded = expandedKeys.has(getDeviceTargetKey(entry));
-    const hiddenCount = Math.max(0, values.length - 2);
-    return {
-      ...entry,
-      isExpanded,
-      visibleValues: isExpanded ? values : values.slice(0, 2),
-      hiddenCount,
-      hiddenTooltip: isExpanded ? '' : values.slice(2).join(', '),
-    };
+  targetValues: readonly string[],
+): readonly DimensionReviewGroup[] {
+  const byKey = new Map<
+    string,
+    {
+      currentValues: readonly string[];
+      devices: DeviceDimensionConfigEntry[];
+      hosts: Set<string>;
+    }
+  >();
+
+  for (const entry of entries) {
+    if (
+      entry.status !==
+      DeviceConfigChangeStatus.DEVICE_CONFIG_CHANGE_STATUS_WILL_UPDATE
+    ) {
+      continue;
+    }
+    const normalized = normalizeDimensionValues(entry.values ?? []);
+    const key = canonicalizeValueSet(normalized);
+    let bucket = byKey.get(key);
+    if (!bucket) {
+      bucket = {currentValues: normalized, devices: [], hosts: new Set()};
+      byKey.set(key, bucket);
+    }
+    bucket.devices.push(entry);
+    if (entry.hostName) {
+      bucket.hosts.add(entry.hostName);
+    }
+  }
+
+  return Array.from(byKey.entries(), ([key, bucket]) => ({
+    key,
+    currentValues: bucket.currentValues,
+    diffChips: computeDimensionValueDiff(bucket.currentValues, targetValues),
+    devices: bucket.devices,
+    hostCount: bucket.hosts.size,
+  })).sort(
+    (a, b) => b.devices.length - a.devices.length || a.key.localeCompare(b.key),
+  );
+}
+
+/** Summary of current configured values across the selected devices on Step 1. */
+export interface SelectedDimensionValuesAnalysis {
+  /** Shared non-empty value list when every selected device has the exact same set; otherwise null. */
+  readonly sharedValues: readonly string[] | null;
+  /** Number of distinct canonical value sets present across the selected devices. */
+  readonly distinctSetCount: number;
+  /** True when every selected device currently has the dimension unset. */
+  readonly allUnset: boolean;
+  /** Count of selected devices matching each canonical value-set key. */
+  readonly countByCanon: ReadonlyMap<string, number>;
+}
+
+/** Analyzes current device dimension entries to support shared-value prefill and selection pills. */
+export function analyzeSelectedDimensionValues(
+  entries: readonly DeviceDimensionConfigEntry[],
+  totalSelected: number,
+): SelectedDimensionValuesAnalysis {
+  const countByCanon = new Map<string, number>();
+  let sampleValues: readonly string[] = [];
+
+  for (const entry of entries) {
+    const normalized = normalizeDimensionValues(entry.values ?? []);
+    const key = canonicalizeValueSet(normalized);
+    countByCanon.set(key, (countByCanon.get(key) ?? 0) + 1);
+    if (normalized.length > 0 && sampleValues.length === 0) {
+      sampleValues = normalized;
+    }
+  }
+
+  const coversAllSelected =
+    totalSelected > 0 && entries.length === totalSelected;
+  const distinctSetCount = countByCanon.size;
+  const allUnset =
+    coversAllSelected && distinctSetCount === 1 && countByCanon.has('');
+  const sharedValues =
+    coversAllSelected && distinctSetCount === 1 && sampleValues.length > 0
+      ? sampleValues
+      : null;
+
+  return {
+    sharedValues,
+    distinctSetCount,
+    allUnset,
+    countByCanon,
+  };
+}
+
+/** A group of selected devices sharing the same current value set on Step 1. */
+export interface SelectedDimensionValueGroup {
+  readonly key: string;
+  readonly values: readonly string[];
+  readonly displayText: string;
+  readonly isEmpty: boolean;
+  readonly devices: readonly DeviceDimensionConfigEntry[];
+  readonly hostCount: number;
+}
+
+/**
+ * Groups selected devices' current dimension entries by canonical value set for
+ * Step 1: configured groups first (largest first, then alphabetically), followed
+ * by the unset ("Not set") group at the bottom.
+ */
+export function buildSelectedDimensionValueGroups(
+  entries: readonly DeviceDimensionConfigEntry[],
+): readonly SelectedDimensionValueGroup[] {
+  const byKey = new Map<
+    string,
+    {
+      values: readonly string[];
+      devices: DeviceDimensionConfigEntry[];
+      hosts: Set<string>;
+    }
+  >();
+
+  for (const entry of entries) {
+    const normalized = normalizeDimensionValues(entry.values ?? []);
+    const key = canonicalizeValueSet(normalized);
+    let bucket = byKey.get(key);
+    if (!bucket) {
+      bucket = {values: normalized, devices: [], hosts: new Set()};
+      byKey.set(key, bucket);
+    }
+    bucket.devices.push(entry);
+    if (entry.hostName) {
+      bucket.hosts.add(entry.hostName);
+    }
+  }
+
+  return Array.from(byKey.entries(), ([key, bucket]) => ({
+    key,
+    values: bucket.values,
+    displayText: bucket.values.join(', '),
+    isEmpty: bucket.values.length === 0,
+    devices: bucket.devices,
+    hostCount: bucket.hosts.size,
+  })).sort((a, b) => {
+    if (a.isEmpty !== b.isEmpty) return a.isEmpty ? 1 : -1;
+    if (b.devices.length !== a.devices.length) {
+      return b.devices.length - a.devices.length;
+    }
+    return a.displayText.localeCompare(b.displayText);
   });
 }
 
-/** Filters and enriches candidate dimension keys with fleet count text and selection badges. */
+/** Enriched candidate dimension key for Custom Step 1 disjoint selected vs other lists. */
+export interface CandidateDimensionKeyRow extends CandidateDimensionKey {
+  readonly onSelected: boolean;
+  readonly metaText: string;
+  readonly usageText: string;
+  readonly badge: string | null;
+  readonly isActive: boolean;
+}
+
+/** Filters and enriches candidate dimension keys with disjoint selected/other usage text. */
 export function filterCandidateDimensionKeys(
   candidates: readonly CandidateDimensionKey[],
   query: string,
   totalSelected: number,
-) {
+): readonly CandidateDimensionKeyRow[] {
   const matched = query
     ? candidates.filter((c) => c.dimensionName.includes(query))
     : candidates;
-  return matched.slice(0, 50).map((c) => ({
-    ...c,
-    fleetSupportText: `${formatDeviceCount(c.fleetDeviceCount ?? 0)} in fleet`,
-    badge: formatCurrentSelectionBadge(c.selectedDeviceCount, totalSelected),
-    isActive: c.dimensionName === query,
-  }));
+  return matched.slice(0, 50).map((c) => {
+    const selCount = c.selectedDeviceCount ?? 0;
+    const onSelected = selCount > 0;
+    const otherCount = Math.max(0, (c.fleetDeviceCount ?? 0) - selCount);
+    let metaText = '';
+    if (onSelected) {
+      if (totalSelected === 1) {
+        metaText = 'On selected device';
+      } else if (selCount === totalSelected) {
+        metaText = `On all ${totalSelected.toLocaleString()} selected`;
+      } else {
+        metaText = `${selCount.toLocaleString()} of ${totalSelected.toLocaleString()} selected`;
+      }
+    } else if (otherCount > 0) {
+      metaText = `Used on ${formatOtherDeviceCount(otherCount)}`;
+    }
+    return {
+      ...c,
+      onSelected,
+      metaText,
+      usageText:
+        (c.fleetDeviceCount ?? 0) > 0
+          ? `Used on ${formatDeviceCount(c.fleetDeviceCount ?? 0)}`
+          : '',
+      badge: formatCurrentSelectionBadge(c.selectedDeviceCount, totalSelected),
+      isActive: c.dimensionName === query,
+    };
+  });
 }
 
-/** Enriches candidate dimension value suggestions with canonical keys and active state. */
+/** Option row rendered inside the Step 1 floating autocomplete for other-device value sets. */
+export interface OtherDimensionValueOption {
+  readonly values: readonly string[];
+  readonly displayText: string;
+  readonly usageText: string;
+  readonly canonKey: string;
+  readonly isActive: boolean;
+  readonly otherDeviceCount: number;
+}
+
+/**
+ * Builds autocomplete options for value sets used on non-selected devices.
+ * Strictly disjoint from value sets already present on any selected device,
+ * and filtered live by `rawQuery` when the operator types.
+ */
+export function buildOtherDimensionValueOptions(
+  candidates: readonly CandidateDimensionValue[],
+  selectedCountByCanon: ReadonlyMap<string, number>,
+  isClearDimension: boolean,
+  targetValues: readonly string[],
+  rawQuery = '',
+): readonly OtherDimensionValueOption[] {
+  const targetCanon =
+    isClearDimension || targetValues.length === 0
+      ? null
+      : canonicalizeValueSet(targetValues);
+  const query = rawQuery.trim().toLowerCase();
+  const out: OtherDimensionValueOption[] = [];
+
+  for (const sug of candidates) {
+    const normalized = normalizeDimensionValues(sug.values);
+    if (normalized.length === 0) continue;
+    const canonKey = canonicalizeValueSet(normalized);
+    if ((selectedCountByCanon.get(canonKey) ?? 0) > 0) continue;
+    const otherDeviceCount = Math.max(0, sug.deviceCount ?? 0);
+    if (otherDeviceCount <= 0) continue;
+    const displayText = normalized.join(', ');
+    if (query && !displayText.toLowerCase().includes(query)) continue;
+    out.push({
+      values: normalized,
+      displayText,
+      usageText: `Used on ${formatOtherDeviceCount(otherDeviceCount)}`,
+      canonKey,
+      isActive: targetCanon !== null && canonKey === targetCanon,
+      otherDeviceCount,
+    });
+  }
+
+  return out;
+}
+
+/** Enriches candidate dimension value suggestions with canonical keys, usage text, selection badge, and active state. */
 export function buildDimensionSuggestionRows(
   candidates: readonly CandidateDimensionValue[],
   isClearDimension: boolean,
   targetValues: readonly string[],
-) {
-  const targetCanon = isClearDimension
-    ? null
-    : canonicalizeValueSet(targetValues);
-  return candidates.map((sug) => {
-    const canonKey = canonicalizeValueSet(sug.values);
-    return {
-      ...sug,
-      fleetSupportText: `${formatDeviceCount(sug.deviceCount ?? 0)} in fleet`,
-      canonKey,
-      isActive: canonKey === targetCanon,
-    };
-  });
+  selectedCountByCanon: ReadonlyMap<string, number> = new Map(),
+  totalSelected = 0,
+): ReadonlyArray<
+  CandidateDimensionValue & {
+    readonly displayText: string;
+    readonly usageText: string;
+    readonly selectionBadge: string | null;
+    readonly canonKey: string;
+    readonly isActive: boolean;
+  }
+> {
+  const targetCanon =
+    isClearDimension || targetValues.length === 0
+      ? null
+      : canonicalizeValueSet(targetValues);
+  return candidates
+    .filter((sug) => sug.values.length > 0)
+    .map((sug) => {
+      const canonKey = canonicalizeValueSet(sug.values);
+      return {
+        ...sug,
+        displayText: sug.values.join(', '),
+        usageText: `Used on ${formatDeviceCount(sug.deviceCount ?? 0)}`,
+        selectionBadge: formatCurrentSelectionBadge(
+          selectedCountByCanon.get(canonKey),
+          totalSelected,
+        ),
+        canonKey,
+        isActive: targetCanon !== null && canonKey === targetCanon,
+      };
+    });
 }
 
 /** Filters candidate Wi-Fi networks and enriches them with subtitle and active selection state. */
@@ -257,7 +582,11 @@ export function filterCandidateWifiOptions(
   rawQuery: string,
   isClear: boolean,
   target: DeviceWifi,
-) {
+): ReadonlyArray<{
+  readonly wifi: DeviceWifi;
+  readonly subtitle: string;
+  readonly isActive: boolean;
+}> {
   const q = rawQuery.trim().toLowerCase();
   const targetSsid = target.ssid.trim();
   const matched = q
@@ -267,7 +596,7 @@ export function filterCandidateWifiOptions(
     wifi: c.wifi,
     subtitle:
       c.fleetInUse?.deviceCount != null
-        ? `${formatDeviceCount(c.fleetInUse.deviceCount)} in fleet`
+        ? `Used on ${formatDeviceCount(c.fleetInUse.deviceCount)}`
         : c.curatedPreset
           ? 'Preset network'
           : '',

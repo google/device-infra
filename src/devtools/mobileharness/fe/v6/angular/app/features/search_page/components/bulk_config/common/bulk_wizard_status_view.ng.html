@@ -1,7 +1,7 @@
 @let w = wizard();
 @let error = w.stepError();
 @let errorTitle = w.stepErrorTitle();
-@let willUpdateLabel = w.reviewSummary().willUpdateLabel;
+@let targetLabel = effectiveTargetLabel();
 
 @switch (w.viewMode()) {
   @case ('loading') {
@@ -76,7 +76,7 @@
         <mat-spinner diameter="48"></mat-spinner>
       </div>
       <div class="bw-success-headline">
-        Applying to {{ willUpdateLabel }}
+        Applying to {{ targetLabel }}
       </div>
       <div class="bw-success-support">This usually takes a few seconds.</div>
     </div>
@@ -88,7 +88,7 @@
         <mat-icon class="material-symbols-outlined">check</mat-icon>
       </div>
       <div class="bw-success-headline">
-        {{ willUpdateLabel }} updated
+        {{ targetLabel }} updated
       </div>
       @if (supportText) {
         <div class="bw-success-support">{{ supportText }}</div>

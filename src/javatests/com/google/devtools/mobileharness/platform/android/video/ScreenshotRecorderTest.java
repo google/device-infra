@@ -171,14 +171,13 @@ public final class ScreenshotRecorderTest {
 
   /** Stubs screencap to output the given bytes, advancing the fake ticker by the given latency. */
   private void stubAdbScreencapBytes(byte[] output, Duration latency) throws Exception {
-    doAnswer(
-            invocation -> {
-              fakeTicker.advance(latency);
-              Command cmd = invocation.getArgument(0);
-              Path stdoutPath = cmd.getStdoutPath().orElseThrow();
-              Files.write(stdoutPath, output);
-              return mock(CommandResult.class);
-            })
+    doAnswer(invocation -> {
+          fakeTicker.advance(latency);
+          Command cmd = invocation.getArgument(0);
+          Path stdoutPath = cmd.getStdoutPath().orElseThrow();
+          Files.write(stdoutPath, output);
+          return mock(CommandResult.class);
+        })
         .when(adb)
         .run(any(Command.class));
   }

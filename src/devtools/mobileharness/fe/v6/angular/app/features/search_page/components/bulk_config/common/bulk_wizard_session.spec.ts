@@ -152,6 +152,53 @@ describe('useBulkWizardSession', () => {
     expect(mockDialogRef.close).toHaveBeenCalledWith({updated: true});
   });
 
+  it('applies to explicit subset targets and tracks appliedCount accurately', () => {
+    const session = TestBed.runInInjectionContext(() => useBulkWizardSession());
+
+    session.loadReview(
+      () =>
+        of({
+          entries: [
+            {
+              deviceId: 'd1',
+              hostName: 'host-1',
+              status:
+                DeviceConfigChangeStatus.DEVICE_CONFIG_CHANGE_STATUS_WILL_UPDATE,
+            },
+            {
+              deviceId: 'd2',
+              hostName: 'host-2',
+              status:
+                DeviceConfigChangeStatus.DEVICE_CONFIG_CHANGE_STATUS_WILL_UPDATE,
+            },
+          ],
+        }),
+      '',
+    );
+
+    let requestedDevices: DeviceTarget[] = [];
+    session.apply(
+      (devices) => {
+        requestedDevices = devices;
+        return of({
+          errors: {
+            'd1': {code: 'PERMISSION_DENIED', message: 'Locked'},
+          },
+        });
+      },
+      'Apply failed',
+      [{deviceId: 'd1', hostName: 'host-1'}],
+    );
+
+    expect(requestedDevices).toEqual([{deviceId: 'd1', hostName: 'host-1'}]);
+    expect(session.appliedCount()).toBe(1);
+    expect(session.viewMode()).toBe('errors');
+
+    // Every targeted device failed (1 of 1), so updated should not be reported.
+    session.close();
+    expect(mockDialogRef.close).toHaveBeenCalledWith(undefined);
+  });
+
   it('keeps viewMode on review and sets applyRpcError when the whole apply RPC fails, allowing retry', () => {
     const session = TestBed.runInInjectionContext(() => useBulkWizardSession());
 

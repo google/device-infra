@@ -1,302 +1,663 @@
 @let mode = wizard.viewMode();
 @let target = targetValues();
 @let isClear = isClearDimension();
-@let dn = displayName();
+@let keyName = dimensionKey();
 
 <app-dialog
   [dialogTitle]="headline()"
-  [subtitle]="supportText()"
+  [subtitle]="showInteractiveSubtitle() ? '' : supportText()"
   width="56rem"
-  height="48rem"
   maxHeight="90vh"
   footerType="normal"
 >
-  <div class="bw-body">
-    @switch (mode) {
-      @case ('key') {
-        <!-- Key Selection Step (Custom Dimension Step 1) -->
-        @let keyError = customKeyError();
-        <div class="bw-step1">
-          <!-- Top band: Dimension key input -->
-          <div class="bw-apply-band">
-            <div class="bw-apply-head">
-              <h4 class="bw-apply-title">Dimension key to configure</h4>
-              <span class="bw-apply-sub">
-                Choose an existing {{ isRequired ? 'required' : 'supported' }} dimension key or enter a new key for {{ deviceLabel }}
+  @if (showInteractiveSubtitle()) {
+    <div subtitle class="bd-header-sub">
+      <div class="bd-sub-row">
+        <span>{{ interactiveSubtitlePrefix() }}</span>
+        <button
+          type="button"
+          class="bd-sel-toggle"
+          [attr.aria-expanded]="showSelectedIds()"
+          aria-controls="bd-sel-drawer"
+          (click)="toggleSelectedIds()"
+        >
+          <span>{{ selectedDeviceLabel }}</span>
+          <mat-icon class="material-symbols-outlined">expand_more</mat-icon>
+        </button>
+      </div>
+      @if (showSelectedIds()) {
+        <div class="bd-sel-drawer" id="bd-sel-drawer">
+          @for (dev of dialogData.devices; track dev.deviceId + '@@' + (dev.hostName ?? '')) {
+            <span class="bd-sel-id-chip" [title]="dev.deviceId">{{ dev.deviceId }}</span>
+          }
+        </div>
+      }
+    </div>
+  }
+  @if (showStepBar()) {
+    <div class="bd-steps-wrap">
+      <nav class="bd-steps" aria-label="Steps">
+        @for (step of wizardSteps(); track step.id; let isLast = $last) {
+          @if (step.isCompleted) {
+            <button
+              type="button"
+              class="bd-step bd-step-done"
+              (mousedown)="preventBlur($event)"
+              (click)="jumpToStep(step.id)"
+            >
+              <span class="bd-step-mark">
+                <mat-icon class="material-symbols-outlined">check</mat-icon>
+              </span>
+              <span class="bd-step-text">
+                <span class="bd-step-label">{{ step.label }}</span>
+                @if (step.summary) {
+                  <span class="bd-step-sub">{{ step.summary }}</span>
+                }
+              </span>
+            </button>
+          } @else {
+            <div
+              class="bd-step"
+              [class.bd-step-on]="step.isCurrent"
+              [attr.aria-current]="step.isCurrent ? 'step' : null"
+            >
+              <span class="bd-step-mark">{{ step.number }}</span>
+              <span class="bd-step-text">
+                <span class="bd-step-label">{{ step.label }}</span>
               </span>
             </div>
-            <div class="bw-apply-fields">
-              <div class="bw-tf bd-key-tf" [class.error]="keyError">
-                <input
-                  #customKeyInput
-                  type="text"
-                  id="bd-custom-key-input"
-                  class="bw-tf-input"
-                  placeholder=" "
-                  [ngModel]="customKey()"
-                  (ngModelChange)="onCustomKeyInput($event)"
-                  (keydown.enter)="goFromKeyToValues()"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-                <label class="bw-tf-label" for="bd-custom-key-input">Dimension key</label>
-              </div>
-            </div>
+          }
+          @if (!isLast) {
+            <span class="bd-step-line" aria-hidden="true"></span>
+          }
+        }
+      </nav>
+    </div>
+  }
+
+  <div class="bd-body">
+    @switch (mode) {
+      @case ('key') {
+        <!-- Custom Step 1: Dimension key -->
+        @let keyError = customKeyError();
+        @let selKeys = selectedCandidateKeys();
+        @let otherKeys = otherCandidateKeys();
+        @let showNewKey = isNewKey();
+        <div class="bd-stack">
+          <section class="bd-section">
+            <label class="bd-label" for="bd-custom-key-input">Dimension key</label>
+            <input
+              #customKeyInput
+              type="text"
+              id="bd-custom-key-input"
+              class="bd-outlined-input"
+              [class.invalid]="keyError"
+              [placeholder]="keyInputPlaceholder()"
+              [ngModel]="customKey()"
+              (ngModelChange)="onCustomKeyInput($event)"
+              (keydown.enter)="goFromKeyToValues()"
+              autocomplete="off"
+              spellcheck="false"
+            />
             @if (keyError) {
-              <div class="bd-key-error-msg">
-                <mat-icon class="error-icon material-symbols-outlined">error</mat-icon>
+              <p class="bd-error" role="alert">
+                <mat-icon class="material-symbols-outlined">error</mat-icon>
                 <span>{{ keyError }}</span>
-              </div>
+              </p>
+            } @else {
+              <p class="bd-hint">
+                Use lowercase letters, digits, underscores, dashes, or dots.
+                Dimensions automatically detected by OmniLab cannot be configured
+                manually.
+              </p>
             }
-            <div class="bd-key-hint-msg">
-              Use lowercase letters, digits, underscores (<code>_</code>), dashes (<code>-</code>), or dots (<code>.</code>). Dimensions automatically detected by OmniLab cannot be configured manually.
-            </div>
-          </div>
+          </section>
 
-          <!-- Existing dimensions in fleet panel -->
-          <div class="bw-panel">
-            <div class="bw-panel-head">
-              Existing {{ isRequired ? 'required' : 'supported' }} dimensions in fleet
-            </div>
-            <div class="bw-panel-list" role="list">
-              @let candidateKeys = filteredCandidateKeys();
-              @let showNewKey = isNewKey();
-              <app-bulk-panel-status
-                [task]="keysTask"
-                loadingText="Loading existing dimensions from fleet…"
-              />
-              @if (showNewKey) {
-                <div
-                  class="bw-li bw-li-active"
+          @if (keysTask.isLoading() || keysTask.error()) {
+            <section class="bd-section">
+              <div class="bd-list" role="list">
+                <app-bulk-panel-status
+                  [task]="keysTask"
+                  loadingText="Loading existing dimensions…"
+                />
+              </div>
+            </section>
+          }
+
+          @if (showNewKey) {
+            <section class="bd-section">
+              <div class="bd-list" role="list">
+                <button
+                  type="button"
+                  class="bd-list-row"
                   role="listitem"
+                  (click)="goFromKeyToValues()"
                 >
-                  <mat-icon class="bw-li-lead new-key-lead material-symbols-outlined">add_circle</mat-icon>
-                  <div class="bw-li-body">
-                    <span class="bw-li-headline">{{ customKey() }}</span>
-                    <span class="bw-li-support">
-                      New {{ isRequired ? 'required' : 'supported' }} dimension · Not yet used in fleet
-                    </span>
-                  </div>
+                  <mat-icon class="bd-list-lead material-symbols-outlined">add</mat-icon>
+                  <span class="bd-list-main">
+                    <span class="bd-list-key">Use “{{ customKey() }}” as a new key</span>
+                  </span>
+                  <span class="bd-list-right">
+                    <mat-icon class="bd-list-trail material-symbols-outlined">chevron_right</mat-icon>
+                  </span>
+                </button>
+              </div>
+            </section>
+          }
+
+          @if (selKeys.length > 0) {
+            <section class="bd-section">
+              <h3 class="bd-label">
+                Current {{ isRequired ? 'required' : 'supported' }} dimensions on selected devices
+              </h3>
+              <div class="bd-list" role="list">
+                @for (k of selKeys; track k.dimensionName) {
                   <button
                     type="button"
-                    class="bw-text-btn"
-                    (click)="goFromKeyToValues()"
+                    class="bd-list-row"
+                    role="listitem"
+                    [class.selected]="k.isActive"
+                    (click)="pickAndAdvanceKey(k.dimensionName)"
                   >
-                    Next
-                  </button>
-                </div>
-              }
-
-              @for (k of candidateKeys; track k.dimensionName) {
-                <div
-                  class="bw-li"
-                  role="listitem"
-                  [class.bw-li-active]="k.isActive"
-                >
-                  <mat-icon class="bw-li-lead material-symbols-outlined">label</mat-icon>
-                  <div class="bw-li-body">
-                    <span class="bw-li-headline">{{ k.dimensionName }}</span>
-                    <span class="bw-li-support">{{ k.fleetSupportText }}</span>
-                  </div>
-                  @if (k.badge) {
-                    <span class="bw-count-chip bw-count-chip-update">
-                      {{ k.badge }}
+                    <span class="bd-list-main">
+                      <span class="bd-list-key">{{ k.dimensionName }}</span>
                     </span>
-                  }
+                    <span class="bd-list-right">
+                      @if (k.metaText) {
+                        <span class="bd-list-meta">{{ k.metaText }}</span>
+                      }
+                      <mat-icon class="bd-list-trail material-symbols-outlined">chevron_right</mat-icon>
+                    </span>
+                  </button>
+                }
+              </div>
+            </section>
+          }
+
+          @if (otherKeys.length > 0) {
+            <section class="bd-section">
+              <h3 class="bd-label">
+                {{ isRequired ? 'Required' : 'Supported' }} dimensions used on other devices
+              </h3>
+              <div class="bd-list" role="list">
+                @for (k of otherKeys; track k.dimensionName) {
                   <button
                     type="button"
-                    class="bw-text-btn"
-                    (click)="pickKey(k.dimensionName)"
+                    class="bd-list-row"
+                    role="listitem"
+                    [class.selected]="k.isActive"
+                    (click)="pickAndAdvanceKey(k.dimensionName)"
                   >
-                    Use this
+                    <span class="bd-list-main">
+                      <span class="bd-list-key">{{ k.dimensionName }}</span>
+                    </span>
+                    <span class="bd-list-right">
+                      @if (k.metaText) {
+                        <span class="bd-list-meta">{{ k.metaText }}</span>
+                      }
+                      <mat-icon class="bd-list-trail material-symbols-outlined">chevron_right</mat-icon>
+                    </span>
                   </button>
-                </div>
-              }
+                }
+              </div>
+            </section>
+          }
 
-              @if (keysTask.hasLoaded() && !showNewKey && candidateKeys.length === 0) {
-                <div class="bw-list-empty">No matching dimension key found.</div>
-              }
+          @if (keysTask.hasLoaded() && !showNewKey && selKeys.length === 0 && otherKeys.length === 0) {
+            <div class="bd-list">
+              <div class="bd-list-empty">No matching dimension keys.</div>
             </div>
-          </div>
+          }
         </div>
       }
 
       @case ('values') {
-        <!-- Values Step (Step 1 for Curated, Step 2 for Custom) -->
-        <div class="bw-step1">
-          <!-- Top band: Value to apply -->
-          <div class="bw-apply-band">
-            <div class="bw-apply-head">
-              <h4 class="bw-apply-title">Value to apply</h4>
-              <span class="bw-apply-sub">Applied to all {{ deviceLabel }}</span>
-              @if (!isClear && target.length > 0) {
-                <button
-                  type="button"
-                  class="bw-text-btn bd-band-actions"
-                  (click)="useValueSet([])"
-                >
-                  Clear
-                </button>
-              }
+        <!-- Step 1 (Curated) / Step 2 (Custom): Choose action -->
+        @let valErr = valueError();
+        @let contextNote = valueContextNote();
+        @let curGroups = step1CurrentGroups();
+        @let otherOpts = otherValueOptions();
+        <div class="bd-stack">
+          <section class="bd-section">
+            <div
+              class="bd-action-radios"
+              role="radiogroup"
+              aria-label="Dimension action"
+            >
+              <label class="bd-radio-opt">
+                <input
+                  type="radio"
+                  name="bd-action"
+                  value="set"
+                  [checked]="!isClear"
+                  (change)="setActionMode('set')"
+                />
+                <span>Set values for {{ keyName }}</span>
+              </label>
+              <label
+                class="bd-radio-opt"
+                [class.disabled]="allSelectedUnset()"
+                [title]="allSelectedUnset() ? keyName + ' is not set on any selected device' : ''"
+              >
+                <input
+                  type="radio"
+                  name="bd-action"
+                  value="remove"
+                  [checked]="isClear"
+                  [disabled]="allSelectedUnset()"
+                  (change)="setActionMode('remove')"
+                />
+                <span>Remove {{ keyName }}</span>
+              </label>
             </div>
 
             @if (isClear) {
-              <app-bulk-clear-banner
-                icon="block"
-                title="Not set"
-                [subtitle]="'Removes ' + dn + ' from the selected devices'"
-                actionLabel="Set values instead"
-                (action)="useValueSet([])"
-              />
+              <p class="bd-remove-note">
+                Clear {{ keyName }} from selected devices. You can exclude specific
+                devices on the next step.
+              </p>
+              @if (removeSharedContextNote(); as sharedNote) {
+                <p class="bd-hint">{{ sharedNote }}</p>
+              }
             } @else {
-              <div class="bw-apply-fields">
-                <div
-                  class="bd-chips"
-                  (click)="chipInput.focus()"
-                >
-                  @for (v of target; track v; let i = $index) {
-                    <span class="bd-chip">
-                      <span>{{ v }}</span>
-                      <button
-                        type="button"
-                        class="bd-chip-remove"
-                        (click)="$event.stopPropagation(); removeChip(i)"
-                        [title]="'Remove ' + v"
-                        [attr.aria-label]="'Remove ' + v"
-                      >
-                        <mat-icon class="material-symbols-outlined">close</mat-icon>
-                      </button>
-                    </span>
-                  }
-                  <input
-                    #chipInput
-                    type="text"
-                    class="bd-chip-input"
-                    [placeholder]="chipPlaceholder()"
-                    [(ngModel)]="inputValue"
-                    (keydown)="onInputKeydown($event)"
-                    (paste)="onInputPaste($event)"
-                    (blur)="commitInput()"
-                    autocomplete="off"
-                  />
-                </div>
-              </div>
-            }
-          </div>
-
-          <!-- Suggested values panel -->
-          <div class="bw-panel">
-            <div class="bw-panel-head">Suggested values</div>
-            <div class="bw-panel-list" role="list">
               <div
-                class="bw-li"
-                role="listitem"
-                [class.bw-li-active]="isClear"
+                class="bd-chip-box"
+                cdkOverlayOrigin
+                #chipBoxOrigin="cdkOverlayOrigin"
+                [class.invalid]="valErr"
+                (click)="chipInput.focus()"
               >
-                <mat-icon class="bw-li-lead material-symbols-outlined">block</mat-icon>
-                <div class="bw-li-body">
-                  <span class="bw-li-headline">Not set</span>
-                  <span class="bw-li-support">Removes {{ dn }} from the selected devices</span>
-                </div>
-                <button
-                  type="button"
-                  class="bw-text-btn"
-                  (click)="clearTargetDimension()"
-                >
-                  Use this
-                </button>
-              </div>
-              <app-bulk-panel-status
-                [task]="valuesTask"
-                loadingText="Loading suggested values from fleet…"
-              />
-              @for (sug of suggestionRows(); track sug.canonKey) {
-                <div
-                  class="bw-li"
-                  role="listitem"
-                  [class.bw-li-active]="sug.isActive"
-                >
-                  <mat-icon class="bw-li-lead material-symbols-outlined">label</mat-icon>
-                  <div class="bw-li-body">
-                    <ng-container
-                      *ngTemplateOutlet="pillList; context: {$implicit: sug.values}"
-                    />
-                    <span class="bw-li-support">{{ sug.fleetSupportText }}</span>
-                  </div>
+                @for (v of target; track v; let i = $index) {
+                  <span class="bd-chip-item">
+                    <span class="bd-chip-text" [title]="v">{{ v }}</span>
+                    <button
+                      type="button"
+                      class="bd-chip-x"
+                      tabindex="-1"
+                      (mousedown)="preventBlur($event)"
+                      (click)="$event.stopPropagation(); removeChip(i)"
+                      [title]="'Remove ' + v"
+                      [attr.aria-label]="'Remove ' + v"
+                    >
+                      <mat-icon class="material-symbols-outlined">close</mat-icon>
+                    </button>
+                  </span>
+                }
+                <input
+                  #chipInput
+                  id="bd-chip-input"
+                  type="text"
+                  class="bd-chip-edit"
+                  [placeholder]="chipPlaceholder()"
+                  [ngModel]="inputValue()"
+                  (ngModelChange)="onChipInputChange($event)"
+                  (keydown)="onInputKeydown($event)"
+                  (paste)="onInputPaste($event)"
+                  (blur)="commitInput()"
+                  [matAutocomplete]="valAuto"
+                  [matAutocompleteConnectedTo]="chipBoxOrigin"
+                  [matAutocompleteDisabled]="!autocompleteEnabled()"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                @if (target.length >= 2) {
                   <button
                     type="button"
-                    class="bw-text-btn"
-                    (click)="useValueSet(sug.values)"
+                    class="bd-clear-btn"
+                    (mousedown)="preventBlur($event)"
+                    (click)="$event.stopPropagation(); clearChips()"
                   >
-                    Use this
+                    Clear values
                   </button>
-                </div>
+                }
+              </div>
+
+              <mat-autocomplete
+                #valAuto="matAutocomplete"
+                class="bd-ac-panel"
+                [displayWith]="formatAutocompleteDisplay"
+                (optionSelected)="onAutocompleteSelected($event)"
+              >
+                @for (opt of otherOpts; track opt.canonKey) {
+                  <mat-option [value]="opt.values" class="bd-ac-option">
+                    <span class="bd-ac-row">
+                      <span class="bd-list-title">{{ opt.displayText }}</span>
+                      <span class="bd-ac-meta">{{ opt.usageText }}</span>
+                    </span>
+                  </mat-option>
+                }
+              </mat-autocomplete>
+
+              @if (valErr) {
+                <p class="bd-error" role="alert">
+                  <mat-icon class="material-symbols-outlined">error</mat-icon>
+                  <span>{{ valErr }}</span>
+                </p>
+              } @else if (contextNote) {
+                <p class="bd-hint">{{ contextNote }}</p>
               }
-            </div>
-          </div>
+
+              @if (valuesTask.isLoading() || valuesTask.error()) {
+                <app-bulk-panel-status
+                  [task]="valuesTask"
+                  loadingText="Loading suggested values…"
+                />
+              }
+            }
+          </section>
+
+          @if (currentValuesTask.isLoading() || currentValuesTask.error()) {
+            <section class="bd-section">
+              <app-bulk-panel-status
+                [task]="currentValuesTask"
+                loadingText="Loading current device values…"
+              />
+            </section>
+          } @else if (curGroups.length > 0) {
+            <section class="bd-section" id="bd-sel-section">
+              <h3 class="bd-label">Current values on selected devices</h3>
+              <p class="bd-hint">
+                Devices are grouped by their current {{ keyName }} values.
+              </p>
+              <div class="bd-cur-table" id="bd-sel-table">
+                <div class="bd-cur-row bd-cur-headrow">
+                  <div class="bd-cur-c1">Devices</div>
+                  <div class="bd-cur-c2">Current {{ keyName }}</div>
+                </div>
+
+                @for (group of curGroups; track group.key) {
+                  <div class="bd-cur-row" [class.selected]="group.isActive">
+                    <div class="bd-cur-c1">
+                      @if (group.singleDevice; as dev) {
+                        <div class="bd-rv-dname" [title]="dev.deviceId">
+                          {{ dev.deviceId }}
+                        </div>
+                        @if (dev.hostName) {
+                          <div class="bd-rv-dsub" [title]="dev.hostName">
+                            {{ dev.hostName }}
+                          </div>
+                        }
+                      } @else {
+                        <button
+                          type="button"
+                          class="bd-rv-more"
+                          [attr.aria-expanded]="group.isExpanded"
+                          (click)="toggleStep1GroupExpanded(group.key)"
+                        >
+                          <span>{{ group.deviceCountLabel }}</span>
+                          <mat-icon class="material-symbols-outlined">expand_more</mat-icon>
+                        </button>
+                        @if (group.hostCountLabel) {
+                          <div class="bd-rv-dsub">{{ group.hostCountLabel }}</div>
+                        }
+                      }
+                    </div>
+                    <div class="bd-cur-c2">
+                      @if (group.isEmpty) {
+                        <div class="bd-cur-static">
+                          <span class="bd-dv-unset">Not set</span>
+                        </div>
+                      } @else if (isClear) {
+                        <div class="bd-cur-static">
+                          <span class="bd-list-title">{{ group.displayText }}</span>
+                        </div>
+                      } @else {
+                        <button
+                          type="button"
+                          class="bd-cur-pick"
+                          (mousedown)="preventBlur($event)"
+                          (click)="useValueSet(group.values)"
+                        >
+                          <span class="bd-cur-pick-main">
+                            <span class="bd-list-title">{{ group.displayText }}</span>
+                          </span>
+                          @if (group.isActive) {
+                            <mat-icon class="bd-list-trail material-symbols-outlined">check</mat-icon>
+                          } @else {
+                            <span class="bd-use-txt">Use</span>
+                          }
+                        </button>
+                      }
+                    </div>
+                  </div>
+
+                  @if (!group.isSingleDevice) {
+                    <div class="bd-expand-wrap" [class.open]="group.isExpanded">
+                      <div class="bd-expand-inner">
+                        <div class="bd-cur-devs">
+                          @for (dev of group.devices; track dev.deviceId + '@@' + (dev.hostName ?? '')) {
+                            <div class="bd-cur-dev">
+                              <span class="bd-cur-dev-id" [title]="dev.deviceId">
+                                {{ dev.deviceId }}
+                              </span>
+                              @if (dev.hostName) {
+                                <span class="bd-cur-dev-host" [title]="dev.hostName">
+                                  {{ dev.hostName }}
+                                </span>
+                              }
+                            </div>
+                          }
+                        </div>
+                      </div>
+                    </div>
+                  }
+                }
+              </div>
+            </section>
+          }
         </div>
       }
 
       @case ('review') {
-        <!-- Review Step (Step 2 for Curated, Step 3 for Custom) -->
-        <div class="bw-step2">
-          <app-bulk-review-header-banner
-            [icon]="isClear ? 'block' : 'label'"
-            [subtitle]="'Target ' + dn"
-            [summary]="wizard.reviewSummary()"
-            [nothingToUpdateMessage]="nothingToUpdateMessage()"
-            [applyError]="wizard.applyRpcError()"
-            [applyErrorTitle]="'Failed to apply ' + dn + ' update'"
-          >
-            @if (isClear) {
-              <span class="bw-cell-unset">Clear dimension (remove {{ dn }})</span>
-            } @else {
-              <ng-container
-                *ngTemplateOutlet="pillList; context: {$implicit: target}"
-              />
-            }
-          </app-bulk-review-header-banner>
+        <!-- Review Step (Grouped diff table) -->
+        @let applyErr = wizard.applyRpcError();
+        @let groups = reviewGroups();
+        @let sameNote = alreadyMatchingNote();
+        @let roNote = readOnlyNote();
+        @let roEntries = readOnlyEntries();
 
-          <app-bulk-review-table
-            [rows]="reviewRows()"
-            currentHeader="Current value"
-            ariaLabel="Device dimension change review table"
-          >
-            <ng-template #currentValueCell let-row>
-              @if (row.visibleValues.length === 0) {
-                <span class="bw-cell-unset">Not set</span>
-              } @else {
-                <div
-                  class="bd-agg-vals bd-review-vals"
-                  [class.is-expanded]="row.isExpanded"
-                >
-                  @for (v of row.visibleValues; track v) {
-                    <span class="bd-pill" [title]="v">{{ v }}</span>
-                  }
-                  @if (row.hiddenCount > 0) {
-                    <button
-                      type="button"
-                      class="bd-pill"
-                      [class.bd-pill-action]="row.isExpanded"
-                      [class.bd-pill-more]="!row.isExpanded"
-                      [matTooltip]="row.hiddenTooltip"
-                      matTooltipPosition="above"
-                      (click)="toggleExpandDeviceValues(row)"
-                    >
-                      {{ row.isExpanded ? 'Show less' : '+' + row.hiddenCount + ' more' }}
-                    </button>
-                  }
+        <div class="bd-review">
+          @if (applyErr) {
+            <div class="bd-err-banner" role="alert">
+              <mat-icon class="material-symbols-outlined">error</mat-icon>
+              <div>
+                <div class="bd-err-title">Failed to apply {{ keyName }} update</div>
+                <div class="bd-err-detail">{{ applyErr }}</div>
+              </div>
+            </div>
+          }
+
+          <section class="bd-rv-section">
+            <h3 class="bd-rv-h">Target value</h3>
+            <div class="bd-rv-changes">
+              <div class="bd-rv-change">
+                <span class="bd-rv-key">{{ keyName }}</span>
+                <div class="bd-rv-change-body">
+                  <div class="bd-rv-vals">
+                    @if (isClear) {
+                      <span class="bd-dv-unset">Not set (removed)</span>
+                    } @else {
+                      <ng-container
+                        *ngTemplateOutlet="targetChips; context: {$implicit: target}"
+                      />
+                    }
+                  </div>
                 </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="bd-rv-section">
+            <h3 class="bd-rv-h">Select devices to update</h3>
+            @if (groups.length === 0) {
+              <div class="bd-rv-empty">{{ nothingToUpdateMessage() }}</div>
+            } @else {
+              <p class="bd-rv-hint">
+                Devices are grouped by their current {{ keyName }} values.
+              </p>
+              <div
+                class="bd-rv-table"
+                role="region"
+                aria-label="Device dimension change review table"
+              >
+                <div class="bd-rv-row bd-rv-headrow">
+                  <div class="bd-rv-c1">
+                    <input
+                      type="checkbox"
+                      class="bd-check"
+                      [checked]="allReviewDevicesIncluded()"
+                      [indeterminate]="someReviewDevicesIncluded()"
+                      aria-label="Update all devices"
+                      (change)="toggleAllReviewDevices($event)"
+                    />
+                  </div>
+                  <div class="bd-rv-c2">Devices</div>
+                  <div class="bd-rv-c3">Changes to current {{ keyName }}</div>
+                </div>
+
+                @for (group of groups; track group.key) {
+                  <div
+                    class="bd-rv-row"
+                    [class.bd-rv-out]="group.noneIncluded"
+                  >
+                    <div class="bd-rv-c1">
+                      <input
+                        type="checkbox"
+                        class="bd-check"
+                        [checked]="group.allIncluded"
+                        [indeterminate]="group.someIncluded"
+                        [attr.aria-label]="group.ariaLabel"
+                        (change)="toggleReviewGroup(group.key, $event)"
+                      />
+                    </div>
+                    <div class="bd-rv-c2">
+                      @if (group.singleDevice; as dev) {
+                        <div class="bd-rv-dname">{{ dev.deviceId }}</div>
+                        @if (dev.hostName) {
+                          <div class="bd-rv-dsub" [title]="dev.hostName">
+                            {{ dev.hostName }}
+                          </div>
+                        }
+                      } @else {
+                        <button
+                          type="button"
+                          class="bd-rv-more"
+                          [attr.aria-expanded]="group.isExpanded"
+                          (click)="toggleReviewGroupExpanded(group.key)"
+                        >
+                          <span>{{ group.deviceCountLabel }}</span>
+                          <mat-icon class="material-symbols-outlined">expand_more</mat-icon>
+                        </button>
+                        @if (group.hostCountLabel) {
+                          <div class="bd-rv-dsub">{{ group.hostCountLabel }}</div>
+                        }
+                      }
+                    </div>
+                    <div class="bd-rv-c3">
+                      <div class="bd-rv-vals">
+                        @if (group.diffChips.length === 0) {
+                          <span class="bd-dv-unset">Not set</span>
+                        } @else {
+                          @for (chip of group.diffChips; track chip.kind + ':' + chip.value) {
+                            @switch (chip.kind) {
+                              @case ('kept') {
+                                <span class="bd-dv">{{ chip.value }}</span>
+                              }
+                              @case ('removed') {
+                                <span class="bd-dv bd-dv-gone" title="Removed">
+                                  <span class="bd-dv-op" aria-hidden="true">−</span>
+                                  <s>{{ chip.value }}</s>
+                                </span>
+                              }
+                              @case ('added') {
+                                <span class="bd-dv bd-dv-add" title="Added">
+                                  <span class="bd-dv-op" aria-hidden="true">+</span>
+                                  {{ chip.value }}
+                                </span>
+                              }
+                            }
+                          }
+                        }
+                      </div>
+                    </div>
+                  </div>
+
+                  @if (!group.isSingleDevice) {
+                    <div class="bd-expand-wrap" [class.open]="group.isExpanded">
+                      <div class="bd-expand-inner">
+                        <div class="bd-rv-devs">
+                          @for (dev of group.devices; track dev.targetKey) {
+                            <label
+                              class="bd-rv-dev"
+                              [class.bd-rv-out]="!dev.isIncluded"
+                            >
+                              <input
+                                type="checkbox"
+                                class="bd-check"
+                                [checked]="dev.isIncluded"
+                                [attr.aria-label]="'Update ' + dev.deviceId"
+                                (change)="toggleReviewDevice(dev.targetKey, $event)"
+                              />
+                              <span class="bd-rv-dev-id">{{ dev.deviceId }}</span>
+                              @if (dev.hostName) {
+                                <span class="bd-rv-dev-host" [title]="dev.hostName">
+                                  {{ dev.hostName }}
+                                </span>
+                              }
+                            </label>
+                          }
+                        </div>
+                      </div>
+                    </div>
+                  }
+                }
+              </div>
+
+              @if (includedTargets().length === 0) {
+                <p class="bd-rv-note">
+                  No devices are selected, so existing devices keep their current
+                  {{ keyName }}.
+                </p>
               }
-            </ng-template>
-          </app-bulk-review-table>
+              @if (sameNote) {
+                <p class="bd-rv-note">{{ sameNote }}</p>
+              }
+            }
+
+            @if (roEntries.length > 0) {
+              <p class="bd-rv-note">
+                <span>{{ roNote }}</span>
+                <button
+                  type="button"
+                  class="bd-ro-toggle"
+                  [attr.aria-expanded]="showReadOnlyDetails()"
+                  (click)="toggleReadOnlyDetails()"
+                >
+                  {{ showReadOnlyDetails() ? 'Hide details' : 'Show details' }}
+                </button>
+              </p>
+              <div class="bd-expand-wrap" [class.open]="showReadOnlyDetails()">
+                <div class="bd-expand-inner">
+                  <div class="bd-ro-list">
+                    @for (ro of roEntries; track ro.deviceId + '@@' + (ro.hostName ?? '')) {
+                      <div class="bd-ro-item">
+                        <span class="bd-ro-id">{{ ro.deviceId }}</span>
+                        <span>{{ ro.readOnlyReason || 'Read-only' }}</span>
+                      </div>
+                    }
+                  </div>
+                </div>
+              </div>
+            }
+          </section>
         </div>
       }
 
       @default {
         <app-bulk-wizard-status-view
           [wizard]="wizard"
-          [successCardLabel]="dn"
+          [successCardLabel]="keyName"
+          [excludedCount]="excludedWillUpdateCount()"
         >
           @if (isClear) {
             <div class="bw-success-card-lead">
@@ -309,7 +670,7 @@
           } @else {
             <div class="bd-success-card-vals">
               <ng-container
-                *ngTemplateOutlet="pillList; context: {$implicit: target}"
+                *ngTemplateOutlet="targetChips; context: {$implicit: target}"
               />
             </div>
           }
@@ -317,25 +678,149 @@
       }
     }
 
-    <ng-template #pillList let-values>
-      <div class="bd-agg-vals">
-        @for (v of values; track v) {
-          <span class="bd-pill">{{ v }}</span>
-        }
-      </div>
+    <ng-template #targetChips let-values>
+      @for (v of values; track v) {
+        <span class="bd-dv">{{ v }}</span>
+      }
     </ng-template>
   </div>
 
   <!-- Footer Actions -->
   <ng-template #actionsTemplate>
-    <app-bulk-wizard-footer-actions
-      [wizard]="wizard"
-      [canProceed]="mode === 'key' ? canProceedFromKeyStep() : canProceedFromValuesStep()"
-      [showStepBack]="isCustom && mode === 'values'"
-      (stepBack)="goBackToKey()"
-      (stepNext)="mode === 'key' ? goFromKeyToValues() : goToReview()"
-      (backFromReview)="wizard.setPhase('values')"
-      (apply)="apply()"
-    />
+    <div class="bd-footer-bar">
+      @switch (mode) {
+        @case ('applying') {}
+        @case ('success') {
+          <span class="bd-footer-spacer"></span>
+          <button
+            type="button"
+            class="dialog-button dialog-button-primary"
+            (click)="wizard.close()"
+          >
+            Done
+          </button>
+        }
+        @case ('errors') {
+          <span class="bd-footer-spacer"></span>
+          <button
+            type="button"
+            class="dialog-button dialog-button-primary"
+            (click)="wizard.close()"
+          >
+            Close
+          </button>
+        }
+        @case ('loading') {
+          <button
+            type="button"
+            class="dialog-button dialog-button-text"
+            disabled
+          >
+            Back
+          </button>
+          <span class="bd-footer-spacer"></span>
+        }
+        @case ('step_error') {
+          <button
+            type="button"
+            class="dialog-button dialog-button-text"
+            (click)="goBackToValues()"
+          >
+            Back
+          </button>
+          <span class="bd-footer-spacer"></span>
+          <button
+            type="button"
+            class="dialog-button dialog-button-primary"
+            (click)="wizard.retryStep()"
+          >
+            Retry
+          </button>
+        }
+        @case ('review') {
+          <button
+            type="button"
+            class="dialog-button dialog-button-text"
+            (click)="goBackToValues()"
+          >
+            Back
+          </button>
+          <span class="bd-footer-spacer"></span>
+          <button
+            type="button"
+            class="dialog-button dialog-button-text"
+            (click)="wizard.close()"
+          >
+            Cancel
+          </button>
+          @if (wizard.reviewSummary().willUpdateCount > 0) {
+            <button
+              type="button"
+              class="dialog-button dialog-button-primary"
+              [disabled]="includedTargets().length === 0"
+              (click)="apply()"
+            >
+              {{ wizard.applyRpcError() ? 'Retry Apply' : 'Apply to ' + includedDeviceLabel() }}
+            </button>
+          } @else {
+            <button
+              type="button"
+              class="dialog-button dialog-button-primary"
+              (click)="wizard.close()"
+            >
+              Close
+            </button>
+          }
+        }
+        @case ('key') {
+          <span class="bd-footer-spacer"></span>
+          <button
+            type="button"
+            class="dialog-button dialog-button-text"
+            (click)="wizard.close()"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="dialog-button dialog-button-primary"
+            [disabled]="!canProceedFromKeyStep()"
+            (click)="goFromKeyToValues()"
+          >
+            Next
+          </button>
+        }
+        @default {
+          @if (isCustom) {
+            <button
+              type="button"
+              class="dialog-button dialog-button-text"
+              (mousedown)="preventBlur($event)"
+              (click)="goBackToKey()"
+            >
+              Back
+            </button>
+          }
+          <span class="bd-footer-spacer"></span>
+          <button
+            type="button"
+            class="dialog-button dialog-button-text"
+            (mousedown)="preventBlur($event)"
+            (click)="wizard.close()"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="dialog-button dialog-button-primary"
+            [disabled]="!canProceedFromValuesStep()"
+            (mousedown)="preventBlur($event)"
+            (click)="goToReview()"
+          >
+            Next
+          </button>
+        }
+      }
+    </div>
   </ng-template>
 </app-dialog>

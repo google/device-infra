@@ -372,11 +372,10 @@ public final class ScreenrecordTest {
 
   /** Makes {@code androidFileUtil.pull()} write the host video, like a real pull. */
   private void simulatePulledVideo() throws Exception {
-    doAnswer(
-            invocation -> {
-              Files.writeString(hostVideoPath, "fake video");
-              return "";
-            })
+    doAnswer(invocation -> {
+          Files.writeString(hostVideoPath, "fake video");
+          return "";
+        })
         .when(androidFileUtil)
         .pull(DEVICE_ID, DEVICE_VIDEO_PATH, hostVideoPath.toString());
   }

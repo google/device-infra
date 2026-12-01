@@ -238,11 +238,10 @@ public class ListCommandTest {
 
   private void waitUntilDefaultDeviceAvailable() throws Exception {
     List<String> prints = new CopyOnWriteArrayList<>();
-    doAnswer(
-            invocation -> {
-              prints.add(invocation.getArgument(0));
-              return null;
-            })
+    doAnswer(invocation -> {
+          prints.add(invocation.getArgument(0));
+          return null;
+        })
         .when(lineReader)
         .printAbove(anyString());
 

@@ -79,11 +79,10 @@ public final class ImageZipFlasherTest {
     unZippedDir = tmpFolder.newFolder("targetDir");
     when(mockHelper.getTmpFileDir()).thenReturn(Path.of("tmp"));
     when(mockFileUtil.createTempDir(anyString())).thenReturn(unZippedDir.getAbsolutePath());
-    doAnswer(
-            invocation -> {
-              Files.createFile(unZippedDir.toPath().resolve("script"));
-              return null;
-            })
+    doAnswer(invocation -> {
+          Files.createFile(unZippedDir.toPath().resolve("script"));
+          return null;
+        })
         .when(mockFileUtil)
         .unzipFile(zipFile.getAbsolutePath(), unZippedDir.getAbsolutePath());
     when(mockDevice.getUuid()).thenReturn("id");
