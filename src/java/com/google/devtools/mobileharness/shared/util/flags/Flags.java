@@ -845,13 +845,6 @@ public class Flags {
   public static final Flag<Boolean> enableFileSystemIoCheck = Flag.value(true);
 
   @FlagSpec(
-      name = "enable_get_lab_info_projection_pushdown",
-      help =
-          "Whether to push LabQuery.Mask projection down into LabInfoProvider in"
-              + " LabInfoService.GetLabInfo. Default is true.")
-  public static final Flag<Boolean> enableGetLabInfoProjectionPushdown = Flag.value(true);
-
-  @FlagSpec(
       name = "enable_grpc_lab_server",
       help = "Whether to enable gRPC connection to lab server. Default is false.")
   public static final Flag<Boolean> enableGrpcLabServer = Flag.value(false);
@@ -1737,8 +1730,7 @@ public class Flags {
       help =
           "Timeout for Tradefed to start an invocation after the Tradefed process starts. If"
               + " non-positive, the check is disabled. Default is 10m.")
-  public static final Flag<Duration> xtsTfInvocationStartTimeout =
-      DurationFlag.value(Duration.ofMinutes(10L));
+  public static final Flag<Duration> xtsTfInvocationStartTimeout = DurationFlag.minutes(10L);
 
   @FlagSpec(name = "xts_tf_xmx", help = "-Xmx of TF of TradefedTest. Default is \"24g\".")
   public static final Flag<String> xtsTfXmx = Flag.value("24g");
