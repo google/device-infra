@@ -5,12 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -144,7 +142,7 @@ var (
 	casConcurrency = flag.Int("cas-concurrency", RBECASConcurrency, "the maximum number of concurrent download operations.")
 
 	// Report memory status and set memory limit.
-	memoryLimit = flag.Int64("memory-limit", 0, "Memory limit in MiB.")
+	memoryLimit = flag.Int64("memory-limit", 0, "Soft memory limit in MiB. If 0 or negative, the Go runtime's existing limit (such as GOMEMLIMIT) is kept.")
 	// Flag for minimum download speed.
 	minDownloadMbps = flag.Int64("min-download-mbps", 0, "Minimum download speed in megabytes per second. If set, an effective timeout will be calculated and applied to the download.")
 	// Flag for fixed download timeout.
@@ -456,7 +454,7 @@ func run(ctx context.Context) error {
 		ctx = metadata.AppendToOutgoingContext(ctx, "x-cas-upstream-instance", *casInstance)
 	}
 
-	setMemoryLimit(*memoryLimit)
+	common.SetMemoryLimit(*memoryLimit)
 
 	rpcTimeouts := map[string]time.Duration{
 		"default":          *rpcTimeout,
@@ -778,16 +776,6 @@ func evictorOverrides(explicit map[string]bool) cache.EvictorOverrides {
 		o.MinBlobAge = cacheMinBlobAge
 	}
 	return o
-}
-
-func setMemoryLimit(limit int64) {
-	var limitInBytes int64 = math.MaxInt64
-	if limit > 0 {
-		limitInBytes = 1024 * 1024 * limit
-	}
-	prevLimit := debug.SetMemoryLimit(limitInBytes)
-
-	log.Infof("Memory limit set: %v (was %v)\n", limitInBytes, prevLimit)
 }
 
 func reportMemoryStats() {

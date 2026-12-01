@@ -23,6 +23,7 @@ package(
 go_library(
     name = "common",
     srcs = [
+        "memlimit.go",
         "multistringflag.go",
         "signal.go",
     ],
@@ -32,6 +33,9 @@ go_library(
 
 go_test(
     name = "common_test",
-    srcs = ["signal_test.go"],
+    srcs = [
+        "memlimit_test.go",
+        "signal_test.go",
+    ],
     embed = [":common"],
 )
