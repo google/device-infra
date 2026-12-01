@@ -1,0 +1,472 @@
+/*
+ * Copyright 2022 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+syntax = "proto3";
+
+package devtools.mobileharness.fe.v6.service.proto.config;
+
+import "google/api/annotations.proto";
+import "src/devtools/mobileharness/fe/v6/service/proto/config/config_service.proto";
+
+option java_package = "com.google.devtools.mobileharness.fe.v6.service.proto.config";
+option java_multiple_files = true;
+option java_outer_classname = "AtsConfigServiceProto";
+
+// OSS-only BFF service for ATS Lab Console configuration journeys:
+// controller-wide device config template management and change-based apply,
+// single-device dimension configuration, and host-level default Wi-Fi
+// configuration (single and batch).
+//
+// Registered only on OssFeServer and the ATS Envoy transcoder; never
+// registered on InternalFeServer or 1P OnePlatform.
+service AtsConfigService {
+  // Retrieves the controller's device config template along with curated keys,
+  // existing dimension keys across the controller, system-detected blocked
+  // names, and per-key differing device counts.
+  rpc GetDeviceConfigTemplate(GetDeviceConfigTemplateRequest)
+      returns (GetDeviceConfigTemplateResponse) {
+    option (google.api.http) = {
+      get: "/v6/ats-config/device-config-template"
+    };
+  }
+
+  // Replaces the controller's device config template (an empty dimension list
+  // clears the template) and returns the key-level diff against the previous
+  // template for optional follow-up application to existing devices.
+  rpc UpdateDeviceConfigTemplate(UpdateDeviceConfigTemplateRequest)
+      returns (UpdateDeviceConfigTemplateResponse) {
+    option (google.api.http) = {
+      post: "/v6/ats-config/device-config-template:update"
+      body: "*"
+    };
+  }
+
+  // Previews applying one or more template dimension changes to existing
+  // devices on the controller, classifying each device's writability,
+  // per-key diff, and preselection state.
+  rpc PreviewDeviceConfigTemplateApply(PreviewDeviceConfigTemplateApplyRequest)
+      returns (PreviewDeviceConfigTemplateApplyResponse) {
+    option (google.api.http) = {
+      post: "/v6/ats-config/device-config-template:previewApply"
+      body: "*"
+    };
+  }
+
+  // Applies one or more template dimension changes to the explicitly selected
+  // devices, setting each changed key's value list or removing dropped keys
+  // without modifying unrelated keys.
+  rpc ApplyDeviceConfigTemplate(ApplyDeviceConfigTemplateRequest)
+      returns (ApplyDeviceConfigTemplateResponse) {
+    option (google.api.http) = {
+      post: "/v6/ats-config/device-config-template:apply"
+      body: "*"
+    };
+  }
+
+  // Retrieves configured dimensions for a single ATS device together with
+  // curated keys, existing controller keys, and system-detected blocked names.
+  rpc GetDeviceDimensions(GetDeviceDimensionsRequest)
+      returns (GetDeviceDimensionsResponse) {
+    option (google.api.http) = {
+      get: "/v6/ats-config/devices/{device_id}/dimensions"
+    };
+  }
+
+  // Non-destructively replaces a single ATS device's configured supported and
+  // required dimensions while preserving system entries such as
+  // subdevice_dimensions and unrelated DeviceConfig fields.
+  rpc UpdateDeviceDimensions(UpdateDeviceDimensionsRequest)
+      returns (UpdateDeviceDimensionsResponse) {
+    option (google.api.http) = {
+      post: "/v6/ats-config/devices/{device_id}/dimensions:update"
+      body: "*"
+    };
+  }
+
+  // Retrieves distinct host-level Wi-Fi networks configured across hosts on
+  // the controller, ranked by host count descending.
+  rpc GetHostWifiSuggestions(GetHostWifiSuggestionsRequest)
+      returns (GetHostWifiSuggestionsResponse) {
+    option (google.api.http) = {
+      get: "/v6/ats-config/hosts/wifi:suggestions"
+    };
+  }
+
+  // Retrieves current host-level Wi-Fi configuration and optional change
+  // classification for one or more ATS hosts (used by both single-host and
+  // batch host Wi-Fi dialogs).
+  rpc BatchGetHostWifi(BatchGetHostWifiRequest)
+      returns (BatchGetHostWifiResponse) {
+    option (google.api.http) = {
+      post: "/v6/ats-config/hosts:batchGetWifi"
+      body: "*"
+    };
+  }
+
+  // Updates or clears host-level default Wi-Fi across one or more ATS hosts
+  // (used by both single-host and batch host Wi-Fi dialogs).
+  rpc BatchUpdateHostWifi(BatchUpdateHostWifiRequest)
+      returns (BatchUpdateHostWifiResponse) {
+    option (google.api.http) = {
+      post: "/v6/ats-config/hosts:batchUpdateWifi"
+      body: "*"
+    };
+  }
+}
+
+// A single dimension entry in the ATS device config template.
+message AtsTemplateDimension {
+  // Dimension key name (e.g. "recovery", "skip_suw_app", "pool").
+  string name = 1;
+
+  // Which dimension list this key belongs to (supported or required).
+  DimensionList dimension_list = 2;
+
+  // Non-empty list of configured values for this key.
+  repeated string values = 3;
+
+  // Output only. Number of existing devices on the controller whose configured
+  // value-set for (name, dimension_list) differs from values (order- and
+  // duplicate-insensitive). Ignored on update requests.
+  int32 differing_device_count = 4;
+}
+
+// Controller-wide template copied once into a new ATS device's configuration
+// when it first connects.
+message AtsDeviceConfigTemplate {
+  repeated AtsTemplateDimension dimensions = 1;
+}
+
+// An existing configurable dimension key discovered across DeviceConfigs on
+// the controller, used for key autocomplete in ATS editors.
+message AtsCandidateDimensionKey {
+  // Dimension key name.
+  string dimension_name = 1;
+
+  // Which dimension list this key appears in.
+  DimensionList dimension_list = 2;
+
+  // Number of devices on the controller that configure this key in
+  // dimension_list.
+  int32 device_count = 3;
+}
+
+// A per-key template change produced by saving the template or selected for
+// preview/apply. Empty values indicates that the key was removed from the
+// template and should be removed from selected devices on apply.
+message AtsTemplateDimensionChange {
+  // Dimension key name.
+  string name = 1;
+
+  // Which dimension list this change targets.
+  DimensionList dimension_list = 2;
+
+  // Value-set in the previous saved template before the edit (empty when the
+  // key was newly added). Used by PreviewDeviceConfigTemplateApply to
+  // preselect devices that still match the previous template when
+  // differing_only is false.
+  repeated string previous_values = 3;
+
+  // Target value-set after the edit (empty when the key is being removed).
+  repeated string values = 4;
+}
+
+// Per-key diff for one device in a template apply preview.
+message AtsTemplateDeviceDimensionChange {
+  // Dimension key name.
+  string name = 1;
+
+  // Which dimension list this diff targets.
+  DimensionList dimension_list = 2;
+
+  // Current configured value-set on the device (empty if unset).
+  repeated string current_values = 3;
+
+  // Target template value-set (empty if the key will be removed).
+  repeated string template_values = 4;
+}
+
+// Preview result for a single existing device in Apply template changes.
+message AtsTemplateApplyDeviceEntry {
+  // Device identifier (serial or control ID).
+  string device_id = 1;
+
+  // Host name of the lab server managing the device.
+  string host_name = 2;
+
+  // Classification of this device under the requested changes.
+  DeviceConfigChangeStatus status = 3;
+
+  // True when status is WILL_UPDATE and the device still matches the previous
+  // template values for the previewed changes (always false when
+  // differing_only is true).
+  bool preselected = 4;
+
+  // Explanation when status is DEVICE_CONFIG_CHANGE_STATUS_READ_ONLY.
+  string read_only_reason = 5;
+
+  // Keys from the request where this device differs from the target values.
+  repeated AtsTemplateDeviceDimensionChange changes = 6;
+}
+
+// Request for GetDeviceConfigTemplate.
+message GetDeviceConfigTemplateRequest {}
+
+// Response for GetDeviceConfigTemplate.
+message GetDeviceConfigTemplateResponse {
+  // Current saved template with per-key differing device counts.
+  AtsDeviceConfigTemplate device_config_template = 1;
+
+  // Curated ATS dimension keys pinned in the template editor in display order.
+  repeated ConfigurableDimension curated_dimensions = 2;
+
+  // Existing configurable dimension keys discovered across devices on the
+  // controller, ranked by device_count descending.
+  repeated AtsCandidateDimensionKey candidate_keys = 3;
+
+  // Dimension names that operators cannot configure manually (system-detected
+  // dimensions plus subdevice_dimensions).
+  repeated string system_dimension_names = 4;
+
+  // Total number of devices on the controller.
+  int32 device_count = 5;
+
+  // Number of distinct devices on the controller that differ on at least one
+  // dimension in device_config_template.
+  int32 differing_device_count = 6;
+}
+
+// Request for UpdateDeviceConfigTemplate.
+message UpdateDeviceConfigTemplateRequest {
+  // Full desired template state. An empty dimensions list clears the template.
+  AtsDeviceConfigTemplate device_config_template = 1;
+}
+
+// Response for UpdateDeviceConfigTemplate.
+message UpdateDeviceConfigTemplateResponse {
+  // Saved template with refreshed per-key differing device counts.
+  AtsDeviceConfigTemplate device_config_template = 1;
+
+  // Key-level changes between the previous template and the saved template.
+  repeated AtsTemplateDimensionChange changes = 2;
+
+  // Number of distinct devices on the controller that differ on at least one
+  // key in changes.
+  int32 change_differing_device_count = 3;
+
+  // Number of distinct devices on the controller that differ on at least one
+  // dimension in the saved template.
+  int32 differing_device_count = 4;
+}
+
+// Request for PreviewDeviceConfigTemplateApply.
+message PreviewDeviceConfigTemplateApplyRequest {
+  // Key-level changes to preview. Required.
+  repeated AtsTemplateDimensionChange changes = 1;
+
+  // When true (opened from an overview "N devices differ" action), omits
+  // ALREADY_MATCHES devices and sets preselected to false on all rows.
+  bool differing_only = 2;
+}
+
+// Response for PreviewDeviceConfigTemplateApply.
+message PreviewDeviceConfigTemplateApplyResponse {
+  // Current saved template with per-key differing device counts.
+  AtsDeviceConfigTemplate device_config_template = 1;
+
+  // Normalized key-level changes evaluated for this preview.
+  repeated AtsTemplateDimensionChange applied_changes = 2;
+
+  // Per-device classification and diff entries.
+  repeated AtsTemplateApplyDeviceEntry devices = 3;
+
+  // Count of devices with DEVICE_CONFIG_CHANGE_STATUS_WILL_UPDATE.
+  int32 will_update_count = 4;
+
+  // Count of WILL_UPDATE devices with preselected set to true.
+  int32 preselected_count = 5;
+
+  // Count of devices with DEVICE_CONFIG_CHANGE_STATUS_ALREADY_MATCHES.
+  int32 already_matches_count = 6;
+
+  // Count of devices with DEVICE_CONFIG_CHANGE_STATUS_READ_ONLY.
+  int32 read_only_count = 7;
+}
+
+// Request for ApplyDeviceConfigTemplate.
+message ApplyDeviceConfigTemplateRequest {
+  // Explicit devices selected by the operator to update.
+  repeated DeviceTarget devices = 1;
+
+  // Key-level changes to apply to devices. Keys not listed here are left
+  // untouched on each device.
+  repeated AtsTemplateDimensionChange changes = 2;
+}
+
+// Response for ApplyDeviceConfigTemplate.
+message ApplyDeviceConfigTemplateResponse {
+  // Device IDs updated successfully.
+  repeated string updated_device_ids = 1;
+
+  // Per-device errors keyed by device_id. Empty when all updates succeed.
+  map<string, UpdateError> errors = 2;
+
+  // Saved template with refreshed per-key differing device counts.
+  AtsDeviceConfigTemplate device_config_template = 3;
+
+  // Updated total count of distinct devices differing from the saved template.
+  int32 differing_device_count = 4;
+}
+
+// A configured dimension on a single ATS device (grouped by key and list).
+message AtsDeviceDimension {
+  // Dimension key name.
+  string name = 1;
+
+  // Which dimension list this key belongs to (supported or required).
+  DimensionList dimension_list = 2;
+
+  // Non-empty list of configured values for this key.
+  repeated string values = 3;
+}
+
+// Request for GetDeviceDimensions.
+message GetDeviceDimensionsRequest {
+  // Device identifier (serial or control ID).
+  string device_id = 1;
+
+  // Optional host name to disambiguate non-unique device IDs.
+  string host_name = 2;
+}
+
+// Response for GetDeviceDimensions.
+message GetDeviceDimensionsResponse {
+  // Device identifier.
+  string device_id = 1;
+
+  // Host name of the lab server managing the device.
+  string host_name = 2;
+
+  // Configured supported and required dimensions on this device (excluding
+  // subdevice_dimensions).
+  repeated AtsDeviceDimension dimensions = 3;
+
+  // Curated ATS dimension keys offered first when adding a dimension.
+  repeated ConfigurableDimension curated_dimensions = 4;
+
+  // Existing configurable dimension keys across the controller for key
+  // autocomplete.
+  repeated AtsCandidateDimensionKey candidate_keys = 5;
+
+  // Dimension names that operators cannot configure manually (system-detected
+  // dimensions plus subdevice_dimensions).
+  repeated string system_dimension_names = 6;
+
+  // Total number of devices on the controller.
+  int32 device_count = 7;
+}
+
+// Request for UpdateDeviceDimensions.
+message UpdateDeviceDimensionsRequest {
+  // Device identifier (serial or control ID).
+  string device_id = 1;
+
+  // Optional host name to disambiguate non-unique device IDs.
+  string host_name = 2;
+
+  // Complete desired configured supported and required dimensions for this
+  // device. Keys omitted here are removed; subdevice_dimensions and unrelated
+  // DeviceConfig fields are preserved.
+  repeated AtsDeviceDimension dimensions = 3;
+}
+
+// Response for UpdateDeviceDimensions.
+message UpdateDeviceDimensionsResponse {
+  // Persisted configured supported and required dimensions on this device.
+  repeated AtsDeviceDimension dimensions = 1;
+}
+
+// A distinct host-level Wi-Fi network discovered across hosts on the
+// controller.
+message AtsCandidateHostWifi {
+  // Network credentials (ssid, psk, scan_ssid).
+  DeviceWifi wifi = 1;
+
+  // Number of hosts on the controller configured with this network (excluding
+  // exclude_host_name when specified on the request).
+  int32 host_count = 2;
+}
+
+// Request for GetHostWifiSuggestions.
+message GetHostWifiSuggestionsRequest {
+  // Optional host name to exclude from host_count aggregation (used by the
+  // single-host Configure Wi-Fi dialog to show "Used on N other hosts").
+  string exclude_host_name = 1;
+}
+
+// Response for GetHostWifiSuggestions.
+message GetHostWifiSuggestionsResponse {
+  // Candidate host Wi-Fi networks ranked by host_count descending.
+  repeated AtsCandidateHostWifi candidate_wifis = 1;
+}
+
+// Current Wi-Fi state and optional change classification for one ATS host.
+message AtsHostWifiEntry {
+  // Host name of the ATS lab server.
+  string host_name = 1;
+
+  // Current host-level Wi-Fi configuration (empty ssid when unset).
+  DeviceWifi current_wifi = 2;
+
+  // Change classification for this host.
+  DeviceConfigChangeStatus status = 3;
+
+  // Explanation when status is DEVICE_CONFIG_CHANGE_STATUS_READ_ONLY.
+  string read_only_reason = 4;
+}
+
+// Request for BatchGetHostWifi.
+message BatchGetHostWifiRequest {
+  // Explicit host names to inspect (one host for single-host Configure Wi-Fi,
+  // or multiple hosts for batch Configure Wi-Fi).
+  repeated string host_names = 1;
+
+  // Optional target Wi-Fi to compare against. When omitted, writable hosts
+  // return DEVICE_CONFIG_CHANGE_STATUS_WRITABLE; when set, writable hosts
+  // return WILL_UPDATE or ALREADY_MATCHES.
+  TargetDeviceWifi target = 2;
+}
+
+// Response for BatchGetHostWifi.
+message BatchGetHostWifiResponse {
+  repeated AtsHostWifiEntry entries = 1;
+}
+
+// Request for BatchUpdateHostWifi.
+message BatchUpdateHostWifiRequest {
+  // Target host names to update.
+  repeated string host_names = 1;
+
+  // Target Wi-Fi state to apply or clear. Required; an unset target is
+  // rejected with INVALID_ARGUMENT.
+  TargetDeviceWifi target = 2;
+}
+
+// Response for BatchUpdateHostWifi.
+message BatchUpdateHostWifiResponse {
+  // Per-host errors keyed by host_name. Empty when all updates succeed.
+  map<string, UpdateError> errors = 1;
+}
