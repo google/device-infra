@@ -25,6 +25,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
+import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.EnumValueDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor.Type;
@@ -39,6 +40,7 @@ import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import javax.annotation.Nullable;
 
 /** The proto util. */
 public final class ProtoUtil {
@@ -354,7 +356,12 @@ public final class ProtoUtil {
    *
    * <p>If only set selectedFields, the root rule is ignored; Else, the root rule is selected.
    *
-   * <p>Note that all map fields and their sub fields can not be filtered out.
+   * <p>A sub-message is kept (as an empty message if none of its populated fields survive) when the
+   * rules select at least one of its fields or descendants, and is removed from its parent when the
+   * rules remove all of its fields.
+   *
+   * <p>Note that all map fields and their sub fields can not be filtered out individually, though a
+   * parent message whose fields are all removed by the rules is still removed as a whole.
    *
    * @param message the target message
    * @param selectedFields the fields to be kept
@@ -383,29 +390,42 @@ public final class ProtoUtil {
 
     filterFilterRuleList.add(
         0, FieldNameAndShouldSelect.of("", !filterFilterRuleList.get(0).shouldSelect()));
-    innerFilterFields(message, filterFilterRuleList, 0, 1, "");
+    Map<Descriptor, ImmutableList<FieldDescriptor>> sortedFieldsByDescriptor = new HashMap<>();
+    innerFilterFields(
+        message.getDescriptorForType(),
+        message,
+        filterFilterRuleList,
+        0,
+        1,
+        "",
+        sortedFieldsByDescriptor);
   }
 
   /**
    * The recursive method to implement {@link #filterMessageFields} method.
    *
-   * @param messageBuilder the target message builder.
+   * @param messageDescriptor the descriptor of the target message.
+   * @param messageBuilder the target message builder, or {@code null} when only evaluating whether
+   *     the filter rules remove an unset or empty sub-message field.
    * @param fieldFilterRules the rules of field filter
    * @param thisMessageMatchedFilterRuleIndex the index in the field filter rules which should be
    *     used for this message. It should be this field or its nearest ancestor's rule.
    * @param iteratedFilterRuleIndex the iterated filter rule index
    * @param fieldFullName the full name of this message. The first level is the sub fields of given
    *     message in method {@link #filterMessageFields}.
+   * @param sortedFieldsByDescriptor per-call cache of alphabetically sorted fields per descriptor.
    * @return a pair whose first value is the next iterated filter rule index and second value is
    *     whether this field should be removed from its parent.
    */
   @CanIgnoreReturnValue
   private static NextRuleIndexAndShouldRemove innerFilterFields(
-      Message.Builder messageBuilder,
+      Descriptor messageDescriptor,
+      @Nullable Message.Builder messageBuilder,
       List<FieldNameAndShouldSelect> fieldFilterRules,
       int thisMessageMatchedFilterRuleIndex,
       int iteratedFilterRuleIndex,
-      String fieldFullName) {
+      String fieldFullName,
+      Map<Descriptor, ImmutableList<FieldDescriptor>> sortedFieldsByDescriptor) {
     FieldNameAndShouldSelect thisMessageMatchedFilterRule =
         fieldFilterRules.get(thisMessageMatchedFilterRuleIndex);
     // Whether this message should be removed from its parent message.
@@ -425,10 +445,13 @@ public final class ProtoUtil {
       needRemove = !thisMessageMatchedFilterRule.shouldSelect();
     } else {
       needRemove = true;
-      for (FieldDescriptor childFieldDescriptor :
-          ImmutableList.sortedCopyOf(
-              comparing(FieldDescriptor::getName),
-              messageBuilder.getDescriptorForType().getFields())) {
+      ImmutableList<FieldDescriptor> sortedFields =
+          sortedFieldsByDescriptor.computeIfAbsent(
+              messageDescriptor,
+              descriptor ->
+                  ImmutableList.sortedCopyOf(
+                      comparing(FieldDescriptor::getName), descriptor.getFields()));
+      for (FieldDescriptor childFieldDescriptor : sortedFields) {
         boolean fieldRemoved = false;
         String childFieldFullName = fieldFullNamePrefix + childFieldDescriptor.getName();
         // Skip the rule which is before this field of alphabet order.
@@ -450,14 +473,18 @@ public final class ProtoUtil {
                   .equals(childFieldFullName)) {
             // If the iterated rule matches the current field
             if (!fieldFilterRules.get(iteratedFilterRuleIndex).shouldSelect()) {
-              messageBuilder.clearField(childFieldDescriptor);
+              if (messageBuilder != null) {
+                messageBuilder.clearField(childFieldDescriptor);
+              }
               fieldRemoved = true;
             }
             iteratedFilterRuleIndex++;
           } else {
             // If not match the iterated rule, uses parent(current message)'s rule.
             if (!thisMessageMatchedFilterRule.shouldSelect()) {
-              messageBuilder.clearField(childFieldDescriptor);
+              if (messageBuilder != null) {
+                messageBuilder.clearField(childFieldDescriptor);
+              }
               fieldRemoved = true;
             }
           }
@@ -478,53 +505,90 @@ public final class ProtoUtil {
 
           if (childFieldDescriptor.isRepeated()) {
             if (!childFieldDescriptor.isMapField()) {
-              int repeatedCount = messageBuilder.getRepeatedFieldCount(childFieldDescriptor);
-              int lastIteratedFilterIndexInRepeatedField = iteratedFilterRuleIndex;
-
-              // For repeated fields, need to iterate all item in the list.
-              for (int i = 0; i < repeatedCount; i++) {
-                Message.Builder childMessageBuilder =
-                    messageBuilder.getRepeatedFieldBuilder(childFieldDescriptor, i);
-                // Recursively call this method to process child message.
+              int repeatedCount =
+                  messageBuilder == null
+                      ? 0
+                      : messageBuilder.getRepeatedFieldCount(childFieldDescriptor);
+              if (messageBuilder == null || repeatedCount == 0) {
+                // Evaluate the rules against the field descriptor so empty repeated sub-messages
+                // neither retain an ignored parent shell nor drop a parent with selected
+                // descendants.
                 NextRuleIndexAndShouldRemove result =
                     innerFilterFields(
-                        childMessageBuilder,
+                        childFieldDescriptor.getMessageType(),
+                        /* messageBuilder= */ null,
                         fieldFilterRules,
                         childMessageMatchFilterRuleIndex,
                         nextIteratedFilterRuleIndex,
-                        childFieldFullName);
-                lastIteratedFilterIndexInRepeatedField = result.nextRuleIndex();
-                if (result.shouldRemove()) {
-                  // If one item should be removed, means this repeated field's all items should be
-                  // removed. no need to continue for other items.
-                  messageBuilder.clearField(childFieldDescriptor);
-                  fieldRemoved = true;
-                  break;
+                        childFieldFullName,
+                        sortedFieldsByDescriptor);
+                iteratedFilterRuleIndex = result.nextRuleIndex();
+                fieldRemoved = result.shouldRemove();
+              } else {
+                // shouldRemove depends only on the descriptor and filter rules, so every element
+                // yields the same decision and clearing on the first removed element is safe.
+                for (int i = 0; i < repeatedCount; i++) {
+                  Message.Builder childMessageBuilder =
+                      messageBuilder.getRepeatedFieldBuilder(childFieldDescriptor, i);
+                  NextRuleIndexAndShouldRemove result =
+                      innerFilterFields(
+                          childFieldDescriptor.getMessageType(),
+                          childMessageBuilder,
+                          fieldFilterRules,
+                          childMessageMatchFilterRuleIndex,
+                          nextIteratedFilterRuleIndex,
+                          childFieldFullName,
+                          sortedFieldsByDescriptor);
+                  iteratedFilterRuleIndex = result.nextRuleIndex();
+                  if (result.shouldRemove()) {
+                    messageBuilder.clearField(childFieldDescriptor);
+                    fieldRemoved = true;
+                    break;
+                  }
                 }
               }
-              iteratedFilterRuleIndex = lastIteratedFilterIndexInRepeatedField;
+            } else {
+              // Map fields cannot be filtered individually; advance past any descendant rules and
+              // mark the field removed only when neither its matched rule nor any descendant rule
+              // selects it, so ignored ancestors are not retained as empty shells.
+              String mapFieldPrefix = childFieldFullName + ".";
+              boolean mapFieldSelected =
+                  fieldFilterRules.get(childMessageMatchFilterRuleIndex).shouldSelect();
+              iteratedFilterRuleIndex = nextIteratedFilterRuleIndex;
+              while (iteratedFilterRuleIndex < fieldFilterRules.size()
+                  && fieldFilterRules
+                      .get(iteratedFilterRuleIndex)
+                      .fieldName()
+                      .startsWith(mapFieldPrefix)) {
+                if (fieldFilterRules.get(iteratedFilterRuleIndex).shouldSelect()) {
+                  mapFieldSelected = true;
+                }
+                iteratedFilterRuleIndex++;
+              }
+              fieldRemoved = !mapFieldSelected;
             }
           } else {
-            // No need to check this sub message if its parent doesn't contain this field.
-            if (!messageBuilder.hasField(childFieldDescriptor)) {
-              fieldRemoved = true;
-            } else {
-              Message.Builder subMessageBuilder =
-                  messageBuilder.getFieldBuilder(childFieldDescriptor);
-              // Recursively call this method to process child message.
-              NextRuleIndexAndShouldRemove result =
-                  innerFilterFields(
-                      subMessageBuilder,
-                      fieldFilterRules,
-                      childMessageMatchFilterRuleIndex,
-                      nextIteratedFilterRuleIndex,
-                      childFieldFullName);
-              iteratedFilterRuleIndex = result.nextRuleIndex();
-              if (result.shouldRemove()) {
-                // Removes the child field if its rule need to remove.
+            // Evaluate the rules against the field descriptor even when unset so shouldRemove
+            // depends only on the rules and stays consistent across repeated elements.
+            Message.Builder subMessageBuilder =
+                messageBuilder != null && messageBuilder.hasField(childFieldDescriptor)
+                    ? messageBuilder.getFieldBuilder(childFieldDescriptor)
+                    : null;
+            NextRuleIndexAndShouldRemove result =
+                innerFilterFields(
+                    childFieldDescriptor.getMessageType(),
+                    subMessageBuilder,
+                    fieldFilterRules,
+                    childMessageMatchFilterRuleIndex,
+                    nextIteratedFilterRuleIndex,
+                    childFieldFullName,
+                    sortedFieldsByDescriptor);
+            iteratedFilterRuleIndex = result.nextRuleIndex();
+            if (result.shouldRemove()) {
+              if (messageBuilder != null && subMessageBuilder != null) {
                 messageBuilder.clearField(childFieldDescriptor);
-                fieldRemoved = true;
               }
+              fieldRemoved = true;
             }
           }
         }
