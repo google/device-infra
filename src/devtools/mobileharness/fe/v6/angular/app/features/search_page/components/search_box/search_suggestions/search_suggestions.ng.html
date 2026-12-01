@@ -206,7 +206,12 @@
               title="Opens the Assistant in a new tab"
             >
               <span class="material-symbols-outlined sp-ask-icon" aria-hidden="true">smart_toy</span>
-              <span class="sp-ask-label">{{ askAssistantLabel() }}</span>
+              <span class="sp-ask-copy">
+                <span class="sp-ask-label">{{ askAssistantLabel() }}</span>
+                @if (askAssistantHint()) {
+                  <span class="sp-ask-context-hint">{{ askAssistantHint() }}</span>
+                }
+              </span>
               <span class="material-symbols-outlined sp-ask-trail" aria-hidden="true">open_in_new</span>
             </a>
           </div>

@@ -465,6 +465,64 @@ describe('SearchSuggestions Ask Assistant row', () => {
     expect(askedFromPage(link)).toBe('/hosts?fleet=ats');
   });
 
+  describe('second line', () => {
+    const status: FilterChip = {
+      key: 'device_field::status',
+      pillKey: 'Status',
+      pillCondition: 'IDLE',
+    };
+    const pool: FilterChip = {
+      key: 'dimension::pool',
+      pillKey: 'Pool',
+      pillCondition: 'shared',
+    };
+    const model: FilterChip = {
+      key: 'dimension::model',
+      pillKey: 'Model',
+      pillCondition: '',
+      isGroupBy: true,
+    };
+
+    function hint(): string | null {
+      const link = askLink(createSuggestions(true));
+      const line = link?.querySelector('.sp-ask-context-hint');
+      return line ? (line.textContent?.trim() ?? '') : null;
+    }
+
+    function apply(filters: FilterChip[], groupBys: FilterChip[]): void {
+      mockStore.activeChips.set([...filters, ...groupBys]);
+      mockStore.filterChips.set(filters);
+      mockStore.groupByChips.set(groupBys);
+    }
+
+    it('names the one filter the Assistant gets with the question', () => {
+      apply([status], []);
+
+      expect(hint()).toBe('Includes your filter Status (IDLE)');
+    });
+
+    it('counts the filters and group-by keys the Assistant gets', () => {
+      apply([status, pool], [model]);
+
+      expect(hint()).toBe('Includes your 2 filters and 1 group-by');
+    });
+
+    it('names the Partner fleet', () => {
+      mockStore.fleet.set('ats');
+      apply([status], []);
+      expect(hint()).toBe('Includes Partner fleet and 1 filter');
+
+      apply([status, pool], [model]);
+      expect(hint()).toBe('Includes Partner fleet, 2 filters, and 1 group-by');
+    });
+
+    it('is left out when nothing is applied', () => {
+      apply([], []);
+
+      expect(hint()).toBeNull();
+    });
+  });
+
   it('keeps only f, gb, and fleet in the page path', () => {
     const fixture = createSuggestions(true, {
       'f': 'dimension::model~Pixel 10',

@@ -335,6 +335,7 @@
 
   .sp-ask-icon {
     flex: none;
+    align-self: flex-start;
     width: 20px;
     height: 20px;
     color: #0b57d0;
@@ -342,14 +343,30 @@
     line-height: 20px;
   }
 
-  .sp-ask-label {
+  // The question on the first line; what the page adds to it on the second.
+  .sp-ask-copy {
+    display: flex;
     flex: 1;
+    flex-direction: column;
+    gap: 2px;
     min-width: 0;
+  }
+
+  .sp-ask-label {
     overflow: hidden;
     color: #0b57d0;
     font-size: 0.875rem;
     font-weight: 500;
     line-height: 20px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sp-ask-context-hint {
+    overflow: hidden;
+    color: #444746;
+    font-size: 0.75rem;
+    line-height: 16px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }

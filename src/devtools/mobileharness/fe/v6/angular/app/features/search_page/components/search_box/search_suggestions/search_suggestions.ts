@@ -60,6 +60,11 @@ import {KeyPickerComponent} from '../key_picker/key_picker';
  */
 const PAGE_CONTEXT_QUERY_PARAMS = ['f', 'gb', 'fleet'] as const;
 
+/** "1 filter" or "N filters". */
+function countLabel(count: number, noun: string): string {
+  return count === 1 ? `1 ${noun}` : `${count} ${noun}s`;
+}
+
 /** Standalone popover component rendering active filter/group-by chips and typeahead search suggestions. */
 @Component({
   selector: 'app-search-suggestions',
@@ -298,6 +303,35 @@ export class SearchSuggestions {
   readonly askAssistantLabel = computed<string>(
     () => `Ask Assistant about “${this.noMatchesQueryText()}”`,
   );
+
+  /**
+   * Second line of the Ask Assistant link: what the Assistant gets from this
+   * page with the question, such as "Includes your filter Status (IDLE)" or
+   * "Includes Partner fleet and 2 filters"; empty when nothing is applied.
+   */
+  readonly askAssistantHint = computed<string>(() => {
+    const filters = this.activeFilterChips();
+    const groupBys = this.activeGroupByChips();
+    if (filters.length === 0 && groupBys.length === 0) {
+      return '';
+    }
+    const isPartner = this.store.fleet() === 'ats';
+    if (filters.length === 1 && groupBys.length === 0 && !isPartner) {
+      const [filter] = filters;
+      return `Includes your filter ${filter.pillKey} (${filter.pillCondition})`;
+    }
+    const parts = [
+      ...(isPartner ? ['Partner fleet'] : []),
+      ...(filters.length > 0 ? [countLabel(filters.length, 'filter')] : []),
+      ...(groupBys.length > 0 ? [countLabel(groupBys.length, 'group-by')] : []),
+    ];
+    const last = parts.pop();
+    const listed =
+      parts.length === 0
+        ? last
+        : `${parts.join(', ')}${parts.length > 1 ? ',' : ''} and ${last}`;
+    return `${isPartner ? 'Includes' : 'Includes your'} ${listed}`;
+  });
 
   /**
    * This search page's path and query, such as
