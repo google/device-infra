@@ -39,12 +39,19 @@ import javax.annotation.concurrent.GuardedBy;
 public class CommandHistory {
 
   public static CommandHistory getInstance() {
-    return INSTANCE;
+    return SingletonHolder.INSTANCE;
   }
 
   private static final int DEFAULT_CAPACITY = 100_000;
 
-  private static final CommandHistory INSTANCE = new CommandHistory(DEFAULT_CAPACITY);
+  private static final class SingletonHolder {
+    private static final CommandHistory INSTANCE = createDefaultInstance();
+  }
+
+  @VisibleForTesting
+  static CommandHistory createDefaultInstance() {
+    return new CommandHistory(DEFAULT_CAPACITY);
+  }
 
   private final Lock recordLock = new ReentrantLock();
 
