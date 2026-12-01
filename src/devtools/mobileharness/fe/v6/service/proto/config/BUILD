@@ -58,3 +58,23 @@ java_grpc_library(
     srcs = [":config_service_proto"],
     deps = [":config_service_java_proto"],
 )
+
+proto_library(
+    name = "ats_config_service_proto",
+    srcs = ["ats_config_service.proto"],
+    deps = [
+        ":config_service_proto",
+        "@googleapis//google/api:annotations_proto",
+    ],
+)
+
+java_proto_library(
+    name = "ats_config_service_java_proto",
+    deps = [":ats_config_service_proto"],
+)
+
+java_grpc_library(
+    name = "ats_config_service_java_grpc",
+    srcs = [":ats_config_service_proto"],
+    deps = [":ats_config_service_java_proto"],
+)

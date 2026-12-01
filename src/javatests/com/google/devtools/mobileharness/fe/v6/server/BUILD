@@ -29,6 +29,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/fe/v6/server:annotations",
         "//src/java/com/google/devtools/mobileharness/fe/v6/server:oss_fe_server_lib",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/admin:admin_service_module",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config:ats_config_service_module",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config:config_service_module",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/device:device_service_module",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/host:host_service_module",

@@ -21,6 +21,8 @@ import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.fe.v6.server.Annotations.ServerPort;
 import com.google.devtools.mobileharness.fe.v6.service.admin.AdminServiceGrpcImpl;
 import com.google.devtools.mobileharness.fe.v6.service.admin.AdminServiceModule;
+import com.google.devtools.mobileharness.fe.v6.service.config.AtsConfigServiceGrpcImpl;
+import com.google.devtools.mobileharness.fe.v6.service.config.AtsConfigServiceModule;
 import com.google.devtools.mobileharness.fe.v6.service.config.ConfigServiceGrpcImpl;
 import com.google.devtools.mobileharness.fe.v6.service.config.ConfigServiceModule;
 import com.google.devtools.mobileharness.fe.v6.service.device.DeviceServiceGrpcImpl;
@@ -62,6 +64,7 @@ public final class OssFeServer {
   private final DeviceServiceGrpcImpl deviceService;
   private final HostServiceGrpcImpl hostService;
   private final ConfigServiceGrpcImpl configService;
+  private final AtsConfigServiceGrpcImpl atsConfigService;
   private final AdminServiceGrpcImpl adminService;
   private final TestServiceGrpcImpl testService;
   private final JobServiceGrpcImpl jobService;
@@ -76,6 +79,7 @@ public final class OssFeServer {
       DeviceServiceGrpcImpl deviceService,
       HostServiceGrpcImpl hostService,
       ConfigServiceGrpcImpl configService,
+      AtsConfigServiceGrpcImpl atsConfigService,
       AdminServiceGrpcImpl adminService,
       TestServiceGrpcImpl testService,
       JobServiceGrpcImpl jobService,
@@ -87,6 +91,7 @@ public final class OssFeServer {
     this.deviceService = deviceService;
     this.hostService = hostService;
     this.configService = configService;
+    this.atsConfigService = atsConfigService;
     this.adminService = adminService;
     this.testService = testService;
     this.jobService = jobService;
@@ -104,6 +109,7 @@ public final class OssFeServer {
             .addService(deviceService)
             .addService(hostService)
             .addService(configService)
+            .addService(atsConfigService)
             .addService(adminService)
             .addService(testService)
             .addService(jobService)
@@ -146,6 +152,7 @@ public final class OssFeServer {
             new DeviceServiceModule(),
             new HostServiceModule(),
             new ConfigServiceModule(),
+            new AtsConfigServiceModule(),
             new AdminServiceModule(),
             new OssTestServiceModule(),
             new OssJobServiceModule(),
