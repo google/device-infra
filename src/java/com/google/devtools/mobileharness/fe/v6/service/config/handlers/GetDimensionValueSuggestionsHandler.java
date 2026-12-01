@@ -63,6 +63,7 @@ import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProt
 import com.google.protobuf.FieldMask;
 import io.grpc.Context;
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -119,6 +120,12 @@ public final class GetDimensionValueSuggestionsHandler {
    * dimensions no device has) count against the bound too.
    */
   private static final int SUGGESTIONS_ENTRY_OVERHEAD_BYTES = 1024;
+
+  /** Value-sets used on more other devices first, then in the order of their values. */
+  private static final Comparator<CandidateDimensionValue> CANDIDATE_ORDER =
+      comparingInt(CandidateDimensionValue::getUsedOnOtherDevicesCount)
+          .reversed()
+          .thenComparing(candidate -> String.join(",", candidate.getValuesList()));
 
   private static final FieldMask SUPPORTED_DIM_FIELD_MASK =
       FieldMask.newBuilder()
@@ -185,8 +192,11 @@ public final class GetDimensionValueSuggestionsHandler {
     }
 
     if (policy.discoverFleetDimensionsFromDeviceConfigs()) {
-      return getSuggestionsFromDeviceConfigs(dimensionName, dimensionList);
+      return getSuggestionsFromDeviceConfigs(
+          dimensionName, dimensionList, request.getTargetDeviceId().trim());
     }
+    // Suggestions from LabInfo count the dimensions devices report, which can differ from the
+    // target device's configured values, so they are returned without leaving the target out.
     return toListenableFuture(
         labInfoSuggestionsCache.get(new SuggestionsKey(dimensionName, dimensionList)));
   }
@@ -250,7 +260,7 @@ public final class GetDimensionValueSuggestionsHandler {
   }
 
   private ListenableFuture<GetDimensionValueSuggestionsResponse> getSuggestionsFromDeviceConfigs(
-      String dimensionName, DimensionList dimensionList) {
+      String dimensionName, DimensionList dimensionList, String targetDeviceId) {
     return Futures.transformAsync(
         labInfoProvider.getLabInfoAsync(GetLabInfoRequest.getDefaultInstance(), UniverseScope.SELF),
         labInfoResponse -> {
@@ -271,18 +281,28 @@ public final class GetDimensionValueSuggestionsHandler {
                 ImmutableList<ImmutableList<String>> perDeviceValueSets =
                     deviceIds.stream()
                         .map(id ->
-                            configByDeviceId.containsKey(id)
-                                ? BatchDeviceConfigUtil.getDimensionValues(
-                                    configByDeviceId.get(id).getBasicConfig(),
-                                    dimensionName,
-                                    dimensionList)
-                                : ImmutableList.<String>of())
+                            configuredValues(configByDeviceId, id, dimensionName, dimensionList))
                         .collect(toImmutableList());
-                return aggregateValueSets(perDeviceValueSets);
+                return leaveOutTargetDevice(
+                    aggregateValueSets(perDeviceValueSets),
+                    configuredValues(
+                        configByDeviceId, targetDeviceId, dimensionName, dimensionList));
               },
               executor);
         },
         executor);
+  }
+
+  private static ImmutableList<String> configuredValues(
+      Map<String, DeviceConfig> configByDeviceId,
+      String deviceId,
+      String dimensionName,
+      DimensionList dimensionList) {
+    DeviceConfig config = configByDeviceId.get(deviceId);
+    return config == null
+        ? ImmutableList.of()
+        : BatchDeviceConfigUtil.getDimensionValues(
+            config.getBasicConfig(), dimensionName, dimensionList);
   }
 
   private ListenableFuture<GetDimensionValueSuggestionsResponse> getSuggestionsFromLabInfo(
@@ -377,15 +397,37 @@ public final class GetDimensionValueSuggestionsHandler {
                 CandidateDimensionValue.newBuilder()
                     .addAllValues(displayByCanon.get(entry.getKey()))
                     .setDeviceCount(entry.getValue())
+                    .setUsedOnOtherDevicesCount(entry.getValue())
                     .build())
-            .sorted(
-                comparingInt(CandidateDimensionValue::getDeviceCount)
-                    .reversed()
-                    .thenComparing(candidate -> String.join(",", candidate.getValuesList())))
+            .sorted(CANDIDATE_ORDER)
             .collect(toImmutableList());
 
     return GetDimensionValueSuggestionsResponse.newBuilder()
         .addAllCandidateValues(candidates)
+        .build();
+  }
+
+  /**
+   * Leaves the device being configured out of {@code suggestions}: the candidate equal to the
+   * device's {@code targetValues} no longer counts the device, and a value-set that only the device
+   * has is dropped.
+   */
+  private static GetDimensionValueSuggestionsResponse leaveOutTargetDevice(
+      GetDimensionValueSuggestionsResponse suggestions, List<String> targetValues) {
+    ImmutableList<String> targetCanon = BatchDeviceConfigUtil.canonicalizeValues(targetValues);
+    return GetDimensionValueSuggestionsResponse.newBuilder()
+        .addAllCandidateValues(
+            suggestions.getCandidateValuesList().stream()
+                .map(candidate ->
+                    BatchDeviceConfigUtil.canonicalizeValues(candidate.getValuesList())
+                            .equals(targetCanon)
+                        ? candidate.toBuilder()
+                            .setUsedOnOtherDevicesCount(candidate.getUsedOnOtherDevicesCount() - 1)
+                            .build()
+                        : candidate)
+                .filter(candidate -> candidate.getUsedOnOtherDevicesCount() > 0)
+                .sorted(CANDIDATE_ORDER)
+                .collect(toImmutableList()))
         .build();
   }
 
