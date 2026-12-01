@@ -1,0 +1,158 @@
+/*
+ * Copyright 2022 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.google.devtools.mobileharness.infra.ats.server.backend.storage;
+
+import static com.google.common.truth.Truth.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.google.common.base.Splitter;
+import com.google.common.collect.ImmutableList;
+import com.google.devtools.mobileharness.infra.ats.server.backend.proto.FileCleanerConfig;
+import com.google.devtools.mobileharness.infra.ats.server.backend.proto.FileCleanerSettings;
+import com.google.devtools.mobileharness.shared.util.database.DatabaseConnections;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.junit.runners.JUnit4;
+
+@RunWith(JUnit4.class)
+public final class AtsSettingsStoreTest {
+
+  private static final int MAX_INNODB_DYNAMIC_KEY_BYTES = 3072;
+  private static final Pattern COLUMN_TYPE_PATTERN =
+      Pattern.compile(
+          "^\\s*(\\w+)\\s+(VARCHAR\\((\\d+)\\)|BIGINT|INT|BOOLEAN|LONGBLOB|TEXT|TIMESTAMP\\(\\d+\\))",
+          Pattern.MULTILINE);
+  private static final Pattern INDEX_DEF_PATTERN =
+      Pattern.compile("(?:PRIMARY KEY|INDEX\\s+\\w+)\\s*\\(([^)]+)\\)");
+  private static final Pattern INDEX_COL_PATTERN = Pattern.compile("(\\w+)(?:\\((\\d+)\\))?");
+
+  private static final FileCleanerSettings SAMPLE_SETTINGS =
+      FileCleanerSettings.newBuilder()
+          .addConfigs(
+              FileCleanerConfig.newBuilder()
+                  .setName("CleanTmp")
+                  .addDirectories("/data/tmp")
+                  .addPolicyNames("DeleteOld"))
+          .build();
+
+  @Test
+  public void databaseSchema_executesAllDdlStatements() throws Exception {
+    DatabaseConnections db = mock(DatabaseConnections.class);
+    Connection conn = mock(Connection.class);
+    Statement stmt = mock(Statement.class);
+    when(db.getConnection()).thenReturn(conn);
+    when(conn.createStatement()).thenReturn(stmt);
+
+    AtsDatabaseSchema.initialize(db);
+
+    verify(stmt, times(AtsDatabaseSchema.getDdlStatements().size())).execute(anyString());
+  }
+
+  @Test
+  public void databaseSchema_enforcesCollationRowFormatAndInnoDbKeyLimits() {
+    ImmutableList<String> ddls = AtsDatabaseSchema.getDdlStatements();
+    assertThat(ddls).hasSize(1);
+
+    String ddl = ddls.get(0);
+    assertThat(ddl).contains("CREATE TABLE IF NOT EXISTS ats_config_entity");
+    assertThat(ddl).contains("ENGINE=InnoDB ROW_FORMAT=DYNAMIC");
+    assertThat(ddl).contains("DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    assertThat(ddl).contains("id VARCHAR(640) NOT NULL");
+
+    Map<String, Integer> colMaxBytes = new HashMap<>();
+    Matcher colMatcher = COLUMN_TYPE_PATTERN.matcher(ddl);
+    while (colMatcher.find()) {
+      String colName = colMatcher.group(1);
+      String varcharLen = colMatcher.group(3);
+      if (varcharLen != null) {
+        colMaxBytes.put(colName, Integer.parseInt(varcharLen) * 4);
+      }
+    }
+
+    Matcher indexMatcher = INDEX_DEF_PATTERN.matcher(ddl);
+    while (indexMatcher.find()) {
+      int totalKeyBytes = 0;
+      for (String part : Splitter.on(',').trimResults().split(indexMatcher.group(1))) {
+        Matcher partMatcher = INDEX_COL_PATTERN.matcher(part);
+        assertThat(partMatcher.matches()).isTrue();
+        String col = partMatcher.group(1);
+        String prefixLen = partMatcher.group(2);
+        totalKeyBytes +=
+            prefixLen != null ? Integer.parseInt(prefixLen) * 4 : colMaxBytes.getOrDefault(col, 0);
+      }
+      assertThat(totalKeyBytes).isAtMost(MAX_INNODB_DYNAMIC_KEY_BYTES);
+    }
+  }
+
+  @Test
+  public void inMemoryStore_supportsCrud() {
+    InMemoryAtsSettingsStore store = new InMemoryAtsSettingsStore();
+    assertThat(store.getFileCleanerSettings()).isEmpty();
+
+    store.putFileCleanerSettings(SAMPLE_SETTINGS);
+    assertThat(store.getFileCleanerSettings()).hasValue(SAMPLE_SETTINGS);
+
+    store.deleteFileCleanerSettings();
+    assertThat(store.getFileCleanerSettings()).isEmpty();
+  }
+
+  @Test
+  public void jdbcStore_putGetAndDeleteFileCleanerSettings() throws Exception {
+    DatabaseConnections db = mock(DatabaseConnections.class);
+    Connection conn = mock(Connection.class);
+    PreparedStatement upsertPs = mock(PreparedStatement.class);
+    PreparedStatement getPs = mock(PreparedStatement.class);
+    PreparedStatement deletePs = mock(PreparedStatement.class);
+    ResultSet rs = mock(ResultSet.class);
+    when(db.getConnection()).thenReturn(conn);
+    when(conn.prepareStatement(contains("INSERT INTO ats_config_entity"))).thenReturn(upsertPs);
+    when(conn.prepareStatement(contains("SELECT payload FROM ats_config_entity")))
+        .thenReturn(getPs);
+    when(conn.prepareStatement(contains("DELETE FROM ats_config_entity"))).thenReturn(deletePs);
+    when(getPs.executeQuery()).thenReturn(rs);
+    when(rs.next()).thenReturn(true, false);
+    when(rs.getBytes(1)).thenReturn(SAMPLE_SETTINGS.toByteArray());
+
+    JdbcAtsSettingsStore store = new JdbcAtsSettingsStore(db);
+    store.putFileCleanerSettings(SAMPLE_SETTINGS);
+    verify(upsertPs).setString(1, AtsSettingsStore.KIND_FILE_CLEANER_SETTINGS);
+    verify(upsertPs).setString(2, AtsSettingsStore.SINGLETON_ID);
+    verify(upsertPs).setBytes(3, SAMPLE_SETTINGS.toByteArray());
+    verify(upsertPs).executeUpdate();
+
+    assertThat(store.getFileCleanerSettings()).hasValue(SAMPLE_SETTINGS);
+
+    store.deleteFileCleanerSettings();
+    verify(deletePs).setString(1, AtsSettingsStore.KIND_FILE_CLEANER_SETTINGS);
+    verify(deletePs).setString(2, AtsSettingsStore.SINGLETON_ID);
+    verify(deletePs).executeUpdate();
+    assertThat(store.getFileCleanerSettings()).isEmpty();
+  }
+}
