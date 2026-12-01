@@ -18,9 +18,11 @@ package com.google.devtools.mobileharness.infra.ats.console.command;
 
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -38,20 +40,27 @@ import com.google.devtools.mobileharness.infra.ats.console.controller.proto.Sess
 import com.google.devtools.mobileharness.infra.ats.console.util.command.CommandHelper;
 import com.google.devtools.mobileharness.infra.ats.console.util.console.ConsoleUtil;
 import com.google.devtools.mobileharness.infra.ats.console.util.result.ResultListerHelper;
+import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.devtools.mobileharness.shared.util.command.Command;
 import com.google.devtools.mobileharness.shared.util.command.CommandExecutor;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
+import com.google.devtools.mobileharness.shared.util.runfiles.RunfilesUtil;
+import com.google.inject.AbstractModule;
 import com.google.inject.Guice;
 import com.google.inject.Injector;
 import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.annotation.Nullable;
 import org.jline.reader.LineReader;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 import org.mockito.ArgumentCaptor;
@@ -67,13 +76,20 @@ import picocli.CommandLine.ParameterException;
 public final class RunCommandTest {
 
   private static final String XTS_ROOT_DIR = "/fake_xts_root";
-
-  @Rule public final MockitoRule mocks = MockitoJUnit.rule();
-
-  @Captor private ArgumentCaptor<AtsSessionPluginConfig> atsSessionPluginConfigCaptor;
+  private static final String GOLDEN_COMPLETE_RUN_INVOCATION_RUNFILE =
+      "javatests/com/google/devtools/mobileharness/infra/ats/console/result/incremental/testdata/"
+          + "complete_run/"
+          + XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME;
+  private static final String TEST_FINGERPRINT =
+      "google/husky/husky:16/BP2A.250605.031/12999999:user/release-keys";
 
   private static final ImmutableMap<String, String> SYSTEM_PROPERTIES =
       ImmutableMap.of("XTS_ROOT", XTS_ROOT_DIR);
+
+  @Rule public final MockitoRule mocks = MockitoJUnit.rule();
+  @Rule public final TemporaryFolder tempFolder = new TemporaryFolder();
+
+  @Captor private ArgumentCaptor<AtsSessionPluginConfig> atsSessionPluginConfigCaptor;
 
   @Mock @Bind private LocalFileUtil localFileUtil;
   @Mock @Bind @Nullable @ConsoleLineReader private LineReader lineReader;
@@ -489,5 +505,176 @@ public final class RunCommandTest {
                 ParameterException.class, () -> runCommand.options.validateCommandParameters()))
         .hasMessageThat()
         .contains("Option '--subplan <subplan_name>' is not supported for SVR test plan");
+  }
+
+  @Test
+  public void listResultsAndRetryIndexAlignment_mixedLegacyAndIncrementalSessions_alignsIndices()
+      throws Exception {
+    Path xtsRootDir = tempFolder.newFolder("xts_root_integration").toPath();
+    Path resultsDir = Files.createDirectories(xtsRootDir.resolve("android-cts/results"));
+    Path goldenCompleteRunDir =
+        Path.of(RunfilesUtil.getRunfilesLocation(GOLDEN_COMPLETE_RUN_INVOCATION_RUNFILE))
+            .getParent();
+
+    // Index 0: legacy top-level XML.
+    Path legacyXmlDir = Files.createDirectory(resultsDir.resolve("2026.01.01_00.00.00"));
+    writeMinimalResultXml(
+        legacyXmlDir.resolve("test_result.xml"),
+        /* suitePlan= */ "cts",
+        /* devices= */ "dev1",
+        /* buildId= */ "BP1A.001",
+        /* buildProduct= */ "husky",
+        /* pass= */ 10,
+        /* failed= */ 1,
+        /* warning= */ 2,
+        /* modulesDone= */ 2,
+        /* modulesTotal= */ 3);
+
+    // Excluded: empty incremental/ directory without XML.
+    Files.createDirectories(
+        resultsDir.resolve("2026.01.02_00.00.00").resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME));
+
+    // Index 1: cleanly closed incremental store with test_result.xml (finished incremental run).
+    Path cleanlyClosedWithXmlDir = Files.createDirectory(resultsDir.resolve("2026.01.03_00.00.00"));
+    Path cleanlyClosedWithXmlStore =
+        Files.createDirectory(
+            cleanlyClosedWithXmlDir.resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME));
+    copyDirectoryFiles(goldenCompleteRunDir, cleanlyClosedWithXmlStore);
+    writeMinimalResultXml(
+        cleanlyClosedWithXmlDir.resolve("test_result.xml"),
+        /* suitePlan= */ "cts",
+        /* devices= */ "39011FDJH000AA",
+        /* buildId= */ "BP1A.005",
+        /* buildProduct= */ "husky",
+        /* pass= */ 1,
+        /* failed= */ 1,
+        /* warning= */ 0,
+        /* modulesDone= */ 1,
+        /* modulesTotal= */ 1);
+
+    // Index 2: cleanly closed incremental store without XML (degrades to INTERRUPTED metadata).
+    Path cleanlyClosedNoXmlDir = Files.createDirectory(resultsDir.resolve("2026.01.04_00.00.00"));
+    Path cleanlyClosedNoXmlStore =
+        Files.createDirectory(
+            cleanlyClosedNoXmlDir.resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME));
+    copyDirectoryFiles(goldenCompleteRunDir, cleanlyClosedNoXmlStore);
+
+    // Index 3: interrupted incremental store without XML (invocation.pb only).
+    Path interruptedNoXmlStore =
+        Files.createDirectories(
+            resultsDir
+                .resolve("2026.01.05_00.00.00")
+                .resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME));
+    Files.copy(
+        goldenCompleteRunDir.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME),
+        interruptedNoXmlStore.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME));
+
+    // Excluded: latest symlink pointing to a valid session directory.
+    Files.createSymbolicLink(resultsDir.resolve("latest"), cleanlyClosedWithXmlDir);
+
+    ConsoleUtil capturedConsoleUtil = mock(ConsoleUtil.class);
+    Injector realInjector =
+        Guice.createInjector(
+            new ConsoleCommandTestModule(
+                ServerEnvironment.of(
+                    Path.of("/fake_server_binary"),
+                    Path.of("/fake_java_binary"),
+                    tempFolder.getRoot().toPath()),
+                ImmutableMap.of("XTS_ROOT", xtsRootDir.toString(), "XTS_TYPE", "cts"),
+                FlagsString.of("", ImmutableList.of())),
+            new AbstractModule() {
+              @Override
+              protected void configure() {
+                bind(ConsoleUtil.class).toInstance(capturedConsoleUtil);
+              }
+            });
+
+    CommandLine listCommandLine =
+        new CommandLine(ListCommand.class, new GuiceFactory(realInjector));
+    listCommandLine.setExecutionExceptionHandler((exception, commandLineToUse, parseResult) -> {
+      throw exception;
+    });
+    RunCommand realRunCommand =
+        new CommandLine(RunCommand.class, new GuiceFactory(realInjector)).getCommand();
+
+    int listExitCode = listCommandLine.execute("results");
+
+    assertThat(listExitCode).isEqualTo(ExitCode.OK);
+    ArgumentCaptor<String> stdoutCaptor = ArgumentCaptor.forClass(String.class);
+    verify(capturedConsoleUtil).printlnStdout(stdoutCaptor.capture());
+    String expectedTable =
+        """
+        Session  Pass  Fail  Warning  Modules Complete  Result Directory     Test Plan  Device serial(s)  Build ID  Product
+        0        10    1     2        2 of 3            2026.01.01_00.00.00  cts        dev1              BP1A.001  husky
+        1        1     1     0        1 of 1            2026.01.03_00.00.00  cts        39011FDJH000AA    BP1A.005  husky
+        2        --    --    --       INTERRUPTED       2026.01.04_00.00.00  cts        39011FDJH000AA    unknown   unknown
+        3        --    --    --       INTERRUPTED       2026.01.05_00.00.00  cts        39011FDJH000AA    unknown   unknown\
+        """;
+    assertThat(stdoutCaptor.getValue()).isEqualTo(expectedTable);
+
+    ImmutableList<String> expectedDirNames =
+        ImmutableList.of(
+            "2026.01.01_00.00.00",
+            "2026.01.03_00.00.00",
+            "2026.01.04_00.00.00",
+            "2026.01.05_00.00.00");
+    String[] tableLines = stdoutCaptor.getValue().split("\n", -1);
+    assertThat(tableLines).hasLength(expectedDirNames.size() + 1);
+    for (int i = 0; i < expectedDirNames.size(); i++) {
+      String dirName = realRunCommand.getRetrySessionResultDirName(i);
+      assertThat(dirName).isEqualTo(expectedDirNames.get(i));
+      assertThat(tableLines[i + 1]).contains(dirName);
+    }
+
+    assertThat(
+            assertThrows(
+                IllegalArgumentException.class,
+                () -> realRunCommand.getRetrySessionResultDirName(4)))
+        .hasMessageThat()
+        .contains("[0, 4)");
+  }
+
+  private static void copyDirectoryFiles(Path sourceDir, Path targetDir) throws IOException {
+    try (DirectoryStream<Path> entries = Files.newDirectoryStream(sourceDir)) {
+      for (Path entry : entries) {
+        if (Files.isRegularFile(entry)) {
+          Files.copy(entry, targetDir.resolve(entry.getFileName()));
+        }
+      }
+    }
+  }
+
+  private static void writeMinimalResultXml(
+      Path xmlPath,
+      String suitePlan,
+      String devices,
+      String buildId,
+      String buildProduct,
+      int pass,
+      int failed,
+      int warning,
+      int modulesDone,
+      int modulesTotal)
+      throws IOException {
+    String xml =
+        String.format(
+            "<?xml version='1.0' encoding='UTF-8' standalone='no' ?>\n"
+                + "<Result suite_plan=\"%s\" devices=\"%s\">\n"
+                + "  <Build build_id=\"%s\" build_product=\"%s\""
+                + " build_fingerprint=\"%s\" />\n"
+                + "  <Summary pass=\"%d\" failed=\"%d\" warning=\"%d\""
+                + " modules_done=\"%d\" modules_total=\"%d\" />\n"
+                + "</Result>\n",
+            suitePlan,
+            devices,
+            buildId,
+            buildProduct,
+            TEST_FINGERPRINT,
+            pass,
+            failed,
+            warning,
+            modulesDone,
+            modulesTotal);
+    Files.writeString(xmlPath, xml, UTF_8);
   }
 }

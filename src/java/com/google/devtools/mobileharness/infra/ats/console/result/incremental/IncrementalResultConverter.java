@@ -51,8 +51,10 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -139,41 +141,67 @@ public class IncrementalResultConverter {
    */
   public Optional<Result> convert(Path storeDir, boolean skipDeviceInfo)
       throws MobileHarnessException {
-    if (!Files.isDirectory(storeDir)) {
+    return convertStore(storeDir, skipDeviceInfo, /* includeModules= */ true);
+  }
+
+  /**
+   * Converts invocation-level metadata ({@link BuildInfo} and top-level {@link Attribute}s) from an
+   * incremental result store directory without reading module {@code .pb} records.
+   *
+   * <p>Applies the same fail-closed validation on {@code invocation.pb} and {@code planned-modules}
+   * as {@link #convert} across every non-empty job store, while skipping device build fingerprint
+   * enforcement and leaving {@link Summary} and module lists empty.
+   */
+  public Optional<Result> convertInvocationMetadata(Path storeDir) throws MobileHarnessException {
+    return convertStore(storeDir, /* skipDeviceInfo= */ true, /* includeModules= */ false);
+  }
+
+  private Optional<Result> convertStore(
+      Path storeDir, boolean skipDeviceInfo, boolean includeModules) throws MobileHarnessException {
+    if (!Files.isDirectory(storeDir, LinkOption.NOFOLLOW_LINKS)) {
       return Optional.empty();
     }
-
-    List<Path> subdirs = new ArrayList<>();
-    try (DirectoryStream<Path> entries = Files.newDirectoryStream(storeDir)) {
-      for (Path entry : entries) {
-        if (Files.isDirectory(entry)) {
-          subdirs.add(entry);
-        }
-      }
-    } catch (IOException e) {
-      throw new MobileHarnessException(
-          ExtErrorId.TEST_RECORD_READ_PROTO_FILE_ERROR,
-          String.format("Failed to list incremental store directory [%s]", storeDir),
-          e);
-    }
-    subdirs.sort(comparing(path -> path.getFileName().toString()));
 
     SessionAccumulator session = new SessionAccumulator();
-    JobStoreStatus rootStatus = foldJobStore(storeDir, session);
-    if (rootStatus == JobStoreStatus.INVALID) {
-      return Optional.empty();
-    }
-    boolean hasValidJobStore = rootStatus == JobStoreStatus.VALID;
-    for (Path subdir : subdirs) {
-      JobStoreStatus subdirStatus = foldJobStore(subdir, session);
-      if (subdirStatus == JobStoreStatus.INVALID) {
+    boolean hasValidJobStore = false;
+    for (Path jobDir : listCandidateJobDirs(storeDir)) {
+      JobStoreStatus status = foldJobStore(jobDir, session, includeModules);
+      if (status == JobStoreStatus.INVALID) {
         return Optional.empty();
       }
-      hasValidJobStore |= subdirStatus == JobStoreStatus.VALID;
+      hasValidJobStore |= status == JobStoreStatus.VALID;
     }
     return hasValidJobStore
-        ? session.buildResult(hostEnv, skipDeviceInfo, storeDir)
+        ? session.buildResult(hostEnv, skipDeviceInfo, includeModules, storeDir)
         : Optional.empty();
+  }
+
+  /**
+   * Inspects the completion state of an incremental result store directory without reading module
+   * records.
+   *
+   * <p>Staging files ending in {@code .tmp} and {@code baseline.pb} are ignored, so directories
+   * containing only empty subfolders, {@code .tmp} files, or {@code baseline.pb} yield {@link
+   * StoreState#EMPTY}.
+   */
+  public StoreState inspectStoreState(Path storeDir) throws MobileHarnessException {
+    if (!Files.isDirectory(storeDir, LinkOption.NOFOLLOW_LINKS)) {
+      return StoreState.ABSENT;
+    }
+
+    boolean hasNonEmptyJobStore = false;
+    boolean allCleanlyClosed = true;
+    for (Path jobDir : listCandidateJobDirs(storeDir)) {
+      JobStoreCompletion completion = inspectJobStoreCompletion(jobDir);
+      if (completion != JobStoreCompletion.EMPTY) {
+        hasNonEmptyJobStore = true;
+        allCleanlyClosed &= completion == JobStoreCompletion.CLEANLY_CLOSED;
+      }
+    }
+    if (!hasNonEmptyJobStore) {
+      return StoreState.EMPTY;
+    }
+    return allCleanlyClosed ? StoreState.CLEANLY_CLOSED : StoreState.INCOMPLETE;
   }
 
   /**
@@ -184,7 +212,7 @@ public class IncrementalResultConverter {
    */
   public Optional<InvocationPlan> parseInvocation(Path jobStoreDir) {
     Path invocationFile = jobStoreDir.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME);
-    if (!Files.isRegularFile(invocationFile)) {
+    if (!Files.isRegularFile(invocationFile, LinkOption.NOFOLLOW_LINKS)) {
       return Optional.empty();
     }
 
@@ -196,6 +224,24 @@ public class IncrementalResultConverter {
     ImmutableMap<String, Integer> plannedCountsByModule =
         parsePlannedModules(context, invocationFile).countsByModule();
     return Optional.of(new InvocationPlan(context, plannedCountsByModule));
+  }
+
+  /** High-level completion state of an incremental result store directory. */
+  public enum StoreState {
+    /** The incremental store directory does not exist (legacy or non-incremental session). */
+    ABSENT,
+    /**
+     * The incremental store directory exists but contains no job store {@code .pb} files (ignoring
+     * {@code .tmp} staging files and {@code baseline.pb}).
+     */
+    EMPTY,
+    /** Every non-empty job store has {@code invocation.pb} and a clean {@code complete.pb}. */
+    CLEANLY_CLOSED,
+    /**
+     * At least one non-empty job store lacks {@code invocation.pb} or lacks a clean {@code
+     * complete.pb}.
+     */
+    INCOMPLETE,
   }
 
   /**
@@ -218,7 +264,64 @@ public class IncrementalResultConverter {
     INVALID
   }
 
-  private static JobStoreStatus foldJobStore(Path jobStoreDir, SessionAccumulator session)
+  private enum JobStoreCompletion {
+    EMPTY,
+    CLEANLY_CLOSED,
+    INCOMPLETE
+  }
+
+  private record CompleteRecord(TestRecord record, Context context, boolean clean) {}
+
+  private static ImmutableList<Path> listCandidateJobDirs(Path storeDir)
+      throws MobileHarnessException {
+    List<Path> subdirs = new ArrayList<>();
+    try (DirectoryStream<Path> entries = Files.newDirectoryStream(storeDir)) {
+      for (Path entry : entries) {
+        if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+          subdirs.add(entry);
+        }
+      }
+    } catch (IOException | DirectoryIteratorException e) {
+      Throwable cause = e instanceof DirectoryIteratorException ? e.getCause() : e;
+      throw new MobileHarnessException(
+          ExtErrorId.TEST_RECORD_READ_PROTO_FILE_ERROR,
+          String.format("Failed to list incremental store directory [%s]", storeDir),
+          cause);
+    }
+    subdirs.sort(comparing(path -> path.getFileName().toString()));
+    return ImmutableList.<Path>builderWithExpectedSize(subdirs.size() + 1)
+        .add(storeDir)
+        .addAll(subdirs)
+        .build();
+  }
+
+  private static JobStoreCompletion inspectJobStoreCompletion(Path jobStoreDir)
+      throws MobileHarnessException {
+    JobStoreFiles files = scanJobStoreFiles(jobStoreDir);
+    if (files.isEmpty()) {
+      return JobStoreCompletion.EMPTY;
+    }
+    if (files.invocationFile() == null || files.completeFile() == null) {
+      return JobStoreCompletion.INCOMPLETE;
+    }
+    return tryReadCompleteRecord(files.completeFile()).map(CompleteRecord::clean).orElse(false)
+        ? JobStoreCompletion.CLEANLY_CLOSED
+        : JobStoreCompletion.INCOMPLETE;
+  }
+
+  private static Optional<CompleteRecord> tryReadCompleteRecord(Path completeFile) {
+    Optional<TestRecord> completeRecordOpt = tryReadTestRecord(completeFile);
+    if (completeRecordOpt.isEmpty()) {
+      return Optional.empty();
+    }
+    TestRecord completeRecord = completeRecordOpt.get();
+    UnpackedContext unpackedComplete = unpackContext(completeRecord, completeFile);
+    boolean clean = !unpackedComplete.corrupted() && !completeRecord.hasDebugInfo();
+    return Optional.of(new CompleteRecord(completeRecord, unpackedComplete.context(), clean));
+  }
+
+  private static JobStoreStatus foldJobStore(
+      Path jobStoreDir, SessionAccumulator session, boolean includeModules)
       throws MobileHarnessException {
     JobStoreFiles files = scanJobStoreFiles(jobStoreDir);
     if (files.isEmpty()) {
@@ -255,6 +358,9 @@ public class IncrementalResultConverter {
     }
     ImmutableMap<String, Integer> plannedCountsByModule = parsedPlan.countsByModule();
     session.observeInvocation(invocationRecord, invocationContext);
+    if (!includeModules) {
+      return JobStoreStatus.VALID;
+    }
 
     Map<String, ModuleAccumulator> jobModules = new LinkedHashMap<>();
     boolean hasUnreadableModuleRecord = false;
@@ -284,15 +390,11 @@ public class IncrementalResultConverter {
 
     boolean cleanlyClosed = false;
     if (files.completeFile() != null) {
-      Optional<TestRecord> completeRecordOpt = tryReadTestRecord(files.completeFile());
+      Optional<CompleteRecord> completeRecordOpt = tryReadCompleteRecord(files.completeFile());
       if (completeRecordOpt.isPresent()) {
-        TestRecord completeRecord = completeRecordOpt.get();
-        UnpackedContext unpackedComplete = unpackContext(completeRecord, files.completeFile());
-        session.observeComplete(completeRecord, unpackedComplete.context());
-        cleanlyClosed =
-            !hasUnreadableModuleRecord
-                && !unpackedComplete.corrupted()
-                && !completeRecord.hasDebugInfo();
+        CompleteRecord completeRecord = completeRecordOpt.get();
+        session.observeComplete(completeRecord.record(), completeRecord.context());
+        cleanlyClosed = !hasUnreadableModuleRecord && completeRecord.clean();
       }
     }
 
@@ -306,7 +408,7 @@ public class IncrementalResultConverter {
     List<Path> moduleFiles = new ArrayList<>();
     try (DirectoryStream<Path> entries = Files.newDirectoryStream(jobStoreDir)) {
       for (Path entry : entries) {
-        if (!Files.isRegularFile(entry)) {
+        if (!Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
           continue;
         }
         String fileName = entry.getFileName().toString();
@@ -322,11 +424,12 @@ public class IncrementalResultConverter {
           moduleFiles.add(entry);
         }
       }
-    } catch (IOException e) {
+    } catch (IOException | DirectoryIteratorException e) {
+      Throwable cause = e instanceof DirectoryIteratorException ? e.getCause() : e;
       throw new MobileHarnessException(
           ExtErrorId.TEST_RECORD_READ_PROTO_FILE_ERROR,
           String.format("Failed to list job incremental store directory [%s]", jobStoreDir),
-          e);
+          cause);
     }
     moduleFiles.sort(MODULE_FILE_COMPARATOR);
     return new JobStoreFiles(invocationFile, completeFile, ImmutableList.copyOf(moduleFiles));
@@ -524,7 +627,7 @@ public class IncrementalResultConverter {
         return Optional.empty();
       }
       return Optional.of(record);
-    } catch (IOException e) {
+    } catch (IOException | IllegalArgumentException e) {
       logger.atWarning().withCause(e).log(
           "Skipping unreadable test record proto file [%s]", protoFile);
       return Optional.empty();
@@ -719,7 +822,8 @@ public class IncrementalResultConverter {
       }
     }
 
-    Optional<Result> buildResult(HostEnvironment hostEnv, boolean skipDeviceInfo, Path storeDir) {
+    Optional<Result> buildResult(
+        HostEnvironment hostEnv, boolean skipDeviceInfo, boolean includeModules, Path storeDir) {
       Map<String, ImmutableList<String>> effectiveMetadata =
           new LinkedHashMap<>(invocationMetadata);
       fallbackModuleMetadata.forEach(effectiveMetadata::putIfAbsent);
@@ -731,29 +835,28 @@ public class IncrementalResultConverter {
         return Optional.empty();
       }
 
-      List<Module> modules = new ArrayList<>();
-      for (Map.Entry<String, Boolean> plannedEntry : planSatisfiedByModule.entrySet()) {
-        String moduleId = plannedEntry.getKey();
-        ModuleAccumulator accumulator = moduleAccumulatorsById.get(moduleId);
-        if (accumulator != null) {
-          modules.add(accumulator.toModule(/* planSatisfied= */ plannedEntry.getValue()));
-        } else {
-          modules.add(ModuleAccumulator.createUnexecutedModule(moduleId));
-        }
-      }
-
-      Summary summary = CompatibilityReportUtil.buildSummaryFromModules(modules);
       ImmutableList<Attribute> resultAttributes =
           buildResultAttributes(
               timestamps, buildInfoAttrs, effectiveMetadata, deviceSerials, hostEnv);
 
-      return Optional.of(
-          Result.newBuilder()
-              .setBuild(buildInfo)
-              .setSummary(summary)
-              .addAllModuleInfo(modules)
-              .addAllAttribute(resultAttributes)
-              .build());
+      Result.Builder resultBuilder =
+          Result.newBuilder().setBuild(buildInfo).addAllAttribute(resultAttributes);
+      if (includeModules) {
+        List<Module> modules = new ArrayList<>();
+        for (Map.Entry<String, Boolean> plannedEntry : planSatisfiedByModule.entrySet()) {
+          String moduleId = plannedEntry.getKey();
+          ModuleAccumulator accumulator = moduleAccumulatorsById.get(moduleId);
+          if (accumulator != null) {
+            modules.add(accumulator.toModule(/* planSatisfied= */ plannedEntry.getValue()));
+          } else {
+            modules.add(ModuleAccumulator.createUnexecutedModule(moduleId));
+          }
+        }
+        resultBuilder
+            .setSummary(CompatibilityReportUtil.buildSummaryFromModules(modules))
+            .addAllModuleInfo(modules);
+      }
+      return Optional.of(resultBuilder.build());
     }
   }
 

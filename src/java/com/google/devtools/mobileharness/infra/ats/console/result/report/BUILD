@@ -103,6 +103,7 @@ java_library(
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/command:__pkg__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/result/incremental:__pkg__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/result/report:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/util/result:__pkg__",
     ],
     deps = ["@maven//:com_google_inject_guice"],
 )
