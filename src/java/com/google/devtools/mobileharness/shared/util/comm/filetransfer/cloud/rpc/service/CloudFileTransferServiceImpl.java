@@ -19,6 +19,8 @@ package com.google.devtools.mobileharness.shared.util.comm.filetransfer.cloud.rp
 import static java.util.Comparator.comparing;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Ascii;
+import com.google.common.base.Splitter;
 import com.google.common.base.Ticker;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
@@ -26,8 +28,10 @@ import com.google.common.cache.RemovalListener;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.api.model.error.MobileHarnessExceptions;
 import com.google.devtools.mobileharness.shared.util.base.StrUtil;
 import com.google.devtools.mobileharness.shared.util.comm.filetransfer.cloud.common.FileTransferConstant;
 import com.google.devtools.mobileharness.shared.util.comm.filetransfer.cloud.proto.CloudFileTransfer.CancelProcessRequest;
@@ -75,6 +79,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
 import java.util.concurrent.Callable;
@@ -84,12 +89,33 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 
 /** Implements of {@code mobileharness.shared.CloudFileTransferService}. */
 public class CloudFileTransferServiceImpl {
 
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
+
+  /**
+   * GCS bucket name format: 3 to 222 characters of lowercase ASCII letters, digits, dots,
+   * underscores, or hyphens, starting and ending with an alphanumeric character. Consecutive dots
+   * and dot-separated components longer than 63 characters (including dotless names longer than 63
+   * characters) are rejected in {@link #isValidBucketName}.
+   */
+  private static final Pattern VALID_BUCKET_NAME_PATTERN =
+      Pattern.compile("^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$");
+
+  private static final int MAX_BUCKET_LABEL_LENGTH = 63;
+
+  private static final int MAX_ERROR_BUCKET_LENGTH = 100;
+
+  /**
+   * Local cache subdirectory under {@code gcsHomeDir} used by {@link #saveFile} when {@code
+   * --file_transfer_cloud_bucket} is unset or not a valid GCS bucket name. Leading underscore
+   * prevents colliding with any valid GCS bucket name.
+   */
+  private static final String DEFAULT_LOCAL_SAVE_CACHE_DIR = "_local_save_cache";
 
   private static final DateTimeFormatter DATE_TIME_FORMATTER =
       DateTimeFormatter.ofPattern("MM/dd/yyyy HH:mm:ss z").withZone(googleTimeZone());
@@ -153,7 +179,7 @@ public class CloudFileTransferServiceImpl {
       Duration processStatusCacheTtl,
       Ticker processStatusCacheTicker,
       Path tmpDir) {
-    this.gcsHomeDir = gcsHomeDir;
+    this.gcsHomeDir = gcsHomeDir.toAbsolutePath().normalize();
     this.localFileUtil = localFileUtil;
     this.publicDir = publicDir;
     this.processStatusCache =
@@ -216,24 +242,43 @@ public class CloudFileTransferServiceImpl {
 
   private GcsFileManager getGcsFileManager(String bucket)
       throws MobileHarnessException, InterruptedException {
+    Path bucketHomeDir = resolveBucketHomeDir(bucket);
+    return getOrCreateGcsFileManager(bucket, bucketHomeDir, bucket);
+  }
+
+  private GcsFileManager getLocalSaveGcsFileManager()
+      throws MobileHarnessException, InterruptedException {
+    String defaultBucket = FileTransferConstant.getBucket();
+    if (isValidBucketName(defaultBucket)) {
+      return getGcsFileManager(defaultBucket);
+    }
+    return getOrCreateGcsFileManager(
+        DEFAULT_LOCAL_SAVE_CACHE_DIR,
+        gcsHomeDir.resolve(DEFAULT_LOCAL_SAVE_CACHE_DIR),
+        defaultBucket);
+  }
+
+  private GcsFileManager getOrCreateGcsFileManager(
+      String cacheKey, Path bucketHomeDir, String bucketName)
+      throws MobileHarnessException, InterruptedException {
     GcsFileManager gcsFileManager =
         gcsFileManagers.computeIfAbsent(
-            bucket,
-            bucketName ->
+            cacheKey,
+            key ->
                 createGcsFileManager(
-                    gcsHomeDir.resolve(bucketName),
+                    bucketHomeDir,
                     bucketName,
                     Optional.of(FileTransferConstant.getCloudCacheTtl()),
                     FileTransferConstant.getLocalCacheTtl(),
                     Optional.of(FileTransferConstant.uploadShardSize()),
                     Optional.of(FileTransferConstant.downloadShardSize())));
     if (Thread.currentThread().isInterrupted()) {
-      throw new InterruptedException("Failed to create GcsFileManager for bucket: " + bucket);
+      throw new InterruptedException("Failed to create GcsFileManager for bucket: " + bucketName);
     }
     if (gcsFileManager == null) {
       throw new MobileHarnessException(
           InfraErrorId.FT_GCS_FILE_MANAGER_CREATION_ERROR,
-          "Failed to create GcsFileManager for bucket: " + bucket);
+          "Failed to create GcsFileManager for bucket: " + bucketName);
     }
 
     return gcsFileManager;
@@ -402,6 +447,7 @@ public class CloudFileTransferServiceImpl {
 
   public StartUploadingFileResponse startUploadingFile(StartUploadingFileRequest request)
       throws MobileHarnessException {
+    resolveBucketHomeDir(request.getRequest().getBucket());
     String processId = nextProcessId();
     String actionInfo = String.format("upload file %s to GCS", request.getRequest().getPath());
     logger.atInfo().log("[%s] Starting %s. request: %s", processId, actionInfo, request);
@@ -456,6 +502,7 @@ public class CloudFileTransferServiceImpl {
 
   public StartDownloadingGcsFileResponse startDownloadingGcsFile(
       StartDownloadingGcsFileRequest request) throws MobileHarnessException {
+    resolveBucketHomeDir(request.getRequest().getBucket());
     String processId = nextProcessId();
     String actionInfo =
         String.format(
@@ -554,9 +601,9 @@ public class CloudFileTransferServiceImpl {
         "Saving file %s directly. File metadata: %s",
         request.getOriginalPath(), request.getMetadata());
     try {
-      // It's safe to use the default bucket name because GcsFileManager.addToCache doesn't use the
-      // bucket name.
-      GcsFileManager gcsFileManager = getGcsFileManager(FileTransferConstant.getBucket());
+      // It's safe to use the default bucket name (or a dedicated local subdirectory when unset or
+      // non-standard) because GcsFileManager.addToCache doesn't use the bucket name.
+      GcsFileManager gcsFileManager = getLocalSaveGcsFileManager();
       // Save the file to the cache of gcsFileManager, so that gcsFileManager can takes care of its
       // life cycle.
       handleReceivedFile(
@@ -657,6 +704,50 @@ public class CloudFileTransferServiceImpl {
     logger.atInfo().log(
         "Getting file %s directly, size : %s", request.getPath(), response.getContent().size());
     return response.build();
+  }
+
+  private static boolean isValidBucketName(String bucket) {
+    if (!VALID_BUCKET_NAME_PATTERN.matcher(bucket).matches() || bucket.contains("..")) {
+      return false;
+    }
+    for (String label : Splitter.on('.').split(bucket)) {
+      if (label.length() > MAX_BUCKET_LABEL_LENGTH) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static String sanitizeBucketForError(String bucket) {
+    String truncated = Ascii.truncate(bucket, MAX_ERROR_BUCKET_LENGTH, "...");
+    StringBuilder sanitized = new StringBuilder(truncated.length());
+    for (int i = 0; i < truncated.length(); i++) {
+      char c = truncated.charAt(i);
+      if (c < 0x20 || c >= 0x7f) {
+        sanitized.append(String.format("\\u%04x", (int) c));
+      } else {
+        sanitized.append(c);
+      }
+    }
+    return sanitized.toString();
+  }
+
+  /** Validates {@code bucket} and resolves its local cache directory under {@code gcsHomeDir}. */
+  @CanIgnoreReturnValue
+  private Path resolveBucketHomeDir(String bucket) throws MobileHarnessException {
+    MobileHarnessExceptions.check(
+        isValidBucketName(bucket),
+        BasicErrorId.GCS_INVALID_PARAMS,
+        () -> String.format("Invalid GCS bucket name: [%s]", sanitizeBucketForError(bucket)));
+    Path bucketHomeDir = gcsHomeDir.resolve(bucket).normalize();
+    MobileHarnessExceptions.check(
+        Objects.equals(bucketHomeDir.getParent(), gcsHomeDir),
+        BasicErrorId.GCS_INVALID_PARAMS,
+        () ->
+            String.format(
+                "Resolved bucket cache directory [%s] must be a direct child of [%s]",
+                bucketHomeDir, gcsHomeDir));
+    return bucketHomeDir;
   }
 
   /** Validates directory that client requires. */
