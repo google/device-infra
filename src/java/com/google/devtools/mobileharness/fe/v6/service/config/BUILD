@@ -83,3 +83,12 @@ java_library(
         "@maven//:javax_inject_jsr330_api",
     ],
 )
+
+java_library(
+    name = "ats_config_service_grpc_impl",
+    srcs = ["AtsConfigServiceGrpcImpl.java"],
+    deps = [
+        "//src/devtools/mobileharness/fe/v6/service/proto/config:ats_config_service_java_grpc",
+        "@maven//:javax_inject_jsr330_api",
+    ],
+)
