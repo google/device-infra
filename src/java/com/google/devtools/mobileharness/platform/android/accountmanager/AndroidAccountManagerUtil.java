@@ -45,11 +45,13 @@ public class AndroidAccountManagerUtil {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   /**
-   * AM instrument arguments template for adding a Google account. Should fill with: email, psw,
-   * type, if_sync.
+   * ADB shell template for adding a Google account with the credential read from stdin so raw
+   * credentials are not exposed in command-line arguments. Should fill with: instrument command,
+   * email, credential type, account type, auto sync, flow.
    */
-  private static final String ADB_SHELL_ARGS_TEMPLATE_ADD_GOOGLE_ACCOUNT =
-      "-e account %s -e credentialType %d -e password %s -e accountType %s -e action add "
+  private static final String ADB_SHELL_TEMPLATE_ADD_GOOGLE_ACCOUNT =
+      "IFS= read -r account_password && %s -e account %s -e credentialType %d "
+          + "-e password \"$account_password\" -e accountType %s -e action add "
           + "-e sync %s -e flow %s "
           + "-r -w com.google.wireless.qa.mobileharness.tool.android.account/.AccountManagerApp";
 
@@ -135,26 +137,33 @@ public class AndroidAccountManagerUtil {
       String serial, AndroidAccountSetting accountSetting, int attempts, @Nullable Integer userId)
       throws MobileHarnessException, InterruptedException {
     String email = accountSetting.email();
+    String password = accountSetting.password();
+    if (password.indexOf('\n') >= 0 || password.indexOf('\r') >= 0) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_ACCOUNT_MNGR_UTIL_INVALID_CREDENTIAL,
+          String.format(
+              "Failed to add Google account %s: credential must not contain newline characters.",
+              email));
+    }
     String accountUtilOutput = "";
     String instrumentCommand =
         userId == null ? ADB_SHELL_INSTRUMENT : String.format("am instrument --user %d", userId);
-    // Escape special chars in psk if needed
-    String password = ShellUtils.shellEscape(accountSetting.password());
+    // Escape special chars in email if needed.
+    String escapedEmail = ShellUtils.shellEscape(email);
     for (int i = 1; i <= attempts; i++) {
       try {
         accountUtilOutput =
-            adb.runShell(
+            adb.runShellWithSensitiveStdin(
                 serial,
-                instrumentCommand
-                    + " "
-                    + String.format(
-                        ADB_SHELL_ARGS_TEMPLATE_ADD_GOOGLE_ACCOUNT,
-                        email,
-                        accountSetting.credentialType().ordinal() + 1,
-                        password,
-                        accountSetting.accountType().getName(),
-                        accountSetting.autoSync(),
-                        "accountutil"),
+                String.format(
+                    ADB_SHELL_TEMPLATE_ADD_GOOGLE_ACCOUNT,
+                    instrumentCommand,
+                    escapedEmail,
+                    accountSetting.credentialType().ordinal() + 1,
+                    accountSetting.accountType().getName(),
+                    accountSetting.autoSync(),
+                    "accountutil"),
+                password,
                 Duration.ofSeconds(20));
         if (accountUtilOutput.contains(OUTPUT_INSTRUMENTATION_RESULT_OK)) {
           return;
@@ -183,18 +192,17 @@ public class AndroidAccountManagerUtil {
     for (int i = 1; i <= attempts; i++) {
       try {
         accountManagerOutput =
-            adb.runShell(
+            adb.runShellWithSensitiveStdin(
                 serial,
-                instrumentCommand
-                    + " "
-                    + String.format(
-                        ADB_SHELL_ARGS_TEMPLATE_ADD_GOOGLE_ACCOUNT,
-                        email,
-                        accountSetting.credentialType().ordinal() + 1,
-                        password,
-                        accountSetting.accountType().getName(),
-                        accountSetting.autoSync(),
-                        "accountmanager"),
+                String.format(
+                    ADB_SHELL_TEMPLATE_ADD_GOOGLE_ACCOUNT,
+                    instrumentCommand,
+                    escapedEmail,
+                    accountSetting.credentialType().ordinal() + 1,
+                    accountSetting.accountType().getName(),
+                    accountSetting.autoSync(),
+                    "accountmanager"),
+                password,
                 Duration.ofSeconds(20));
         if (accountManagerOutput.contains(OUTPUT_INSTRUMENTATION_RESULT_OK)) {
           logger.atInfo().log(
@@ -336,12 +344,13 @@ public class AndroidAccountManagerUtil {
    */
   private void removeGoogleAccountInternal(String serial, String email)
       throws MobileHarnessException, InterruptedException {
+    String escapedEmail = ShellUtils.shellEscape(email);
     String accountUtilOutput = "";
     try {
       accountUtilOutput =
           adb.runShell(
               serial,
-              String.format(ADB_SHELL_TEMPLATE_REMOVE_GOOGLE_ACCOUNT, email, "accountutil"),
+              String.format(ADB_SHELL_TEMPLATE_REMOVE_GOOGLE_ACCOUNT, escapedEmail, "accountutil"),
               Duration.ofSeconds(20));
       if (accountUtilOutput.contains(OUTPUT_INSTRUMENTATION_RESULT_OK)) {
         logger.atInfo().log(
@@ -361,7 +370,8 @@ public class AndroidAccountManagerUtil {
       accountManagerOutput =
           adb.runShellWithRetry(
               serial,
-              String.format(ADB_SHELL_TEMPLATE_REMOVE_GOOGLE_ACCOUNT, email, "accountmanager"));
+              String.format(
+                  ADB_SHELL_TEMPLATE_REMOVE_GOOGLE_ACCOUNT, escapedEmail, "accountmanager"));
     } catch (MobileHarnessException e) {
       exception = e;
     }

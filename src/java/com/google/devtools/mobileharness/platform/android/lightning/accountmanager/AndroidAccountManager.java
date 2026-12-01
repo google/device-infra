@@ -19,11 +19,13 @@ package com.google.devtools.mobileharness.platform.android.lightning.accountmana
 import static com.google.common.base.Strings.isNullOrEmpty;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
 import com.google.devtools.mobileharness.api.model.error.ErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.api.model.lab.DeviceInfo;
 import com.google.devtools.mobileharness.platform.android.accountmanager.AccountCredentialType;
 import com.google.devtools.mobileharness.platform.android.accountmanager.AndroidAccountManagerUtil;
 import com.google.devtools.mobileharness.platform.android.lightning.apkinstaller.ApkInstallArgs;
@@ -36,6 +38,7 @@ import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.devtools.mobileharness.shared.util.time.Sleeper;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.wireless.qa.mobileharness.shared.api.device.Device;
+import com.google.wireless.qa.mobileharness.shared.constant.Dimension;
 import com.google.wireless.qa.mobileharness.shared.log.LogCollector;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -54,6 +57,8 @@ public class AndroidAccountManager {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   private static final String COMPLETED_WITH_WARNINGS = "Completed with warning(s)";
+
+  private static final String DEFAULT_DEVICE_TYPE = "AndroidRealDevice";
 
   /** Resource path of the account_manager.apk. Use the Java APIs from auth_test_support app. */
   public static final String ACCOUNT_MANAGER_APK_PATH =
@@ -143,15 +148,53 @@ public class AndroidAccountManager {
    */
   public void addAccount(Device device, AddAccountArgs accountArgs, @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
-    String deviceId = device.getDeviceId();
+    addAccount(device, /* deviceInfo= */ null, device.getDeviceId(), accountArgs, log);
+  }
+
+  /**
+   * Adds a Google account on device using {@link DeviceInfo}.
+   *
+   * <p>Before adding account, this method will prepare device if needed.
+   *
+   * @param deviceInfo the device info of the device on which the Google account is being added
+   * @param accountArgs argument wrapper for adding Google account
+   * @throws MobileHarnessException if fails in checking if device is rooted, or using LST to login
+   *     but device is unrooted, or fails to prepare device before adding account, or fails to log
+   *     in account. Can ignore the login error if {@code accountArgs} sets ignoreLoginError with
+   *     {@code true}.
+   * @throws InterruptedException if the thread executing the commands is interrupted.
+   */
+  public void addAccount(DeviceInfo deviceInfo, AddAccountArgs accountArgs)
+      throws MobileHarnessException, InterruptedException {
+    addAccount(
+        /* device= */ null,
+        deviceInfo,
+        deviceInfo.deviceId().controlId(),
+        accountArgs,
+        /* log= */ null);
+  }
+
+  private void addAccount(
+      @Nullable Device device,
+      @Nullable DeviceInfo deviceInfo,
+      String deviceId,
+      AddAccountArgs accountArgs,
+      @Nullable LogCollector<?> log)
+      throws MobileHarnessException, InterruptedException {
     String email = accountArgs.accountSetting().email();
     int maxAttempts = accountArgs.maxAttempts().orElse(DEFAULT_ADD_ACCOUNT_ATTEMPTS);
     boolean ignoreLoginError = accountArgs.ignoreLoginError().orElse(false);
+    boolean forceInstallSigned =
+        accountArgs.forceInstallSignedApks().orElse(forceInstallSignedVersion);
 
     if (accountArgs.accountSetting().credentialType() == AccountCredentialType.LOGIN_SCOPED_TOKEN) {
       boolean deviceIsRooted = false;
       try {
-        deviceIsRooted = systemStateManager.becomeRoot(device);
+        deviceIsRooted =
+            device != null
+                ? systemStateManager.becomeRoot(device)
+                : systemStateManager.becomeRoot(
+                    deviceId, resolveDeviceType(Preconditions.checkNotNull(deviceInfo)));
       } catch (MobileHarnessException e) {
         throw new MobileHarnessException(
             AndroidErrorId.ANDROID_ACCOUNT_MANAGER_CHECK_DEVICE_ROOTED_ERROR, e.getMessage(), e);
@@ -163,7 +206,7 @@ public class AndroidAccountManager {
       }
     }
 
-    prepareAddAndroidAccount(device, log);
+    prepareAddAndroidAccount(device, deviceInfo, deviceId, forceInstallSigned, log);
     SharedLogUtil.logMsg(
         logger, log, "Successfully prepared device %s before adding Google account.", deviceId);
     try {
@@ -181,17 +224,16 @@ public class AndroidAccountManager {
                   "Failed to add Google account %s on device %s. \n originalMessage: %s",
                   email, deviceId, e.getMessage()),
               e);
-      if (ignoreLoginError) {
-        SharedLogUtil.logMsg(
-            logger,
-            Level.WARNING,
-            log,
-            newException,
-            "Login failed on device %s but ignored error as request",
-            deviceId);
-      } else {
+      if (!ignoreLoginError) {
         throw newException;
       }
+      SharedLogUtil.logMsg(
+          logger,
+          Level.WARNING,
+          log,
+          newException,
+          "Login failed on device %s but ignored error as request",
+          deviceId);
     }
   }
 
@@ -216,8 +258,9 @@ public class AndroidAccountManager {
       @Nullable List<String> newAccounts,
       @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
-    prepareAddAndroidAccount(device, log);
     String deviceId = device.getDeviceId();
+    prepareAddAndroidAccount(
+        device, /* deviceInfo= */ null, deviceId, forceInstallSignedVersion, log);
     SharedLogUtil.logMsg(
         logger, log, "Successfully prepared device %s before removing Google account.", deviceId);
     List<String> existingAccounts =
@@ -269,6 +312,25 @@ public class AndroidAccountManager {
   }
 
   /**
+   * Installs required account helper APKs on device if not already installed.
+   *
+   * @param deviceInfo the device info of the device being prepared for adding Android account
+   * @param forceInstallSignedApks whether to force installing the signed helper APKs regardless of
+   *     device build keys
+   * @throws MobileHarnessException if errors occur during installing apk
+   * @throws InterruptedException if current thread is interrupted during this method
+   */
+  public void prepareAddAndroidAccount(DeviceInfo deviceInfo, boolean forceInstallSignedApks)
+      throws MobileHarnessException, InterruptedException {
+    prepareAddAndroidAccount(
+        /* device= */ null,
+        deviceInfo,
+        deviceInfo.deviceId().controlId(),
+        forceInstallSignedApks,
+        /* log= */ null);
+  }
+
+  /**
    * Install specific apk to help add/remove account if apk is not installed on device.
    *
    * @param device the device being prepared for adding/removing Android account
@@ -279,9 +341,19 @@ public class AndroidAccountManager {
   @VisibleForTesting
   void prepareAddAndroidAccount(Device device, @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
+    prepareAddAndroidAccount(
+        device, /* deviceInfo= */ null, device.getDeviceId(), forceInstallSignedVersion, log);
+  }
+
+  private void prepareAddAndroidAccount(
+      @Nullable Device device,
+      @Nullable DeviceInfo deviceInfo,
+      String deviceId,
+      boolean forceInstallSigned,
+      @Nullable LogCollector<?> log)
+      throws MobileHarnessException, InterruptedException {
     // Makes sure the supporting apk files is installed.
-    String deviceId = device.getDeviceId();
-    boolean installSignedVersion = installSignedVersion(device.getDeviceId(), log);
+    boolean installSignedVersion = installSignedVersion(deviceId, forceInstallSigned, log);
 
     if (!installSignedVersion) {
       SharedLogUtil.logMsg(
@@ -291,14 +363,17 @@ public class AndroidAccountManager {
           deviceId);
     }
 
-    installApkHelper(device, ApkType.ACCOUNT_MANAGER, installSignedVersion, log);
-    installApkHelper(device, ApkType.AUTH_TEST_SUPPORT, installSignedVersion, log);
+    installApkHelper(
+        device, deviceInfo, deviceId, ApkType.ACCOUNT_MANAGER, installSignedVersion, log);
+    installApkHelper(
+        device, deviceInfo, deviceId, ApkType.AUTH_TEST_SUPPORT, installSignedVersion, log);
   }
 
   // Determine whether to install signed version by detecting production build.
-  private boolean installSignedVersion(String deviceId, @Nullable LogCollector<?> log)
+  private boolean installSignedVersion(
+      String deviceId, boolean forceInstallSigned, @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
-    if (forceInstallSignedVersion) {
+    if (forceInstallSigned) {
       SharedLogUtil.logMsg(
           logger,
           log,
@@ -315,13 +390,21 @@ public class AndroidAccountManager {
   }
 
   private void installApkHelper(
-      Device device, ApkType apkType, boolean installSignedVersion, @Nullable LogCollector<?> log)
+      @Nullable Device device,
+      @Nullable DeviceInfo deviceInfo,
+      String deviceId,
+      ApkType apkType,
+      boolean installSignedVersion,
+      @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
     try {
-      apkInstaller.installApkIfNotExist(
-          device,
-          ApkInstallArgs.builder().setApkPath(getApkPath(apkType, installSignedVersion)).build(),
-          log);
+      ApkInstallArgs installArgs =
+          ApkInstallArgs.builder().addApkPaths(getApkPath(apkType, installSignedVersion)).build();
+      if (device != null) {
+        apkInstaller.installApkIfNotExist(device, installArgs, log);
+      } else {
+        apkInstaller.installApkIfNotExist(Preconditions.checkNotNull(deviceInfo), installArgs);
+      }
     } catch (MobileHarnessException e) {
       if (e.getMessage() != null && e.getMessage().contains(COMPLETED_WITH_WARNINGS)) {
         // b/455567423 Vivo devices may throw error when installing the signed-account_manager.apk.
@@ -332,7 +415,7 @@ public class AndroidAccountManager {
             log,
             e,
             "Installation failed on device %s but completed with warning(s), ignore it.",
-            device.getDeviceId());
+            deviceId);
         return;
       }
       ErrorId errorId = AndroidErrorId.ANDROID_ACCOUNT_MANAGER_APK_INSTALL_ERROR;
@@ -342,6 +425,17 @@ public class AndroidAccountManager {
       }
       throw new MobileHarnessException(errorId, e.getMessage(), e);
     }
+  }
+
+  private static String resolveDeviceType(DeviceInfo deviceInfo) {
+    return deviceInfo.dimensions().supported().get(Dimension.Name.DEVICE_CLASS_NAME).stream()
+        .filter(type -> !type.isEmpty())
+        .findFirst()
+        .or(() ->
+            deviceInfo.dimensions().required().get(Dimension.Name.DEVICE_CLASS_NAME).stream()
+                .filter(type -> !type.isEmpty())
+                .findFirst())
+        .orElse(DEFAULT_DEVICE_TYPE);
   }
 
   private String getApkPath(ApkType apkType, boolean installSignedVersion)
