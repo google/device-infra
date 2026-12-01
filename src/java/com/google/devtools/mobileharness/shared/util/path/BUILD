@@ -34,3 +34,9 @@ java_library(
     srcs = ["PathUtil.java"],
     deps = ["@maven//:com_google_guava_guava"],
 )
+
+java_library(
+    name = "path_validator",
+    srcs = ["PathValidator.java"],
+    deps = ["@maven//:com_google_guava_guava"],
+)
