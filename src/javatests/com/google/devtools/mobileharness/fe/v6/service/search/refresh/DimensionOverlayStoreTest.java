@@ -406,6 +406,78 @@ public final class DimensionOverlayStoreTest {
     assertThat(batchedSource.batchCalls).hasSize(2);
   }
 
+  @Test
+  public void loadOverlaysBestEffortAsync_isolatesPerKeyFailuresWhilePreservingBatching()
+      throws Exception {
+    BatchedFakeDataSource batchedSource = new BatchedFakeDataSource();
+    DimensionOverlayStore batchedStore =
+        new DimensionOverlayStore(ImmutableMap.of(Fleet.FLEET_SELF, batchedSource), snapshotStore);
+
+    assertThat(
+            batchedStore
+                .loadOverlaysBestEffortAsync(Fleet.FLEET_SELF, ImmutableSet.of(), executor)
+                .get())
+        .isEmpty();
+
+    // Batch returns carrier while omitting os_version: carrier succeeds and is cached, os_version
+    // is omitted instead of failing the fleet future.
+    batchedSource.pendingBatches.add(
+        immediateFuture(
+            ImmutableMap.of(
+                "dimension::carrier",
+                DimensionOverlayRaw.create(
+                    "dimension::carrier", ImmutableMap.of("dev-1", ImmutableList.of("ATT"))))));
+    ImmutableMap<String, DimensionOverlay> partialResult =
+        batchedStore
+            .loadOverlaysBestEffortAsync(
+                Fleet.FLEET_SELF, ImmutableSet.of(CARRIER_KEY, OS_VERSION_KEY), executor)
+            .get();
+    assertThat(batchedSource.batchCalls).hasSize(1);
+    assertThat(partialResult.keySet()).containsExactly("dimension::carrier");
+
+    // Next call asks for cached carrier + failing cold build_id: cached carrier still returns.
+    batchedSource.pendingBatches.add(immediateFailedFuture(new RuntimeException("RPC failed")));
+    ImmutableMap<String, DimensionOverlay> cachedPlusFailed =
+        batchedStore
+            .loadOverlaysBestEffortAsync(
+                Fleet.FLEET_SELF, ImmutableSet.of(CARRIER_KEY, BUILD_ID_KEY), executor)
+            .get();
+    assertThat(batchedSource.batchCalls).hasSize(2);
+    assertThat(batchedSource.batchCalls.get(1)).containsExactly(BUILD_ID_KEY);
+    assertThat(cachedPlusFailed.keySet()).containsExactly("dimension::carrier");
+  }
+
+  @Test
+  public void loadOverlays_cancellingOneCaller_doesNotCancelSharedInFlightLoad() throws Exception {
+    BatchedFakeDataSource batchedSource = new BatchedFakeDataSource();
+    DimensionOverlayStore batchedStore =
+        new DimensionOverlayStore(ImmutableMap.of(Fleet.FLEET_SELF, batchedSource), snapshotStore);
+    SettableFuture<ImmutableMap<String, DimensionOverlayRaw>> pendingBatch =
+        SettableFuture.create();
+    batchedSource.pendingBatches.add(pendingBatch);
+
+    ListenableFuture<ImmutableMap<String, DimensionOverlay>> cancelledCaller =
+        batchedStore.loadOverlaysBestEffortAsync(
+            Fleet.FLEET_SELF, ImmutableSet.of(CARRIER_KEY), executor);
+    ListenableFuture<ImmutableMap<String, DimensionOverlay>> activeStrictCaller =
+        batchedStore.loadOverlaysAsync(Fleet.FLEET_SELF, ImmutableSet.of(CARRIER_KEY), executor);
+    ListenableFuture<ImmutableMap<String, DimensionOverlay>> activeBestEffortCaller =
+        batchedStore.loadOverlaysBestEffortAsync(
+            Fleet.FLEET_SELF, ImmutableSet.of(CARRIER_KEY), executor);
+
+    assertThat(cancelledCaller.cancel(/* mayInterruptIfRunning= */ true)).isTrue();
+
+    pendingBatch.set(
+        ImmutableMap.of(
+            "dimension::carrier",
+            DimensionOverlayRaw.create(
+                "dimension::carrier", ImmutableMap.of("dev-1", ImmutableList.of("Verizon")))));
+
+    assertThat(activeStrictCaller.get().keySet()).containsExactly("dimension::carrier");
+    assertThat(activeBestEffortCaller.get().keySet()).containsExactly("dimension::carrier");
+    assertThat(batchedSource.batchCalls).hasSize(1);
+  }
+
   /**
    * Asserts a follow-up load pulls again and succeeds, so the failed attempt left no stale state.
    */

@@ -49,14 +49,18 @@ message FleetSearchTarget {
   repeated Filter filters = 3;
 }
 
-// A filter-defined portion of the fleet together with its size. `count` is
-// exactly the number of entities `search` returns, so the number rendered on
-// the card and the result of clicking through stay in lockstep. Clicking
-// navigates to `search`.
+// A filter-defined portion of the fleet together with its size. When `search`
+// is set, `count` is exactly the number of entities `search` returns, so the
+// number rendered on the card and the result of clicking through stay in
+// lockstep. `search` may be omitted when a bucket is not drillable (for
+// example, a zero-count bucket or a complex filter intersection that cannot be
+// represented as a single filter chip); in that case the UI renders the count
+// as non-clickable text.
 message FleetSubset {
   FleetSearchTarget search = 1;
 
-  // Number of entities in this subset (equal to the result count of `search`).
+  // Number of entities in this subset (equal to the result count of `search`
+  // when `search` is present).
   int64 count = 2;
 }
 

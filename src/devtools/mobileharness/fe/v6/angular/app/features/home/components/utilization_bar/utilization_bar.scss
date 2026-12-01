@@ -50,6 +50,10 @@
     transform: scaleY(1.6);
     z-index: 10;
   }
+
+  &.not-drillable {
+    cursor: default;
+  }
 }
 
 // Semantic Colors
@@ -110,6 +114,25 @@
     .legend-value {
       color: #0b57d0;
       text-decoration-color: #0b57d0;
+    }
+  }
+
+  &.not-drillable {
+    cursor: default;
+
+    .legend-value {
+      text-decoration: none;
+    }
+
+    &:hover,
+    &.hl {
+      .legend-header {
+        color: #1f1f1f;
+      }
+      .legend-value {
+        color: #444746;
+        text-decoration: none;
+      }
     }
   }
 }
@@ -198,6 +221,17 @@
     color: #0b57d0;
     text-decoration-color: #0b57d0;
     font-weight: 500;
+  }
+
+  &.not-drillable {
+    cursor: default;
+    text-decoration: none;
+
+    &:hover,
+    &.hl {
+      color: #444746;
+      font-weight: 400;
+    }
   }
 }
 

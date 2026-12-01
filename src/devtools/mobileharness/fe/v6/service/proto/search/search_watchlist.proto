@@ -56,12 +56,14 @@ message Watchlist {
   repeated FleetResolvedFilterChip filter_chips = 4;
 
   // Live number of matching devices or hosts in the current fleet snapshot.
+  // Meaningful only when `metrics_unavailable` is false.
   int64 total_count = 5;
 
   // Live device utilization breakdown (busy, idle, others) with clickable
-  // drill-down targets. Populated only for device watchlists
-  // (`SEARCH_ENTITY_DEVICE`); unset for host watchlists
-  // (`SEARCH_ENTITY_HOST`).
+  // drill-down targets. Populated for device watchlists
+  // (`SEARCH_ENTITY_DEVICE`) when `metrics_unavailable` is false; unset for
+  // host watchlists (`SEARCH_ENTITY_HOST`) or when live metrics are
+  // unavailable.
   DeviceUtilization utilization = 6;
 
   // Display order within the caller's watchlist (ascending).
@@ -72,6 +74,12 @@ message Watchlist {
 
   // When this watchlist entry was last updated (for example, renamed).
   google.protobuf.Timestamp update_time = 9;
+
+  // True when live fleet metrics could not be evaluated for this watchlist (for
+  // example, a required long-tail dimension overlay failed to load). When true,
+  // `total_count` is 0 and `utilization` is unset so the UI can distinguish
+  // unavailable metrics from a genuine zero-match search.
+  bool metrics_unavailable = 10;
 }
 
 // Request to list and evaluate all watchlist entries for the authenticated

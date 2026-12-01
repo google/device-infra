@@ -10,6 +10,7 @@
   <div class="progress-container" [class.mini-bar]="mode() === 'mini'">
     <a
       class="progress-segment color-busy"
+      [class.not-drillable]="!busyRoute"
       [style.width.%]="metrics().busyPct"
       [class.hl]="hoveredSegment() === 'busy'"
       (mouseenter)="setHover('busy')"
@@ -21,6 +22,7 @@
     ></a>
     <a
       class="progress-segment color-idle"
+      [class.not-drillable]="!idleRoute"
       [style.width.%]="metrics().idlePct"
       [class.hl]="hoveredSegment() === 'idle'"
       (mouseenter)="setHover('idle')"
@@ -32,6 +34,7 @@
     ></a>
     <a
       class="progress-segment color-others"
+      [class.not-drillable]="!othersRoute"
       [style.width.%]="metrics().othersPct"
       [class.hl]="hoveredSegment() === 'others'"
       (mouseenter)="setHover('others')"
@@ -48,6 +51,7 @@
     <div class="mini-legend-row">
       <a
         class="util-legend-item"
+        [class.not-drillable]="!busyRoute"
         [class.hl]="hoveredSegment() === 'busy'"
         (mouseenter)="setHover('busy')"
         (mouseleave)="setHover(null)"
@@ -62,6 +66,7 @@
 
       <a
         class="util-legend-item"
+        [class.not-drillable]="!idleRoute"
         [class.hl]="hoveredSegment() === 'idle'"
         (mouseenter)="setHover('idle')"
         (mouseleave)="setHover(null)"
@@ -76,6 +81,7 @@
 
       <a
         class="util-legend-item"
+        [class.not-drillable]="!othersRoute"
         [class.hl]="hoveredSegment() === 'others'"
         (mouseenter)="setHover('others')"
         (mouseleave)="setHover(null)"
@@ -93,6 +99,7 @@
     <div class="legend-relative-container">
       <a
         class="legend-clickable legend-left"
+        [class.not-drillable]="!busyRoute"
         [class.hl]="hoveredSegment() === 'busy'"
         (mouseenter)="setHover('busy')"
         (mouseleave)="setHover(null)"
@@ -112,6 +119,7 @@
 
       <a
         class="legend-clickable legend-floating"
+        [class.not-drillable]="!idleRoute"
         [style.--idle-left]="metrics().idleLeftStyle"
         [class.hl]="hoveredSegment() === 'idle'"
         (mouseenter)="setHover('idle')"
@@ -132,6 +140,7 @@
 
       <a
         class="legend-clickable legend-right"
+        [class.not-drillable]="!othersRoute"
         [class.hl]="hoveredSegment() === 'others'"
         (mouseenter)="setHover('others')"
         (mouseleave)="setHover(null)"
