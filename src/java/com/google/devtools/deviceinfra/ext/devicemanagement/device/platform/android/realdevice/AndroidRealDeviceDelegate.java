@@ -825,28 +825,12 @@ public abstract class AndroidRealDeviceDelegate {
       lockWithDeviceAdmin();
     }
 
-    // Disables airplane mode, enables unknown source. Only works with SDK version >= 17.
+    // Syncs airplane mode with the flag, enables unknown source. Only works with SDK version >= 17.
     Integer sdkVersion = device.getSdkVersion();
     if (Flags.enableDeviceSystemSettingsChange.getNonNull()
         && sdkVersion != null
         && sdkVersion >= 17) {
-      logger.atInfo().log("Checking device %s airplane mode...", deviceId);
-      try {
-        boolean currentAirplaneMode = systemSettingUtil.getAirplaneMode(deviceId);
-        boolean targetAirplaneMode = Flags.enableDeviceAirplaneMode.getNonNull();
-        if (currentAirplaneMode ^ targetAirplaneMode) {
-          logger.atInfo().log(
-              "Device %s current airplane mode is [%s], set its airplane mode to [%s].",
-              deviceId, currentAirplaneMode, targetAirplaneMode);
-          systemSettingUtil.setAirplaneMode(deviceId, targetAirplaneMode);
-        } else {
-          logger.atInfo().log(
-              "Device %s current airplane mode is [%s], which is same as the target.",
-              deviceId, currentAirplaneMode);
-        }
-      } catch (MobileHarnessException e) {
-        logger.atInfo().log("%s", e.getMessage());
-      }
+      syncAirplaneModeWithFlag();
 
       logger.atInfo().log("Disable device %s package verifier", deviceId);
       androidPkgManagerUtil.disablePackageVerifier(deviceId, sdkVersion);
@@ -896,6 +880,50 @@ public abstract class AndroidRealDeviceDelegate {
       logger.atInfo().log("Disable device %s screen lock", deviceId);
       systemSettingUtil.disableScreenLock(deviceId, sdkVersion);
     }
+  }
+
+  /**
+   * Sets the device airplane mode to the value of --enable_device_airplane_mode if they differ.
+   *
+   * <p>Callers must make sure the device SDK version is >= 17.
+   */
+  private void syncAirplaneModeWithFlag() throws InterruptedException {
+    logger.atInfo().log("Checking device %s airplane mode...", deviceId);
+    try {
+      boolean currentAirplaneMode = systemSettingUtil.getAirplaneMode(deviceId);
+      boolean targetAirplaneMode = Flags.enableDeviceAirplaneMode.getNonNull();
+      if (currentAirplaneMode ^ targetAirplaneMode) {
+        logger.atInfo().log(
+            "Device %s current airplane mode is [%s], set its airplane mode to [%s].",
+            deviceId, currentAirplaneMode, targetAirplaneMode);
+        systemSettingUtil.setAirplaneMode(deviceId, targetAirplaneMode);
+      } else {
+        logger.atInfo().log(
+            "Device %s current airplane mode is [%s], which is same as the target.",
+            deviceId, currentAirplaneMode);
+      }
+    } catch (MobileHarnessException e) {
+      logger.atInfo().log("%s", e.getMessage());
+    }
+  }
+
+  /**
+   * Keeps airplane mode on between tests if --enable_device_airplane_mode=true.
+   *
+   * <p>Setup applies the flag only once, so a test or a user can leave airplane mode off until the
+   * next setup. This re-applies it during device checks and after tests. It does nothing when the
+   * flag is false (the default), so devices are not forced out of airplane mode on every check.
+   */
+  private void keepAirplaneModeOnIfRequired() throws InterruptedException {
+    if (!Flags.enableDeviceAirplaneMode.getNonNull()
+        || !Flags.enableDeviceSystemSettingsChange.getNonNull()) {
+      return;
+    }
+    Integer sdkVersion = device.getSdkVersion();
+    if (sdkVersion == null || sdkVersion < 17) {
+      return;
+    }
+    syncAirplaneModeWithFlag();
   }
 
   private void execBeforeFinishSetupAdbShellCommands()
@@ -1049,6 +1077,7 @@ public abstract class AndroidRealDeviceDelegate {
     // Device services should be available at this point but need to confirm, otherwise latter adb
     // commands may fail (b/134529577). In this case, try to reboot device to recover it.
     checkOnlineModeDeviceServiceAvailable(deviceId);
+    keepAirplaneModeOnIfRequired();
     // Uses non-circuit OR to make sure all checks are executed.
     isDimensionChanged =
         isDimensionChanged
@@ -1346,6 +1375,10 @@ public abstract class AndroidRealDeviceDelegate {
     }
 
     if (!skipRealDeviceDefaultAfterTestProcess()) {
+      // Turns airplane mode back on right after the test, if required, so it stays on if the device
+      // reboots before the next check.
+      keepAirplaneModeOnIfRequired();
+
       // Reboot the device if system build changed.
       ImmutableSet<String> builds =
           device.getDimension(Ascii.toLowerCase(AndroidProperty.BUILD.name())).stream()
