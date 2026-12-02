@@ -66,9 +66,9 @@ public class RemoteFiles {
   public RemoteFiles add(String filePath) {
     if (generatedFiles.add(filePath)) {
       timing.touch();
-      logger.atInfo().log("Successfully added remote generated file %s", filePath);
+      logger.atFine().log("Successfully added remote generated file %s", filePath);
     } else {
-      logger.atInfo().log("File %s has been added to the generated file set.", filePath);
+      logger.atFine().log("File %s has been added to the generated file set.", filePath);
     }
     return this;
   }
