@@ -16,49 +16,79 @@
 
 package com.google.devtools.mobileharness.fe.v6.service.search.pull;
 
+import static com.google.common.collect.ImmutableList.toImmutableList;
+import static com.google.common.util.concurrent.Futures.immediateFuture;
+import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
+
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.Lists;
+import com.google.common.flogger.FluentLogger;
+import com.google.common.util.concurrent.FluentFuture;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
-import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
-import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
-import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabData;
+import com.google.common.util.concurrent.ListeningScheduledExecutorService;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Fleet;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.CoreFleetRawData;
-import com.google.devtools.mobileharness.fe.v6.service.search.index.DeviceEnrichment;
+import com.google.devtools.mobileharness.fe.v6.service.search.index.HostEnrichment;
 import com.google.devtools.mobileharness.fe.v6.service.search.refresh.FleetRefreshExecutor;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeyRegistry;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeyRegistry;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigurationProvider;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.inject.Inject;
 
 /**
- * The standalone ATS fleet data source: the local ATS controller's own fleet, enriched with device
- * WiFi SSIDs from the config service.
+ * The standalone ATS fleet data source: the local ATS controller's own fleet, enriched with host
+ * WiFi SSIDs from {@code LabConfig.wifi_config} in the config service.
  *
  * <p>This is the {@link Fleet#FLEET_SELF} source in the OSS build. It pulls the core fleet from
  * {@code LabInfoService} using masks derived from {@link AtsDeviceKeyRegistry} and {@link
- * AtsHostKeyRegistry}, then asks the config service for the WiFi SSID of every device it saw. When
- * the config service is unavailable (for example the OSS server is not wired to a config server),
- * the config lookup returns no configs and the fleet is served from lab data alone.
+ * AtsHostKeyRegistry}, then asks the config service for the {@code LabConfig} of every host it saw
+ * in bounded concurrent waves. When the config service is unavailable, times out, or a host lookup
+ * fails, affected hosts are left without WiFi enrichment and the fleet is served from lab data
+ * alone.
  *
- * <p>The config lookup depends on the device ids from the lab data, so the two reads chain rather
+ * <p>The config lookup depends on the host names from the lab data, so the two reads chain rather
  * than run in parallel; the chain is composed asynchronously ({@link #pull()} never blocks).
  */
 public final class AtsFleetDataSource implements FleetDataSource {
+
+  private static final FluentLogger logger = FluentLogger.forEnclosingClass();
+
+  /** Maximum concurrent {@code GetLabConfig} RPCs issued per wave during a fleet refresh. */
+  private static final int MAX_CONCURRENT_LAB_CONFIG_READS = 16;
+
+  /**
+   * Per-RPC timeout on {@code GetLabConfig}. {@code DeviceConfigGrpcStub} sets no gRPC deadline, so
+   * a hung host times out here and falls back via per-host {@code catching} instead of stalling the
+   * wave.
+   */
+  @VisibleForTesting static final Duration PER_HOST_CONFIG_TIMEOUT = Duration.ofSeconds(5);
+
+  /**
+   * Overall ceiling on host Wi-Fi enrichment across all waves, well below {@code
+   * CoreFleetDataRefresher.PULL_TIMEOUT} (2 minutes) so slow config service responses degrade to
+   * lab data alone instead of aborting the refresh or blocking server startup.
+   */
+  @VisibleForTesting static final Duration OVERALL_WIFI_ENRICHMENT_TIMEOUT = Duration.ofSeconds(30);
 
   private final LabInfoFleetPuller labInfoFleetPuller;
   private final AtsDeviceKeyRegistry deviceKeyRegistry;
   private final AtsHostKeyRegistry hostKeyRegistry;
   private final ConfigurationProvider configurationProvider;
   private final ListeningExecutorService refreshExecutor;
+  private final ListeningScheduledExecutorService scheduledExecutor;
 
   @Inject
   AtsFleetDataSource(
@@ -66,12 +96,14 @@ public final class AtsFleetDataSource implements FleetDataSource {
       AtsDeviceKeyRegistry deviceKeyRegistry,
       AtsHostKeyRegistry hostKeyRegistry,
       ConfigurationProvider configurationProvider,
-      @FleetRefreshExecutor ListeningExecutorService refreshExecutor) {
+      @FleetRefreshExecutor ListeningExecutorService refreshExecutor,
+      ListeningScheduledExecutorService scheduledExecutor) {
     this.labInfoFleetPuller = labInfoFleetPuller;
     this.deviceKeyRegistry = deviceKeyRegistry;
     this.hostKeyRegistry = hostKeyRegistry;
     this.configurationProvider = configurationProvider;
     this.refreshExecutor = refreshExecutor;
+    this.scheduledExecutor = scheduledExecutor;
   }
 
   @Override
@@ -86,11 +118,11 @@ public final class AtsFleetDataSource implements FleetDataSource {
             deviceKeyRegistry.deriveDeviceInfoMask(), hostKeyRegistry.deriveLabInfoMask()),
         labData ->
             Futures.transform(
-                configurationProvider.getDeviceConfigs(deviceIds(labData), UniverseScope.SELF),
-                deviceConfigs ->
+                pullHostWifiEnrichments(hostNames(labData)),
+                hostEnrichments ->
                     CoreFleetRawData.builder()
                         .setLabData(labData)
-                        .setDeviceEnrichments(deviceEnrichments(deviceConfigs))
+                        .setHostEnrichments(hostEnrichments)
                         .build(),
                 refreshExecutor),
         refreshExecutor);
@@ -112,41 +144,106 @@ public final class AtsFleetDataSource implements FleetDataSource {
     return labInfoFleetPuller.pullDimensionCounts(UniverseScope.SELF);
   }
 
-  /** Enumerates the device ids in the lab query result, in lab then device order. */
-  private static ImmutableList<String> deviceIds(LabQueryResult labData) {
+  /** Enumerates the distinct non-empty host names in the lab query result, in lab order. */
+  private static ImmutableList<String> hostNames(LabQueryResult labData) {
     if (!labData.hasLabView()) {
       return ImmutableList.of();
     }
-    ImmutableList.Builder<String> deviceIds = ImmutableList.builder();
-    for (LabData lab : labData.getLabView().getLabDataList()) {
-      for (DeviceInfo device : lab.getDeviceList().getDeviceInfoList()) {
-        String deviceId = device.getDeviceLocator().getId();
-        if (!deviceId.isEmpty()) {
-          deviceIds.add(deviceId);
-        }
-      }
-    }
-    return deviceIds.build();
+    return labData.getLabView().getLabDataList().stream()
+        .map(lab -> lab.getLabInfo().getLabLocator().getHostName())
+        .filter(hostName -> !hostName.isEmpty())
+        .distinct()
+        .collect(toImmutableList());
   }
 
-  /**
-   * Maps each device config that carries a WiFi SSID to a {@link DeviceEnrichment}, keyed by the
-   * config's device UUID. {@code DeviceConfig.uuid} is the same id enumerated from the lab query
-   * result, so the builder can join each device to its enrichment. Configs with no SSID are dropped
-   * so they leave no empty index entry.
-   */
-  @SuppressWarnings("deprecation") // BasicDeviceConfig.getDefaultWifi() is still populated in ATS.
-  private static ImmutableMap<String, DeviceEnrichment> deviceEnrichments(
-      List<DeviceConfig> deviceConfigs) {
-    ImmutableMap.Builder<String, DeviceEnrichment> deviceEnrichments = ImmutableMap.builder();
-    for (DeviceConfig deviceConfig : deviceConfigs) {
-      String deviceId = deviceConfig.getUuid();
-      String ssid = deviceConfig.getBasicConfig().getDefaultWifi().getSsid();
-      if (!deviceId.isEmpty() && !ssid.isEmpty()) {
-        deviceEnrichments.put(
-            deviceId, DeviceEnrichment.builder().setWifiSsid(Optional.of(ssid)).build());
-      }
+  private ListenableFuture<ImmutableMap<String, HostEnrichment>> pullHostWifiEnrichments(
+      ImmutableList<String> hostNames) {
+    AtomicReference<ImmutableMap<String, HostEnrichment>> completedWaves =
+        new AtomicReference<>(ImmutableMap.of());
+    List<List<String>> waves = Lists.partition(hostNames, MAX_CONCURRENT_LAB_CONFIG_READS);
+    ListenableFuture<ImmutableMap<String, HostEnrichment>> accumulated =
+        immediateFuture(ImmutableMap.of());
+    for (List<String> wave : waves) {
+      accumulated =
+          Futures.transformAsync(
+              accumulated,
+              existing ->
+                  Futures.transform(
+                      pullHostWifiWave(wave),
+                      waveEntries -> {
+                        ImmutableMap<String, HostEnrichment> merged =
+                            mergeEnrichments(existing, waveEntries);
+                        completedWaves.set(merged);
+                        return merged;
+                      },
+                      refreshExecutor),
+              refreshExecutor);
     }
-    return deviceEnrichments.buildKeepingLast();
+    return FluentFuture.from(
+            Futures.withTimeout(accumulated, OVERALL_WIFI_ENRICHMENT_TIMEOUT, scheduledExecutor))
+        .catching(
+            Throwable.class,
+            t -> {
+              ImmutableMap<String, HostEnrichment> partial = completedWaves.get();
+              logger.atWarning().withCause(t).log(
+                  "Failed to load LabConfig Wi-Fi across %d ATS hosts within %s; keeping %d"
+                      + " completed host enrichment(s).",
+                  hostNames.size(), OVERALL_WIFI_ENRICHMENT_TIMEOUT, partial.size());
+              return partial;
+            },
+            refreshExecutor);
   }
+
+  private ListenableFuture<List<Optional<HostWifiEntry>>> pullHostWifiWave(List<String> wave) {
+    ImmutableList<ListenableFuture<Optional<HostWifiEntry>>> futures =
+        wave.stream().map(this::pullHostWifi).collect(toImmutableList());
+    return Futures.allAsList(futures);
+  }
+
+  private ListenableFuture<Optional<HostWifiEntry>> pullHostWifi(String hostName) {
+    return FluentFuture.from(
+            Futures.withTimeout(
+                Futures.submitAsync(
+                    () -> configurationProvider.getLabConfig(hostName, UniverseScope.SELF),
+                    directExecutor()),
+                PER_HOST_CONFIG_TIMEOUT,
+                scheduledExecutor))
+        .transform(
+            result ->
+                result.isAvailable()
+                    ? result
+                        .config()
+                        .map(labConfig -> labConfig.getWifiConfig().getSsid())
+                        .filter(ssid -> !ssid.isEmpty())
+                        .map(ssid -> new HostWifiEntry(hostName, ssid))
+                    : Optional.<HostWifiEntry>empty(),
+            refreshExecutor)
+        .catching(
+            Throwable.class,
+            t -> {
+              logger.atWarning().withCause(t).log(
+                  "Failed to load LabConfig Wi-Fi for ATS host %s; omitting Wi-Fi enrichment.",
+                  hostName);
+              return Optional.empty();
+            },
+            refreshExecutor);
+  }
+
+  private static ImmutableMap<String, HostEnrichment> mergeEnrichments(
+      ImmutableMap<String, HostEnrichment> existing, List<Optional<HostWifiEntry>> waveEntries) {
+    ImmutableMap.Builder<String, HostEnrichment> merged =
+        ImmutableMap.<String, HostEnrichment>builder().putAll(existing);
+    waveEntries.stream()
+        .flatMap(Optional::stream)
+        .forEach(entry ->
+            merged.put(
+                entry.hostName(),
+                HostEnrichment.builder()
+                    .setHostFields(
+                        ImmutableMap.of(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of(entry.ssid())))
+                    .build()));
+    return merged.buildKeepingLast();
+  }
+
+  private record HostWifiEntry(String hostName, String ssid) {}
 }

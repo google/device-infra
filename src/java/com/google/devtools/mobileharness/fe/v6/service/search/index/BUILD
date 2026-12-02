@@ -52,6 +52,7 @@ java_library(
     srcs = ["DeviceEnrichment.java"],
     deps = [
         "//src/java/com/google/devtools/mobileharness/shared/util/auto:auto_value",
+        "@maven//:com_google_guava_guava",
     ],
 )
 
@@ -161,7 +162,6 @@ java_library(
         "//src/devtools/mobileharness/api/query/proto:lab_query_java_proto",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/host/util:host_connectivity_statuses",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/pull:dimension_overlay_raw",
-        "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:ats_device_keys",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:device_keys",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:host_keys",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:key_descriptor",

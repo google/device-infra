@@ -26,7 +26,7 @@ import com.google.common.collect.ImmutableSet;
  * <p>Serves value resolution, counts, sorted values, and facet counts from memory. Keys are
  * identified by canonical namespaced key IDs (e.g. {@code device_field::status}, {@code
  * dimension::model}, {@code host_property::rack_id}, {@code host_field::host_name}, {@code
- * device_config::wifi_ssid}).
+ * host_config::wifi_ssid}).
  *
  * <p>Values are lowercased for case-insensitive lookup.
  */

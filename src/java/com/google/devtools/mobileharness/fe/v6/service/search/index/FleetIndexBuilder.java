@@ -37,7 +37,6 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
 import com.google.devtools.mobileharness.fe.v6.service.host.util.HostConnectivityStatuses;
 import com.google.devtools.mobileharness.fe.v6.service.search.pull.DimensionOverlayRaw.DeviceKey;
-import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.HostKeys;
@@ -313,6 +312,8 @@ public final class FleetIndexBuilder {
     String deviceId = deviceInfo.getDeviceLocator().getId();
 
     ImmutableMap.Builder<String, ImmutableList<String>> values = ImmutableMap.builder();
+    // Added before core device keys so core keys take precedence under buildKeepingLast().
+    enrichment.map(DeviceEnrichment::deviceFields).ifPresent(values::putAll);
 
     if (!deviceId.isEmpty()) {
       values.put(DeviceKeys.UUID.id(), ImmutableList.of(deviceId));
@@ -357,17 +358,13 @@ public final class FleetIndexBuilder {
     // Host attributes projected onto device.
     for (Map.Entry<String, ImmutableList<String>> entry : host.values().entrySet()) {
       String keyId = entry.getKey();
-      // device_count is host-only and deliberately not projected to device.
-      if (keyId.equals(HostKeys.DEVICE_COUNT.id())) {
+      // Host-only keys (device count and host_config::*) are not projected onto devices.
+      if (keyId.equals(HostKeys.DEVICE_COUNT.id())
+          || keyId.startsWith(HostKeys.PREFIX_HOST_CONFIG)) {
         continue;
       }
       values.put(keyId, entry.getValue());
     }
-
-    enrichment
-        .flatMap(DeviceEnrichment::wifiSsid)
-        .filter(s -> !s.isEmpty())
-        .ifPresent(s -> values.put(AtsDeviceKeys.WIFI_SSID.id(), ImmutableList.of(s)));
 
     return DeviceRecord.create(deviceId, values.buildKeepingLast());
   }

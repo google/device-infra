@@ -17,7 +17,8 @@
 package com.google.devtools.mobileharness.fe.v6.service.search.index;
 
 import com.google.auto.value.AutoValue;
-import java.util.Optional;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 
 /**
  * Per-device enrichment that a data source layers on top of the LabInfo-derived device record.
@@ -31,20 +32,23 @@ import java.util.Optional;
 public abstract class DeviceEnrichment {
 
   /**
-   * Default WiFi SSID for the device. Absent when the config service is unavailable or the device
-   * has no default WiFi configured.
+   * Device field values keyed by canonical key id (for example {@code device_config::wifi_ssid}),
+   * for keys that only the data source's own deployment defines. The data source derives these
+   * values, and the shared {@link FleetIndexBuilder} indexes them as given without interpreting
+   * them.
    */
-  public abstract Optional<String> wifiSsid();
+  public abstract ImmutableMap<String, ImmutableList<String>> deviceFields();
 
   /** Creates a new builder. */
   public static Builder builder() {
-    return new AutoValue_DeviceEnrichment.Builder().setWifiSsid(Optional.empty());
+    return new AutoValue_DeviceEnrichment.Builder().setDeviceFields(ImmutableMap.of());
   }
 
   /** Builder for {@link DeviceEnrichment}. */
   @AutoValue.Builder
   public abstract static class Builder {
-    public abstract Builder setWifiSsid(Optional<String> wifiSsid);
+    public abstract Builder setDeviceFields(
+        ImmutableMap<String, ImmutableList<String>> deviceFields);
 
     public abstract DeviceEnrichment build();
   }

@@ -42,6 +42,11 @@ public final class HostKeyRegistryTest {
     assertThat(registry.getKey("host_property::host_os")).isPresent();
     assertThat(registry.getKey("host_field::lab_server_version")).isPresent();
     assertThat(registry.getKey("host_field::device_count")).isPresent();
+    assertThat(registry.getKey("host_config::wifi_ssid")).isPresent();
+    assertThat(registry.getKey("host_config::wifi_ssid").get().isLongTail()).isFalse();
+    assertThat(registry.getKey("host_config::wifi_ssid").get().isHostProperty()).isFalse();
+    assertThat(registry.getKey("host_config::wifi_ssid").get().isHostField()).isTrue();
+    assertThat(registry.displayName("host_config::wifi_ssid")).hasValue("WiFi SSID");
     assertThat(HostKeys.DEVICE_COUNT.isIntComparable()).isTrue();
     assertThat(HostKeys.HOST_NAME.isIntComparable()).isFalse();
     assertThat(registry.getKey("host_property::rack").get().isIntComparable()).isFalse();
@@ -81,8 +86,9 @@ public final class HostKeyRegistryTest {
     assertThat(registry.createLongTailHostPropertyKey("  ")).isEmpty();
     assertThat(registry.createLongTailHostPropertyKey(null)).isEmpty();
 
-    // A host_field:: id that is not built in cannot be minted.
+    // A host_field:: or host_config:: id that is not built in cannot be minted.
     assertThat(registry.getKey("host_field::bogus")).isEmpty();
+    assertThat(registry.getKey("host_config::bogus")).isEmpty();
   }
 
   @Test

@@ -18,7 +18,7 @@ package com.google.devtools.mobileharness.fe.v6.service.search.query;
 
 import static com.google.common.truth.Truth.assertThat;
 
-import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeys;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.HostKeys;
 import org.junit.Test;
@@ -39,16 +39,13 @@ public final class AtsCurationTest {
             DeviceKeys.HOST_NAME,
             DeviceKeys.STATUS,
             DeviceKeys.MODEL,
-            DeviceKeys.SDK_VERSION,
-            AtsDeviceKeys.WIFI_SSID)
+            DeviceKeys.SDK_VERSION)
         .inOrder();
   }
 
   @Test
   public void deviceGroupByRow_isAtsList() {
-    assertThat(curation.deviceGroupByRow())
-        .containsExactly(DeviceKeys.HOST_NAME, AtsDeviceKeys.WIFI_SSID)
-        .inOrder();
+    assertThat(curation.deviceGroupByRow()).containsExactly(DeviceKeys.HOST_NAME);
   }
 
   @Test
@@ -59,8 +56,7 @@ public final class AtsCurationTest {
             DeviceKeys.HOST_NAME,
             DeviceKeys.STATUS,
             DeviceKeys.MODEL,
-            DeviceKeys.OS,
-            AtsDeviceKeys.WIFI_SSID)
+            DeviceKeys.OS)
         .inOrder();
   }
 
@@ -74,28 +70,40 @@ public final class AtsCurationTest {
             DeviceKeys.MODEL,
             DeviceKeys.SDK_VERSION,
             DeviceKeys.DEVICE_CLASS_NAME,
-            DeviceKeys.MANUFACTURER,
-            AtsDeviceKeys.WIFI_SSID)
+            DeviceKeys.MANUFACTURER)
         .inOrder();
   }
 
   @Test
   public void hostFilterByRow_isAtsList() {
     assertThat(curation.hostFilterByRow())
-        .containsExactly(HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT)
+        .containsExactly(
+            HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT, AtsHostKeys.WIFI_SSID)
         .inOrder();
   }
 
   @Test
-  public void hostGroupByRow_isAtsList_isEmpty() {
-    assertThat(curation.hostGroupByRow()).isEmpty();
+  public void hostGroupByRow_isAtsList() {
+    assertThat(curation.hostGroupByRow()).containsExactly(AtsHostKeys.WIFI_SSID);
+  }
+
+  @Test
+  public void hostGroupByCandidates_isAtsList() {
+    assertThat(curation.hostGroupByCandidates())
+        .containsExactly(
+            HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT, AtsHostKeys.WIFI_SSID)
+        .inOrder();
   }
 
   @Test
   public void hostDefaultColumns_isAtsList() {
     assertThat(curation.hostDefaultColumns())
         .containsExactly(
-            HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT, HostKeys.HOST_OS)
+            HostKeys.HOST_NAME,
+            HostKeys.CONNECTIVITY,
+            HostKeys.DEVICE_COUNT,
+            HostKeys.HOST_OS,
+            AtsHostKeys.WIFI_SSID)
         .inOrder();
   }
 
@@ -107,6 +115,7 @@ public final class AtsCurationTest {
             HostKeys.CONNECTIVITY,
             HostKeys.DEVICE_COUNT,
             HostKeys.HOST_OS,
+            AtsHostKeys.WIFI_SSID,
             HostKeys.LAB_SERVER_VERSION,
             HostKeys.HOST_IP)
         .inOrder();

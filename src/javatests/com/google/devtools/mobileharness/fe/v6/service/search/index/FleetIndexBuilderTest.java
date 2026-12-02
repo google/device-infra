@@ -394,6 +394,63 @@ public final class FleetIndexBuilderTest {
   }
 
   @Test
+  public void build_hostWifiSsid_indexedOnHostAndNotProjectedOntoDevices() {
+    LabQueryResult labResult =
+        LabQueryResult.newBuilder()
+            .setLabView(
+                LabQueryResult.LabView.newBuilder()
+                    .setLabTotalCount(2)
+                    .addLabData(
+                        labData(
+                            "lab-wifi",
+                            "1.1.1.1",
+                            LabStatus.LAB_RUNNING,
+                            HostProperties.getDefaultInstance(),
+                            device0()))
+                    .addLabData(
+                        labData(
+                            "lab-plain",
+                            "2.2.2.2",
+                            LabStatus.LAB_RUNNING,
+                            HostProperties.getDefaultInstance(),
+                            device1())))
+            .build();
+
+    CoreFleetRawData raw =
+        CoreFleetRawData.builder()
+            .setLabData(labResult)
+            .setHostEnrichments(
+                ImmutableMap.of(
+                    "lab-wifi",
+                    HostEnrichment.builder()
+                        .setHostFields(
+                            ImmutableMap.of(
+                                "host_config::wifi_ssid",
+                                ImmutableList.of("Partner-Guest"),
+                                "host_config::custom_setting",
+                                ImmutableList.of("enabled")))
+                        .build()))
+            .build();
+
+    FleetSnapshot snapshot = builder.build(raw, BUILD_TIME);
+
+    assertThat(snapshot.hosts().get(0).values("host_config::wifi_ssid"))
+        .containsExactly("Partner-Guest");
+    assertThat(snapshot.hosts().get(0).values("host_config::custom_setting"))
+        .containsExactly("enabled");
+    assertThat(snapshot.hosts().get(1).values("host_config::wifi_ssid")).isEmpty();
+    assertThat(snapshot.hostIndex().valueCount("host_config::wifi_ssid", "partner-guest"))
+        .isEqualTo(1);
+    assertThat(snapshot.hostIndex().valueDisplays("host_config::wifi_ssid"))
+        .containsEntry("partner-guest", "Partner-Guest");
+    // Host config keys (host_config::*) are host-only and never projected onto devices.
+    assertThat(snapshot.devices().get(0).values("host_config::wifi_ssid")).isEmpty();
+    assertThat(snapshot.devices().get(0).values("host_config::custom_setting")).isEmpty();
+    assertThat(snapshot.index().keyIds()).doesNotContain("host_config::wifi_ssid");
+    assertThat(snapshot.index().keyIds()).doesNotContain("host_config::custom_setting");
+  }
+
+  @Test
   public void build_atsController_termIsIdDisplayIsFriendly() {
     LabQueryResult labResult =
         LabQueryResult.newBuilder()
@@ -1076,7 +1133,9 @@ public final class FleetIndexBuilderTest {
   }
 
   private static DeviceEnrichment deviceEnrichment(String wifiSsid) {
-    return DeviceEnrichment.builder().setWifiSsid(Optional.of(wifiSsid)).build();
+    return DeviceEnrichment.builder()
+        .setDeviceFields(ImmutableMap.of("device_config::wifi_ssid", ImmutableList.of(wifiSsid)))
+        .build();
   }
 
   private static HostEnrichment hostAtsControllerEnrichment(String controllerId, String labName) {

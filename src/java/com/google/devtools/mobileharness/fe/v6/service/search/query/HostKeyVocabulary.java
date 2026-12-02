@@ -49,11 +49,11 @@ import javax.annotation.Nullable;
  * <p>There is no dimension family: dimensions belong to devices. A token spelled {@code
  * dimension:<x>} resolves to nothing here, and the fleet-wide dimension catalog is never consulted.
  * Entity purity is enforced by construction: every descriptor this class returns comes from {@link
- * HostKeyRegistry}, which only recognizes {@code host_field::} and {@code host_property::}, so a
- * device key can never come out, whatever the typed text says. The alias table is derived from the
- * registry's own keys, so an alias exists in a deployment exactly when its key does. Methods that
- * take a descriptor look it up by id in the same registry. This class never forms a key id: bare
- * names typed by the user go through the registry's named lookup.
+ * HostKeyRegistry}, which only recognizes {@code host_field::}, {@code host_property::}, and {@code
+ * host_config::}, so a device key can never come out, whatever the typed text says. The alias table
+ * is derived from the registry's own keys, so an alias exists in a deployment exactly when its key
+ * does. Methods that take a descriptor look it up by id in the same registry. This class never
+ * forms a key id: bare names typed by the user go through the registry's named lookup.
  *
  * <p>Discovered property names are matched on their {@link KeyTokens#normalize normalized} form,
  * because the index keeps the casing the lab reported while the user types whatever comes

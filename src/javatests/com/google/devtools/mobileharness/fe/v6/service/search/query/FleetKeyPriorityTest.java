@@ -18,7 +18,7 @@ package com.google.devtools.mobileharness.fe.v6.service.search.query;
 
 import static com.google.common.truth.Truth.assertThat;
 
-import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeys;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.HostKeyDescriptor;
@@ -35,11 +35,10 @@ public final class FleetKeyPriorityTest {
   private final FleetKeyPriority priority = FleetKeyPriority.INSTANCE;
 
   @Test
-  public void devicePriority_tier1AndWifiSsid_isTop() {
+  public void devicePriority_tier1_isTop() {
     assertThat(priority.devicePriority(DeviceKeys.STATUS)).isEqualTo(3);
     assertThat(priority.devicePriority(DeviceKeys.HEALTH)).isEqualTo(3);
     assertThat(priority.devicePriority(DeviceKeys.UUID)).isEqualTo(3);
-    assertThat(priority.devicePriority(AtsDeviceKeys.WIFI_SSID)).isEqualTo(3);
   }
 
   @Test
@@ -61,10 +60,11 @@ public final class FleetKeyPriorityTest {
   }
 
   @Test
-  public void hostPriority_tier1_isTop() {
+  public void hostPriority_tier1AndWifiSsid_isTop() {
     assertThat(priority.hostPriority(HostKeys.HOST_NAME)).isEqualTo(3);
     assertThat(priority.hostPriority(HostKeys.CONNECTIVITY)).isEqualTo(3);
     assertThat(priority.hostPriority(HostKeys.DEVICE_COUNT)).isEqualTo(3);
+    assertThat(priority.hostPriority(AtsHostKeys.WIFI_SSID)).isEqualTo(3);
   }
 
   @Test

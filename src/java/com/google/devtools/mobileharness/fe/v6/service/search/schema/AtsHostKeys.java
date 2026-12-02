@@ -19,25 +19,24 @@ package com.google.devtools.mobileharness.fe.v6.service.search.schema;
 import com.google.common.collect.ImmutableList;
 
 /**
- * Standalone ATS (OSS) exclusive device key descriptors (Group 2).
+ * Standalone ATS (OSS) exclusive host key descriptors (Group 2).
  *
- * <p>Kept separate from {@link DeviceKeys} so that catalog holds only the universal common keys and
+ * <p>Kept separate from {@link HostKeys} so that catalog holds only the universal common keys and
  * the shared helper methods; this catalog holds the keys that exist only in the standalone ATS
  * deployment.
  */
-public final class AtsDeviceKeys {
+public final class AtsHostKeys {
 
-  /** Fed by ConfigService, so it contributes no {@code GetLabInfo} mask. */
-  public static final DeviceKeyDescriptor WIFI_SSID =
-      DeviceKeyDescriptor.builder()
-          .setId(DeviceKeys.PREFIX_DEVICE_CONFIG + "wifi_ssid")
+  /** Fed by ConfigService ({@code LabConfig.wifi_config.ssid}), so it contributes no mask. */
+  public static final HostKeyDescriptor WIFI_SSID =
+      HostKeyDescriptor.builder()
+          .setId(HostKeys.PREFIX_HOST_CONFIG + "wifi_ssid")
           .setDisplay(KeyDisplay.of("WiFi SSID"))
           .setAliases("wifi", "wi-fi", "ssid", "wi-fi ssid", "network")
           .build();
 
-  /** Group 2: Standalone ATS exclusive device keys. */
-  public static final ImmutableList<DeviceKeyDescriptor> ATS_DEVICE_KEYS =
-      ImmutableList.of(WIFI_SSID);
+  /** Group 2: Standalone ATS exclusive host keys. */
+  public static final ImmutableList<HostKeyDescriptor> ATS_HOST_KEYS = ImmutableList.of(WIFI_SSID);
 
-  private AtsDeviceKeys() {}
+  private AtsHostKeys() {}
 }

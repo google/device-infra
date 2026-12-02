@@ -38,12 +38,12 @@ import javax.annotation.Nullable;
  * every device-search key id (built-in or long-tail).
  *
  * <p>Its built-in seed is the universal common device-native keys plus the Group 1 host keys
- * projected into device search; a subclass adds the extra keys its deployment reaches (WiFi SSID
- * for standalone ATS; owners/executors and 1P host projections internally; the ATS controller in
- * the partner aggregator). The full set of keys a user can actually reference is this built-in set
- * plus the long-tail keys ({@code dimension::<name>}, cross-entity {@code host_property::<name>})
- * that are discovered from data and minted on demand by {@link #getKey}; long-tail keys are never
- * in the built-in set and therefore never contribute to the derived core-pull mask.
+ * projected into device search; a subclass adds the extra keys its deployment reaches
+ * (owners/executors and 1P host projections internally; the ATS controller in the partner
+ * aggregator). The full set of keys a user can actually reference is this built-in set plus the
+ * long-tail keys ({@code dimension::<name>}, cross-entity {@code host_property::<name>}) that are
+ * discovered from data and minted on demand by {@link #getKey}; long-tail keys are never in the
+ * built-in set and therefore never contribute to the derived core-pull mask.
  *
  * <p>Because the same {@link DeviceInfoSource} / {@link LabInfoSource} objects contribute to the
  * mask and know how to extract their value, the {@code DeviceInfoMask} and {@code LabInfoMask}
@@ -98,7 +98,7 @@ public abstract class DeviceKeyRegistry {
         throw new IllegalArgumentException("Invalid pre-indexed dimension name: '" + dimName + "'");
       }
     }
-    this.preIndexedDimensionNames = ImmutableSet.copyOf(preIndexedDimensionNames);
+    this.preIndexedDimensionNames = preIndexedDimensionNames;
     this.coreMaskDimensionNames =
         Stream.concat(
                 all.stream()

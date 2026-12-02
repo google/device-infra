@@ -16,14 +16,23 @@
 
 package com.google.devtools.mobileharness.fe.v6.service.search.pull;
 
+import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorService;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.util.concurrent.ForwardingListenableFuture;
+import com.google.common.util.concurrent.ForwardingListeningExecutorService;
 import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.ListenableScheduledFuture;
+import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.common.util.concurrent.ListeningScheduledExecutorService;
+import com.google.common.util.concurrent.SettableFuture;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
@@ -32,14 +41,17 @@ import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCompositeD
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceDimension;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceFeature;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceLocator;
+import com.google.devtools.mobileharness.api.model.proto.Lab.LabLocator;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceList;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabData;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Fleet;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.CoreFleetRawData;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeyRegistry;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeyRegistry;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigResult;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigurationProvider;
@@ -50,7 +62,16 @@ import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProt
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetAllDeviceDimensionsResponse;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoRequest;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoResponse;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Delayed;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -59,17 +80,19 @@ import org.junit.runners.JUnit4;
 @RunWith(JUnit4.class)
 public final class AtsFleetDataSourceTest {
 
-  private static final LabQueryResult TWO_DEVICE_RESULT = labQueryResult("device-0", "device-1");
+  private static final LabQueryResult TWO_HOST_RESULT = labQueryResult("host-0", "host-1");
 
   private final FakeLabInfoProvider labInfoProvider = new FakeLabInfoProvider();
   private final FakeConfigurationProvider configurationProvider = new FakeConfigurationProvider();
+  private final ManualScheduledExecutor scheduledExecutor = new ManualScheduledExecutor();
   private final AtsFleetDataSource source =
       new AtsFleetDataSource(
           new LabInfoFleetPuller(labInfoProvider),
           new AtsDeviceKeyRegistry(),
           new AtsHostKeyRegistry(),
           configurationProvider,
-          newDirectExecutorService());
+          newDirectExecutorService(),
+          scheduledExecutor);
 
   @Test
   public void fleet_isSelf() {
@@ -77,45 +100,177 @@ public final class AtsFleetDataSourceTest {
   }
 
   @Test
-  public void pull_populatesWifiSsidFromDeviceConfigs() throws Exception {
-    labInfoProvider.setResult(TWO_DEVICE_RESULT);
-    configurationProvider.setDeviceConfigs(
-        ImmutableList.of(
-            deviceConfigWithWifi("device-0", "guest-net"),
-            deviceConfigWithWifi("device-1", "lab-net")));
+  public void pull_populatesWifiSsidFromLabConfigs() throws Exception {
+    labInfoProvider.setResult(TWO_HOST_RESULT);
+    configurationProvider.putLabConfig("host-0", labConfigWithWifi("host-0", "guest-net"));
+    configurationProvider.putLabConfig("host-1", labConfigWithWifi("host-1", "lab-net"));
 
     CoreFleetRawData rawData = source.pull().get();
 
-    assertThat(rawData.labData()).isEqualTo(TWO_DEVICE_RESULT);
-    assertThat(rawData.deviceEnrichments().keySet()).containsExactly("device-0", "device-1");
-    assertThat(rawData.deviceEnrichments().get("device-0").wifiSsid()).hasValue("guest-net");
-    assertThat(rawData.deviceEnrichments().get("device-1").wifiSsid()).hasValue("lab-net");
+    assertThat(rawData.labData()).isEqualTo(TWO_HOST_RESULT);
+    assertThat(rawData.deviceEnrichments()).isEmpty();
+    assertThat(rawData.hostEnrichments().keySet()).containsExactly("host-0", "host-1");
+    assertThat(rawData.hostEnrichments().get("host-0").hostFields())
+        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("guest-net"));
+    assertThat(rawData.hostEnrichments().get("host-1").hostFields())
+        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("lab-net"));
   }
 
   @Test
-  public void pull_dropsDeviceConfigWithNoWifiSsid() throws Exception {
-    labInfoProvider.setResult(TWO_DEVICE_RESULT);
-    configurationProvider.setDeviceConfigs(
-        ImmutableList.of(
-            deviceConfigWithWifi("device-0", "guest-net"),
-            // device-1 has a config but no default WiFi, so it contributes no enrichment.
-            DeviceConfig.newBuilder().setUuid("device-1").build()));
+  public void pull_dropsLabConfigWithNoHostWifiSsid() throws Exception {
+    labInfoProvider.setResult(TWO_HOST_RESULT);
+    configurationProvider.putLabConfig("host-0", labConfigWithWifi("host-0", "guest-net"));
+    // host-1 only has deprecated default_device_config.default_wifi, not LabConfig.wifi_config.
+    configurationProvider.putLabConfig(
+        "host-1",
+        LabConfig.newBuilder()
+            .setHostName("host-1")
+            .setDefaultDeviceConfig(
+                BasicDeviceConfig.newBuilder()
+                    .setDefaultWifi(WifiConfig.newBuilder().setSsid("legacy-net")))
+            .build());
 
     CoreFleetRawData rawData = source.pull().get();
 
-    assertThat(rawData.deviceEnrichments().keySet()).containsExactly("device-0");
+    assertThat(rawData.hostEnrichments().keySet()).containsExactly("host-0");
   }
 
   @Test
   public void pull_configUnavailable_returnsLabDataWithNoEnrichment() throws Exception {
-    labInfoProvider.setResult(TWO_DEVICE_RESULT);
-    // The config service is gated off, so getDeviceConfigs returns an empty list.
-    configurationProvider.setDeviceConfigs(ImmutableList.of());
+    labInfoProvider.setResult(TWO_HOST_RESULT);
+    configurationProvider.setAvailable(false);
 
     CoreFleetRawData rawData = source.pull().get();
 
-    assertThat(rawData.labData()).isEqualTo(TWO_DEVICE_RESULT);
+    assertThat(rawData.labData()).isEqualTo(TWO_HOST_RESULT);
+    assertThat(rawData.hostEnrichments()).isEmpty();
     assertThat(rawData.deviceEnrichments()).isEmpty();
+  }
+
+  @Test
+  public void pull_failedHostLookup_omitsFailedHostAndKeepsOthers() throws Exception {
+    labInfoProvider.setResult(TWO_HOST_RESULT);
+    configurationProvider.putLabConfig("host-0", labConfigWithWifi("host-0", "guest-net"));
+    configurationProvider.failHost("host-1", new IllegalStateException("transient error"));
+
+    CoreFleetRawData rawData = source.pull().get();
+
+    assertThat(rawData.hostEnrichments().keySet()).containsExactly("host-0");
+    assertThat(rawData.hostEnrichments().get("host-0").hostFields())
+        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("guest-net"));
+  }
+
+  @Test
+  public void pull_synchronousThrowFromGetLabConfig_omitsFailedHostAndKeepsOthers()
+      throws Exception {
+    labInfoProvider.setResult(TWO_HOST_RESULT);
+    configurationProvider.putLabConfig("host-0", labConfigWithWifi("host-0", "guest-net"));
+    configurationProvider.throwSynchronouslyForHost(
+        "host-1", new IllegalStateException("sync call setup failure"));
+
+    CoreFleetRawData rawData = source.pull().get();
+
+    assertThat(rawData.labData()).isEqualTo(TWO_HOST_RESULT);
+    assertThat(rawData.hostEnrichments().keySet()).containsExactly("host-0");
+    assertThat(rawData.hostEnrichments().get("host-0").hostFields())
+        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("guest-net"));
+  }
+
+  @Test
+  public void pull_timedOutHostLookup_omitsTimedOutHostAndKeepsOthers() throws Exception {
+    labInfoProvider.setResult(TWO_HOST_RESULT);
+    configurationProvider.putLabConfig("host-0", labConfigWithWifi("host-0", "guest-net"));
+    SettableFuture<ConfigResult<LabConfig>> pendingHost1 = configurationProvider.hangHost("host-1");
+
+    ListenableFuture<CoreFleetRawData> pullFuture = source.pull();
+    assertThat(pullFuture.isDone()).isFalse();
+    assertThat(scheduledExecutor.scheduledDelays())
+        .containsExactly(
+            AtsFleetDataSource.PER_HOST_CONFIG_TIMEOUT,
+            AtsFleetDataSource.OVERALL_WIFI_ENRICHMENT_TIMEOUT);
+
+    scheduledExecutor.fireMatching(AtsFleetDataSource.PER_HOST_CONFIG_TIMEOUT);
+    CoreFleetRawData rawData = pullFuture.get();
+
+    assertThat(rawData.labData()).isEqualTo(TWO_HOST_RESULT);
+    assertThat(rawData.hostEnrichments().keySet()).containsExactly("host-0");
+    assertThat(rawData.hostEnrichments().get("host-0").hostFields())
+        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("guest-net"));
+    assertThat(pendingHost1.isCancelled()).isTrue();
+  }
+
+  @Test
+  public void pull_overallWifiEnrichmentTimeout_returnsLabDataWithoutEnrichment() throws Exception {
+    labInfoProvider.setResult(TWO_HOST_RESULT);
+    configurationProvider.putLabConfig("host-0", labConfigWithWifi("host-0", "guest-net"));
+    SettableFuture<ConfigResult<LabConfig>> pendingHost1 = configurationProvider.hangHost("host-1");
+
+    ListenableFuture<CoreFleetRawData> pullFuture = source.pull();
+    assertThat(pullFuture.isDone()).isFalse();
+
+    scheduledExecutor.fireMatching(AtsFleetDataSource.OVERALL_WIFI_ENRICHMENT_TIMEOUT);
+    CoreFleetRawData rawData = pullFuture.get();
+
+    assertThat(rawData.labData()).isEqualTo(TWO_HOST_RESULT);
+    assertThat(rawData.hostEnrichments()).isEmpty();
+    assertThat(pendingHost1.isCancelled()).isTrue();
+  }
+
+  @Test
+  public void pull_overallWifiEnrichmentTimeoutMidway_preservesCompletedWaves() throws Exception {
+    String[] hosts = IntStream.range(0, 18).mapToObj(i -> "host-" + i).toArray(String[]::new);
+    LabQueryResult multiWaveResult = labQueryResult(hosts);
+    labInfoProvider.setResult(multiWaveResult);
+    for (int i = 0; i < 17; i++) {
+      configurationProvider.putLabConfig(hosts[i], labConfigWithWifi(hosts[i], "wifi-" + i));
+    }
+    // Wave 1 (hosts 0..15) finishes immediately; wave 2 hangs on host-17 until the overall timeout.
+    SettableFuture<ConfigResult<LabConfig>> pendingHost17 =
+        configurationProvider.hangHost("host-17");
+
+    ListenableFuture<CoreFleetRawData> pullFuture = source.pull();
+    assertThat(pullFuture.isDone()).isFalse();
+
+    scheduledExecutor.fireMatching(AtsFleetDataSource.OVERALL_WIFI_ENRICHMENT_TIMEOUT);
+    CoreFleetRawData rawData = pullFuture.get();
+
+    assertThat(rawData.labData()).isEqualTo(multiWaveResult);
+    assertThat(rawData.hostEnrichments()).hasSize(16);
+    assertThat(rawData.hostEnrichments().get("host-0").hostFields())
+        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("wifi-0"));
+    assertThat(rawData.hostEnrichments().get("host-15").hostFields())
+        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("wifi-15"));
+    assertThat(rawData.hostEnrichments()).doesNotContainKey("host-16");
+    assertThat(rawData.hostEnrichments()).doesNotContainKey("host-17");
+    assertThat(pendingHost17.isCancelled()).isTrue();
+  }
+
+  @Test
+  public void pull_emptyLabData_returnsNoEnrichmentsAndMakesNoConfigCalls() throws Exception {
+    labInfoProvider.setResult(LabQueryResult.getDefaultInstance());
+
+    CoreFleetRawData rawData = source.pull().get();
+
+    assertThat(rawData.hostEnrichments()).isEmpty();
+    assertThat(configurationProvider.requestedHosts()).isEmpty();
+    assertThat(scheduledExecutor.scheduledDelays()).isEmpty();
+  }
+
+  @Test
+  public void pull_multipleWaves_enrichesAllHosts() throws Exception {
+    String[] hosts = IntStream.range(0, 20).mapToObj(i -> "host-" + i).toArray(String[]::new);
+    labInfoProvider.setResult(labQueryResult(hosts));
+    for (int i = 0; i < hosts.length; i++) {
+      configurationProvider.putLabConfig(hosts[i], labConfigWithWifi(hosts[i], "wifi-" + i));
+    }
+
+    CoreFleetRawData rawData = source.pull().get();
+
+    assertThat(rawData.hostEnrichments()).hasSize(20);
+    assertThat(rawData.hostEnrichments().get("host-0").hostFields())
+        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("wifi-0"));
+    assertThat(rawData.hostEnrichments().get("host-19").hostFields())
+        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("wifi-19"));
   }
 
   @Test
@@ -170,25 +325,23 @@ public final class AtsFleetDataSourceTest {
         .containsExactly("device-0", ImmutableList.of("16"));
   }
 
-  private static DeviceConfig deviceConfigWithWifi(String deviceId, String ssid) {
-    return DeviceConfig.newBuilder()
-        .setUuid(deviceId)
-        .setBasicConfig(
-            BasicDeviceConfig.newBuilder().setDefaultWifi(WifiConfig.newBuilder().setSsid(ssid)))
+  private static LabConfig labConfigWithWifi(String hostName, String ssid) {
+    return LabConfig.newBuilder()
+        .setHostName(hostName)
+        .setWifiConfig(WifiConfig.newBuilder().setSsid(ssid))
         .build();
   }
 
-  private static LabQueryResult labQueryResult(String... deviceIds) {
-    DeviceList.Builder deviceList = DeviceList.newBuilder();
-    for (String deviceId : deviceIds) {
-      deviceList.addDeviceInfo(
-          DeviceInfo.newBuilder().setDeviceLocator(DeviceLocator.newBuilder().setId(deviceId)));
+  private static LabQueryResult labQueryResult(String... hostNames) {
+    LabQueryResult.LabView.Builder labView = LabQueryResult.LabView.newBuilder();
+    for (String hostName : hostNames) {
+      labView.addLabData(
+          LabData.newBuilder()
+              .setLabInfo(
+                  LabInfo.newBuilder()
+                      .setLabLocator(LabLocator.newBuilder().setHostName(hostName))));
     }
-    return LabQueryResult.newBuilder()
-        .setLabView(
-            LabQueryResult.LabView.newBuilder()
-                .addLabData(LabData.newBuilder().setDeviceList(deviceList)))
-        .build();
+    return LabQueryResult.newBuilder().setLabView(labView).build();
   }
 
   /** In-memory {@link LabInfoProvider} that returns a configured result. */
@@ -218,18 +371,46 @@ public final class AtsFleetDataSourceTest {
     }
   }
 
-  /** In-memory {@link ConfigurationProvider} that returns a configured device config list. */
+  /** In-memory {@link ConfigurationProvider} that serves configured lab configs. */
   private static final class FakeConfigurationProvider implements ConfigurationProvider {
-    private List<DeviceConfig> deviceConfigs = ImmutableList.of();
+    private final Map<String, LabConfig> labConfigs = new HashMap<>();
+    private final Map<String, Throwable> hostFailures = new HashMap<>();
+    private final Map<String, RuntimeException> syncHostFailures = new HashMap<>();
+    private final Map<String, SettableFuture<ConfigResult<LabConfig>>> hangingHosts =
+        new HashMap<>();
+    private final List<String> requestedHosts = new ArrayList<>();
+    private boolean available = true;
 
-    void setDeviceConfigs(List<DeviceConfig> deviceConfigs) {
-      this.deviceConfigs = deviceConfigs;
+    void putLabConfig(String hostName, LabConfig config) {
+      labConfigs.put(hostName, config);
+    }
+
+    void failHost(String hostName, Throwable error) {
+      hostFailures.put(hostName, error);
+    }
+
+    void throwSynchronouslyForHost(String hostName, RuntimeException error) {
+      syncHostFailures.put(hostName, error);
+    }
+
+    SettableFuture<ConfigResult<LabConfig>> hangHost(String hostName) {
+      SettableFuture<ConfigResult<LabConfig>> pending = SettableFuture.create();
+      hangingHosts.put(hostName, pending);
+      return pending;
+    }
+
+    ImmutableList<String> requestedHosts() {
+      return ImmutableList.copyOf(requestedHosts);
+    }
+
+    void setAvailable(boolean available) {
+      this.available = available;
     }
 
     @Override
     public ListenableFuture<List<DeviceConfig>> getDeviceConfigs(
         List<String> deviceIds, UniverseScope universe) {
-      return immediateFuture(deviceConfigs);
+      throw new UnsupportedOperationException();
     }
 
     @Override
@@ -241,7 +422,20 @@ public final class AtsFleetDataSourceTest {
     @Override
     public ListenableFuture<ConfigResult<LabConfig>> getLabConfig(
         String hostName, UniverseScope universe) {
-      throw new UnsupportedOperationException();
+      requestedHosts.add(hostName);
+      if (syncHostFailures.containsKey(hostName)) {
+        throw syncHostFailures.get(hostName);
+      }
+      if (!available) {
+        return immediateFuture(ConfigResult.unavailable());
+      }
+      if (hangingHosts.containsKey(hostName)) {
+        return hangingHosts.get(hostName);
+      }
+      if (hostFailures.containsKey(hostName)) {
+        return immediateFailedFuture(hostFailures.get(hostName));
+      }
+      return immediateFuture(ConfigResult.available(Optional.ofNullable(labConfigs.get(hostName))));
     }
 
     @Override
@@ -254,6 +448,85 @@ public final class AtsFleetDataSourceTest {
     public ListenableFuture<Void> updateLabConfig(
         String hostName, LabConfig labConfig, UniverseScope universe) {
       throw new UnsupportedOperationException();
+    }
+  }
+
+  /**
+   * Deterministic {@link ListeningScheduledExecutorService} that captures scheduled timeout tasks
+   * so tests can fire per-RPC and overall timeouts independently without sleeping.
+   */
+  private static final class ManualScheduledExecutor extends ForwardingListeningExecutorService
+      implements ListeningScheduledExecutorService {
+    private final ListeningExecutorService delegate = newDirectExecutorService();
+    private final List<ScheduledTask> scheduledTasks = new ArrayList<>();
+
+    private record ScheduledTask(Runnable command, Duration delay, SettableFuture<Void> future) {}
+
+    @Override
+    protected ListeningExecutorService delegate() {
+      return delegate;
+    }
+
+    ImmutableList<Duration> scheduledDelays() {
+      return scheduledTasks.stream().map(ScheduledTask::delay).collect(toImmutableList());
+    }
+
+    void fireMatching(Duration delay) {
+      ImmutableList<ScheduledTask> matching =
+          scheduledTasks.stream()
+              .filter(task -> task.delay().equals(delay) && !task.future().isCancelled())
+              .collect(toImmutableList());
+      for (ScheduledTask task : matching) {
+        task.command().run();
+        task.future().set(null);
+      }
+    }
+
+    @Override
+    public ListenableScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+      Duration duration = Duration.ofNanos(unit.toNanos(delay));
+      SettableFuture<Void> future = SettableFuture.create();
+      scheduledTasks.add(new ScheduledTask(command, duration, future));
+      return new ManualScheduledFuture(future, duration);
+    }
+
+    @Override
+    public <V> ListenableScheduledFuture<V> schedule(
+        Callable<V> callable, long delay, TimeUnit unit) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public ListenableScheduledFuture<?> scheduleAtFixedRate(
+        Runnable command, long initialDelay, long period, TimeUnit unit) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public ListenableScheduledFuture<?> scheduleWithFixedDelay(
+        Runnable command, long initialDelay, long delay, TimeUnit unit) {
+      throw new UnsupportedOperationException();
+    }
+  }
+
+  private static final class ManualScheduledFuture
+      extends ForwardingListenableFuture.SimpleForwardingListenableFuture<Void>
+      implements ListenableScheduledFuture<Void> {
+    private final Duration delay;
+
+    ManualScheduledFuture(SettableFuture<Void> delegate, Duration delay) {
+      super(delegate);
+      this.delay = delay;
+    }
+
+    @Override
+    public long getDelay(TimeUnit unit) {
+      return unit.convert(delay);
+    }
+
+    @Override
+    public int compareTo(Delayed other) {
+      return Long.compare(getDelay(NANOSECONDS), other.getDelay(NANOSECONDS));
     }
   }
 }

@@ -81,7 +81,8 @@ public final class HostSearchConfigProviderTest {
             "host_field::host_name",
             "host_field::connectivity",
             "host_field::device_count",
-            "host_property::host_os")
+            "host_property::host_os",
+            "host_config::wifi_ssid")
         .inOrder();
 
     // The host name is the host identifier column, so it is locked; every other column is
@@ -90,10 +91,13 @@ public final class HostSearchConfigProviderTest {
     assertThat(defaults.get(0).getLocked()).isTrue();
     assertThat(defaults.get(1).getLocked()).isFalse();
     assertThat(defaults.get(2).getLocked()).isFalse();
+    assertThat(defaults.get(3).getLocked()).isFalse();
+    assertThat(defaults.get(4).getLocked()).isFalse();
 
     // Names present in the host index render their built-in display names.
     assertThat(defaults.get(0).getDisplayName()).isEqualTo("Host Name");
     assertThat(defaults.get(2).getDisplayName()).isEqualTo("Device Count");
+    assertThat(defaults.get(4).getDisplayName()).isEqualTo("WiFi SSID");
   }
 
   @Test

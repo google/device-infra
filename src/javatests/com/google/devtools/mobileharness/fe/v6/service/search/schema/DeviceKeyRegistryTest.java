@@ -76,8 +76,9 @@ public final class DeviceKeyRegistryTest {
     assertThat(registry.displayName("device_field::health")).hasValue("Health");
     assertThat(DeviceKeys.HEALTH.isLongTail()).isFalse();
     assertThat(DeviceKeys.HEALTH.isDimension()).isFalse();
-    // Standalone ATS exclusive key.
-    assertThat(registry.getKey("device_config::wifi_ssid")).isPresent();
+    // WiFi SSID is host-only in standalone ATS, never exposed in device search.
+    assertThat(registry.getKey("device_config::wifi_ssid")).isEmpty();
+    assertThat(registry.getKey("host_config::wifi_ssid")).isEmpty();
     // Projected common host keys are usable in device search.
     assertThat(registry.getKey("host_field::host_name")).isPresent();
     assertThat(registry.getKey("host_field::connectivity")).isPresent();

@@ -45,8 +45,8 @@ import com.google.devtools.mobileharness.fe.v6.service.search.index.FleetSnapsho
 import com.google.devtools.mobileharness.fe.v6.service.search.refresh.DimensionCatalogStore;
 import com.google.devtools.mobileharness.fe.v6.service.search.refresh.FleetSnapshotStore;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeyRegistry;
-import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeyRegistry;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyRegistry;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeys;
@@ -379,7 +379,8 @@ public final class KeyVocabularyTest {
     assertThat(device.resolve("host")).containsExactly(DeviceKeys.HOST_NAME);
     assertThat(host.resolve("host")).containsExactly(HostKeys.HOST_NAME);
     assertThat(device.resolve("owners")).isEmpty();
-    assertThat(device.resolve("wifi")).containsExactly(AtsDeviceKeys.WIFI_SSID);
+    assertThat(device.resolve("wifi")).isEmpty();
+    assertThat(host.resolve("wifi")).containsExactly(AtsHostKeys.WIFI_SSID);
   }
 
   @Test
@@ -557,8 +558,14 @@ public final class KeyVocabularyTest {
         factory.getCorpus(Fleet.FLEET_SELF, SearchEntity.SEARCH_ENTITY_DEVICE).vocabulary();
     // Catalog knowledge reached the vocabulary: an unindexed catalog dimension resolves.
     assertThat(fromFactory.resolve("battery_status")).containsExactly(batteryStatus);
-    // Alias knowledge reached it too, from the fleet's registry.
-    assertThat(fromFactory.resolve("wifi")).containsExactly(AtsDeviceKeys.WIFI_SSID);
+    // Alias knowledge reached both entities, from the fleet's registries.
+    assertThat(fromFactory.resolve("sdk")).containsExactly(DeviceKeys.SDK_VERSION);
+    assertThat(
+            factory
+                .getCorpus(Fleet.FLEET_SELF, SearchEntity.SEARCH_ENTITY_HOST)
+                .vocabulary()
+                .resolve("wifi"))
+        .containsExactly(AtsHostKeys.WIFI_SSID);
     // A fleet without a curation falls back to the standalone registries rather than failing.
     assertThat(
             factory

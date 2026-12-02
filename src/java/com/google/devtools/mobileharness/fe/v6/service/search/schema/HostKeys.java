@@ -43,6 +43,8 @@ public final class HostKeys {
 
   public static final String PREFIX_HOST_PROPERTY = "host_property::";
 
+  public static final String PREFIX_HOST_CONFIG = "host_config::";
+
   public static final HostKeyDescriptor HOST_NAME =
       HostKeyDescriptor.builder()
           .setId(PREFIX_HOST_FIELD + "host_name")

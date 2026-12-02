@@ -24,10 +24,9 @@ import com.google.devtools.mobileharness.fe.v6.service.device.util.DeviceHealth;
  * Standard open-source device key descriptors for MobileHarness device search.
  *
  * <p>Contains Group 1 (Universal Common Device Keys: typed {@code DeviceInfo} fields, the device
- * health computed from them, and core dimensions), the Group 1 host keys projected into device
- * search, and Group 2 (Standalone ATS WiFi SSID). Each device-native key declares its {@code
- * GetLabInfo} device sources, which give both the mask contribution and the raw extraction; WiFi
- * SSID has no source because it is fed by ConfigService.
+ * health computed from them, and core dimensions) and the Group 1 host keys projected into device
+ * search. Each device-native key declares its {@code GetLabInfo} device sources, which give both
+ * the mask contribution and the raw extraction.
  *
  * <p>This catalog depends on {@link HostKeys}: a host attribute shown in device search is a
  * projected key ({@link #projectHostKey}) that reuses the host key's id and lab sources, adding
@@ -228,8 +227,8 @@ public final class DeviceKeys {
       ImmutableList.of(HOST_NAME, HOST_IP, HOST_CONNECTIVITY, HOST_OS, HOST_LAB_SERVER_VERSION);
 
   // The helpers below are package-private by design. They are catalog-authoring helpers shared
-  // across the schema catalogs (DeviceKeys, AtsDeviceKeys, InternalDeviceKeys,
-  // PartnerAtsDeviceKeys) and the registry. They are deliberately NOT public: the sole public way
+  // across the schema catalogs (DeviceKeys, InternalDeviceKeys, PartnerAtsDeviceKeys) and the
+  // registry. They are deliberately NOT public: the sole public way
   // to obtain a key is through the registry (DeviceKeyRegistry#getKey, #dimensionKey,
   // #hostPropertyKey), so no caller can hand-build or mint a key while bypassing the registry,
   // which is the single key-id authority.

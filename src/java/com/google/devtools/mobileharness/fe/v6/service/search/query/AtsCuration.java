@@ -20,8 +20,8 @@ import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Fleet;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.FleetTryCategory;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeyRegistry;
-import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeyRegistry;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyRegistry;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeys;
@@ -34,10 +34,10 @@ import javax.inject.Inject;
  * The ats {@link ScenarioCuration}: the OSS build's curation for a single local ATS controller.
  *
  * <p>This is the {@link Fleet#FLEET_SELF} curation in the OSS build. It promotes and defaults the
- * WiFi SSID key ({@code device_config::wifi_ssid}) that ats enriches devices with, and omits the
- * partner-ats-only controller axis. Its {@link #keyPriority} delegates to the shared {@link
- * FleetKeyPriority} with {@link Scenario#ATS}, so the ats versus internal distinction stays here in
- * the build-specific impl rather than in a fleet switch.
+ * host WiFi SSID key ({@code host_config::wifi_ssid}) that ats enriches hosts with from {@code
+ * LabConfig.wifi_config}, and omits the partner-ats-only controller axis. Its {@link #keyPriority}
+ * delegates to the shared {@link FleetKeyPriority}, so the ats versus internal distinction stays
+ * here in the build-specific impl rather than in a fleet switch.
  */
 public final class AtsCuration implements ScenarioCuration {
 
@@ -71,13 +71,12 @@ public final class AtsCuration implements ScenarioCuration {
         DeviceKeys.HOST_NAME,
         DeviceKeys.STATUS,
         DeviceKeys.MODEL,
-        DeviceKeys.SDK_VERSION,
-        AtsDeviceKeys.WIFI_SSID);
+        DeviceKeys.SDK_VERSION);
   }
 
   @Override
   public ImmutableList<DeviceKeyDescriptor> deviceGroupByRow() {
-    return ImmutableList.of(DeviceKeys.HOST_NAME, AtsDeviceKeys.WIFI_SSID);
+    return ImmutableList.of(DeviceKeys.HOST_NAME);
   }
 
   @Override
@@ -89,12 +88,7 @@ public final class AtsCuration implements ScenarioCuration {
   @Override
   public ImmutableList<DeviceKeyDescriptor> deviceDefaultColumns() {
     return ImmutableList.of(
-        DeviceKeys.UUID,
-        DeviceKeys.HOST_NAME,
-        DeviceKeys.STATUS,
-        DeviceKeys.MODEL,
-        DeviceKeys.OS,
-        AtsDeviceKeys.WIFI_SSID);
+        DeviceKeys.UUID, DeviceKeys.HOST_NAME, DeviceKeys.STATUS, DeviceKeys.MODEL, DeviceKeys.OS);
   }
 
   @Override
@@ -106,34 +100,39 @@ public final class AtsCuration implements ScenarioCuration {
         DeviceKeys.MODEL,
         DeviceKeys.SDK_VERSION,
         DeviceKeys.DEVICE_CLASS_NAME,
-        DeviceKeys.MANUFACTURER,
-        AtsDeviceKeys.WIFI_SSID);
+        DeviceKeys.MANUFACTURER);
   }
 
   // ---- Host-entity curation ----
   //
-  // Ported verbatim from the prototype's ats HOST_* lists (suggest_engine.py). ats promotes
-  // nothing into the host "Group by:" row, so its group-by list is empty.
+  // Ported from the prototype's ats-one HOST_* lists (suggest_engine.py). ATS configures Wi-Fi at
+  // the host level, so WiFi SSID is promoted across host filter, group-by, and columns.
 
   @Override
   public ImmutableList<HostKeyDescriptor> hostFilterByRow() {
-    return ImmutableList.of(HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT);
+    return ImmutableList.of(
+        HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT, AtsHostKeys.WIFI_SSID);
   }
 
   @Override
   public ImmutableList<HostKeyDescriptor> hostGroupByRow() {
-    return ImmutableList.of();
+    return ImmutableList.of(AtsHostKeys.WIFI_SSID);
   }
 
   @Override
   public ImmutableList<HostKeyDescriptor> hostGroupByCandidates() {
-    return ImmutableList.of(HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT);
+    return ImmutableList.of(
+        HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT, AtsHostKeys.WIFI_SSID);
   }
 
   @Override
   public ImmutableList<HostKeyDescriptor> hostDefaultColumns() {
     return ImmutableList.of(
-        HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT, HostKeys.HOST_OS);
+        HostKeys.HOST_NAME,
+        HostKeys.CONNECTIVITY,
+        HostKeys.DEVICE_COUNT,
+        HostKeys.HOST_OS,
+        AtsHostKeys.WIFI_SSID);
   }
 
   @Override
@@ -143,6 +142,7 @@ public final class AtsCuration implements ScenarioCuration {
         HostKeys.CONNECTIVITY,
         HostKeys.DEVICE_COUNT,
         HostKeys.HOST_OS,
+        AtsHostKeys.WIFI_SSID,
         HostKeys.LAB_SERVER_VERSION,
         HostKeys.HOST_IP);
   }

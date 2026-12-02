@@ -34,15 +34,17 @@ import javax.annotation.Nullable;
  * every host-search key id (built-in or long-tail).
  *
  * <p>Its built-in seed is the universal common host keys; a subclass adds the extra keys its
- * deployment reaches (release/daemon/lab-type internally; the ATS controller in the partner
- * aggregator). The full set of keys a user can reference is this built-in set plus the long-tail
- * {@code host_property::<name>} keys discovered from data and minted on demand by {@link #getKey};
- * long-tail keys are never in the built-in set and never contribute to the derived mask.
+ * deployment reaches (host WiFi SSID in standalone ATS; release/daemon/lab-type internally; the ATS
+ * controller in the partner aggregator). The full set of keys a user can reference is this built-in
+ * set plus the long-tail {@code host_property::<name>} keys discovered from data and minted on
+ * demand by {@link #getKey}; long-tail keys are never in the built-in set and never contribute to
+ * the derived mask.
  */
 public abstract class HostKeyRegistry {
 
   private static final ImmutableSet<String> ALLOWED_PREFIXES =
-      ImmutableSet.of(HostKeys.PREFIX_HOST_FIELD, HostKeys.PREFIX_HOST_PROPERTY);
+      ImmutableSet.of(
+          HostKeys.PREFIX_HOST_FIELD, HostKeys.PREFIX_HOST_PROPERTY, HostKeys.PREFIX_HOST_CONFIG);
 
   private final ImmutableMap<String, HostKeyDescriptor> builtInKeys;
 
