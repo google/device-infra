@@ -510,7 +510,7 @@
 
 .device-table-container {
   width: 100%;
-  max-height: 50vh;
+  max-height: overview.$entity-table-max-height;
   // min-height: 300px;
   overflow-x: auto;
   border: 1px solid #e5e7eb;

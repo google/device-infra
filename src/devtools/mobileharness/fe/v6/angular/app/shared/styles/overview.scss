@@ -4,6 +4,12 @@
 @forward 'typography';
 @use '@angular/material' as mat;
 
+/// Height cap of the entity table scroll boxes in Overview cards: Host Devices,
+/// Job Child Tests, Test Sub-tests, and Session Child Jobs. It grows with the
+/// window, so taller screens show more rows, and stays at the old fixed 380px
+/// cap in short windows and embedded frames.
+$entity-table-max-height: clamp(380px, 65vh, 760px);
+
 .overflow-ellipsis {
   overflow: hidden;
   text-overflow: ellipsis;
