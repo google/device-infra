@@ -579,6 +579,9 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
       throw e;
     } finally {
       if (moblyProcess != null && moblyProcess.isAlive()) {
+        // Capture descendants before SIGINT so they are still known if Mobly exits and they are
+        // re-parented (for example while one of them keeps Mobly's output open).
+        CommandProcess.DescendantSnapshot preSignalDescendants = moblyProcess.captureDescendants();
         logger.atInfo().log("Sending SIGINT to Mobly process");
         moblyProcess.killWithSignal(SystemUtil.KillSignal.SIGINT.value());
         try {
@@ -586,7 +589,7 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
         } catch (TimeoutException | InterruptedException | CommandExecutionException e) {
           if (moblyProcess != null && moblyProcess.isAlive()) {
             logger.atInfo().log("Forcibly killing Mobly process");
-            moblyProcess.killForcibly();
+            moblyProcess.killForciblyWithDescendants(preSignalDescendants);
           }
         }
       }
