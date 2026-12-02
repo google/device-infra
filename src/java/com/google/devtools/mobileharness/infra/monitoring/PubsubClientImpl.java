@@ -36,6 +36,7 @@ import com.google.pubsub.v1.PublishResponse;
 import com.google.pubsub.v1.PublisherGrpc;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
@@ -51,6 +52,7 @@ public class PubsubClientImpl extends DataPusher {
   // The maximum number of messages in a single Cloud PubSub message.
   private static final int MAX_MESSAGES_PER_REQUEST = 1000;
   private static final int PUBLISH_DEADLINE_SECONDS = 10;
+  static final String BATCH_SIZE_ATTRIBUTE = "batch_size";
 
   private final String pubsubTopic;
   private final Provider<PublisherGrpc.PublisherFutureStub> publisherStubProvider;
@@ -72,6 +74,14 @@ public class PubsubClientImpl extends DataPusher {
   @Override
   public <T extends Message> void push(
       List<T> messageData, Consumer<String> successCallback, Consumer<Throwable> failureCallback) {
+    // Count non-null records upfront without buffering serialized payloads in memory. Skipped
+    // oversized or unserializable records remain visible as a shortfall downstream.
+    long batchSize = messageData.stream().filter(Objects::nonNull).count();
+    if (batchSize == 0) {
+      return;
+    }
+    String batchSizeValue = Long.toString(batchSize);
+
     List<MessageWithSerializedData<T>> currentBatch = new ArrayList<>();
     int currentBatchSizeBytes = 0;
 
@@ -96,7 +106,7 @@ public class PubsubClientImpl extends DataPusher {
       if (currentBatchSizeBytes + messageSize > MAX_BATCH_SIZE_BYTES
           || currentBatch.size() >= MAX_MESSAGES_PER_REQUEST) {
         // Current batch is full, add it to the list of batches and start a new one.
-        pushAsync(currentBatch, successCallback, failureCallback);
+        pushAsync(currentBatch, batchSizeValue, successCallback, failureCallback);
         currentBatch = new ArrayList<>();
         currentBatchSizeBytes = 0;
       }
@@ -107,19 +117,23 @@ public class PubsubClientImpl extends DataPusher {
 
     // Add the last batch if it's not empty.
     if (!currentBatch.isEmpty()) {
-      pushAsync(currentBatch, successCallback, failureCallback);
+      pushAsync(currentBatch, batchSizeValue, successCallback, failureCallback);
     }
   }
 
   private <T extends Message> void pushAsync(
       List<MessageWithSerializedData<T>> serializedBatch,
+      String batchSizeValue,
       Consumer<String> successCallback,
       Consumer<Throwable> failureCallback) {
     PublishRequest.Builder request = PublishRequest.newBuilder().setTopic(pubsubTopic);
 
     for (MessageWithSerializedData<T> messageWithSerializedData : serializedBatch) {
       if (messageWithSerializedData.serializedData() != null) {
-        request.addMessagesBuilder().setData(messageWithSerializedData.serializedData());
+        request
+            .addMessagesBuilder()
+            .setData(messageWithSerializedData.serializedData())
+            .putAttributes(BATCH_SIZE_ATTRIBUTE, batchSizeValue);
       }
     }
 
