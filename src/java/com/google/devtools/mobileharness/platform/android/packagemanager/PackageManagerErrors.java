@@ -144,7 +144,7 @@ public final class PackageManagerErrors {
           // uninstall.
           new ErrorDetail(
               "INSTALL_FAILED_UPDATE_INCOMPATIBLE",
-              AndroidErrorId.ANDROID_PKG_MNGR_UTIL_INSTALLATION_UPDATE_INCOMPATIBLE,
+              AndroidErrorId.ANDROID_INSTALLATION_UPDATE_INCOMPATIBLE,
               "Package is already installed and is not compatible with the update"),
           new ErrorDetail(
               "INSTALL_FAILED_VERSION_DOWNGRADE",
