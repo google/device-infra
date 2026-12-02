@@ -16,6 +16,7 @@
 
 package com.google.devtools.mobileharness.infra.ats.console.result.report;
 
+import com.google.common.collect.ImmutableSet;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.Closeable;
@@ -27,6 +28,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -46,11 +48,25 @@ public class ZipUtil {
    * @throws IOException if failed to create the zip file
    */
   public static void createZip(File dir, File zipFile) throws IOException {
+    createZip(dir, zipFile, ImmutableSet.of());
+  }
+
+  /**
+   * Creates a zip file containing the given directory and its contents, excluding any direct child
+   * directories whose names are in {@code excludedTopLevelDirNames}.
+   *
+   * @param dir the directory to zip
+   * @param zipFile the zip file to create - it must not already exist
+   * @param excludedTopLevelDirNames names of direct child directories under {@code dir} to exclude
+   * @throws IOException if failed to create the zip file
+   */
+  public static void createZip(File dir, File zipFile, Set<String> excludedTopLevelDirNames)
+      throws IOException {
     ZipOutputStream out = null;
     try {
       FileOutputStream fileStream = new FileOutputStream(zipFile);
       out = new ZipOutputStream(new BufferedOutputStream(fileStream));
-      addToZip(out, dir, new ArrayList<String>());
+      addToZip(out, dir, new ArrayList<String>(), excludedTopLevelDirNames);
     } catch (IOException | RuntimeException e) {
       zipFile.delete();
       throw e;
@@ -65,9 +81,14 @@ public class ZipUtil {
    * @param out the {@link ZipOutputStream}
    * @param file the {@link File} to add to the stream
    * @param relativePathSegs the relative path of file, including separators
+   * @param excludedChildDirNames names of direct child directories under {@code file} to exclude
    * @throws IOException if failed to add file to zip
    */
-  private static void addToZip(ZipOutputStream out, File file, List<String> relativePathSegs)
+  private static void addToZip(
+      ZipOutputStream out,
+      File file,
+      List<String> relativePathSegs,
+      Set<String> excludedChildDirNames)
       throws IOException {
     relativePathSegs.add(file.getName());
     if (file.isDirectory()) {
@@ -87,7 +108,10 @@ public class ZipUtil {
         throw new IOException(String.format("Could not read directory %s", file.getAbsolutePath()));
       }
       for (File subFile : subFiles) {
-        addToZip(out, subFile, relativePathSegs);
+        if (subFile.isDirectory() && excludedChildDirNames.contains(subFile.getName())) {
+          continue;
+        }
+        addToZip(out, subFile, relativePathSegs, ImmutableSet.of());
       }
       // remove the path separator
       relativePathSegs.remove(relativePathSegs.size() - 1);

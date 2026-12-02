@@ -19,6 +19,7 @@ package com.google.devtools.mobileharness.infra.ats.console.result.report;
 import com.android.tradefed.result.proto.TestRecordProto.TestRecord;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.xml.XmlEscapers;
 import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
@@ -35,6 +36,7 @@ import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportPr
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.TestFailure;
 import com.google.devtools.mobileharness.infra.ats.console.result.xml.XmlConstants;
 import com.google.devtools.mobileharness.infra.ats.console.util.tradefed.TestRecordWriter;
+import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteCommon;
 import com.google.devtools.mobileharness.platform.android.xts.suite.TestReportPropertiesUtil;
 import com.google.devtools.mobileharness.shared.util.error.MoreThrowables;
@@ -88,6 +90,9 @@ public class CompatibilityReportCreator {
   @VisibleForTesting
   static final ImmutableList<String> RESULT_RESOURCES =
       ImmutableList.of("compatibility_result.css", REPORT_XSL_FILE_NAME, "logo.png");
+
+  private static final ImmutableSet<String> EXCLUDED_RESULT_DIR_NAMES =
+      ImmutableSet.of(XtsConstants.INCREMENTAL_STORE_DIR_NAME);
 
   private final LocalFileUtil localFileUtil;
   private final TestRecordWriter testRecordWriter;
@@ -183,7 +188,10 @@ public class CompatibilityReportCreator {
 
     // Creates checksum data for the report and the files in directory {@code resultDir}.
     if (!CompatibilityReportChecksumHelper.tryCreateChecksum(
-        resultDir.toFile(), userfacingReport, userfacingReport.getBuild().getBuildFingerprint())) {
+        resultDir.toFile(),
+        userfacingReport,
+        userfacingReport.getBuild().getBuildFingerprint(),
+        EXCLUDED_RESULT_DIR_NAMES)) {
       logger.atWarning().log(
           "Failed to crete checksum for result dir [%s] and report with build fingerprint [%s]",
           resultDir, userfacingReport.getBuild().getBuildFingerprint());
@@ -192,7 +200,7 @@ public class CompatibilityReportCreator {
     try {
       File zipResultFile =
           resultDir.resolveSibling(String.format("%s.zip", resultDir.getFileName())).toFile();
-      ZipUtil.createZip(resultDir.toFile(), zipResultFile);
+      ZipUtil.createZip(resultDir.toFile(), zipResultFile, EXCLUDED_RESULT_DIR_NAMES);
     } catch (IOException e) {
       logger.atWarning().log(
           "Failed to create zip for %s: %s",

@@ -132,6 +132,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/checksum:compatibility_report_checksum_helper",
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/xml:xml_constants",
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/util/tradefed:test_record_writer",
+        "//src/java/com/google/devtools/mobileharness/platform/android/xts/constant:xts_constants",
         "//src/java/com/google/devtools/mobileharness/platform/android/xts/suite:suite_common",
         "//src/java/com/google/devtools/mobileharness/platform/android/xts/suite:test_report_properties_util",
         "//src/java/com/google/devtools/mobileharness/shared/util/error:more_throwables",
@@ -148,6 +149,9 @@ java_library(
 java_library(
     name = "zip_util",
     srcs = ["ZipUtil.java"],
+    deps = [
+        "@maven//:com_google_guava_guava",
+    ],
 )
 
 java_library(

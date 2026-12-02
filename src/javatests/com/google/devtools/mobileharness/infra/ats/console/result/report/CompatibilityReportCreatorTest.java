@@ -30,6 +30,7 @@ import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportPr
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.TestFailure;
 import com.google.devtools.mobileharness.infra.ats.console.util.TestRunfilesUtil;
 import com.google.devtools.mobileharness.infra.ats.console.util.tradefed.TestRecordWriter;
+import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteCommon;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.inject.CommonModule;
@@ -38,8 +39,13 @@ import com.google.inject.Guice;
 import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import javax.inject.Inject;
 import org.junit.Before;
 import org.junit.Rule;
@@ -230,6 +236,62 @@ public final class CompatibilityReportCreatorTest {
             realLocalFileUtil.listFilePaths(xmlResultDir.toPath().getParent(), false).stream()
                 .map(p -> p.getFileName().toString()))
         .containsExactly("xml_result.zip");
+  }
+
+  @Test
+  public void createReport_excludesIncrementalStoreFromZipAndKeepsOnDisk() throws Exception {
+    Result report = reportParser.parse(Path.of(CTS_TEST_RESULT_XML), /* shallow= */ false).get();
+
+    File xmlResultDir = temporaryFolder.newFolder("xml_result");
+    Path resultPath = xmlResultDir.toPath();
+    Path incrementalDir = resultPath.resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME);
+    Path incrementalJobDir = incrementalDir.resolve("STATIC_XTS");
+    Files.createDirectories(incrementalJobDir);
+    Path baselineFile = incrementalDir.resolve("baseline.pb");
+    Path invocationFile = incrementalJobDir.resolve("invocation.pb");
+    Files.writeString(baselineFile, "baseline-data");
+    Files.writeString(invocationFile, "invocation-data");
+
+    Path nestedIncrementalDir =
+        resultPath.resolve("device-info-files").resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME);
+    Files.createDirectories(nestedIncrementalDir);
+    Files.writeString(nestedIncrementalDir.resolve("nested.txt"), "nested-device-info");
+
+    reportCreator.createReport(
+        /* originalReport= */ report,
+        /* userfacingReport= */ report,
+        resultPath,
+        /* testRecord= */ null,
+        /* includeHtmlInZip= */ false,
+        /* testPlan= */ "cts",
+        /* testReportProperties= */ ImmutableMap.of(),
+        /* extraFilesOrDirsToZip= */ ImmutableList.of());
+
+    // Incremental store remains untouched on disk.
+    assertThat(Files.readString(baselineFile)).isEqualTo("baseline-data");
+    assertThat(Files.readString(invocationFile)).isEqualTo("invocation-data");
+
+    // Partner zip excludes top-level incremental/ but includes checksum, report, and nested dir.
+    List<String> zipEntries = readZipEntries(resultPath.resolveSibling("xml_result.zip").toFile());
+    assertThat(zipEntries)
+        .containsAtLeast(
+            "xml_result/" + CompatibilityReportCreator.TEST_RESULT_FILE_NAME,
+            "xml_result/checksum-suite.data",
+            "xml_result/device-info-files/"
+                + XtsConstants.INCREMENTAL_STORE_DIR_NAME
+                + "/nested.txt");
+    assertThat(zipEntries)
+        .containsNoneOf(
+            "xml_result/" + XtsConstants.INCREMENTAL_STORE_DIR_NAME + "/",
+            "xml_result/" + XtsConstants.INCREMENTAL_STORE_DIR_NAME + "/baseline.pb",
+            "xml_result/" + XtsConstants.INCREMENTAL_STORE_DIR_NAME + "/STATIC_XTS/",
+            "xml_result/" + XtsConstants.INCREMENTAL_STORE_DIR_NAME + "/STATIC_XTS/invocation.pb");
+  }
+
+  private static List<String> readZipEntries(File zipFile) throws IOException {
+    try (ZipFile zip = new ZipFile(zipFile)) {
+      return zip.stream().map(ZipEntry::getName).toList();
+    }
   }
 
   private static String replaceLineBreak(String str) {

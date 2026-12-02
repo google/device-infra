@@ -17,6 +17,7 @@
 package com.google.devtools.mobileharness.infra.ats.console.result.checksum;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.hash.BloomFilter;
 import com.google.common.hash.Funnels;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
@@ -39,6 +40,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.annotation.Nullable;
 
@@ -89,6 +91,25 @@ public class CompatibilityReportChecksumHelper {
    * @return true if successful, false if unable to calculate or store the checksum
    */
   public static boolean tryCreateChecksum(File dir, Result resultReport, String buildFingerprint) {
+    return tryCreateChecksum(dir, resultReport, buildFingerprint, ImmutableSet.of());
+  }
+
+  /**
+   * Calculate checksum of test results and files in result directory and write to disk, excluding
+   * any direct child directories whose names are in {@code excludedTopLevelDirNames}.
+   *
+   * @param dir test results directory
+   * @param resultReport the test results
+   * @param buildFingerprint build fingerprint for the device under test
+   * @param excludedTopLevelDirNames names of direct child directories under {@code dir} to exclude
+   *     from file checksum calculation
+   * @return true if successful, false if unable to calculate or store the checksum
+   */
+  public static boolean tryCreateChecksum(
+      File dir,
+      Result resultReport,
+      String buildFingerprint,
+      Set<String> excludedTopLevelDirNames) {
     try {
       // The total number of module result signatures, module summary signatures and test
       // result signatures.
@@ -98,7 +119,7 @@ public class CompatibilityReportChecksumHelper {
           new CompatibilityReportChecksumHelper(
               totalCount, DEFAULT_FPP, CURRENT_VERSION, buildFingerprint);
       reportChecksum.addResults(resultReport.getModuleInfoList());
-      reportChecksum.addDirectory(dir);
+      reportChecksum.addDirectory(dir, excludedTopLevelDirNames);
       reportChecksum.saveToFile(dir);
     } catch (Exception e) {
       return false;
@@ -235,22 +256,33 @@ public class CompatibilityReportChecksumHelper {
   }
 
   /**
-   * Adds all child files recursively through all sub directories.
+   * Adds all child files recursively through all sub directories, skipping any direct child
+   * directories whose names are in {@code excludedTopLevelDirNames}.
    *
    * @param directory target that is deeply searched for files
    */
-  private void addDirectory(File directory) {
-    addDirectory(directory, directory.getName());
+  private void addDirectory(File directory, Set<String> excludedTopLevelDirNames)
+      throws IOException {
+    addDirectory(directory, directory.getName(), excludedTopLevelDirNames);
   }
 
   /**
    * @param path the relative path to the current directory from the base directory
    */
-  private void addDirectory(File directory, String path) {
-    for (String childName : directory.list()) {
+  private void addDirectory(File directory, String path, Set<String> excludedDirNames)
+      throws IOException {
+    String[] childNames = directory.list();
+    if (childNames == null) {
+      throw new IOException(
+          String.format("Could not read directory %s", directory.getAbsolutePath()));
+    }
+    for (String childName : childNames) {
       File child = new File(directory, childName);
       if (child.isDirectory()) {
-        addDirectory(child, path + SEPARATOR + child.getName());
+        if (excludedDirNames.contains(childName)) {
+          continue;
+        }
+        addDirectory(child, path + SEPARATOR + child.getName(), ImmutableSet.of());
       } else {
         addFile(child, path);
       }
