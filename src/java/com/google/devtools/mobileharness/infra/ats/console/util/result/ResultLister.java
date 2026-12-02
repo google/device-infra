@@ -76,40 +76,49 @@ public class ResultLister {
 
     int i = 0;
     for (ResultBundle resultBundle : results) {
-      File resultDir = resultBundle.resultDir();
-      Result result = resultBundle.result();
-
-      Map<String, ImmutableList<String>> attributes =
-          result.getAttributeList().stream()
-              .collect(
-                  groupingBy(Attribute::getKey, mapping(Attribute::getValue, toImmutableList())));
-      Map<String, ImmutableList<String>> buildInfoAttributes =
-          result.getBuild().getAttributeList().stream()
-              .collect(
-                  groupingBy(Attribute::getKey, mapping(Attribute::getValue, toImmutableList())));
-
-      table.add(
-          ImmutableList.of(
-              Integer.toString(i),
-              Long.toString(result.getSummary().getPassed()),
-              Long.toString(result.getSummary().getFailed()),
-              Long.toString(result.getSummary().getWarning()),
-              String.format(
-                  "%d of %d",
-                  result.getSummary().getModulesDone(), result.getSummary().getModulesTotal()),
-              resultDir.getName(),
-              getAttribute(attributes, XmlConstants.SUITE_PLAN_ATTR),
-              getAttribute(attributes, XmlConstants.DEVICES_ATTR).replace(",", ", "),
-              getAttribute(buildInfoAttributes, "build_id"),
-              getAttribute(buildInfoAttributes, "build_product")));
+      table.add(formatRow(i, resultBundle));
       i++;
     }
 
     return TableFormatter.displayTable(table);
   }
 
+  private static ImmutableList<String> formatRow(int sessionIndex, ResultBundle resultBundle) {
+    File resultDir = resultBundle.resultDir();
+    Result result = resultBundle.result();
+
+    Map<String, ImmutableList<String>> attributes =
+        result.getAttributeList().stream()
+            .collect(
+                groupingBy(Attribute::getKey, mapping(Attribute::getValue, toImmutableList())));
+    Map<String, ImmutableList<String>> buildInfoAttributes =
+        result.getBuild().getAttributeList().stream()
+            .collect(
+                groupingBy(Attribute::getKey, mapping(Attribute::getValue, toImmutableList())));
+
+    boolean interrupted = resultBundle.interrupted();
+    return ImmutableList.of(
+        Integer.toString(sessionIndex),
+        interrupted ? "--" : Long.toString(result.getSummary().getPassed()),
+        interrupted ? "--" : Long.toString(result.getSummary().getFailed()),
+        interrupted ? "--" : Long.toString(result.getSummary().getWarning()),
+        interrupted
+            ? "INTERRUPTED"
+            : String.format(
+                "%d of %d",
+                result.getSummary().getModulesDone(), result.getSummary().getModulesTotal()),
+        resultDir.getName(),
+        getAttribute(attributes, XmlConstants.SUITE_PLAN_ATTR),
+        getAttribute(attributes, XmlConstants.DEVICES_ATTR).replace(",", ", "),
+        getAttribute(buildInfoAttributes, "build_id"),
+        getAttribute(buildInfoAttributes, "build_product"));
+  }
+
   private static String getAttribute(Map<String, ImmutableList<String>> attributes, String key) {
     ImmutableList<String> values = attributes.get(key);
-    return values == null ? "unknown" : values.get(0);
+    if (values == null || values.isEmpty() || values.get(0).isBlank()) {
+      return "unknown";
+    }
+    return values.get(0);
   }
 }

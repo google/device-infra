@@ -26,10 +26,14 @@ import com.google.auto.value.AutoValue;
 import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter.StoreState;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportParser;
+import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import java.io.File;
+import java.nio.file.Path;
 import java.util.Optional;
 import javax.inject.Inject;
 
@@ -40,12 +44,16 @@ public class ResultListerHelper {
 
   private final CompatibilityReportParser compatibilityReportParser;
   private final LocalFileUtil localFileUtil;
+  private final IncrementalResultConverter incrementalResultConverter;
 
   @Inject
   ResultListerHelper(
-      CompatibilityReportParser compatibilityReportParser, LocalFileUtil localFileUtil) {
+      CompatibilityReportParser compatibilityReportParser,
+      LocalFileUtil localFileUtil,
+      IncrementalResultConverter incrementalResultConverter) {
     this.compatibilityReportParser = compatibilityReportParser;
     this.localFileUtil = localFileUtil;
+    this.incrementalResultConverter = incrementalResultConverter;
   }
 
   /**
@@ -61,30 +69,11 @@ public class ResultListerHelper {
             .sorted(comparing(File::getName))
             .collect(toImmutableList());
 
-    // Parses test_result.xml under each result dir.
     for (File resultDir : resultDirs) {
       if (resultDir.getName().equals("latest")) {
         continue;
       }
-      File resultFile = new File(resultDir, "test_result.xml");
-      try {
-        Optional<Result> result =
-            compatibilityReportParser.parse(resultFile.toPath(), /* shallow= */ true);
-        if (result.isEmpty()) {
-          // TODO: Remove the legacy result support.
-          // Legacy result xml file locates at resultsDir/sessionId/sessionId/test_result.xml.
-          File legacyResultFile =
-              new File(resultDir, String.format("%s/test_result.xml", resultDir.getName()));
-          result = compatibilityReportParser.parse(legacyResultFile.toPath(), /* shallow= */ true);
-        }
-        result.ifPresent(value -> resultsBuilder.add(ResultBundle.of(resultDir, value)));
-      } catch (MobileHarnessException e) {
-        logger
-            .atWarning()
-            .with(IMPORTANCE, IMPORTANT)
-            .withCause(e)
-            .log("Failed to parse result file: %s", resultFile.getAbsolutePath());
-      }
+      loadResultBundle(resultDir).ifPresent(resultsBuilder::add);
     }
     return resultsBuilder.build();
   }
@@ -95,13 +84,102 @@ public class ResultListerHelper {
     return listResults(resultsDir).stream().map(ResultBundle::resultDir).collect(toImmutableList());
   }
 
-  /** A bundle of the result directory and the parsed result proto. */
+  private Optional<ResultBundle> loadResultBundle(File resultDir) {
+    Path storeDir = resultDir.toPath().resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME);
+    Optional<StoreState> storeStateOpt = tryInspectStoreState(storeDir);
+    if (storeStateOpt.isEmpty()) {
+      // Fail-safe when the incremental store could not be inspected: treat any top-level XML as
+      // interrupted rather than risking rendering partial counts as finished.
+      return tryParseXml(resultDir, /* allowLegacyFallback= */ false)
+          .map(result -> ResultBundle.of(resultDir, result, /* interrupted= */ true));
+    }
+
+    return switch (storeStateOpt.get()) {
+      case ABSENT, EMPTY ->
+          // Legacy nested XML (<dir>/<dir>/test_result.xml) only exists for non-incremental runs.
+          tryParseXml(resultDir, /* allowLegacyFallback= */ true)
+              .map(result -> ResultBundle.of(resultDir, result, /* interrupted= */ false));
+      case CLEANLY_CLOSED ->
+          // Prefer shallow XML as a finished session; if XML is absent or unreadable, report
+          // generation did not finish (and full store conversion would omit retry baseline merges),
+          // so degrade to INTERRUPTED using invocation-only metadata.
+          tryParseXml(resultDir, /* allowLegacyFallback= */ false)
+              .map(result -> ResultBundle.of(resultDir, result, /* interrupted= */ false))
+              .or(() ->
+                  tryConvertInvocationMetadata(storeDir)
+                      .map(result -> ResultBundle.of(resultDir, result, /* interrupted= */ true)));
+      case INCOMPLETE ->
+          // Any store without a clean complete.pb renders as INTERRUPTED; prefer shallow XML if
+          // present and fall back to invocation-only metadata conversion otherwise so module
+          // records are not deserialized just to render "-- / INTERRUPTED".
+          tryParseXml(resultDir, /* allowLegacyFallback= */ false)
+              .or(() -> tryConvertInvocationMetadata(storeDir))
+              .map(result -> ResultBundle.of(resultDir, result, /* interrupted= */ true));
+    };
+  }
+
+  private Optional<StoreState> tryInspectStoreState(Path storeDir) {
+    try {
+      return Optional.of(incrementalResultConverter.inspectStoreState(storeDir));
+    } catch (MobileHarnessException e) {
+      logger
+          .atWarning()
+          .with(IMPORTANCE, IMPORTANT)
+          .withCause(e)
+          .log("Failed to inspect incremental result store: %s", storeDir);
+      return Optional.empty();
+    }
+  }
+
+  private Optional<Result> tryParseXml(File resultDir, boolean allowLegacyFallback) {
+    File resultFile = new File(resultDir, "test_result.xml");
+    File fileBeingParsed = resultFile;
+    try {
+      Optional<Result> result =
+          compatibilityReportParser.parse(resultFile.toPath(), /* shallow= */ true);
+      if (result.isEmpty() && allowLegacyFallback) {
+        // TODO: Remove the legacy result support.
+        // Legacy result xml file locates at resultsDir/sessionId/sessionId/test_result.xml.
+        fileBeingParsed =
+            new File(resultDir, String.format("%s/test_result.xml", resultDir.getName()));
+        result = compatibilityReportParser.parse(fileBeingParsed.toPath(), /* shallow= */ true);
+      }
+      return result;
+    } catch (MobileHarnessException | NumberFormatException e) {
+      logger
+          .atWarning()
+          .with(IMPORTANCE, IMPORTANT)
+          .withCause(e)
+          .log("Failed to parse result file: %s", fileBeingParsed.getAbsolutePath());
+      return Optional.empty();
+    }
+  }
+
+  private Optional<Result> tryConvertInvocationMetadata(Path storeDir) {
+    try {
+      return incrementalResultConverter.convertInvocationMetadata(storeDir);
+    } catch (MobileHarnessException e) {
+      logger
+          .atWarning()
+          .with(IMPORTANCE, IMPORTANT)
+          .withCause(e)
+          .log("Failed to read incremental invocation metadata: %s", storeDir);
+      return Optional.empty();
+    }
+  }
+
+  /** A bundle of the result directory, parsed result proto, and interruption status. */
   @AutoValue
   public abstract static class ResultBundle {
 
-    /** Creates a {@link ParseResult}. */
+    /** Creates a finished (non-interrupted) {@link ResultBundle}. */
     public static ResultBundle of(File resultDir, Result result) {
-      return new AutoValue_ResultListerHelper_ResultBundle(resultDir, result);
+      return of(resultDir, result, /* interrupted= */ false);
+    }
+
+    /** Creates a {@link ResultBundle}. */
+    public static ResultBundle of(File resultDir, Result result, boolean interrupted) {
+      return new AutoValue_ResultListerHelper_ResultBundle(resultDir, result, interrupted);
     }
 
     /** The result directory. */
@@ -109,5 +187,8 @@ public class ResultListerHelper {
 
     /** The parsed result proto. */
     public abstract Result result();
+
+    /** Whether the session was interrupted or is still in progress. */
+    public abstract boolean interrupted();
   }
 }

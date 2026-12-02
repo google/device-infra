@@ -28,6 +28,7 @@ java_library(
     data = [
         ":testdata",
         "//src/java/com/google/devtools/mobileharness/infra/ats/common/olcserver:ats_olc_server_local_mode_deploy.jar",
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/result/incremental:testdata",
         "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/config:testdata",
     ],
     deps = [
@@ -51,6 +52,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/util/plan:plan_helper",
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/util/result:result_lister_helper",
         "//src/java/com/google/devtools/mobileharness/infra/client/longrunningservice/constant:dirs",
+        "//src/java/com/google/devtools/mobileharness/platform/android/xts/constant:xts_constants",
         "//src/java/com/google/devtools/mobileharness/shared/constant/inject:annotations",
         "//src/java/com/google/devtools/mobileharness/shared/util/command",
         "//src/java/com/google/devtools/mobileharness/shared/util/file/local",

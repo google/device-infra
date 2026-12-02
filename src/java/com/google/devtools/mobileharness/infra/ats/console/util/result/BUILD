@@ -20,7 +20,10 @@ package(default_applicable_licenses = ["//:license"])
 java_library(
     name = "result_lister",
     srcs = ["ResultLister.java"],
-    visibility = ["//src/java/com/google/devtools/mobileharness/infra/ats/console/command:__pkg__"],
+    visibility = [
+        "//src/java/com/google/devtools/mobileharness/infra/ats/console/command:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/util/result:__pkg__",
+    ],
     deps = [
         ":result_lister_helper",
         "//src/devtools/mobileharness/infra/ats/console/result/proto:report_java_proto",
@@ -41,12 +44,15 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/command:__pkg__",
         "//src/java/com/google/devtools/mobileharness/platform/android/xts/suite/retry:__pkg__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/command:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/util/result:__pkg__",
         "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/suite/retry:__pkg__",
     ],
     deps = [
         "//src/devtools/mobileharness/infra/ats/console/result/proto:report_java_proto",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/incremental:incremental_result_converter",
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/report:compatibility_report_parser",
+        "//src/java/com/google/devtools/mobileharness/platform/android/xts/constant:xts_constants",
         "//src/java/com/google/devtools/mobileharness/shared/constant:log_record_importance",
         "//src/java/com/google/devtools/mobileharness/shared/util/auto:auto_value",
         "//src/java/com/google/devtools/mobileharness/shared/util/file/local",

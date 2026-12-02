@@ -20,6 +20,12 @@ import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.extensions.proto.ProtoTruth.assertThat;
 import static java.util.function.Function.identity;
+import static org.junit.Assert.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.android.tradefed.build.proto.BuildInformation;
 import com.android.tradefed.config.proto.ConfigurationDescription.Metadata;
@@ -35,8 +41,11 @@ import com.android.tradefed.result.proto.TestRecordProto.TestRecord.SkipReason;
 import com.android.tradefed.result.proto.TestRecordProto.TestStatus;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
+import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter.HostEnvironment;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter.InvocationPlan;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter.StoreState;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Attribute;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Metric;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
@@ -63,10 +72,17 @@ import com.google.testing.junit.testparameterinjector.TestParameter;
 import com.google.testing.junit.testparameterinjector.TestParameterInjector;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileSystem;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.spi.FileSystemProvider;
 import java.time.ZoneOffset;
+import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import javax.annotation.Nullable;
@@ -2495,6 +2511,455 @@ public final class IncrementalResultConverterTest {
     assertThat(converter.convert(sessionDir)).isEmpty();
   }
 
+  @Test
+  public void inspectStoreState_nonExistentOrRegularFile_returnsAbsent() throws Exception {
+    Path missingDir = tempFolder.getRoot().toPath().resolve("non_existent_incremental_store");
+    Path regularFile = tempFolder.newFile("not_a_directory.pb").toPath();
+
+    assertThat(converter.inspectStoreState(missingDir)).isEqualTo(StoreState.ABSENT);
+    assertThat(converter.inspectStoreState(regularFile)).isEqualTo(StoreState.ABSENT);
+  }
+
+  @Test
+  public void inspectStoreState_emptyStoreVariants_returnsEmpty(
+      @TestParameter EmptyStoreCase emptyCase) throws Exception {
+    Path storeDir = tempFolder.newFolder("inspect_empty_" + emptyCase.name()).toPath();
+    emptyCase.populate(storeDir);
+
+    StoreState state = converter.inspectStoreState(storeDir);
+
+    assertThat(state).isEqualTo(StoreState.EMPTY);
+  }
+
+  private enum EmptyStoreCase {
+    EMPTY_DIRECTORY {
+      @Override
+      void populate(Path storeDir) {}
+    },
+    EMPTY_SUBDIRS_ONLY {
+      @Override
+      void populate(Path storeDir) throws IOException {
+        Files.createDirectory(storeDir.resolve("STATIC_XTS"));
+        Files.createDirectory(storeDir.resolve("MCTS"));
+      }
+    },
+    TMP_STAGING_FILES_ONLY {
+      @Override
+      void populate(Path storeDir) throws IOException {
+        byte[] stagingBytes = new byte[] {0x0A, 0x05, 0x01};
+        Files.write(
+            storeDir.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME + ".tmp"), stagingBytes);
+        Files.write(
+            storeDir.resolve(XtsConstants.INCREMENTAL_COMPLETE_FILE_NAME + ".tmp"), stagingBytes);
+        Files.write(storeDir.resolve("arm64-v8a_CtsMod_0.pb.tmp"), stagingBytes);
+      }
+    },
+    BASELINE_PB_AT_ROOT {
+      @Override
+      void populate(Path storeDir) throws IOException {
+        Files.write(
+            storeDir.resolve(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME),
+            Result.getDefaultInstance().toByteArray());
+      }
+    };
+
+    abstract void populate(Path storeDir) throws IOException;
+  }
+
+  @Test
+  public void inspectStoreState_goldenCompleteRun_returnsCleanlyClosed() throws Exception {
+    Path storeDir = getGoldenCompleteRunDir();
+
+    StoreState state = converter.inspectStoreState(storeDir);
+
+    assertThat(state).isEqualTo(StoreState.CLEANLY_CLOSED);
+  }
+
+  @Test
+  public void inspectStoreState_singleJobWithUnreadableModuleRecord_returnsCleanlyClosed()
+      throws Exception {
+    Path storeDir = tempFolder.newFolder("inspect_single_job_unreadable_module").toPath();
+    writeInvocationPb(storeDir, "arm64-v8a CtsCorruptMod:1");
+    Files.write(
+        storeDir.resolve("arm64-v8a_CtsCorruptMod_0.pb"),
+        new byte[] {(byte) 0xFF, (byte) 0xFF, 0x01, 0x02});
+    writeCleanCompletePb(storeDir);
+
+    StoreState state = converter.inspectStoreState(storeDir);
+
+    assertThat(state).isEqualTo(StoreState.CLEANLY_CLOSED);
+  }
+
+  @Test
+  public void inspectStoreState_completePbWithoutDescription_returnsCleanlyClosed()
+      throws Exception {
+    Path storeDir = tempFolder.newFolder("inspect_complete_no_description").toPath();
+    writeInvocationPb(storeDir, "arm64-v8a CtsMod:1");
+    writeDelimitedRecord(
+        storeDir.resolve(XtsConstants.INCREMENTAL_COMPLETE_FILE_NAME),
+        TestRecord.newBuilder().setTestRecordId("inv-test").setStatus(TestStatus.PASS).build());
+
+    StoreState state = converter.inspectStoreState(storeDir);
+
+    assertThat(state).isEqualTo(StoreState.CLEANLY_CLOSED);
+  }
+
+  @Test
+  public void
+      inspectStoreState_multiJobAllCleanlyClosedIgnoringEmptyAndBaselineSiblings_returnsCleanlyClosed()
+          throws Exception {
+    Path sessionDir = tempFolder.newFolder("inspect_multi_job_clean").toPath();
+    Path staticDir = Files.createDirectory(sessionDir.resolve("STATIC_XTS"));
+    Path mctsDir = Files.createDirectory(sessionDir.resolve("MCTS"));
+    Files.createDirectory(sessionDir.resolve("EMPTY_JOB"));
+    Path baselineOnlyDir = Files.createDirectory(sessionDir.resolve("BASELINE_ONLY_JOB"));
+
+    writeInvocationPb(staticDir, "arm64-v8a CtsStaticMod:1");
+    writeCleanCompletePb(staticDir);
+
+    writeInvocationPb(mctsDir, "arm64-v8a MctsMod:1");
+    writeCleanCompletePb(mctsDir);
+
+    Files.write(
+        baselineOnlyDir.resolve(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME),
+        Result.getDefaultInstance().toByteArray());
+    Files.write(
+        baselineOnlyDir.resolve(XtsConstants.INCREMENTAL_COMPLETE_FILE_NAME + ".tmp"),
+        new byte[] {0x01, 0x02});
+
+    StoreState state = converter.inspectStoreState(sessionDir);
+
+    assertThat(state).isEqualTo(StoreState.CLEANLY_CLOSED);
+  }
+
+  @Test
+  public void inspectStoreState_missingRequiredMarkerFile_returnsIncomplete(
+      @TestParameter MissingMarkerCase missingCase) throws Exception {
+    Path storeDir = tempFolder.newFolder("inspect_missing_" + missingCase.name()).toPath();
+    missingCase.populate(storeDir);
+
+    StoreState state = converter.inspectStoreState(storeDir);
+
+    assertThat(state).isEqualTo(StoreState.INCOMPLETE);
+  }
+
+  private enum MissingMarkerCase {
+    MISSING_INVOCATION_WITH_MODULE_PB {
+      @Override
+      void populate(Path storeDir) throws IOException {
+        String modId = "arm64-v8a CtsMod";
+        writeDelimitedRecord(
+            storeDir.resolve("arm64-v8a_CtsMod_0.pb"),
+            newModuleRecord(modId, newModuleCtx(modId, "arm64-v8a", "CtsMod", "1")));
+      }
+    },
+    MISSING_INVOCATION_WITH_COMPLETE_PB {
+      @Override
+      void populate(Path storeDir) throws IOException {
+        writeCleanCompletePb(storeDir);
+      }
+    },
+    MISSING_COMPLETE_WITH_INVOCATION_PB {
+      @Override
+      void populate(Path storeDir) throws IOException {
+        writeInvocationPb(storeDir, "arm64-v8a CtsMod:1");
+      }
+    };
+
+    abstract void populate(Path storeDir) throws IOException;
+  }
+
+  @Test
+  public void inspectStoreState_uncleanCompletePb_returnsIncomplete(
+      @TestParameter UncleanCompletePbCase completeCase) throws Exception {
+    Path storeDir =
+        tempFolder.newFolder("inspect_unclean_complete_" + completeCase.name()).toPath();
+    writeInvocationPb(storeDir, "arm64-v8a CtsMod:1");
+    completeCase.writeCompletePb(storeDir.resolve(XtsConstants.INCREMENTAL_COMPLETE_FILE_NAME));
+
+    StoreState state = converter.inspectStoreState(storeDir);
+
+    assertThat(state).isEqualTo(StoreState.INCOMPLETE);
+  }
+
+  private enum UncleanCompletePbCase {
+    ZERO_BYTE_FILE {
+      @Override
+      void writeCompletePb(Path completeFile) throws IOException {
+        Files.write(completeFile, new byte[0]);
+      }
+    },
+    TRUNCATED_CORRUPT_BYTES {
+      @Override
+      void writeCompletePb(Path completeFile) throws IOException {
+        Files.write(completeFile, new byte[] {0x0A, 0x05, 0x01});
+      }
+    },
+    WITH_DEBUG_INFO {
+      @Override
+      void writeCompletePb(Path completeFile) throws IOException {
+        writeDelimitedRecord(
+            completeFile,
+            TestRecord.newBuilder()
+                .setTestRecordId("inv-test")
+                .setStatus(TestStatus.FAIL)
+                .setDebugInfo(DebugInfo.newBuilder().setErrorMessage("Invocation aborted"))
+                .setDescription(Any.pack(Context.newBuilder().setTestTag("cts").build()))
+                .build());
+      }
+    },
+    UNEXPECTED_ANY_TYPE_URL {
+      @Override
+      void writeCompletePb(Path completeFile) throws IOException {
+        Any unexpectedAny = Any.pack(Metadata.newBuilder().setKey("unexpected").build());
+        writeDelimitedRecord(
+            completeFile,
+            TestRecord.newBuilder()
+                .setTestRecordId("inv-test")
+                .setStatus(TestStatus.PASS)
+                .setDescription(unexpectedAny)
+                .build());
+      }
+    };
+
+    abstract void writeCompletePb(Path completeFile) throws IOException;
+  }
+
+  @Test
+  public void inspectStoreState_multiJobWithOneIncompleteSibling_returnsIncomplete()
+      throws Exception {
+    Path sessionDir = tempFolder.newFolder("inspect_multi_job_incomplete").toPath();
+    Path cleanJobDir = Files.createDirectory(sessionDir.resolve("STATIC_XTS"));
+    Path incompleteJobDir = Files.createDirectory(sessionDir.resolve("MCTS"));
+
+    writeInvocationPb(cleanJobDir, "arm64-v8a CtsStaticMod:1");
+    writeCleanCompletePb(cleanJobDir);
+    writeInvocationPb(incompleteJobDir, "arm64-v8a MctsMod:1");
+
+    StoreState state = converter.inspectStoreState(sessionDir);
+
+    assertThat(state).isEqualTo(StoreState.INCOMPLETE);
+  }
+
+  @Test
+  public void inspectStoreStateAndConvert_ignoresSymlinkedJobDirsAndPbFiles() throws Exception {
+    Path outsideDir = tempFolder.newFolder("outside_store").toPath();
+    String outsideMod = "arm64-v8a CtsOutsideMod";
+    writeInvocationPb(outsideDir, outsideMod + ":1");
+    writeDelimitedRecord(
+        outsideDir.resolve("arm64-v8a_CtsOutsideMod_0.pb"),
+        newModuleRecord(
+            outsideMod,
+            newModuleCtx(outsideMod, "arm64-v8a", "CtsOutsideMod", "1"),
+            newRunRecord(outsideMod, passedTest("android.cts.OutsideTest#testPass"))));
+    writeCleanCompletePb(outsideDir);
+
+    Path symlinkOnlyStore = tempFolder.newFolder("symlink_only_store").toPath();
+    Files.createSymbolicLink(symlinkOnlyStore.resolve("LINKED_JOB"), outsideDir);
+    Files.createSymbolicLink(
+        symlinkOnlyStore.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME),
+        outsideDir.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME));
+    Files.createSymbolicLink(
+        symlinkOnlyStore.resolve(XtsConstants.INCREMENTAL_COMPLETE_FILE_NAME),
+        outsideDir.resolve(XtsConstants.INCREMENTAL_COMPLETE_FILE_NAME));
+    Files.createSymbolicLink(
+        symlinkOnlyStore.resolve("arm64-v8a_CtsOutsideMod_0.pb"),
+        outsideDir.resolve("arm64-v8a_CtsOutsideMod_0.pb"));
+
+    assertThat(converter.inspectStoreState(symlinkOnlyStore)).isEqualTo(StoreState.EMPTY);
+    assertThat(converter.convert(symlinkOnlyStore)).isEmpty();
+    assertThat(converter.parseInvocation(symlinkOnlyStore)).isEmpty();
+
+    // Real invocation.pb with symlinked complete.pb, module .pb, and job subdir must stay
+    // INCOMPLETE and ignore symlinked records.
+    Path mixedStore = tempFolder.newFolder("mixed_symlink_store").toPath();
+    String realMod = "arm64-v8a CtsRealMod";
+    writeInvocationPb(mixedStore, realMod + ":1");
+    Files.createSymbolicLink(mixedStore.resolve("LINKED_JOB"), outsideDir);
+    Files.createSymbolicLink(
+        mixedStore.resolve(XtsConstants.INCREMENTAL_COMPLETE_FILE_NAME),
+        outsideDir.resolve(XtsConstants.INCREMENTAL_COMPLETE_FILE_NAME));
+    Files.createSymbolicLink(
+        mixedStore.resolve("arm64-v8a_CtsRealMod_0.pb"),
+        outsideDir.resolve("arm64-v8a_CtsOutsideMod_0.pb"));
+
+    assertThat(converter.inspectStoreState(mixedStore)).isEqualTo(StoreState.INCOMPLETE);
+    Result converted = converter.convert(mixedStore).orElseThrow();
+    assertThat(converted.getSummary().getModulesDone()).isEqualTo(0);
+    assertThat(converted.getSummary().getModulesTotal()).isEqualTo(1);
+    assertThat(converted.getModuleInfoList()).hasSize(1);
+    assertThat(converted.getModuleInfo(0).getName()).isEqualTo("CtsRealMod");
+    assertThat(converted.getModuleInfo(0).getDone()).isFalse();
+
+    // Symlinked top-level storeDir root must not be followed either.
+    Path symlinkStoreRoot = tempFolder.getRoot().toPath().resolve("symlink_store_root");
+    Files.createSymbolicLink(symlinkStoreRoot, outsideDir);
+    assertThat(converter.inspectStoreState(symlinkStoreRoot)).isEqualTo(StoreState.ABSENT);
+    assertThat(converter.convert(symlinkStoreRoot)).isEmpty();
+    assertThat(converter.convertInvocationMetadata(symlinkStoreRoot)).isEmpty();
+  }
+
+  @Test
+  public void convertInvocationMetadata_validStore_readsOnlyInvocationPbAndSkipsModuleFiles()
+      throws Exception {
+    Path storeDir = tempFolder.newFolder("inv_meta_valid").toPath();
+    Path staticJobDir = Files.createDirectory(storeDir.resolve("STATIC_XTS"));
+    Context staticCtx =
+        Context.newBuilder()
+            .setTestTag("cts")
+            .putNameBuildInfo(
+                "DEFAULT_DEVICE",
+                BuildInformation.BuildInfo.newBuilder()
+                    .putAttributes("cts:build_id", "BP3A.003")
+                    .putAttributes("cts:build_product", "komodo")
+                    .putAttributes("cts:build_serial", "SER_A")
+                    .putAttributes("SUITE_PLAN", "cts")
+                    .build())
+            .addMetadata(
+                Metadata.newBuilder()
+                    .setKey(XtsConstants.PLANNED_MODULES_ATTR)
+                    .addValue("arm64-v8a ModA:1"))
+            .build();
+    writeDelimitedRecord(
+        staticJobDir.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME),
+        TestRecord.newBuilder()
+            .setTestRecordId("inv-static")
+            .setDescription(Any.pack(staticCtx))
+            .build());
+    // Corrupt module .pb with unreadable content — convertInvocationMetadata must not open it.
+    Files.write(staticJobDir.resolve("arm64-v8a_ModA_0.pb"), new byte[] {0x0A, 0x05, 0x01});
+
+    // Multi-job sibling without build fingerprint (early crash) still merges serials & passes.
+    Path mctsJobDir = Files.createDirectory(storeDir.resolve("MCTS"));
+    Context mctsCtx =
+        Context.newBuilder()
+            .setTestTag("cts")
+            .putNameBuildInfo(
+                "DEFAULT_DEVICE",
+                BuildInformation.BuildInfo.newBuilder()
+                    .putAttributes("cts:build_serial", "SER_B")
+                    .build())
+            .addMetadata(
+                Metadata.newBuilder()
+                    .setKey(XtsConstants.PLANNED_MODULES_ATTR)
+                    .addValue("arm64-v8a ModB:1"))
+            .build();
+    writeDelimitedRecord(
+        mctsJobDir.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME),
+        TestRecord.newBuilder()
+            .setTestRecordId("inv-mcts")
+            .setDescription(Any.pack(mctsCtx))
+            .build());
+
+    Result result = converter.convertInvocationMetadata(storeDir).orElseThrow();
+
+    assertThat(result.getModuleInfoList()).isEmpty();
+    assertThat(result.hasSummary()).isFalse();
+    ImmutableMap<String, String> resultAttrs = toAttrMap(result.getAttributeList());
+    assertThat(resultAttrs).containsEntry(XmlConstants.SUITE_PLAN_ATTR, "cts");
+    assertThat(resultAttrs).containsEntry(XmlConstants.DEVICES_ATTR, "SER_B,SER_A");
+    ImmutableMap<String, String> buildAttrs = toAttrMap(result.getBuild().getAttributeList());
+    assertThat(buildAttrs).containsEntry("build_id", "BP3A.003");
+    assertThat(buildAttrs).containsEntry("build_product", "komodo");
+  }
+
+  @Test
+  public void convertInvocationMetadata_invalidOrEmptyStore_returnsEmpty() throws Exception {
+    Path missingDir = tempFolder.getRoot().toPath().resolve("inv_meta_missing");
+    Path emptyDir = tempFolder.newFolder("inv_meta_empty").toPath();
+
+    Path missingInvocationDir = tempFolder.newFolder("inv_meta_no_inv").toPath();
+    String modId = "arm64-v8a ModA";
+    writeDelimitedRecord(
+        missingInvocationDir.resolve("arm64-v8a_ModA_0.pb"),
+        newModuleRecord(modId, newModuleCtx(modId, "arm64-v8a", "ModA", "1")));
+
+    Path corruptInvocationDir = tempFolder.newFolder("inv_meta_corrupt_inv").toPath();
+    Files.write(
+        corruptInvocationDir.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME),
+        new byte[] {0x0A, 0x05, 0x01});
+
+    Path malformedPlanDir = tempFolder.newFolder("inv_meta_bad_plan").toPath();
+    writeInvocationPb(malformedPlanDir, "bad_entry_no_colon");
+
+    assertThat(converter.convertInvocationMetadata(missingDir)).isEmpty();
+    assertThat(converter.convertInvocationMetadata(emptyDir)).isEmpty();
+    assertThat(converter.convertInvocationMetadata(missingInvocationDir)).isEmpty();
+    assertThat(converter.convertInvocationMetadata(corruptInvocationDir)).isEmpty();
+    assertThat(converter.convertInvocationMetadata(malformedPlanDir)).isEmpty();
+  }
+
+  @Test
+  public void inspectStoreStateAndConvert_directoryIteratorException_throwsMobileHarnessException(
+      @TestParameter boolean failInJobScan) throws Exception {
+    IOException rootCause = new IOException("mid-iteration I/O failure");
+
+    Path inspectDir = mockDirectoryWithIteratorFailure(rootCause, failInJobScan);
+    MobileHarnessException inspectError =
+        assertThrows(MobileHarnessException.class, () -> converter.inspectStoreState(inspectDir));
+    assertThat(inspectError.getErrorId()).isEqualTo(ExtErrorId.TEST_RECORD_READ_PROTO_FILE_ERROR);
+    assertThat(inspectError).hasCauseThat().isSameInstanceAs(rootCause);
+
+    Path convertDir = mockDirectoryWithIteratorFailure(rootCause, failInJobScan);
+    MobileHarnessException convertError =
+        assertThrows(MobileHarnessException.class, () -> converter.convert(convertDir));
+    assertThat(convertError.getErrorId()).isEqualTo(ExtErrorId.TEST_RECORD_READ_PROTO_FILE_ERROR);
+    assertThat(convertError).hasCauseThat().isSameInstanceAs(rootCause);
+  }
+
+  private static Path mockDirectoryWithIteratorFailure(IOException cause, boolean failInJobScan)
+      throws IOException {
+    Path storeDir = mock(Path.class);
+    FileSystem fileSystem = mock(FileSystem.class);
+    FileSystemProvider provider = mock(FileSystemProvider.class, CALLS_REAL_METHODS);
+    BasicFileAttributes dirAttrs = mock(BasicFileAttributes.class);
+    when(dirAttrs.isDirectory()).thenReturn(true);
+    when(storeDir.getFileSystem()).thenReturn(fileSystem);
+    when(fileSystem.provider()).thenReturn(provider);
+    when(provider.readAttributes(storeDir, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS))
+        .thenReturn(dirAttrs);
+
+    DirectoryStream<Path> emptyStream =
+        new DirectoryStream<>() {
+          @Override
+          public Iterator<Path> iterator() {
+            return Collections.emptyIterator();
+          }
+
+          @Override
+          public void close() {}
+        };
+    DirectoryStream<Path> failingStream =
+        new DirectoryStream<>() {
+          @Override
+          public Iterator<Path> iterator() {
+            return new Iterator<>() {
+              @Override
+              public boolean hasNext() {
+                throw new DirectoryIteratorException(cause);
+              }
+
+              @Override
+              public Path next() {
+                throw new AssertionError("unreachable");
+              }
+            };
+          }
+
+          @Override
+          public void close() {}
+        };
+
+    if (failInJobScan) {
+      when(provider.newDirectoryStream(eq(storeDir), any()))
+          .thenReturn(emptyStream)
+          .thenReturn(failingStream);
+    } else {
+      when(provider.newDirectoryStream(eq(storeDir), any())).thenReturn(failingStream);
+    }
+    return storeDir;
+  }
+
   private Result roundTripXml(Result result) throws Exception {
     return writeReportAndParseXml(result, tempFolder.newFolder().toPath());
   }
@@ -2521,9 +2986,12 @@ public final class IncrementalResultConverterTest {
         .orElseThrow();
   }
 
-  private static Path getGoldenCompleteRunDir() {
-    return Path.of(TestRunfilesUtil.getRunfilesLocation(GOLDEN_COMPLETE_RUN_INVOCATION))
-        .getParent();
+  private Path getGoldenCompleteRunDir() throws IOException {
+    Path runfilesDir =
+        Path.of(TestRunfilesUtil.getRunfilesLocation(GOLDEN_COMPLETE_RUN_INVOCATION)).getParent();
+    Path copiedDir = tempFolder.newFolder().toPath();
+    copyDirectoryFiles(runfilesDir, copiedDir);
+    return copiedDir;
   }
 
   private static void writeInvocationPb(Path storeDir, String... plannedEntries)
