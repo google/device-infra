@@ -126,6 +126,8 @@ public final class AndroidVideoDecoratorTest {
   @Mock private Log log;
   @Mock private Api api;
   @Mock private Result result;
+  @Mock private TestInfo rootTestInfo;
+  @Mock private Result rootResult;
 
   private Path genDir;
   private AndroidVideoDecorator decorator;
@@ -145,6 +147,8 @@ public final class AndroidVideoDecoratorTest {
     when(api.withCause(any())).thenReturn(api);
     when(testInfo.resultWithCause()).thenReturn(result);
     when(result.get()).thenReturn(ResultTypeWithCause.create(TestResult.PASS, null));
+    // A single-device test is its own root test.
+    when(testInfo.getRootTest()).thenReturn(testInfo);
     when(testInfo.getGenFileDir()).thenReturn(genDir.toString());
   }
 
@@ -427,6 +431,42 @@ public final class AndroidVideoDecoratorTest {
   }
 
   @Test
+  public void run_videoOnPassFalse_subTestPassesAndRootTestFails_keepsFiles() throws Exception {
+    setUpDecorator(
+        FakeAndroidRealDevice.class,
+        STITCHED_SCREENSHOTS_SPEC.toBuilder().setVideoOnPass(false).build());
+    setUpRootTest(
+        ResultTypeWithCause.create(
+            TestResult.FAIL,
+            new MobileHarnessException(BasicErrorId.JOB_OR_TEST_RESULT_LEGACY_FAIL, "Failed")));
+    when(screenshotRecorder.stop()).thenReturn(ImmutableList.of(genDir.resolve(SCREENSHOT_FILE)));
+
+    decorator.run(testInfo);
+
+    verifyNoInteractions(localFileUtil);
+    assertThat(readVideoOutput().getGeneratedFileNamesList()).containsExactly(SCREENSHOT_FILE);
+  }
+
+  @Test
+  public void run_videoOnPassFalse_subTestFailsAndRootTestPasses_keepsFiles() throws Exception {
+    setUpDecorator(
+        FakeAndroidRealDevice.class,
+        STITCHED_SCREENSHOTS_SPEC.toBuilder().setVideoOnPass(false).build());
+    when(result.get())
+        .thenReturn(
+            ResultTypeWithCause.create(
+                TestResult.FAIL,
+                new MobileHarnessException(BasicErrorId.JOB_OR_TEST_RESULT_LEGACY_FAIL, "Failed")));
+    setUpRootTest(ResultTypeWithCause.create(TestResult.PASS, null));
+    when(screenshotRecorder.stop()).thenReturn(ImmutableList.of(genDir.resolve(SCREENSHOT_FILE)));
+
+    decorator.run(testInfo);
+
+    verifyNoInteractions(localFileUtil);
+    assertThat(readVideoOutput().getGeneratedFileNamesList()).containsExactly(SCREENSHOT_FILE);
+  }
+
+  @Test
   public void run_writeOutputError_doesNotFailTest() throws Exception {
     setUpDecorator(FakeAndroidRealDevice.class, STITCHED_SCREENSHOTS_SPEC);
     // Makes writing video_output.pb fail.
@@ -544,6 +584,16 @@ public final class AndroidVideoDecoratorTest {
     Device mockDevice = Mockito.mock(deviceClass);
     when(mockDevice.getDeviceId()).thenReturn(DEVICE_ID);
     return mockDevice;
+  }
+
+  /**
+   * Makes {@link #testInfo} the sub-test of a device in a multi-device test, whose root test has
+   * the given result.
+   */
+  private void setUpRootTest(ResultTypeWithCause rootTestResult) {
+    when(testInfo.getRootTest()).thenReturn(rootTestInfo);
+    when(rootTestInfo.resultWithCause()).thenReturn(rootResult);
+    when(rootResult.get()).thenReturn(rootTestResult);
   }
 
   private boolean videoOutputExists() {

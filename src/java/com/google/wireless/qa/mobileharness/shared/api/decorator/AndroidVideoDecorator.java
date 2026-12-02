@@ -46,11 +46,11 @@ import javax.inject.Inject;
 /**
  * Decorator for capturing video or screenshots of Android devices during tests.
  *
- * <p>It currently assumes a single device per test: all recorders and {@link
- * #VIDEO_OUTPUT_PB_FILE_NAME} write to the test gen file dir without a device-specific name.
+ * <p>All recorders and {@link #VIDEO_OUTPUT_PB_FILE_NAME} write to the gen file dir of the {@link
+ * TestInfo} that this decorator runs with. In a multi-device test, the decorator stack of each
+ * device runs with a per-device {@link TestInfo}, whose gen file dir is a sub-directory of the gen
+ * file dir of the test, so the file names need no device-specific part.
  */
-// TODO: Support multi-device tests (device-specific output names, one VideoOutput
-// per device, and AndroidVideoDecoratorProcessorPlugin support).
 @DecoratorAnnotation(
     help = "Decorator for capturing video or screenshots of Android devices during tests.")
 public class AndroidVideoDecorator extends LifecycleDecorator
@@ -167,7 +167,7 @@ public class AndroidVideoDecorator extends LifecycleDecorator
             .log("Failed to stop %s recorder, the video may be missing.", usedVideoType);
         return;
       }
-      if (!spec.getVideoOnPass() && testInfo.resultWithCause().get().type() == TestResult.PASS) {
+      if (!spec.getVideoOnPass() && hasPassed(testInfo)) {
         cleanupVideoFiles(testInfo, generatedFiles);
         return;
       }
@@ -306,6 +306,18 @@ public class AndroidVideoDecorator extends LifecycleDecorator
   private static boolean useLowSpecVideo(Device device) {
     List<String> values = device.getDimension(DIMENSION_USE_LOW_SPEC_VIDEO);
     return values != null && values.stream().anyMatch(v -> Ascii.equalsIgnoreCase(v, "true"));
+  }
+
+  /**
+   * Returns whether the test has passed, i.e., both {@code testInfo} and its root test have.
+   *
+   * <p>In a multi-device test, {@code testInfo} is the sub-test of the device of this decorator. It
+   * passes when the decorators of the device succeed, while the result of the test driver is in the
+   * root test.
+   */
+  private static boolean hasPassed(TestInfo testInfo) {
+    return testInfo.resultWithCause().get().type() == TestResult.PASS
+        && testInfo.getRootTest().resultWithCause().get().type() == TestResult.PASS;
   }
 
   private void cleanupVideoFiles(TestInfo testInfo, List<Path> generatedFiles)
