@@ -33,6 +33,7 @@ import com.google.protobuf.ExtensionRegistry;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.Message;
 import com.google.protobuf.MessageLite;
+import com.google.protobuf.MessageOrBuilder;
 import com.google.protobuf.TextFormat;
 import com.google.protobuf.TextFormat.ParseException;
 import com.google.protobuf.UnknownFieldSet;
@@ -357,6 +358,15 @@ public class JobSpecHelper {
         }
       }
     }
+  }
+
+  /**
+   * Returns the file tag a spec's primitive file {@code field} is resolved under: the value of the
+   * {@code tag} field of {@code message} if it has one, or the name of {@code field} otherwise.
+   */
+  public static String getFileTag(MessageOrBuilder message, FieldDescriptor field) {
+    FieldDescriptor tagField = message.getDescriptorForType().findFieldByName("tag");
+    return tagField == null ? field.getName() : (String) message.getField(tagField);
   }
 
   /** Gets all file paths in {@code jobSpec}. */

@@ -106,7 +106,7 @@ public final class JobInfoCreator {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   /** Prefix of a file in scoped spec. */
-  private static final String SCOPED_SPEC_FILE_PREFIX = "file::";
+  public static final String SCOPED_SPEC_FILE_PREFIX = "file::";
 
   private static final String PARAM_SESSION_ID = "session_id";
 
