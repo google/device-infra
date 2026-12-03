@@ -380,6 +380,11 @@ public enum BasicErrorId implements ErrorId {
   LSPACE_FAIL_TO_PREPARE_PARENT_DIR(33_256, ErrorType.CUSTOMER_ISSUE),
   LSPACE_REQUEST_THROTTLED_ERROR(33_257, ErrorType.CUSTOMER_ISSUE),
   LSPACE_NO_MATCHING_ARTIFACT(33_258, ErrorType.CUSTOMER_ISSUE),
+  // Blobstore THINMINT_VERIFICATION_ERROR while downloading an L-Space artifact. Usually the
+  // download ThinMint expired before a large artifact finished downloading, but Blobstore also
+  // uses this status for errors talking to the ThinMint servers, so a spike may instead mean a
+  // ThinMint server outage.
+  LSPACE_DOWNLOAD_THINMINT_VERIFICATION_ERROR(33_259, ErrorType.INFRA_ISSUE),
 
   // Config file related: 33_350 ~ 33_400
   API_CONFIG_FILE_READ_ERROR(33_351, ErrorType.DEPENDENCY_ISSUE),
