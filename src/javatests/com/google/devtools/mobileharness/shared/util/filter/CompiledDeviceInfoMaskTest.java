@@ -307,8 +307,8 @@ public final class CompiledDeviceInfoMaskTest {
     DeviceFeature projectedRequired =
         CompiledDeviceInfoMask.of(requiredWhitelistMask).projectDeviceFeature(withoutComposite);
 
-    // Matches MaskUtils.trimLabQueryResult, which always creates composite_dimension when a
-    // dimension whitelist is active.
+    // Active dimension whitelists always materialise composite_dimension, even when absent on the
+    // input feature.
     assertThat(projectedSupported.hasCompositeDimension()).isTrue();
     assertThat(projectedSupported.getCompositeDimension().getSupportedDimensionList()).isEmpty();
     assertThat(projectedSupported.getOwnerList()).containsExactly("owner1");

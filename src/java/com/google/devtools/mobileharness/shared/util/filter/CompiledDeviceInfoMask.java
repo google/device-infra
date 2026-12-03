@@ -86,7 +86,7 @@ import javax.annotation.Nullable;
  *   <li><b>Dimension whitelists</b> ({@code supported_dimensions_mask}, {@code
  *       required_dimensions_mask}) apply on top of the field mask, only when the corresponding
  *       {@code device_feature.composite_dimension.*_dimension} path is kept. Names match ignoring
- *       ASCII case. An absent or empty whitelist keeps every dimension, matching {@code MaskUtils}.
+ *       ASCII case. An absent or empty whitelist keeps every dimension.
  * </ul>
  *
  * <p>This class compiles exactly the mask it is given. Anything a query needs beyond what the
@@ -352,8 +352,9 @@ public final class CompiledDeviceInfoMask {
     for (FeatureField field : keptFeatureFields) {
       field.copy(fullFeature, projected);
     }
-    // MaskUtils.trimLabQueryResult materialises composite_dimension whenever a whitelist is active,
-    // even for a feature that has none; mirror that so both paths produce identical messages.
+    // Materialise composite_dimension whenever a whitelist is active, even for a feature that has
+    // none, so callers observe a present (possibly empty) composite_dimension when filtering by
+    // dimension names.
     boolean whitelistActive = supportedDimensions.isPresent() || requiredDimensions.isPresent();
     if ((keepsSupportedDimensions() || keepsRequiredDimensions())
         && (fullFeature.hasCompositeDimension() || whitelistActive)) {

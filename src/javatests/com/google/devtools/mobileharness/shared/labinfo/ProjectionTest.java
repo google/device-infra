@@ -54,7 +54,6 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryR
 import com.google.devtools.mobileharness.shared.labinfo.Projection.AddedSortKey;
 import com.google.devtools.mobileharness.shared.util.filter.CompiledDeviceInfoMask;
 import com.google.devtools.mobileharness.shared.util.filter.CompiledLabInfoMask;
-import com.google.devtools.mobileharness.shared.util.filter.MaskUtils;
 import com.google.protobuf.FieldMask;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -179,15 +178,18 @@ public final class ProjectionTest {
                                 LabInfo.newBuilder()
                                     .setLabLocator(LabLocator.newBuilder().setHostName("host1")))
                             .setDeviceList(DeviceList.newBuilder().setDeviceTotalCount(2))));
-    LabQueryResult.Builder trimmed = undone.clone();
 
     projection.undoWidening(undone);
-    MaskUtils.trimLabQueryResult(trimmed, mask);
 
-    assertThat(undone.getLabView().getLabData(0).hasLabInfo()).isFalse();
-    assertThat(undone.getLabView().getLabData(0).getDeviceList().getDeviceTotalCount())
-        .isEqualTo(2);
-    assertThat(undone.build()).isEqualTo(trimmed.build());
+    assertThat(undone.build())
+        .isEqualTo(
+            LabQueryResult.newBuilder()
+                .setLabView(
+                    LabView.newBuilder()
+                        .addLabData(
+                            LabData.newBuilder()
+                                .setDeviceList(DeviceList.newBuilder().setDeviceTotalCount(2))))
+                .build());
   }
 
   @Test
@@ -235,22 +237,27 @@ public final class ProjectionTest {
                                                         DeviceList.newBuilder()
                                                             .setDeviceTotalCount(1)
                                                             .addDeviceInfo(widenedDevice)))))));
-    LabQueryResult.Builder trimmed = undone.clone();
 
     projection.undoWidening(undone);
-    MaskUtils.trimLabQueryResult(trimmed, mask);
 
-    DeviceList leafList =
-        undone
-            .getDeviceView()
-            .getGroupedDevices()
-            .getDeviceGroupResult()
-            .getDeviceGroup(0)
-            .getGroupedDevices()
-            .getDeviceList();
-    assertThat(leafList.getDeviceTotalCount()).isEqualTo(1);
-    assertThat(leafList.getDeviceInfoList()).isEmpty();
-    assertThat(undone.build()).isEqualTo(trimmed.build());
+    assertThat(undone.build())
+        .isEqualTo(
+            LabQueryResult.newBuilder()
+                .setDeviceView(
+                    DeviceView.newBuilder()
+                        .setGroupedDevices(
+                            GroupedDevices.newBuilder()
+                                .setDeviceGroupResult(
+                                    DeviceGroupResult.newBuilder()
+                                        .setDeviceGroupTotalCount(1)
+                                        .addDeviceGroup(
+                                            DeviceGroup.newBuilder()
+                                                .setGroupedDevices(
+                                                    GroupedDevices.newBuilder()
+                                                        .setDeviceList(
+                                                            DeviceList.newBuilder()
+                                                                .setDeviceTotalCount(1)))))))
+                .build());
   }
 
   @Test
@@ -828,7 +835,7 @@ public final class ProjectionTest {
   }
 
   @Test
-  public void undoWidening_matchesTrimmingWithClientMask() {
+  public void undoWidening_clearsAddedSortKeysAndPreservesRequestedFields() {
     Mask mask =
         Mask.newBuilder()
             .setLabInfoMask(LAB_STATUS_ONLY)
@@ -857,11 +864,21 @@ public final class ProjectionTest {
                             DeviceCompositeDimension.newBuilder()
                                 .addSupportedDimension(dimension("model", "pixel"))))
                 .build());
-    LabQueryResult.Builder trimmed = undone.clone();
 
     projection.undoWidening(undone);
-    MaskUtils.trimLabQueryResult(trimmed, mask);
 
-    assertThat(undone.build()).isEqualTo(trimmed.build());
+    assertThat(undone.build())
+        .isEqualTo(
+            labViewResult(
+                    LabInfo.newBuilder().setLabStatus(LabStatus.LAB_RUNNING).build(),
+                    DeviceInfo.newBuilder()
+                        .setDeviceStatus(DeviceStatus.IDLE)
+                        .setDeviceFeature(
+                            DeviceFeature.newBuilder()
+                                .setCompositeDimension(
+                                    DeviceCompositeDimension.newBuilder()
+                                        .addSupportedDimension(dimension("model", "pixel"))))
+                        .build())
+                .build());
   }
 }
