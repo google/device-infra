@@ -1,7 +1,8 @@
 import {Injectable, inject} from '@angular/core';
 import {Environment} from './environment';
 
-const UNIVERSE_GOOGLE_1P = 'google_1p';
+/** Default universe identifier for Google 1P internal deployments. */
+export const UNIVERSE_GOOGLE_1P = 'google_1p';
 
 /**
  * Service to mux Environment and Universe query parameter.
@@ -12,7 +13,10 @@ export class EnvUniverseService {
   private readonly environment = inject(Environment);
 
   private readonly IS_GOOGLE_INTERNAL = this.environment.isGoogleInternal();
-  private readonly universe = this.resolveNormalizedUniverse();
+
+  constructor() {
+    this.resolveNormalizedUniverse();
+  }
 
   private resolveNormalizedUniverse(): string {
     const urlParams = new URLSearchParams(window.location.search);
@@ -35,7 +39,7 @@ export class EnvUniverseService {
     if (!this.IS_GOOGLE_INTERNAL) {
       return false;
     }
-    return this.universe === UNIVERSE_GOOGLE_1P;
+    return this.resolveNormalizedUniverse() === UNIVERSE_GOOGLE_1P;
   }
 
   /** Returns true if google internal env, and the universe is NOT "google_1p". e.g. "oppo", "vivo". */
@@ -43,7 +47,7 @@ export class EnvUniverseService {
     if (!this.IS_GOOGLE_INTERNAL) {
       return false;
     }
-    return this.universe !== UNIVERSE_GOOGLE_1P;
+    return this.resolveNormalizedUniverse() !== UNIVERSE_GOOGLE_1P;
   }
 
   /** Returns true if google internal env. */
@@ -63,10 +67,13 @@ export class EnvUniverseService {
    * For ATS (OSS), it returns an empty string.
    */
   getUniverseString(): string {
-    return this.universe;
+    if (!this.IS_GOOGLE_INTERNAL) {
+      return '';
+    }
+    return this.resolveNormalizedUniverse();
   }
 
   toString(): string {
-    return `env: ${this.IS_GOOGLE_INTERNAL ? 'google internal' : 'ats'}, universe: ${this.universe}`;
+    return `env: ${this.IS_GOOGLE_INTERNAL ? 'google internal' : 'ats'}, universe: ${this.getUniverseString()}`;
   }
 }

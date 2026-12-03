@@ -3,6 +3,7 @@ import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
+  computed,
   inject,
   OnDestroy,
   OnInit,
@@ -40,7 +41,10 @@ import {dateUtils} from '@deviceinfra/app/shared/utils/date_utils';
 import {APP_DATA, getLegacyFeUrl} from '../../core/models/app_data';
 import {DeviceOverviewPageData} from '../../core/models/device_overview';
 import {DEVICE_SERVICE} from '../../core/services/device/device_service';
-import {EnvUniverseService} from '../../core/services/env_universe_service';
+import {
+  EnvUniverseService,
+  UNIVERSE_GOOGLE_1P,
+} from '../../core/services/env_universe_service';
 import {LegacyConsoleBanner} from '../../shared/components/legacy_console_banner/legacy_console_banner';
 import {NavLink} from '../../shared/components/nav_link/nav_link';
 import {OpenInNewTabButton} from '../../shared/components/open_in_new_tab_button/open_in_new_tab_button';
@@ -57,6 +61,7 @@ declare interface DevicePageData {
   pageData: DeviceOverviewPageData | null;
   error?: string | null;
   id?: string | null;
+  universe?: string | null;
 }
 
 type DeviceDetailTab = 'overview' | 'test-history' | 'health' | 'record';
@@ -149,22 +154,40 @@ export class DeviceDetailPage implements OnInit, OnDestroy {
   // recreate the component and refetch its data.
   readonly testHistoryVisited = signal(false);
   readonly isGoogleInternal = this.envUniverseService.isGoogleInternal();
-  readonly isGoogle1p = this.envUniverseService.isGoogle1P();
+  private readonly routeUniverse = signal<string | null>(
+    this.route.snapshot?.queryParamMap?.get('universe') ?? null,
+  );
+  readonly isGoogle1p = computed(() => {
+    if (!this.isGoogleInternal) {
+      return false;
+    }
+    const universe = this.routeUniverse();
+    return universe
+      ? universe === UNIVERSE_GOOGLE_1P
+      : this.envUniverseService.isGoogle1P();
+  });
 
   ngOnInit() {
     this.route.queryParamMap
       .pipe(
-        map((params) => params.get('tab')),
-        distinctUntilChanged(),
+        map((params) => ({
+          rawTab: params.get('tab'),
+          universe: params.get('universe'),
+        })),
+        distinctUntilChanged(
+          (prev, curr) =>
+            prev.rawTab === curr.rawTab && prev.universe === curr.universe,
+        ),
         takeUntil(this.destroyed),
       )
-      .subscribe((rawTab) => {
+      .subscribe(({rawTab, universe}) => {
+        this.routeUniverse.set(universe);
         this.rawTabParam = rawTab;
         const parsedTab = parseDeviceDetailTab(rawTab);
         const isTabAvailable =
           parsedTab === 'overview' ||
           (parsedTab === 'test-history' && this.isGoogleInternal) ||
-          (parsedTab === 'health' && this.isGoogle1p);
+          (parsedTab === 'health' && this.isGoogle1p());
         const tab = parsedTab && isTabAvailable ? parsedTab : 'overview';
         this.setActiveTab(tab, Boolean(rawTab) && tab === 'overview');
       });
@@ -214,23 +237,29 @@ export class DeviceDetailPage implements OnInit, OnDestroy {
       distinctUntilChanged(),
     ),
     this.route.queryParamMap.pipe(
-      map((params) => params.get('host_name')),
-      distinctUntilChanged(),
+      map((params) => ({
+        hostName: params.get('host_name'),
+        universe: params.get('universe'),
+      })),
+      distinctUntilChanged(
+        (prev, curr) =>
+          prev.hostName === curr.hostName && prev.universe === curr.universe,
+      ),
     ),
   ]).pipe(
     switchMap(
       /**
        * Maps the route parameters to a stream of objects containing the device ID,
-       * host name, and a flag indicating if it's a refresh operation.
+       * host name, universe, and a flag indicating if it's a refresh operation.
        *
-       * @param param0 A tuple containing the device ID and the optional host name from the URL.
-       * @return An Observable emitting an object with id, hostName, and isRefresh.
+       * @param param0 A tuple containing the device ID and the optional host name and universe from the URL.
+       * @return An Observable emitting an object with id, hostName, universe, and isRefresh.
        */
-      ([id, hostName]) =>
+      ([id, {hostName, universe}]) =>
         merge(
-          of({id, hostName, isRefresh: false}),
+          of({id, hostName, universe, isRefresh: false}),
           this.overviewRefresh$.pipe(
-            map(() => ({id, hostName, isRefresh: true})),
+            map(() => ({id, hostName, universe, isRefresh: true})),
           ),
         ),
     ),
@@ -250,16 +279,17 @@ export class DeviceDetailPage implements OnInit, OnDestroy {
       /**
        * Fetches the device overview data based on the route parameters and refresh state.
        *
-       * @param param0 An object containing the device ID, optional host name, and a flag indicating if this is a refresh operation.
+       * @param param0 An object containing the device ID, optional host name, optional universe, and a flag indicating if this is a refresh operation.
        * @return An Observable emitting the DevicePageData.
        */
-      ({id, hostName, isRefresh}) => {
+      ({id, hostName, universe, isRefresh}) => {
         if (!id) {
           this.loadingService.hide();
           return of<DevicePageData>({
             pageData: null,
             error: 'No device ID provided in the route.',
             id: null,
+            universe,
           });
         }
 
@@ -281,6 +311,7 @@ export class DeviceDetailPage implements OnInit, OnDestroy {
                 pageData,
                 error: undefined,
                 id,
+                universe,
               };
             }),
             catchError((err) => {
@@ -297,6 +328,7 @@ export class DeviceDetailPage implements OnInit, OnDestroy {
                 pageData: null,
                 error: `Failed to load device data for device: ${id}. ${getErrorMessage(err)}`,
                 id,
+                universe,
               });
             }),
           );
@@ -307,8 +339,12 @@ export class DeviceDetailPage implements OnInit, OnDestroy {
         if (curr.pageData) {
           return curr;
         }
-        // If failure, check if ID matches previous success
-        if (acc.pageData && acc.id === curr.id) {
+        // If failure, check if ID and universe match previous success
+        if (
+          acc.pageData &&
+          acc.id === curr.id &&
+          acc.universe === curr.universe
+        ) {
           return {
             ...acc,
             error: undefined, // Clear error for silent failure
@@ -316,7 +352,7 @@ export class DeviceDetailPage implements OnInit, OnDestroy {
         }
         return curr;
       },
-      {pageData: null, id: null},
+      {pageData: null, id: null, universe: null},
     ),
     shareReplay(1),
   );

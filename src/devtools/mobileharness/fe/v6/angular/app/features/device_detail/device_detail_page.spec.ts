@@ -305,4 +305,40 @@ describe('DeviceDetailPage Component', () => {
       replaceUrl: true,
     });
   });
+
+  it('derives isGoogle1p from the active route universe and hides Device Events on partner lab devices', fakeAsync(() => {
+    fixture.destroy();
+    envUniverseSpy.isGoogle1P.and.returnValue(true);
+    envUniverseSpy.isGoogleInternal.and.returnValue(true);
+    queryParamMapSubject.next(
+      convertToParamMap({
+        'host_name': 'host-1.example.com',
+        'universe': 'xiaomi',
+      }),
+    );
+
+    const partnerFixture = TestBed.createComponent(DeviceDetailPage);
+    partnerFixture.detectChanges();
+
+    expect(deviceServiceSpy.getDeviceOverview).toHaveBeenCalledTimes(1);
+    expect(partnerFixture.componentInstance.isGoogle1p()).toBeFalse();
+
+    tick(1000);
+    queryParamMapSubject.next(
+      convertToParamMap({
+        'host_name': 'host-2.example.com',
+        'universe': 'google_1p',
+      }),
+    );
+    partnerFixture.detectChanges();
+    tick(1000);
+
+    expect(deviceServiceSpy.getDeviceOverview).toHaveBeenCalledTimes(2);
+    expect(deviceServiceSpy.getDeviceOverview).toHaveBeenCalledWith({
+      id: 'device-1',
+      forceRefresh: true,
+      hostName: 'host-2.example.com',
+    });
+    expect(partnerFixture.componentInstance.isGoogle1p()).toBeTrue();
+  }));
 });

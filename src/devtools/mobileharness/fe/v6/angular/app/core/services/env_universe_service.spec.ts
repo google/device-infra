@@ -52,6 +52,23 @@ describe('EnvUniverseService', () => {
       expect(service.isGoogleOEM()).toBeTrue();
       expect(service.toString()).toBe('env: google internal, universe: oppo');
     });
+
+    it('reflects client-side URL universe changes dynamically', () => {
+      const service = setupService(true, '');
+      const pathname = window.location.pathname;
+
+      window.history.pushState({}, '', `${pathname}?universe=oppo`);
+
+      expect(service.getUniverseString()).toBe('oppo');
+      expect(service.isGoogle1P()).toBeFalse();
+      expect(service.isGoogleOEM()).toBeTrue();
+
+      window.history.pushState({}, '', pathname);
+
+      expect(service.getUniverseString()).toBe('google_1p');
+      expect(service.isGoogle1P()).toBeTrue();
+      expect(service.isGoogleOEM()).toBeFalse();
+    });
   });
 
   describe('ATS Environment', () => {
@@ -69,6 +86,16 @@ describe('EnvUniverseService', () => {
       expect(() => {
         setupService(false, 'universe=google_1p');
       }).toThrowError('universe is NOT allowed in ATS env');
+    });
+
+    it('returns empty universe without throwing if URL acquires universe after startup', () => {
+      const service = setupService(false, '');
+      const pathname = window.location.pathname;
+
+      window.history.pushState({}, '', `${pathname}?universe=oppo`);
+
+      expect(service.getUniverseString()).toBe('');
+      expect(service.toString()).toBe('env: ats, universe: ');
     });
   });
 });

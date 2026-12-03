@@ -154,6 +154,8 @@ export class DeviceOverviewTab implements OnInit, OnDestroy, OnChanges {
       if (this.device.subDevices && this.device.subDevices.length > 0) {
         this.loadTestbedConfig();
       }
+    } else if (changes['isGoogle1p'] && this.device) {
+      this.navList = this.getNavList();
     }
   }
 

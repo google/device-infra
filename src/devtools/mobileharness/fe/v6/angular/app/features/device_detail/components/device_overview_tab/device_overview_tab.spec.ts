@@ -30,12 +30,16 @@ import {DeviceOverviewTab} from './device_overview_tab';
       [style.width.px]="containerWidth"
       style="container: detail-sheet / inline-size;"
     >
-      <app-device-overview-tab [device]="device"></app-device-overview-tab>
+      <app-device-overview-tab
+        [device]="device"
+        [isGoogle1p]="isGoogle1p"
+      ></app-device-overview-tab>
     </div>
   `,
 })
 class TestHostComponent {
   device!: DeviceOverview;
+  isGoogle1p = true;
   containerWidth = 800;
 }
 
