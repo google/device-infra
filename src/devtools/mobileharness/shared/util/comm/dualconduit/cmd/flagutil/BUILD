@@ -24,7 +24,10 @@ go_library(
     name = "flagutil",
     srcs = ["flagutil.go"],
     importpath = "github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/cmd/flagutil",
-    deps = ["//src/devtools/mobileharness/shared/util/comm/dualconduit/proto:dual_conduit_go_proto"],
+    deps = [
+        "//src/devtools/mobileharness/shared/util/comm/dualconduit/proto:dual_conduit_go_proto",
+        "//src/devtools/mobileharness/shared/util/comm/dualconduit/rxconn",
+    ],
 )
 
 go_test(

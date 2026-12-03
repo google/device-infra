@@ -57,6 +57,7 @@ go_test(
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/mesh",
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/nettest",
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/proto:dual_conduit_go_proto",
+        "//src/devtools/mobileharness/shared/util/comm/dualconduit/rxconn/rxconntest",
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/transport",
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/version",
         "@com_github_jjeffcaii_reactor_go//scheduler",

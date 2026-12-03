@@ -97,3 +97,162 @@ func TestMultiStringFlag(t *testing.T) {
 		t.Errorf("expected l[1] = %q, got %q", "4321:localhost:8765", l[1])
 	}
 }
+
+func TestStreamWindowBytes(t *testing.T) {
+	tests := []struct {
+		mib     int
+		want    int
+		wantErr bool
+	}{
+		{mib: DefaultStreamWindowMiB, want: 32 << 20},
+		{mib: 1, want: 1 << 20},
+		{mib: 4, want: 4 << 20},
+		{mib: maxStreamWindowMiB, want: maxStreamWindowMiB << 20},
+		{mib: 0, wantErr: true},
+		{mib: -1, wantErr: true},
+		{mib: maxStreamWindowMiB + 1, wantErr: true},
+	}
+	for _, tc := range tests {
+		got, err := streamWindowBytes(tc.mib)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("streamWindowBytes(%d) error = %v, want an error: %t", tc.mib, err, tc.wantErr)
+		}
+		if got != tc.want {
+			t.Errorf("streamWindowBytes(%d) = %d, want %d", tc.mib, got, tc.want)
+		}
+	}
+}
+
+func TestRegisterStreamWindow(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		env  string
+		want int
+	}{
+		{
+			name: "flag set",
+			args: []string{"--stream_window_mib=24"},
+			env:  "16",
+			want: 24 << 20,
+		},
+		{
+			name: "env var set",
+			env:  "16",
+			want: 16 << 20,
+		},
+		{
+			name: "neither set",
+			want: DefaultStreamWindowMiB << 20,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(StreamWindowEnvVar, tc.env)
+			fs := flag.NewFlagSet("test", flag.ContinueOnError)
+			resolve := RegisterStreamWindow(fs)
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatalf("fs.Parse(%v) unexpected error: %v", tc.args, err)
+			}
+			got, err := resolve()
+			if err != nil {
+				t.Fatalf("resolve() unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("resolve() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveStreamWindowBytes(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		env     string
+		want    int
+		wantErr bool
+	}{
+		{
+			name: "default when neither flag nor env set",
+			want: DefaultStreamWindowMiB << 20,
+		},
+		{
+			name: "whitespace env falls back to default",
+			env:  "   ",
+			want: DefaultStreamWindowMiB << 20,
+		},
+		{
+			name: "valid env var used when flag unset",
+			env:  "16",
+			want: 16 << 20,
+		},
+		{
+			name: "valid env var with surrounding spaces",
+			env:  " 48 ",
+			want: 48 << 20,
+		},
+		{
+			name: "explicit flag overrides env var",
+			args: []string{"--stream_window_mib=24"},
+			env:  "16",
+			want: 24 << 20,
+		},
+		{
+			name: "explicit flag equal to default still overrides env var",
+			args: []string{"--stream_window_mib=32"},
+			env:  "16",
+			want: 32 << 20,
+		},
+		{
+			name: "explicit flag overrides invalid env var",
+			args: []string{"--stream_window_mib=24"},
+			env:  "not-a-number",
+			want: 24 << 20,
+		},
+		{
+			name:    "invalid explicit flag fails even with valid env var",
+			args:    []string{"--stream_window_mib=0"},
+			env:     "16",
+			wantErr: true,
+		},
+		{
+			name:    "non-integer env var fails",
+			env:     "32M",
+			wantErr: true,
+		},
+		{
+			name:    "env var below range fails",
+			env:     "0",
+			wantErr: true,
+		},
+		{
+			name:    "negative env var fails",
+			env:     "-8",
+			wantErr: true,
+		},
+		{
+			name:    "env var above range fails",
+			env:     "65537",
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(StreamWindowEnvVar, tc.env)
+			fs := flag.NewFlagSet("test", flag.ContinueOnError)
+			mib := fs.Int(StreamWindowFlagName, DefaultStreamWindowMiB, StreamWindowUsage)
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatalf("fs.Parse(%v) unexpected error: %v", tc.args, err)
+			}
+			got, err := resolveStreamWindowBytes(fs, *mib)
+			if (err != nil) != tc.wantErr {
+				t.Errorf("resolveStreamWindowBytes() error = %v, wantErr %t", err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Errorf("resolveStreamWindowBytes() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

@@ -11,7 +11,15 @@ GOOGLE3_DCON_EXCLUDES = [
     "src/devtools/mobileharness/shared/util/comm/dualconduit/conduit/design.md",  # Internal design doc.
     "src/devtools/mobileharness/shared/util/comm/dualconduit/release.md",  # Internal release note.
     "src/devtools/mobileharness/shared/util/comm/dualconduit/rxconn/design.md",  # Internal design doc.
+    # tests/ (the integration and flow-control tests) is not exported, so the
+    # export carries the unit tests of each package but not the end-to-end suite.
     "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/BUILD",
+    "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_bench_test.go",
+    "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_compat_test.go",
+    "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_helpers_test.go",
+    "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_stress_test.go",
+    "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_teardown_test.go",
+    "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_test.go",
     "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/integration_test.go",
 ]
 
@@ -65,6 +73,7 @@ dcon_blaze_to_bazel_transforms = [
     dcon_build_file_replace("//third_party/golang/googleuuid:uuid", "@com_github_google_uuid//:uuid"),
     dcon_build_file_replace("//third_party/golang/protobuf/v2/proto", "@org_golang_google_protobuf//proto"),
     dcon_build_file_replace("//third_party/golang/oauth2/google", "@org_golang_x_oauth2//google"),
+    dcon_build_file_replace("//third_party/golang/go_sys/unix", "@org_golang_x_sys//unix"),
     dcon_build_file_replace("//third_party/envoy/src/api/envoy/", "@com_github_envoyproxy_go_control_plane_envoy//"),
     dcon_build_file_replace("//third_party/golang/envoyproxy/go_control_plane/pkg", "@com_github_envoyproxy_go_control_plane//pkg"),
     dcon_build_file_replace(":pkg_go_proto", ":go_default_library", export_only = True),
@@ -130,6 +139,7 @@ dcon_go_imports_map = {
     "google3/google/protobuf/wrappers_go_proto": "google.golang.org/protobuf/types/known/wrapperspb",
     "google3/third_party/golang/googleuuid/uuid": "github.com/google/uuid",
     "google3/third_party/golang/oauth2/google/google": "golang.org/x/oauth2/google",
+    "google3/third_party/golang/go_sys/unix/unix": "golang.org/x/sys/unix",
     "google3/third_party/golang/envoyproxy/go_control_plane/pkg/cache/types/types": "github.com/envoyproxy/go-control-plane/pkg/cache/types",
     "google3/third_party/golang/envoyproxy/go_control_plane/pkg/cache/v3/cache": "github.com/envoyproxy/go-control-plane/pkg/cache/v3",
     "google3/third_party/golang/envoyproxy/go_control_plane/pkg/resource/v3/resource": "github.com/envoyproxy/go-control-plane/pkg/resource/v3",

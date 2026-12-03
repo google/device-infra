@@ -252,6 +252,15 @@ func endDialWith(ctx context.Context, dial rsockettransport.ClientTransporter) r
 	}
 }
 
+// establishConduit opens an RSocket connection and creates a conduit for it.
+// Three contexts govern the connection and conduit:
+//   - s.ServiceCtx: lives until the dialer service stops.
+//   - rsocketCtx: detached from s.ServiceCtx and ends only in OnClose, so
+//     rsocket-go's write loop can fail pending REQUEST_N frames after the
+//     connection is closed.
+//   - link.Context(): child of s.ServiceCtx; ends on service shutdown, when
+//     the keep-alive lifetime runs out, and when the conduit closes its entry
+//     point through AtEntryClose.
 func (s *Service) establishConduit(ctx context.Context, req *dconpb.EstablishConduitRequest, owner conduitOwner) (*dconpb.EstablishConduitResponse, error) {
 	slog.InfoContext(ctx, "Received EstablishConduit request", "request", req)
 
@@ -293,10 +302,34 @@ func (s *Service) establishConduit(ctx context.Context, req *dconpb.EstablishCon
 	// 3. Connect to the Acceptor via RSocket
 	condReady := make(chan struct{})
 	metadataPush := make(chan payload.Payload, 1)
-	errChan := make(chan error, 1)
 
-	rsClient, err := s.startRSocketClient(owner.ctx, id, req, setup, condReady, metadataPush, errChan)
+	conduitCtx, conduitCancel := context.WithCancel(s.ServiceCtx)
+	// link holds the lifecycle context (see the context list at establishConduit)
+	// and Close for the connection under rsocket-go (filled in when the dial opens).
+	// The conduit connects the flush hook itself.
+	link := dcontransport.NewLink(conduitCtx)
+	// added gets the conduit once it is in the manager.
+	added := make(chan *conduit.Conduit, 1)
+	// onDead runs on a goroutine of its own when the keep-alive lifetime runs
+	// out. The conduit is told that the connection is lost before its context
+	// ends, so that it does not signal its peer on a dead connection.
+	onDead := func() {
+		var con *conduit.Conduit
+		select {
+		case con = <-added:
+		default:
+			select {
+			case con = <-added:
+			case <-link.Context().Done():
+				return
+			}
+		}
+		con.ConnectionLost(errKeepAliveLifetime)
+		conduitCancel()
+	}
+	rsClient, err := s.startRSocketClient(owner.ctx, id, req, setup, condReady, metadataPush, link, onDead)
 	if err != nil {
+		conduitCancel()
 		dialerSpan.End()
 		return nil, err
 	}
@@ -308,18 +341,21 @@ func (s *Service) establishConduit(ctx context.Context, req *dconpb.EstablishCon
 		beforeClose = func() { sendCloseSignal(s.ServiceCtx, rsClient, id) }
 	}
 
-	// 4. Create Conduit in the Manager. It lives under the context of the
-	// service, not of its owner: the end of the context of a conduit ends
-	// its streams at once, and an owner that gives a conduit up closes it
-	// through the steps of Conduit.Close, which signal the peer first.
+	// 4. Create Conduit in the Manager. It lives under link.Context() (see the
+	// context list at establishConduit), not under owner.ctx: ending a conduit's
+	// context ends its streams at once, while an owner that gives a conduit up
+	// closes it through Conduit.Close so the peer is signalled first.
 	// End the setup span after adding to the manager, so failures in Add are captured.
 	dialerSpan.End()
 	openSpanContext := dialerSpan.SpanContext()
-	con, err := s.Manager.Add(s.ServiceCtx, id, req, rsClient, beforeClose, openSpanContext)
+	con, err := s.Manager.Add(link.Context(), id, req, rsClient, beforeClose, openSpanContext, conduit.WithLink(link, nil))
 	if err != nil {
-		rsClient.Close()
+		conduitCancel()
+		_ = link.Close()
 		return nil, status.Errorf(codes.Internal, "failed to add conduit to manager: %v", err)
 	}
+	added <- con
+	con.AtEntryClose(conduitCancel)
 	close(condReady)
 
 	var serviceLocator *dconpb.ServiceLocator
@@ -330,16 +366,13 @@ func (s *Service) establishConduit(ctx context.Context, req *dconpb.EstablishCon
 			return nil, err
 		}
 		select {
-		case closeErr := <-errChan:
+		case <-con.Lost():
 			con.Close()
-			if closeErr != nil {
-				return nil, status.Errorf(codes.Unavailable, "rsocket connection closed with error: %v", closeErr)
-			}
-			return nil, status.Error(codes.Unavailable, "rsocket connection closed unexpectedly")
+			return nil, connectionLostError(con.LostErr())
 		default:
 		}
 	} else {
-		serviceLocator, err = s.waitForReverseConduitLocator(ctx, metadataPush, errChan)
+		serviceLocator, err = s.waitForReverseConduitLocator(ctx, con, metadataPush)
 		if err != nil {
 			con.Close()
 			return nil, err
@@ -415,7 +448,7 @@ func (r *closeTrackingRSocket) OnClose(fn func(error)) {
 	r.mu.Unlock()
 }
 
-func (s *Service) reverseConduitAcceptor(connCtx context.Context, id string, destinationEndpoint string, condReady <-chan struct{}, metadataPush chan<- payload.Payload) func(context.Context, rsocket.RSocket) rsocket.RSocket {
+func (s *Service) reverseConduitAcceptor(conduitCtx context.Context, id string, destinationEndpoint string, condReady <-chan struct{}, metadataPush chan<- payload.Payload) func(context.Context, rsocket.RSocket) rsocket.RSocket {
 	return func(_ context.Context, _ rsocket.RSocket) rsocket.RSocket {
 		return rsocket.NewAbstractSocket(
 			rsocket.RequestChannel(func(incoming flux.Flux) flux.Flux {
@@ -425,13 +458,13 @@ func (s *Service) reverseConduitAcceptor(connCtx context.Context, id string, des
 					if err != nil {
 						// No Flux is failed: an ERROR frame is not safe on a
 						// stream. The stream is refused with the RST marker.
-						slog.WarnContext(connCtx, "Reverse conduit is gone, refusing the stream", "id", id, "error", err)
-						return rxconn.Refuse(connCtx, incoming, nil)
+						slog.WarnContext(conduitCtx, "Reverse conduit is gone, refusing the stream", "id", id, "error", err)
+						return rxconn.Refuse(conduitCtx, incoming, nil)
 					}
 					return conduit.AcceptStream(c, destinationEndpoint, incoming)
-				case <-connCtx.Done():
-					slog.WarnContext(connCtx, "Connection closed before the conduit was ready, refusing the stream", "id", id)
-					return rxconn.Refuse(connCtx, incoming, nil)
+				case <-conduitCtx.Done():
+					slog.WarnContext(conduitCtx, "Connection closed before the conduit was ready, refusing the stream", "id", id)
+					return rxconn.Refuse(conduitCtx, incoming, nil)
 				}
 			}),
 			rsocket.MetadataPush(func(msg payload.Payload) {
@@ -441,30 +474,25 @@ func (s *Service) reverseConduitAcceptor(connCtx context.Context, id string, des
 	}
 }
 
-// startRSocketClient connects to the acceptor. The connection lives under the
-// context of the service; only the attempt to open it also ends with
-// ownerCtx. A connection must not be closed under its streams, so a conduit
-// whose owner is gone is closed in the steps of Conduit.Close, not by ending
-// the context of its connection.
-func (s *Service) startRSocketClient(ownerCtx context.Context, id string, req *dconpb.EstablishConduitRequest, setup payload.Payload, condReady <-chan struct{}, metadataPush chan<- payload.Payload, errChan chan<- error) (rsocket.Client, error) {
+// errKeepAliveLifetime is why a conduit lost its connection when the dialer
+// gave the connection up itself.
+var errKeepAliveLifetime = errors.New("nothing was received on the connection for the keep-alive lifetime")
+
+// startRSocketClient connects to the acceptor. Only the dial attempt ends with
+// ownerCtx; see the context list at establishConduit for the contexts of the
+// opened connection.
+func (s *Service) startRSocketClient(ownerCtx context.Context, id string, req *dconpb.EstablishConduitRequest, setup payload.Payload, condReady <-chan struct{}, metadataPush chan<- payload.Payload, link *dcontransport.Link, onDead func()) (rsocket.Client, error) {
 	if err := ownerCtx.Err(); err != nil {
 		return nil, status.Errorf(codes.Canceled, "the owner of the conduit is gone: %v", err)
 	}
-	connCtx, connCancel := context.WithCancel(s.ServiceCtx)
-	tracked := &closeTrackingRSocket{
-		closers: []func(error){
-			func(err error) {
-				select {
-				case errChan <- err:
-				default:
-				}
-			},
-		},
-	}
+	// rsocketCtx is detached from s.ServiceCtx and ends only in OnClose (see
+	// the context list at establishConduit).
+	rsocketCtx, rsocketCancel := context.WithCancel(context.WithoutCancel(s.ServiceCtx))
+	tracked := &closeTrackingRSocket{}
 	builder := rsocket.Connect().
 		Scheduler(requestScheduler(), nil).
 		OnClose(func(err error) {
-			connCancel()
+			rsocketCancel()
 			s.reportIfMismatch(err)
 			tracked.handleClose(err)
 		}).
@@ -474,35 +502,29 @@ func (s *Service) startRSocketClient(ownerCtx context.Context, id string, req *d
 
 	var starter rsocket.ToClientStarter = builder
 	if req.Type == dconpb.EstablishConduitRequest_CONDUIT_TYPE_REVERSE {
-		starter = builder.Acceptor(s.reverseConduitAcceptor(connCtx, id, req.DestinationEndpoint, condReady, metadataPush))
+		starter = builder.Acceptor(s.reverseConduitAcceptor(link.Context(), id, req.DestinationEndpoint, condReady, metadataPush))
 	}
 
 	trans, err := s.NewTransporter()
 	if err != nil {
-		connCancel()
+		rsocketCancel()
 		return nil, status.Errorf(codes.Internal, "failed to create transport: %v", err)
 	}
 
 	// The lifetime runs from the moment the connection opens, so that a
 	// connection that dies before its first frame arrives is given up too.
-	// When the connection is given up, the client is closed: rsocket-go
-	// does not always get there by itself. onDead runs after the connection
-	// has been closed, which makes Start return if it has not yet, so
-	// onDead waits for Start to learn the client.
-	started := make(chan struct{})
-	var rsClient rsocket.Client
-	onDead := func() {
-		<-started
-		if rsClient != nil {
-			_ = rsClient.Close()
-		}
-	}
-	rsClient, err = starter.
-		Transport(endDialWith(ownerCtx, dcontransport.WithLifetimeFromOpen(trans, s.keepAliveLifetime, onDead))).
-		Start(s.ServiceCtx)
-	close(started)
+	// When the connection is given up, watchedConn closes the underlying
+	// transport connection (unblocking Transport.Start and LoopWrite) and
+	// invokes onDead to begin closing the conduit.
+	tp := dcontransport.WithLink(
+		dcontransport.WithLifetimeFromOpen(trans, s.keepAliveLifetime, onDead),
+		link,
+	)
+	rsClient, err := starter.
+		Transport(endDialWith(ownerCtx, tp)).
+		Start(rsocketCtx)
 	if err != nil {
-		connCancel()
+		rsocketCancel()
 		s.reportIfMismatch(err)
 		return nil, status.Errorf(codes.Unavailable, "failed to connect to acceptor: %v", err)
 	}
@@ -557,7 +579,14 @@ func (s *Service) startForwardConduit(ctx context.Context, con *conduit.Conduit,
 	return serviceLocator, nil
 }
 
-func (s *Service) waitForReverseConduitLocator(ctx context.Context, metadataPush <-chan payload.Payload, errChan <-chan error) (*dconpb.ServiceLocator, error) {
+func connectionLostError(err error) error {
+	if err != nil {
+		return status.Errorf(codes.Unavailable, "rsocket connection closed with error: %v", err)
+	}
+	return status.Error(codes.Unavailable, "rsocket connection closed unexpectedly")
+}
+
+func (s *Service) waitForReverseConduitLocator(ctx context.Context, con *conduit.Conduit, metadataPush <-chan payload.Payload) (*dconpb.ServiceLocator, error) {
 	// 5. If it is a reverse conduit, wait for metadata push from acceptor.
 	select {
 	case msg := <-metadataPush:
@@ -572,11 +601,8 @@ func (s *Service) waitForReverseConduitLocator(ctx context.Context, metadataPush
 		return pushResp.ServiceLocator, nil
 	case <-ctx.Done():
 		return nil, status.Errorf(codes.DeadlineExceeded, "timed out waiting for metadata push from acceptor")
-	case err := <-errChan:
-		if err != nil {
-			return nil, status.Errorf(codes.Unavailable, "rsocket connection closed with error: %v", err)
-		}
-		return nil, status.Errorf(codes.Unavailable, "rsocket connection closed unexpectedly")
+	case <-con.Lost():
+		return nil, connectionLostError(con.LostErr())
 	}
 }
 

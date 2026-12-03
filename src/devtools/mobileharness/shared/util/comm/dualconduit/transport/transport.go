@@ -233,8 +233,14 @@ type watchedConn struct {
 	// addr is the address of the connection, if it has one. It is read
 	// once, before rsocket-go has the connection: Addr of rsocket-go's
 	// TCPConn copies the whole struct, which the client setup writes to.
-	addr  string
-	watch *idleWatch
+	addr      string
+	watch     *idleWatch
+	closeOnce sync.Once
+	closeErr  error
+	// pendingMu guards pendingReqN: REQUEST_N frames accepted by Conn.Write
+	// (e.g. buffered inside TCPConn's bufio.Writer) since the last Flush.
+	pendingMu   sync.Mutex
+	pendingReqN []core.WriteableFrame
 }
 
 // newWatchedConn wraps conn. It must be called before rsocket-go has conn.
@@ -250,12 +256,19 @@ func newWatchedConn(conn transport.Conn, onDead func()) *watchedConn {
 	addr := c.addr
 	c.watch = newIdleWatch(func(lifetime time.Duration) {
 		slog.WarnContext(context.Background(), "Nothing was received on the connection for the keep-alive lifetime, closing it", "lifetime", lifetime, "addr", addr)
-		_ = conn.Close()
+		_ = c.closeUnderlying()
 		if onDead != nil {
 			go onDead()
 		}
 	})
 	return c
+}
+
+func (c *watchedConn) closeUnderlying() error {
+	c.closeOnce.Do(func() {
+		c.closeErr = c.Conn.Close()
+	})
+	return c.closeErr
 }
 
 // Watch starts the lifetime: from now on the connection is given up when
@@ -273,16 +286,167 @@ func (c *watchedConn) Read() (core.BufferedFrame, error) {
 	return f, err
 }
 
+// Write writes a frame.
+//
+// When a write, or the Flush after it on a buffered transport, fails,
+// rsocket-go moves the frame into its resume backlog without calling Done.
+// For a REQUEST_N frame, the goroutine that sent it waits for Done inside
+// OnSubscribe while holding unicastProcessor.subscribed, and
+// DuplexConnection.Close waits on subscribed before it clears the backlog, so
+// Close never returns.
+//
+// So Write calls Done on a REQUEST_N frame whose write fails, and remembers
+// one whose write succeeds until the next Flush. Flush calls Done on the
+// remembered frames if it fails, and forgets them either way.
+//
+// REQUEST_N frames are not pooled and a second Done does nothing. Payload
+// frames must not get Done here: Done returns them to a global sync.Pool
+// while they are still in the backlog, and rsocket-go would later clear a
+// frame another connection is using.
+func (c *watchedConn) Write(frame core.WriteableFrame) error {
+	err := c.Conn.Write(frame)
+	if frame.Header().Type() == core.FrameTypeRequestN {
+		if err != nil {
+			frame.Done()
+		} else {
+			c.pendingMu.Lock()
+			c.pendingReqN = append(c.pendingReqN, frame)
+			c.pendingMu.Unlock()
+		}
+	}
+	return err
+}
+
+// Flush flushes buffered frames. If the flush fails, any REQUEST_N frames
+// buffered since the previous Flush are marked Done; see Write.
+func (c *watchedConn) Flush() error {
+	err := c.Conn.Flush()
+	var pending []core.WriteableFrame
+	c.pendingMu.Lock()
+	if len(c.pendingReqN) > 0 {
+		if err != nil {
+			pending = append(pending, c.pendingReqN...)
+		}
+		clear(c.pendingReqN)
+		c.pendingReqN = c.pendingReqN[:0]
+	}
+	c.pendingMu.Unlock()
+	for _, f := range pending {
+		f.Done()
+	}
+	return err
+}
+
 // Close closes the connection. A connection that is closed this way is not
 // given up any more, so its owner is not told.
 func (c *watchedConn) Close() error {
 	c.watch.Stop()
-	return c.Conn.Close()
+	return c.closeUnderlying()
 }
 
 // Addr returns the address of the underlying connection, if it has one.
 func (c *watchedConn) Addr() string {
 	return c.addr
+}
+
+// Link is what the owner of a connection holds for it. It is made with the
+// connection, before its owner (such as a conduit) exists.
+//
+// Each connection has two contexts: the lifecycle context returned by Context,
+// and the context passed to rsocket-go. On a server, the lifecycle context
+// ends on server shutdown, when the keep-alive lifetime runs out, and when the
+// connection's handling returns. The context passed to rsocket-go ends only
+// when the handling returns, so rsocket-go's write loop can fail its pending
+// writes after the connection is closed.
+type Link struct {
+	onFlush atomic.Pointer[func()] // set by the owner later; until then a flush calls nothing
+	close   func() error           // closes the connection under rsocket-go
+	ctx     context.Context        // ends when the connection is given up or its handling returns
+}
+
+// NewLink returns a Link with lifecycle context ctx. A client passes it to
+// WithLink so the dial fills in Close when the connection opens.
+func NewLink(ctx context.Context) *Link {
+	return &Link{ctx: ctx}
+}
+
+// OnFlush sets the function to call after each successful Flush. fn runs on
+// the goroutine of rsocket-go that writes the connection, so it must not wait.
+// A flush can also come from another goroutine, so fn must be safe to call
+// from more than one.
+func (l *Link) OnFlush(fn func()) {
+	l.onFlush.Store(&fn)
+}
+
+func (l *Link) flushed() {
+	if fn := l.onFlush.Load(); fn != nil {
+		(*fn)()
+	}
+}
+
+// Close closes the connection under rsocket-go so rsocket-go's read and write
+// loops unblock and drain pending frames before DuplexConnection.Close runs.
+func (l *Link) Close() error {
+	return l.close()
+}
+
+// Context returns the lifecycle context of the connection. See Link.
+func (l *Link) Context() context.Context {
+	return l.ctx
+}
+
+// flushHookConn is a connection that tells its Link each time it has been
+// flushed. It does nothing else: the lifetime of the connection is the job of
+// watchedConn, and the write lock that of lockedConn.
+//
+// rsocket-go calls Flush on its connection when it has written frames of its
+// send queue. That call comes from the core of rsocket-go and not from the
+// connection below, so it is the same for every transport.
+type flushHookConn struct {
+	transport.Conn
+	link *Link
+}
+
+// Flush flushes the connection and, if the flush succeeded, tells the Link.
+func (c *flushHookConn) Flush() error {
+	err := c.Conn.Flush()
+	if err == nil {
+		c.link.flushed()
+	}
+	return err
+}
+
+// Addr returns the address of the underlying connection, if it has one.
+func (c *flushHookConn) Addr() string {
+	if ac, ok := c.Conn.(transport.AddrConn); ok {
+		return ac.Addr()
+	}
+	return ""
+}
+
+// WithLink returns a ClientTransporter that attaches link to each opened
+// connection. It records the opened connection's Close in link and wraps the
+// connection with flushHookConn. When stacked outside WithLifetimeFromOpen,
+// link.Close closes the watchedConn and stops its watch.
+func WithLink(dial transport.ClientTransporter, link *Link) transport.ClientTransporter {
+	return func(ctx context.Context) (*transport.Transport, error) {
+		tp, err := dial(ctx)
+		if err != nil {
+			return nil, err
+		}
+		link.close = tp.Connection().Close
+		return transport.NewTransport(&flushHookConn{Conn: tp.Connection(), link: link}), nil
+	}
+}
+
+// linkKey is the key of the Link in the context of a server connection.
+type linkKey struct{}
+
+// LinkFromContext returns the Link of the server connection whose context ctx
+// is. Precondition: ctx comes from a ServerTransporter wrapped with
+// WithClientLifetime. See Link for the two contexts of a connection.
+func LinkFromContext(ctx context.Context) *Link {
+	return ctx.Value(linkKey{}).(*Link)
 }
 
 // WithLifetimeFromOpen returns a ClientTransporter whose connections are
@@ -335,14 +499,21 @@ type clientLifetimeServerTransport struct {
 // Accept registers acceptor for the incoming connections.
 func (s *clientLifetimeServerTransport) Accept(acceptor transport.ServerTransportAcceptor) {
 	s.ServerTransport.Accept(func(ctx context.Context, tp *transport.Transport, onClose func(*transport.Transport)) {
-		// The context of the connection. rsocket-go hands it to the handler
-		// of the SETUP frame and runs the write loop of the connection
-		// under it.
-		connCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		conn := &setupLifetimeConn{watchedConn: newWatchedConn(tp.Connection(), cancel), awaitingSetup: true}
+		// rsocketCtx stays open for rsocket-go's LoopWrite and Transport.Start
+		// until acceptor returns; lifecycleCtx ends earlier, with the
+		// connection (see Link).
+		lifecycleCtx, cancelLifecycle := context.WithCancel(ctx)
+		defer cancelLifecycle()
+		rsocketCtx, cancelRSocket := context.WithCancel(context.WithoutCancel(ctx))
+		defer cancelRSocket()
+		conn := &setupLifetimeConn{watchedConn: newWatchedConn(tp.Connection(), cancelLifecycle), awaitingSetup: true}
+		stopShutdown := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		defer stopShutdown()
+		// The SETUP handler finds the Link of the connection here.
+		link := &Link{close: conn.Close, ctx: lifecycleCtx}
+		rsocketCtx = context.WithValue(rsocketCtx, linkKey{}, link)
 		// The server transport keeps track of tp, the transport it created.
-		acceptor(connCtx, transport.NewTransport(conn), func(*transport.Transport) { onClose(tp) })
+		acceptor(rsocketCtx, transport.NewTransport(&flushHookConn{Conn: conn, link: link}), func(*transport.Transport) { onClose(tp) })
 	})
 }
 
@@ -351,9 +522,9 @@ func (s *clientLifetimeServerTransport) Accept(acceptor transport.ServerTranspor
 // their client names in SETUP, counted from the moment the SETUP frame
 // arrives. See watchedConn for what rsocket-go leaves open.
 //
-// Each connection has a context of its own, which ends when the connection
-// is given up or its handling has returned. It is the context that the
-// handler of the SETUP frame is called with.
+// Each connection's SETUP handler receives rsocket-go's context, carrying a
+// Link (see LinkFromContext) whose Context is the connection's lifecycle
+// context; see Link for the two contexts.
 func WithClientLifetime(serve transport.ServerTransporter) transport.ServerTransporter {
 	return func(ctx context.Context) (transport.ServerTransport, error) {
 		st, err := serve(ctx)

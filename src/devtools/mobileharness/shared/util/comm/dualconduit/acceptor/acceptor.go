@@ -45,7 +45,10 @@ type Service struct {
 	deregisterEndpoint func(ctx context.Context, req *dconpb.EstablishConduitRequest, dynamicPort int) error
 }
 
-// New creates a new Service with a initialized conduit.Manager and ServerTransporter.
+// New creates a new Service with an initialized conduit.Manager and a
+// ServerTransporter wrapped with transport.WithClientLifetime. Wrapping with
+// WithClientLifetime is a precondition of Run: its SETUP handler expects every
+// connection context to carry a transport.Link.
 func New(newTransporter func() (rsockettransport.ServerTransporter, error), meshServer *mesh.Server, reverseForwardAddress string) (*Service, error) {
 	transporter, err := newTransporter()
 	if err != nil {
@@ -85,6 +88,8 @@ func (s *Service) DeregisterEndpoint(ctx context.Context, req *dconpb.EstablishC
 }
 
 // Run starts the Acceptor service, listening for incoming RSocket connections.
+// s.serverTransporter must be wrapped with transport.WithClientLifetime (as
+// New does) so each connection context carries a transport.Link.
 func (s *Service) Run(ctx context.Context) error {
 	slog.InfoContext(ctx, "Acceptor starting up")
 
@@ -107,8 +112,8 @@ func (s *Service) Run(ctx context.Context) error {
 		switch {
 		case protocolVersion == version.ProtocolVersion:
 		case protocolVersion >= version.MinProtocolVersion && protocolVersion < version.ProtocolVersion:
-			// Protocol 0 support: a dialer of an older protocol that this
-			// acceptor still serves is served in that protocol.
+			// A dialer of an older protocol that this acceptor still serves
+			// is served in that protocol.
 			slog.WarnContext(ctx, "Dialer speaks an older DualConduit protocol and is served with it. Upgrade the dialer",
 				"id", conduitID, "instance_id", req.GetInstanceId(), "type", req.GetType().String(),
 				"dialer_protocol", protocolVersion, "acceptor_protocol", version.ProtocolVersion, "acceptor_version", version.Version)
@@ -134,7 +139,12 @@ func (s *Service) Run(ctx context.Context) error {
 			),
 		)
 
-		con, err := s.Manager.Add(ctx, conduitID, req, rs, nil, acceptorSpan.SpanContext())
+		link := dcontransport.LinkFromContext(ctx)
+		con, err := s.Manager.Add(
+			link.Context(), conduitID, req, rs, nil, acceptorSpan.SpanContext(),
+			conduit.WithProtocol(protocolVersion),
+			conduit.WithLink(link, ctx.Done()),
+		)
 		if err != nil {
 			slog.ErrorContext(extractedCtx, "Failed to add conduit", "id", conduitID, "error", err)
 			acceptorSpan.RecordError(err)
@@ -143,17 +153,15 @@ func (s *Service) Run(ctx context.Context) error {
 			return nil, err
 		}
 		acceptorSpan.End()
-		// Protocol 0 support.
-		con.SetPeerProtocol(protocolVersion)
 
 		if req.Type == dconpb.EstablishConduitRequest_CONDUIT_TYPE_REVERSE {
-			responder, err := s.handleReverseConduit(ctx, conduitID, req, rs, con)
+			responder, err := s.handleReverseConduit(con, req, rs)
 			if err != nil {
-				slog.ErrorContext(ctx, "Refusing reverse conduit", "id", conduitID, "error", err)
+				slog.ErrorContext(extractedCtx, "Refusing reverse conduit", "id", conduitID, "error", err)
+				return nil, err
 			}
-			return responder, err
+			return responder, nil
 		}
-
 		return s.handleForwardConduit(con, req), nil
 	}
 
@@ -228,7 +236,7 @@ func (loopListener) Close() error { return nil }
 // connection, but its handling returns, which ends the context of the
 // connection: the conduit lives under that context and closes with it, and
 // closes what is registered here.
-func (s *Service) handleReverseConduit(ctx context.Context, conduitID string, req *dconpb.EstablishConduitRequest, rs rsocket.CloseableRSocket, con *conduit.Conduit) (rsocket.RSocket, error) {
+func (s *Service) handleReverseConduit(con *conduit.Conduit, req *dconpb.EstablishConduitRequest, rs rsocket.CloseableRSocket) (rsocket.RSocket, error) {
 	addr := ":0" // ":0" tells the OS to pick a free port
 	if req.EntryPort != 0 {
 		addr = fmt.Sprintf(":%d", req.EntryPort)
@@ -269,24 +277,24 @@ func (s *Service) handleReverseConduit(ctx context.Context, conduitID string, re
 		return nil, fmt.Errorf("unsupported protocol %v for a reverse conduit", req.Protocol)
 	}
 
-	logicalName, err := s.registerEndpoint(ctx, req, dynamicPort)
+	logicalName, err := s.registerEndpoint(con.Context(), req, dynamicPort)
 	if err != nil {
 		return nil, fmt.Errorf("failed to register the endpoint in the mesh: %v", err)
 	}
 	// The endpoint leaves the mesh in the step of closing that ends the
 	// context of the conduit, so that the mesh does not route clients to a
-	// conduit that is closing. ctx is the context of the connection, which
-	// may have ended by then, so the call has a context of its own.
+	// conduit that is closing. con.Context() has already ended here, so the
+	// call detaches cancellation and uses deregisterTimeout.
 	con.AtEntryClose(func() {
-		deregisterCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deregisterTimeout)
+		deregisterCtx, cancel := context.WithTimeout(context.WithoutCancel(con.Context()), deregisterTimeout)
 		defer cancel()
 		if err := s.deregisterEndpoint(deregisterCtx, req, dynamicPort); err != nil {
-			slog.ErrorContext(ctx, "Service deregister failed", "id", conduitID, "error", err)
+			slog.ErrorContext(con.Context(), "Service deregister failed", "id", con.ID, "error", err)
 		}
 	})
 
 	metadata, err := proto.Marshal(&dconpb.EstablishConduitResponse{
-		ConduitId:      conduitID,
+		ConduitId:      con.ID,
 		ServiceLocator: newLocator(logicalName),
 	})
 	if err != nil {
@@ -301,13 +309,13 @@ func (s *Service) handleReverseConduit(ctx context.Context, conduitID string, re
 		if err := conduit.StartListeningLoop(con, func() (net.Listener, error) {
 			return loopListener{lis}, nil
 		}); err != nil {
-			slog.ErrorContext(ctx, "StartListeningLoop error", "id", conduitID, "error", err)
+			slog.ErrorContext(con.Context(), "StartListeningLoop error", "id", con.ID, "error", err)
 		}
 	}()
 
 	// For Reverse conduits, the Acceptor is the Requester, but we listen for CLOSE signal.
 	return rsocket.NewAbstractSocket(
-		rsocket.MetadataPush(closeSignalHandler(ctx, conduitID, con)),
+		rsocket.MetadataPush(closeSignalHandler(con)),
 	), nil
 }
 
@@ -315,11 +323,11 @@ func (s *Service) handleReverseConduit(ctx context.Context, conduitID string, re
 // reverse conduit. The CLOSE signal of the dialer starts closing the conduit.
 // The handler runs on a goroutine of rsocket-go, so it does not wait for the
 // conduit to close.
-func closeSignalHandler(ctx context.Context, conduitID string, con *conduit.Conduit) func(payload.Payload) {
+func closeSignalHandler(con *conduit.Conduit) func(payload.Payload) {
 	return func(msg payload.Payload) {
 		metadata, ok := msg.Metadata()
 		if ok && string(metadata) == "CLOSE" {
-			slog.InfoContext(ctx, "Received CLOSE signal from Dialer", "id", conduitID)
+			slog.InfoContext(con.Context(), "Received CLOSE signal from Dialer", "id", con.ID)
 			con.BeginClose()
 		}
 	}

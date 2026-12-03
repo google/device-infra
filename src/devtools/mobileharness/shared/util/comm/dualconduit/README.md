@@ -36,6 +36,10 @@ mesh network (xDS server).
 
     *   Port `7878` is the RSocket server port.
     *   Port `18000` is the xDS gRPC server port.
+    *   `--stream_window_mib` (optional, default `32`, range `1` to `65536`;
+        falls back to the `DCON_STREAM_WINDOW_MIB` environment variable when
+        not set on the command line) sets the per-stream receive window in MiB
+        for protocol version 2 conduits.
     *   `-p` publishes these ports on all host interfaces. To keep them on the
         local machine, use `-p 127.0.0.1:7878:7878 -p 127.0.0.1:18000:18000`.
 
@@ -91,6 +95,10 @@ The Dialer connects to the Acceptor and can establish conduits.
         port `7878`.
     *   `--forward_address` (optional) specifies the IP address to listen on for
         forward conduits (e.g., `127.0.0.1` (default) or `0.0.0.0`).
+    *   `--stream_window_mib` (optional, default `32`, range `1` to `65536`;
+        falls back to the `DCON_STREAM_WINDOW_MIB` environment variable when
+        not set on the command line) sets the per-stream receive window in MiB
+        for protocol version 2 conduits.
 
 ### Establishing a Conduit or a Session
 
@@ -208,21 +216,29 @@ socat TCP-LISTEN:local-port,reuseaddr,fork OPENSSL:envoy-proxy:port,verify=0,sni
 ## Compatibility between Dialer and Acceptor
 
 The Dialer and the Acceptor of a conduit should speak the same protocol version
-(`ProtocolVersion` in `version/version.go`). Versions 0.1.2 and older speak
-protocol version 0, and versions 0.2.0 and 0.2.1 speak protocol version 1. The
-Dialer sends its protocol version when it sets up a conduit, and the Acceptor
-compares it with its own:
+(`ProtocolVersion` in `version/version.go`):
 
-*   A Dialer of an older protocol version that the Acceptor still serves is
-    served in that version, and the Acceptor logs a warning. A Dialer of version
-    0.1.2 or older keeps working as it did before the Acceptor was upgraded, and
-    gets the behavior of the new version when it is upgraded itself.
-*   Any other Dialer whose protocol version differs is refused with an error
-    that says which side to upgrade. The Dialer logs the error and exits.
+*   Versions `0.1.2` and older speak protocol version `0`.
+*   Versions `0.2.0` and `0.2.1` speak protocol version `1`.
+*   Version `0.3.0` speaks protocol version `2` (per-stream flow control).
 
-When upgrading across a protocol version, upgrade the Acceptor first and then
-its Dialers. An Acceptor of version 0.1.2 or older does not compare versions, so
-a newer Dialer that connects to it is not told about the mismatch.
+The Dialer sends its protocol version when it sets up a conduit, and the
+Acceptor compares it with its own:
+
+*   A Dialer of an older protocol version that the Acceptor still serves
+    (versions `0`, `1`, and `2` on a `0.3.0` Acceptor) is served in that
+    version, and the Acceptor logs a warning for older versions. Older Dialers
+    keep working as they did before the Acceptor was upgraded, and get
+    per-stream flow control once upgraded to `0.3.0`.
+*   Any other Dialer whose protocol version differs (for example, a `0.3.0`
+    Dialer connecting to a `0.2.x` Acceptor) is refused with an error that says
+    which side to upgrade. The Dialer logs the error and exits.
+
+When upgrading across a protocol version, always upgrade the Acceptor first and
+then its Dialers. An Acceptor of version `0.1.2` or older does not compare
+protocol versions and never sends flow-control window updates, so a `0.3.0`
+Dialer connected to a `0.1.x` Acceptor stalls every stream after its opening
+payload without reporting an error.
 
 ## Tearing Down a Conduit or a Session
 

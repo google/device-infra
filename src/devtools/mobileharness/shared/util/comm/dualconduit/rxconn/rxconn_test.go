@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"strings"
@@ -31,7 +33,8 @@ type fakePeer struct {
 	// in carries what the remote side sends to the Conn.
 	in flux.Processor
 	// sent receives what the Conn sends to the remote side: "data:<bytes>",
-	// "FIN", "RST", "marker:<metadata>" or "complete".
+	// "FIN", "RST", "WND:<limit>", "open:<limit>:<bytes>" for the payload
+	// that opens a stream of protocol 2, "marker:<metadata>" or "complete".
 	sent chan string
 	// opened is closed when a Requester Conn creates the stream.
 	opened chan struct{}
@@ -80,10 +83,17 @@ func (p *fakePeer) subscribe(out flux.Flux, n int) {
 }
 
 func describe(pl payload.Payload) string {
+	meta, _ := pl.Metadata()
+	if limit, ok := parseWND(meta); ok && bytes.HasPrefix(meta, markerWND) {
+		// A payload with data and a limit opens a stream of protocol 2.
+		if data := pl.Data(); len(data) > 0 {
+			return fmt.Sprintf("open:%d:%s", limit, data)
+		}
+		return fmt.Sprintf("WND:%d", limit)
+	}
 	if data := pl.Data(); len(data) > 0 {
 		return "data:" + string(data)
 	}
-	meta, _ := pl.Metadata()
 	switch string(meta) {
 	case "dcon:fin":
 		return "FIN"
@@ -185,7 +195,13 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(func() {
 		cancel()
 		if h.conn != nil {
-			_ = waitReturns(h.conn, waitTime)
+			// When its context has ended, a stream ends without its remote
+			// side. Wait returns only when the goroutines that move the data
+			// of the stream have returned, so this also checks that none of
+			// them is left over.
+			if !waitReturns(h.conn, waitTime) {
+				t.Errorf("Wait() did not return within %v of the end of the context of the stream", waitTime)
+			}
 			if got := h.conn.InvalidEvents(); got != h.wantInvalid {
 				t.Errorf("Conn.InvalidEvents() = %d, want %d", got, h.wantInvalid)
 			}
@@ -198,11 +214,7 @@ func newHarness(t *testing.T) *harness {
 func newRequester(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t)
-	conn, err := Open(h.ctx, h.sock, h.peer.open, WithConduit("test"))
-	if err != nil {
-		t.Fatalf("Open() unexpected error: %v", err)
-	}
-	h.conn = conn
+	h.conn = Open(h.ctx, h.sock, h.peer.open, WithConduit("test"))
 	h.requester = true
 	return h
 }
@@ -211,10 +223,7 @@ func newRequester(t *testing.T) *harness {
 func newResponder(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t)
-	conn, out, err := Accept(h.ctx, h.sock, h.peer.incoming(), WithConduit("test"))
-	if err != nil {
-		t.Fatalf("Accept() unexpected error: %v", err)
-	}
+	conn, out := Accept(h.ctx, h.sock, h.peer.incoming(), WithConduit("test"))
 	h.conn = conn
 	// rsocket-go subscribes with the request of the Requester, which travels
 	// with the first payload.
@@ -240,6 +249,7 @@ func (h *harness) reach(s State) {
 		h.peer.mustReceive("data:hello")
 		h.peer.confirm()
 	}
+	running := runningOf(h.conn)
 	switch s {
 	case StateHalfClosedLocal:
 		if err := h.local.CloseWrite(); err != nil {
@@ -257,6 +267,30 @@ func (h *harness) reach(s State) {
 	if got := waitState(h.conn, s); got != s {
 		h.t.Fatalf("reach(%v): State() = %v, want %v", s, got, s)
 	}
+	if s == StateHalfClosedRemote {
+		waitWriterReturned(h.t, h.conn, running)
+	}
+}
+
+// runningOf returns the current lifetime hold count of conn (the state
+// machine hold, the inbound Flux hold, plus each running data goroutine).
+func runningOf(conn *Conn) int {
+	return conn.life.count()
+}
+
+// waitWriterReturned waits until the writer of conn has returned after the
+// end of the inbound data. before is runningOf(conn) from before the end was
+// sent. A Conn changes its state first and shuts its local socket after
+// that, so the state alone does not say that the local peer has been sent
+// the end. The writer returns when it has shut the socket.
+func waitWriterReturned(t *testing.T, conn *Conn, before int) {
+	t.Helper()
+	for deadline := time.Now().Add(waitTime); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if runningOf(conn) == before-1 {
+			return
+		}
+	}
+	t.Fatalf("the writer did not return within %v of the end of the inbound data: lifetime holds = %d, want %d", waitTime, runningOf(conn), before-1)
 }
 
 // inject makes ev happen.
@@ -405,12 +439,13 @@ func TestTransitions(t *testing.T) {
 		{state: hcl, ev: evCClose, localEnd: "reset", next: clo},
 
 		// In HALF_CLOSED_REMOTE the local peer has "tail" unread and has
-		// already received a FIN; TestHalfClosedRemote_ResetVsCleanClose
-		// distinguishes localReset (evRRst) from localClose (evRFail, evCClose).
+		// already received a FIN; evRRst calls localReset (so whether the peer
+		// sees "tail"+eof or reset depends on loopback FIN-ACK timing;
+		// TestHalfClosedRemote_ResetVsCleanClose tests localReset vs localClose).
 		{state: hcr, ev: evLData, sent: []string{"data:more"}, next: hcr},
 		{state: hcr, ev: evLFin, sent: []string{"FIN", "complete"}, localData: "tail", localEnd: "eof", next: clo},
 		{state: hcr, ev: evLRst, sent: []string{"RST", "complete"}, next: clo},
-		{state: hcr, ev: evRRst, sent: []string{"complete"}, localData: "tail", localEnd: "eof", next: clo},
+		{state: hcr, ev: evRRst, sent: []string{"complete"}, next: clo},
 		{state: hcr, ev: evRFail, localData: "tail", localEnd: "eof", next: clo},
 		{state: hcr, ev: evCClose, localData: "tail", localEnd: "eof", next: clo},
 
@@ -668,10 +703,7 @@ func TestReadOnce_DataAndTerminationInSingleCall(t *testing.T) {
 		_, sock := tcpPair(t)
 		sc := &scriptConn{Conn: sock, reads: []scriptRead{{data: "abc", err: io.EOF}}}
 		p := newFakePeer(t)
-		conn, err := Open(t.Context(), sc, p.open)
-		if err != nil {
-			t.Fatalf("Open() unexpected error: %v", err)
-		}
+		conn := Open(t.Context(), sc, p.open)
 
 		p.mustReceive("data:abc")
 		p.confirm()
@@ -705,15 +737,12 @@ func TestSilenceWakesUnconfirmedRequester(t *testing.T) {
 			_, sock := tcpPair(t)
 			sc := &scriptConn{Conn: sock, reads: []scriptRead{{data: "abc", err: errors.New("boom")}}}
 			p := newFakePeer(t)
-			conn, err := Open(t.Context(), sc, func(out flux.Flux) flux.Flux {
+			conn := Open(t.Context(), sc, func(out flux.Flux) flux.Flux {
 				if tc.subscribeOut {
 					p.subscribe(out, 1)
 				}
 				return p.incoming()
 			})
-			if err != nil {
-				t.Fatalf("Open() unexpected error: %v", err)
-			}
 			if tc.subscribeOut {
 				p.mustReceive("data:abc")
 			}
@@ -738,10 +767,7 @@ func TestLocalWriteErrorSendsRST(t *testing.T) {
 	_, sock := tcpPair(t)
 	sc := &scriptConn{Conn: sock, writeEr: errors.New("broken pipe")}
 	p := newFakePeer(t)
-	conn, out, err := Accept(t.Context(), sc, p.incoming())
-	if err != nil {
-		t.Fatalf("Accept() unexpected error: %v", err)
-	}
+	conn, out := Accept(t.Context(), sc, p.incoming())
 	p.subscribe(out, rx.RequestMax)
 
 	p.send("payload")
@@ -1034,13 +1060,10 @@ func TestSubscribePanicEndsStream(t *testing.T) {
 		t.Parallel()
 		local, sock := tcpPair(t)
 		p := newFakePeer(t)
-		conn, err := Open(t.Context(), sock, func(out flux.Flux) flux.Flux {
+		conn := Open(t.Context(), sock, func(out flux.Flux) flux.Flux {
 			p.subscribe(out, 1)
 			return panicFlux{}
 		})
-		if err != nil {
-			t.Fatalf("Open() unexpected error: %v", err)
-		}
 		if _, err := local.Write([]byte("first")); err != nil {
 			t.Fatalf("local.Write() unexpected error: %v", err)
 		}
@@ -1057,10 +1080,7 @@ func TestSubscribePanicEndsStream(t *testing.T) {
 		t.Parallel()
 		local, sock := tcpPair(t)
 		p := newFakePeer(t)
-		conn, out, err := Accept(t.Context(), sock, panicFlux{})
-		if err != nil {
-			t.Fatalf("Accept() unexpected error: %v", err)
-		}
+		conn, out := Accept(t.Context(), sock, panicFlux{})
 		p.subscribe(out, rx.RequestMax)
 
 		if gotData, gotEnd, err := readLocal(local, 0, true); err != nil || gotData != "" || gotEnd != "reset" {
@@ -1095,13 +1115,10 @@ func TestRequester_SingleUnlimitedRequestConfirms(t *testing.T) {
 	t.Parallel()
 	local, sock := tcpPair(t)
 	p := newFakePeer(t)
-	c, err := Open(t.Context(), sock, func(out flux.Flux) flux.Flux {
+	c := Open(t.Context(), sock, func(out flux.Flux) flux.Flux {
 		p.subscribe(out, rx.RequestMax)
 		return p.incoming()
 	})
-	if err != nil {
-		t.Fatalf("Open() unexpected error: %v", err)
-	}
 	if _, err := local.Write([]byte("one")); err != nil {
 		t.Fatalf("local.Write unexpected error: %v", err)
 	}
@@ -1120,11 +1137,120 @@ func TestRequester_SingleUnlimitedRequestConfirms(t *testing.T) {
 	}
 }
 
-func TestOpenAccept_NilConn(t *testing.T) {
-	if _, err := Open(t.Context(), nil, nil); err == nil {
-		t.Errorf("Open(nil conn) = nil error, want non-nil error")
+func TestLifetime(t *testing.T) {
+	t.Parallel()
+
+	l := newLifetime()
+	if got := l.count(); got != 2 {
+		t.Fatalf("newLifetime().count() = %d, want 2", got)
 	}
-	if _, _, err := Accept(t.Context(), nil, nil); err == nil {
-		t.Errorf("Accept(nil conn) = nil error, want non-nil error")
+	select {
+	case <-l.Wait():
+		t.Fatalf("Wait() closed with 2 holds remaining")
+	default:
 	}
+
+	// Extra holds keep Wait open until every hold is released.
+	l.hold()
+	l.hold()
+	if got := l.count(); got != 4 {
+		t.Fatalf("count() after two holds = %d, want 4", got)
+	}
+	for want := 3; want >= 1; want-- {
+		l.release()
+		if got := l.count(); got != want {
+			t.Fatalf("count() = %d, want %d", got, want)
+		}
+		select {
+		case <-l.Wait():
+			t.Fatalf("Wait() closed with %d holds remaining", want)
+		default:
+		}
+	}
+
+	waiterDone := make(chan struct{})
+	go func() {
+		<-l.Wait()
+		close(waiterDone)
+	}()
+	l.release()
+	select {
+	case <-l.Wait():
+	default:
+		t.Errorf("Wait() still open after final release")
+	}
+	select {
+	case <-waiterDone:
+	case <-time.After(waitTime):
+		t.Errorf("concurrent waiter did not unblock within %v", waitTime)
+	}
+}
+
+func TestInboxStats(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil_receiver", func(t *testing.T) {
+		t.Parallel()
+		s := newInboxStats(nil, 100)
+		if s != nil {
+			t.Fatalf("newInboxStats(nil, 100) = %v, want nil", s)
+		}
+		s.add(50)
+		s.add(-50)
+		s.close()
+	})
+
+	t.Run("threshold_and_close", func(t *testing.T) {
+		t.Parallel()
+		m := &fakeMetrics{}
+		s := newInboxStats(m, 100)
+
+		s.add(60)
+		if got := m.snapshot(); got.inboxBytes != 60 || got.inboxFull != 0 || got.fulls != 0 {
+			t.Errorf("after +60: %+v, want bytes=60 full=0 fulls=0", got)
+		}
+		s.add(40)
+		if got := m.snapshot(); got.inboxBytes != 100 || got.inboxFull != 1 || got.fulls != 1 {
+			t.Errorf("after +40: %+v, want bytes=100 full=1 fulls=1", got)
+		}
+		s.add(20)
+		if got := m.snapshot(); got.inboxBytes != 120 || got.inboxFull != 1 || got.fulls != 1 {
+			t.Errorf("after +20: %+v, want bytes=120 full=1 fulls=1", got)
+		}
+		s.add(-21)
+		if got := m.snapshot(); got.inboxBytes != 99 || got.inboxFull != 0 || got.fulls != 1 {
+			t.Errorf("after -21: %+v, want bytes=99 full=0 fulls=1", got)
+		}
+		s.add(1)
+		if got := m.snapshot(); got.inboxBytes != 100 || got.inboxFull != 1 || got.fulls != 2 {
+			t.Errorf("after +1: %+v, want bytes=100 full=1 fulls=2", got)
+		}
+
+		s.close()
+		if got := m.snapshot(); got.inboxBytes != 0 || got.inboxFull != 0 || got.fulls != 2 {
+			t.Errorf("after close: %+v, want bytes=0 full=0 fulls=2", got)
+		}
+		// Further calls after close do nothing.
+		s.add(200)
+		s.add(-50)
+		s.close()
+		if got := m.snapshot(); got.inboxBytes != 0 || got.inboxFull != 0 || got.fulls != 2 {
+			t.Errorf("after post-close calls: %+v, want bytes=0 full=0 fulls=2", got)
+		}
+	})
+
+	t.Run("never_full_with_max_threshold", func(t *testing.T) {
+		t.Parallel()
+		m := &fakeMetrics{}
+		s := newInboxStats(m, math.MaxInt)
+
+		s.add(1 << 30)
+		if got := m.snapshot(); got.inboxBytes != 1<<30 || got.inboxFull != 0 || got.fulls != 0 {
+			t.Errorf("after +1GiB: %+v, want bytes=1GiB full=0 fulls=0", got)
+		}
+		s.close()
+		if got := m.snapshot(); got.inboxBytes != 0 || got.inboxFull != 0 || got.fulls != 0 {
+			t.Errorf("after close: %+v, want bytes=0 full=0 fulls=0", got)
+		}
+	})
 }

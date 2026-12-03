@@ -27,6 +27,7 @@ go_binary(
     pure = "on",
     deps = [
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/acceptor",
+        "//src/devtools/mobileharness/shared/util/comm/dualconduit/cmd/flagutil",
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/cmd/logutil",
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/cmd/otelutil",
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/mesh",

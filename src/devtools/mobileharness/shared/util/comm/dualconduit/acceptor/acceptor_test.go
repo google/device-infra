@@ -17,6 +17,7 @@ import (
 	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/mesh"
 	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/nettest"
 	dconpb "github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/proto/dconpb"
+	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/rxconn/rxconntest"
 	dcontransport "github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/transport"
 	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/version"
 	"github.com/jjeffcaii/reactor-go/scheduler"
@@ -28,6 +29,11 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 )
+
+// *transport.Link must satisfy the link interface of conduit.WithLink.
+var _ = func(l *dcontransport.Link) conduit.Option {
+	return conduit.WithLink(l, nil)
+}
 
 func startTestAcceptor(t *testing.T) (*Service, string) {
 	t.Helper()
@@ -172,6 +178,16 @@ func TestService_ProtocolVersionAndSetupValidation(t *testing.T) {
 			hasMeta: true,
 		},
 		{
+			// Protocol 1 support.
+			name:      "protocol_1_is_served",
+			conduitID: "proto-1",
+			meta: mustMarshalProto(t, &dconpb.ConduitSetupMetadata{
+				Request:         validReq,
+				ProtocolVersion: 1,
+			}),
+			hasMeta: true,
+		},
+		{
 			name:      "newer_protocol_version",
 			conduitID: "proto-newer",
 			meta: mustMarshalProto(t, &dconpb.ConduitSetupMetadata{
@@ -252,7 +268,7 @@ func TestCloseSignalHandler_OnlyStartsClosing(t *testing.T) {
 	var releaseOnce sync.Once
 	goOn := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(goOn)
-	handler := closeSignalHandler(t.Context(), "c1", con)
+	handler := closeSignalHandler(con)
 
 	handler(payload.New(nil, []byte("NOT-CLOSE")))
 	if got := con.State(); got != conduit.StateActive {
@@ -713,7 +729,7 @@ func testConnectionStalledUnderLoad(t *testing.T, bothWays bool) {
 	// One stream, on which the destination sends to the dialer.
 	var received atomic.Int64
 	out := flux.Create(func(_ context.Context, sink flux.Sink) {
-		sink.Next(payload.New([]byte("go"), nil))
+		sink.Next(payload.New([]byte("go"), rxconntest.WNDMetadata(1<<30)))
 	})
 	client.RequestChannel(out).Subscribe(t.Context(),
 		rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }),
@@ -741,7 +757,7 @@ func testConnectionStalledUnderLoad(t *testing.T, bothWays bool) {
 	// dialer is still heard, and the acceptor then waits to answer it.
 	time.Sleep(lifetime / 6)
 	late := flux.Create(func(_ context.Context, sink flux.Sink) {
-		sink.Next(payload.New([]byte("go"), nil))
+		sink.Next(payload.New([]byte("go"), rxconntest.WNDMetadata(1<<30)))
 	})
 	client.RequestChannel(late).Subscribe(t.Context(),
 		rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }))
@@ -757,102 +773,149 @@ func testConnectionStalledUnderLoad(t *testing.T, bothWays bool) {
 
 // TestConduit_SilentConnectionClosedWhileDestinationDoesNotRead covers a
 // connection that dies while a stream is writing to a destination that does
-// not read: the goroutine that handles the frames of the connection is
-// blocked in that write. The acceptor must still close the conduit when the
-// keep-alive lifetime of the dialer has run out. rsocket-go by itself closes
-// a connection only when its frame handlers have returned.
+// not read. The acceptor must still close the conduit when the keep-alive
+// lifetime of the dialer has run out.
 func TestConduit_SilentConnectionClosedWhileDestinationDoesNotRead(t *testing.T) {
-	const (
-		conduitID = "blocked-destination"
-		lifetime  = 3 * time.Second
-		limit     = 30 * time.Second
-		upload    = 32 << 20
-	)
-	// A destination that accepts connections and never reads.
-	destination, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("net.Listen unexpected error: %v", err)
-	}
-	defer destination.Close()
-	testDone := make(chan struct{})
-	defer close(testDone)
-	go func() {
-		for {
-			conn, err := destination.Accept()
+	// Protocol 1 support: remove protocol 1 from this loop when MinProtocolVersion becomes 2.
+	for _, proto := range []int32{1, version.ProtocolVersion} {
+		t.Run(fmt.Sprintf("protocol_%d", proto), func(t *testing.T) {
+			const (
+				conduitID = "blocked-destination"
+				lifetime  = 3 * time.Second
+				limit     = 30 * time.Second
+			)
+			// On protocol 2, stay within the stream window (32 MiB) so the
+			// upload fills the destination socket buffer and blocks the writer
+			// without triggering a protocol error.
+			upload := 32 << 20
+			if proto >= 2 {
+				upload = 12 << 20
+			}
+			// A destination that accepts connections and never reads.
+			destination, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
-				return
+				t.Fatalf("net.Listen unexpected error: %v", err)
 			}
+			defer destination.Close()
+			testDone := make(chan struct{})
+			defer close(testDone)
+			destAccepted := make(chan struct{}, 1)
 			go func() {
-				defer conn.Close()
-				<-testDone
+				for {
+					conn, err := destination.Accept()
+					if err != nil {
+						return
+					}
+					select {
+					case destAccepted <- struct{}{}:
+					default:
+					}
+					go func() {
+						defer conn.Close()
+						<-testDone
+					}()
+				}
 			}()
-		}
-	}()
-	srv, addr := startTestAcceptor(t)
-	relay := nettest.StartRelay(t, addr)
-	metadata := mustMarshalProto(t, &dconpb.ConduitSetupMetadata{
-		Request: &dconpb.EstablishConduitRequest{
-			Type:                dconpb.EstablishConduitRequest_CONDUIT_TYPE_FORWARD,
-			DestinationEndpoint: destination.Addr().String(),
-		},
-		ProtocolVersion: version.ProtocolVersion,
-	})
-	dial, err := dcontransport.CreateClientTransport(dcontransport.ClientConfig{
-		Target:        relay.Addr,
-		TransportType: dcontransport.TCP,
-	})
-	if err != nil {
-		t.Fatalf("CreateClientTransport() got unexpected error: %v", err)
-	}
-	client, err := rsocket.Connect().
-		KeepAlive(lifetime/12, lifetime/3, 3).
-		SetupPayload(payload.New([]byte(conduitID), metadata)).
-		Transport(dial).
-		Start(t.Context())
-	if err != nil {
-		t.Fatalf("rsocket.Connect() got unexpected error: %v", err)
-	}
-	defer client.Close()
-	// One stream that uploads more than the destination's buffers take.
-	uploaded := make(chan struct{})
-	out := flux.Create(func(_ context.Context, sink flux.Sink) {
-		go func() {
-			// The connection closes under the stream at the end of the test.
-			defer func() { _ = recover() }()
-			chunk := make([]byte, 64<<10)
-			for sent := 0; sent < upload; sent += len(chunk) {
-				sink.Next(payload.New(chunk, nil))
+			srv, addr := startTestAcceptor(t)
+			relay := nettest.StartRelay(t, addr)
+			metadata := mustMarshalProto(t, &dconpb.ConduitSetupMetadata{
+				Request: &dconpb.EstablishConduitRequest{
+					Type:                dconpb.EstablishConduitRequest_CONDUIT_TYPE_FORWARD,
+					DestinationEndpoint: destination.Addr().String(),
+				},
+				ProtocolVersion: proto,
+			})
+			dial, err := dcontransport.CreateClientTransport(dcontransport.ClientConfig{
+				Target:        relay.Addr,
+				TransportType: dcontransport.TCP,
+			})
+			if err != nil {
+				t.Fatalf("CreateClientTransport() got unexpected error: %v", err)
 			}
-			close(uploaded)
-		}()
-	})
-	client.RequestChannel(out).Subscribe(t.Context(),
-		rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }))
-	select {
-	case <-uploaded:
-	case <-time.After(20 * time.Second):
-		t.Fatalf("the upload did not leave the client within 20s")
-	}
-	// Let what is on its way arrive: the acceptor is then blocked in its
-	// write to the destination.
-	time.Sleep(time.Second)
-	open := func() bool {
-		_, err := srv.Manager.Conduit(conduitID)
-		return err == nil
-	}
-	if !open() {
-		t.Fatalf("acceptor has no conduit %q during the upload", conduitID)
-	}
+			client, err := rsocket.Connect().
+				KeepAlive(lifetime/12, lifetime/3, 3).
+				SetupPayload(payload.New([]byte(conduitID), metadata)).
+				Transport(dial).
+				Start(t.Context())
+			if err != nil {
+				t.Fatalf("rsocket.Connect() got unexpected error: %v", err)
+			}
+			defer client.Close()
+			// One stream that uploads more than the destination's buffers take.
+			uploaded := make(chan struct{})
+			gotWND := make(chan struct{}, 1)
+			out := flux.Create(func(_ context.Context, sink flux.Sink) {
+				go func() {
+					// The connection closes under the stream at the end of the test.
+					defer func() { _ = recover() }()
+					if proto >= 2 {
+						sink.Next(payload.New(make([]byte, 32<<10), rxconntest.WNDMetadata(1<<20)))
+						select {
+						case <-gotWND:
+						case <-testDone:
+							return
+						}
+						chunk := make([]byte, 32<<10)
+						for sent := 32 << 10; sent < upload; sent += len(chunk) {
+							sink.Next(payload.New(chunk, nil))
+						}
+					} else {
+						chunk := make([]byte, 64<<10)
+						for sent := 0; sent < upload; sent += len(chunk) {
+							sink.Next(payload.New(chunk, nil))
+						}
+					}
+					close(uploaded)
+				}()
+			})
+			client.RequestChannel(out).Subscribe(t.Context(),
+				rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }),
+				rx.OnNext(func(p payload.Payload) error {
+					if rxconntest.IsWND(p) {
+						select {
+						case gotWND <- struct{}{}:
+						default:
+						}
+					}
+					return nil
+				}),
+			)
+			select {
+			case <-destAccepted:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("destination did not receive a connection within 10s")
+			}
+			select {
+			case <-uploaded:
+			case <-time.After(20 * time.Second):
+				t.Fatalf("the upload did not leave the client within 20s")
+			}
+			// Let what is on its way arrive: the acceptor is then blocked in its
+			// write to the destination.
+			time.Sleep(time.Second)
+			con, err := srv.Manager.Conduit(conduitID)
+			if err != nil {
+				t.Fatalf("acceptor has no conduit %q during the upload", conduitID)
+			}
+			if got := con.ActiveStreams(); got != 1 {
+				t.Fatalf("ActiveStreams() during blocked upload = %d, want 1", got)
+			}
+			open := func() bool {
+				_, err := srv.Manager.Conduit(conduitID)
+				return err == nil
+			}
 
-	relay.Silence()
-	start := time.Now()
-	for open() && time.Since(start) < limit {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if open() {
-		t.Errorf("acceptor still has the conduit %v after its connection went silent during an upload to a destination that does not read, want it closed after the dialer's lifetime of %v", limit, lifetime)
-	} else {
-		t.Logf("acceptor closed the conduit %v after the last frame (lifetime %v)", time.Since(start).Round(10*time.Millisecond), lifetime)
+			relay.Silence()
+			start := time.Now()
+			for open() && time.Since(start) < limit {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if open() {
+				t.Errorf("acceptor still has the conduit %v after its connection went silent during an upload to a destination that does not read, want it closed after the dialer's lifetime of %v", limit, lifetime)
+			} else {
+				t.Logf("acceptor closed the conduit %v after the last frame (lifetime %v)", time.Since(start).Round(10*time.Millisecond), lifetime)
+			}
+		})
 	}
 }
 

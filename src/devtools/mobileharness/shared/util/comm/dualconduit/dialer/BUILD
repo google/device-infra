@@ -68,6 +68,7 @@ go_test(
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/session",
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/transport",
         "@com_github_rsocket_rsocket_go//:rsocket-go",
+        "@com_github_rsocket_rsocket_go//core",
         "@com_github_rsocket_rsocket_go//core/transport",
         "@com_github_rsocket_rsocket_go//payload",
         "@com_github_rsocket_rsocket_go//rx",

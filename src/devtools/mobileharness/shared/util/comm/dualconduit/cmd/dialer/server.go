@@ -73,6 +73,7 @@ func main() {
 	flag.IntVar(&retryMaxAttempts, "retry_max_attempts", 0, "Maximum retry attempts (0 for infinite, 1 for no retry)")
 	flag.DurationVar(&keepAliveTickPeriod, "keep_alive_tick_period", 20*time.Second, "Keep-alive tick period for the dialer connection")
 	flag.DurationVar(&healthCheckPeriod, "health_check_period", 1*time.Minute, "Health check period for checking connection status")
+	resolveStreamWindow := flagutil.RegisterStreamWindow(flag.CommandLine)
 
 	flag.Parse()
 
@@ -81,12 +82,17 @@ func main() {
 		os.Exit(0)
 	}
 
-	slog.InfoContext(context.Background(), "Starting dualconduit-dialer", "version", version.Version)
-
 	if cfg.UseSAToken && cfg.SAKeyFile == "" {
 		slog.ErrorContext(context.Background(), "sa_key_file must be set when use_sa_token is true")
 		os.Exit(1)
 	}
+	streamWindow, err := resolveStreamWindow()
+	if err != nil {
+		slog.ErrorContext(context.Background(), "Invalid stream window", "error", err)
+		os.Exit(1)
+	}
+
+	slog.InfoContext(context.Background(), "Starting dualconduit-dialer", "version", version.Version, "stream_window_mib", streamWindow>>20)
 
 	audience := cfg.AcceptorTarget
 	parsedURL, err := url.Parse(cfg.AcceptorTarget)
@@ -142,6 +148,7 @@ func main() {
 		slog.ErrorContext(dialerCtx, "Invalid keep_alive_tick_period", "error", err)
 		os.Exit(1)
 	}
+	dialerSvc.Manager.SetStreamWindow(streamWindow)
 	go func() {
 		// The acceptor refused the protocol version of this dialer. Trying
 		// again cannot succeed, so the dialer stops instead of retrying.

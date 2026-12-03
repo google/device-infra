@@ -355,10 +355,11 @@ type fakeAddrConn struct {
 
 func (c *fakeAddrConn) Addr() string { return c.addr }
 
-// Both wrappers keep the address of the connection that they wrap.
+// All connection wrappers keep the address of the connection that they wrap.
 var (
 	_ rsockettransport.AddrConn = (*watchedConn)(nil)
 	_ rsockettransport.AddrConn = (*setupLifetimeConn)(nil)
+	_ rsockettransport.AddrConn = (*flushHookConn)(nil)
 )
 
 // started reports whether w has been started, and with which lifetime.
@@ -728,4 +729,630 @@ func TestSetupLifetimeConn_FirstFrameNotSetupStaysUnwatched(t *testing.T) {
 	if c.awaitingSetup {
 		t.Errorf("awaitingSetup = true after the first frame, want false")
 	}
+}
+
+// recordingConn records every call made to a transport.Conn so flushHookConn
+// can be checked without a network.
+type recordingConn struct {
+	mu           sync.Mutex
+	events       []string
+	readFrame    core.BufferedFrame
+	readErr      error
+	writeErr     error
+	flushErr     error
+	deadlineErr  error
+	closeErr     error
+	lastDeadline time.Time
+	lastCounter  *core.TrafficCounter
+	addr         string
+}
+
+func (c *recordingConn) record(ev string) {
+	c.mu.Lock()
+	c.events = append(c.events, ev)
+	c.mu.Unlock()
+}
+
+func (c *recordingConn) Read() (core.BufferedFrame, error) {
+	c.record("read")
+	return c.readFrame, c.readErr
+}
+
+func (c *recordingConn) Write(core.WriteableFrame) error {
+	c.record("write")
+	return c.writeErr
+}
+
+func (c *recordingConn) Flush() error {
+	c.record("flush")
+	return c.flushErr
+}
+
+func (c *recordingConn) SetDeadline(d time.Time) error {
+	c.mu.Lock()
+	c.lastDeadline = d
+	c.events = append(c.events, "deadline")
+	c.mu.Unlock()
+	return c.deadlineErr
+}
+
+func (c *recordingConn) SetCounter(counter *core.TrafficCounter) {
+	c.mu.Lock()
+	c.lastCounter = counter
+	c.events = append(c.events, "counter")
+	c.mu.Unlock()
+}
+
+func (c *recordingConn) Close() error {
+	c.record("close")
+	return c.closeErr
+}
+
+func (c *recordingConn) Addr() string { return c.addr }
+
+func TestLink_ConcurrentOnFlushAndFlush(t *testing.T) {
+	link := NewLink(t.Context())
+	var calls atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 500 {
+			link.OnFlush(func() { calls.Add(1) })
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 500 {
+			link.flushed()
+		}
+	}()
+	wg.Wait()
+
+	before := calls.Load()
+	link.flushed()
+	if got := calls.Load(); got != before+1 {
+		t.Errorf("calls after OnFlush and flushed = %d, want %d", got, before+1)
+	}
+}
+
+func TestFlushHookConn_ForwardsEveryCallAndAddr(t *testing.T) {
+	const wantAddr = "192.0.2.10:7878"
+	frame := keepaliveFrame(t)
+	flushErr := errors.New("flush err")
+	inner := &recordingConn{
+		readFrame: frame,
+		writeErr:  errors.New("write err"),
+		closeErr:  errors.New("close err"),
+		addr:      wantAddr,
+	}
+	link := NewLink(t.Context())
+	fc := &flushHookConn{Conn: inner, link: link}
+
+	// A flush before OnFlush calls nothing, whether Flush succeeds or fails.
+	if err := fc.Flush(); err != nil {
+		t.Fatalf("Flush() before OnFlush err = %v, want nil", err)
+	}
+	inner.flushErr = flushErr
+	if err := fc.Flush(); !errors.Is(err, flushErr) {
+		t.Fatalf("failed Flush() before OnFlush err = %v, want %v", err, flushErr)
+	}
+
+	link.OnFlush(func() { inner.record("hook") })
+
+	// After OnFlush, a failed Flush does not call fn; each successful Flush does.
+	if err := fc.Flush(); !errors.Is(err, flushErr) {
+		t.Errorf("Flush() with error err = %v, want %v", err, flushErr)
+	}
+	inner.flushErr = nil
+
+	gotFrame, err := fc.Read()
+	if err != nil || gotFrame != core.BufferedFrame(frame) {
+		t.Errorf("Read() = (%v, %v), want (%v, nil)", gotFrame, err, frame)
+	}
+	if err := fc.Write(nil); !errors.Is(err, inner.writeErr) {
+		t.Errorf("Write() err = %v, want %v", err, inner.writeErr)
+	}
+	if err := fc.Flush(); err != nil {
+		t.Errorf("first Flush() after OnFlush err = %v, want nil", err)
+	}
+	if err := fc.Flush(); err != nil {
+		t.Errorf("second Flush() after OnFlush err = %v, want nil", err)
+	}
+	dl := time.Now().Add(time.Minute).Round(time.Second)
+	if err := fc.SetDeadline(dl); err != nil {
+		t.Errorf("SetDeadline() err = %v, want nil", err)
+	}
+	counter := core.NewTrafficCounter()
+	fc.SetCounter(counter)
+	if got := fc.Addr(); got != wantAddr {
+		t.Errorf("Addr() = %q, want %q", got, wantAddr)
+	}
+	if err := fc.Close(); !errors.Is(err, inner.closeErr) {
+		t.Errorf("Close() err = %v, want %v", err, inner.closeErr)
+	}
+
+	// Verify hook ran after each successful Flush() and never before OnFlush or after a failed Flush.
+	wantEvents := []string{"flush", "flush", "flush", "read", "write", "flush", "hook", "flush", "hook", "deadline", "counter", "close"}
+	if len(inner.events) != len(wantEvents) {
+		t.Fatalf("events = %v, want %v", inner.events, wantEvents)
+	}
+	for i := range wantEvents {
+		if inner.events[i] != wantEvents[i] {
+			t.Errorf("event[%d] = %q, want %q (all: %v)", i, inner.events[i], wantEvents[i], inner.events)
+		}
+	}
+	if !inner.lastDeadline.Equal(dl) {
+		t.Errorf("lastDeadline = %v, want %v", inner.lastDeadline, dl)
+	}
+	if inner.lastCounter != counter {
+		t.Errorf("lastCounter was not forwarded")
+	}
+
+	// Works with a connection that has no Addr.
+	noAddr := &flushHookConn{Conn: newFakeConn(), link: NewLink(t.Context())}
+	if err := noAddr.Flush(); err != nil {
+		t.Errorf("Flush() without OnFlush err = %v, want nil", err)
+	}
+	if got := noAddr.Addr(); got != "" {
+		t.Errorf("Addr() of a connection without Addr = %q, want %q", got, "")
+	}
+}
+
+// TestLink_RealRSocketOnFlushBothSides checks that WithLink on the dialer side
+// and LinkFromContext on the acceptor side both fire OnFlush on TCP and
+// WebSocket connections.
+func TestLink_RealRSocketOnFlushBothSides(t *testing.T) {
+	for _, typ := range []Transport{TCP, WebSocket} {
+		t.Run(string(typ), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			port := freePort(t)
+			st, err := CreateServerTransport(ServerConfig{Port: port, TransportType: typ})
+			if err != nil {
+				t.Fatalf("CreateServerTransport() unexpected error: %v", err)
+			}
+			var serverFlushes atomic.Int64
+			go func() {
+				_ = rsocket.Receive().
+					Acceptor(func(connCtx context.Context, _ payload.SetupPayload, rs rsocket.CloseableRSocket) (rsocket.RSocket, error) {
+						LinkFromContext(connCtx).OnFlush(func() { serverFlushes.Add(1) })
+						return rsocket.NewAbstractSocket(
+							rsocket.FireAndForget(func(p payload.Payload) {
+								rs.MetadataPush(payload.New(nil, append([]byte(nil), p.Data()...)))
+							}),
+						), nil
+					}).
+					Transport(WithClientLifetime(st)).
+					Serve(ctx)
+			}()
+			addr := fmt.Sprintf("127.0.0.1:%d", port)
+			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				if conn, err := net.Dial("tcp", addr); err == nil {
+					conn.Close()
+					break
+				}
+			}
+
+			target := addr
+			if typ == WebSocket {
+				target = "ws://" + addr
+			}
+			dial, err := CreateClientTransport(ClientConfig{Target: target, TransportType: typ})
+			if err != nil {
+				t.Fatalf("CreateClientTransport() unexpected error: %v", err)
+			}
+			var clientFlushes atomic.Int64
+			clientLink := NewLink(ctx)
+			clientLink.OnFlush(func() { clientFlushes.Add(1) })
+			gotPong := make(chan string, 1)
+			client, err := rsocket.Connect().
+				SetupPayload(payload.New([]byte("hook-test"), nil)).
+				Acceptor(func(context.Context, rsocket.RSocket) rsocket.RSocket {
+					return rsocket.NewAbstractSocket(
+						rsocket.MetadataPush(func(p payload.Payload) {
+							m, _ := p.MetadataUTF8()
+							select {
+							case gotPong <- m:
+							default:
+							}
+						}),
+					)
+				}).
+				Transport(WithLink(dial, clientLink)).
+				Start(ctx)
+			if err != nil {
+				t.Fatalf("rsocket.Connect() unexpected error: %v", err)
+			}
+			defer client.Close()
+			// The SETUP frame has a flush of its own, before the write loop
+			// of rsocket-go runs. It must not count: the gate needs the
+			// flushes of the write loop.
+			clientBase := clientFlushes.Load()
+
+			client.FireAndForget(payload.New([]byte("ping"), nil))
+			select {
+			case got := <-gotPong:
+				if got != "ping" {
+					t.Fatalf("MetadataPush reply = %q, want %q", got, "ping")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("did not receive MetadataPush reply within 5s")
+			}
+			waitFlushes := func(name string, counter *atomic.Int64, base int64) {
+				deadline := time.Now().Add(5 * time.Second)
+				for counter.Load() <= base && time.Now().Before(deadline) {
+					time.Sleep(5 * time.Millisecond)
+				}
+				if got := counter.Load(); got <= base {
+					t.Errorf("%s Link.OnFlush called %d times after FireAndForget/MetadataPush, want more than the %d calls before it", name, got, base)
+				}
+			}
+			waitFlushes("client", &clientFlushes, clientBase)
+			waitFlushes("server", &serverFlushes, 0)
+		})
+	}
+}
+
+func TestWatchedConn_WriteErrorFinishesRequestNOnly(t *testing.T) {
+	wantErr := errors.New("broken pipe")
+	inner := &recordingConn{writeErr: wantErr}
+	wc := newWatchedConn(inner, nil)
+
+	// REQUEST_N frame: Done() must be called on write failure so rsocket-go's
+	// DoOnRequest does not deadlock DuplexConnection.Close.
+	reqN := framing.NewWriteableRequestNFrame(1, 100, 0)
+	reqNDone := false
+	reqN.HandleDone(func() { reqNDone = true })
+	if err := wc.Write(reqN); !errors.Is(err, wantErr) {
+		t.Fatalf("Write(reqN) err = %v, want %v", err, wantErr)
+	}
+	if !reqNDone {
+		t.Errorf("Write(reqN) failure did not call frame.Done()")
+	}
+
+	// Pure Complete payload frame (FlagComplete without FlagNext): Done() must
+	// NOT be called early on error because WriteablePayloadFrame is pooled in a
+	// global sync.Pool and rsocket-go keeps it in sndBacklog until Close().
+	comp := framing.NewWriteablePayloadFrame(1, nil, nil, core.FlagComplete)
+	compDone := false
+	comp.HandleDone(func() { compDone = true })
+	if err := wc.Write(comp); !errors.Is(err, wantErr) {
+		t.Fatalf("Write(complete) err = %v, want %v", err, wantErr)
+	}
+	if compDone {
+		t.Errorf("Write(complete) failure called frame.Done() early, which would double-return a pooled WriteablePayloadFrame")
+	}
+
+	// Normal data payload (FlagNext): Done() must NOT be called early on error.
+	data := framing.NewWriteablePayloadFrame(1, []byte("abc"), nil, core.FlagNext)
+	dataDone := false
+	data.HandleDone(func() { dataDone = true })
+	if err := wc.Write(data); !errors.Is(err, wantErr) {
+		t.Fatalf("Write(data) err = %v, want %v", err, wantErr)
+	}
+	if dataDone {
+		t.Errorf("Write(data) failure called frame.Done() early, want it left for rsocket-go")
+	}
+
+	// Successful write: watchedConn leaves Done() to rsocket-go's Transport.Send.
+	inner.writeErr = nil
+	reqN2 := framing.NewWriteableRequestNFrame(1, 100, 0)
+	reqN2Done := false
+	reqN2.HandleDone(func() { reqN2Done = true })
+	if err := wc.Write(reqN2); err != nil {
+		t.Fatalf("Write(reqN2) err = %v, want nil", err)
+	}
+	if reqN2Done {
+		t.Errorf("successful Write(reqN2) called frame.Done(), want Transport.Send to call it")
+	}
+
+	// Buffered REQUEST_N (Write succeeds, Flush fails — as on TCPConn's
+	// bufio.Writer): Flush must call Done() on REQUEST_N frames written since
+	// the last Flush, and must NOT call Done() on payload frames.
+	flushErr := errors.New("flush broken pipe")
+	inner2 := &recordingConn{flushErr: flushErr}
+	wc2 := newWatchedConn(inner2, nil)
+	tp := rsockettransport.NewTransport(wc2)
+
+	reqN3 := framing.NewWriteableRequestNFrame(2, 100, 0)
+	reqN3Done := false
+	reqN3.HandleDone(func() { reqN3Done = true })
+	if err := tp.Send(reqN3, true); !errors.Is(err, flushErr) {
+		t.Fatalf("Transport.Send(reqN3, true) err = %v, want %v", err, flushErr)
+	}
+	if !reqN3Done {
+		t.Errorf("Transport.Send(reqN3, true) with writeErr=nil and flushErr!=nil did not call frame.Done()")
+	}
+
+	// Payload frame written before a failing Flush must NOT have Done() called.
+	data2 := framing.NewWriteablePayloadFrame(2, []byte("xyz"), nil, core.FlagNext)
+	data2Done := false
+	data2.HandleDone(func() { data2Done = true })
+	if err := tp.Send(data2, true); !errors.Is(err, flushErr) {
+		t.Fatalf("Transport.Send(data2, true) err = %v, want %v", err, flushErr)
+	}
+	if data2Done {
+		t.Errorf("Transport.Send(data2, true) with flushErr!=nil called frame.Done() early")
+	}
+
+	// A successful Flush clears tracked REQUEST_N frames so a later Flush error
+	// does not retain or re-call them.
+	inner2.flushErr = nil
+	reqN4 := framing.NewWriteableRequestNFrame(3, 100, 0)
+	reqN4Calls := 0
+	reqN4.HandleDone(func() { reqN4Calls++ })
+	if err := wc2.Write(reqN4); err != nil {
+		t.Fatalf("Write(reqN4) unexpected error: %v", err)
+	}
+	if err := wc2.Flush(); err != nil {
+		t.Fatalf("Flush() unexpected error: %v", err)
+	}
+	inner2.flushErr = flushErr
+	if err := wc2.Flush(); !errors.Is(err, flushErr) {
+		t.Fatalf("second Flush() err = %v, want %v", err, flushErr)
+	}
+	if reqN4Calls != 0 {
+		t.Errorf("reqN4 Done() called %d times after already-flushed frame, want 0", reqN4Calls)
+	}
+}
+
+func TestLink_CloseOnceAndStopsWatch(t *testing.T) {
+	const lifetime = 50 * time.Millisecond
+	conn := newFakeConn()
+	var dead atomic.Int32
+	baseDial := func(context.Context) (*rsockettransport.Transport, error) {
+		return rsockettransport.NewTransport(conn), nil
+	}
+
+	linkCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	link := NewLink(linkCtx)
+	if got := link.Context(); got != linkCtx {
+		t.Errorf("Link.Context() = %v, want %v", got, linkCtx)
+	}
+
+	dial := WithLink(WithLifetimeFromOpen(baseDial, lifetime, func() { dead.Add(1) }), link)
+	tp, err := dial(t.Context())
+	if err != nil {
+		t.Fatalf("WithLink dial() got unexpected error: %v", err)
+	}
+
+	// Flush before OnFlush calls nothing; after OnFlush each Flush calls fn.
+	if err := tp.Connection().Flush(); err != nil {
+		t.Fatalf("Flush() before OnFlush got unexpected error: %v", err)
+	}
+	var flushes int
+	link.OnFlush(func() { flushes++ })
+	if err := tp.Connection().Flush(); err != nil {
+		t.Fatalf("Flush() after OnFlush got unexpected error: %v", err)
+	}
+	if flushes != 1 {
+		t.Errorf("OnFlush called %d times, want 1", flushes)
+	}
+
+	// Close closes the underlying connection once and stops the idle watch.
+	if err := link.Close(); err != nil {
+		t.Fatalf("first Link.Close() got unexpected error: %v", err)
+	}
+	if err := link.Close(); err != nil {
+		t.Fatalf("second Link.Close() got unexpected error: %v", err)
+	}
+	time.Sleep(4 * lifetime)
+	if got := conn.closes.Load(); got != 1 {
+		t.Errorf("underlying connection closed %d times after two Link.Close() calls, want 1", got)
+	}
+	if got := dead.Load(); got != 0 {
+		t.Errorf("onDead called %d times after Link.Close(), want 0", got)
+	}
+
+	// Dial errors pass through.
+	dialErr := errors.New("dial failed")
+	failDial := WithLink(func(context.Context) (*rsockettransport.Transport, error) {
+		return nil, dialErr
+	}, NewLink(t.Context()))
+	if _, err := failDial(t.Context()); !errors.Is(err, dialErr) {
+		t.Errorf("WithLink(failing dial) err = %v, want %v", err, dialErr)
+	}
+}
+
+// fakeServerTransport captures the ServerTransportAcceptor registered via
+// Accept so tests can drive clientLifetimeServerTransport without a network.
+type fakeServerTransport struct {
+	acceptor rsockettransport.ServerTransportAcceptor
+}
+
+func (f *fakeServerTransport) Close() error { return nil }
+
+func (f *fakeServerTransport) Accept(acceptor rsockettransport.ServerTransportAcceptor) {
+	f.acceptor = acceptor
+}
+
+func (f *fakeServerTransport) Listen(context.Context, chan<- bool) error { return nil }
+
+func TestLink_ServerContexts(t *testing.T) {
+	newWrapped := func(t *testing.T) (*fakeServerTransport, rsockettransport.ServerTransport) {
+		t.Helper()
+		fst := &fakeServerTransport{}
+		st, err := WithClientLifetime(func(context.Context) (rsockettransport.ServerTransport, error) {
+			return fst, nil
+		})(t.Context())
+		if err != nil {
+			t.Fatalf("WithClientLifetime() got unexpected error: %v", err)
+		}
+		return fst, st
+	}
+
+	t.Run("shutdown", func(t *testing.T) {
+		fst, st := newWrapped(t)
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var (
+			rsCtx context.Context
+			link  *Link
+		)
+		st.Accept(func(ctx context.Context, tp *rsockettransport.Transport, onClose func(*rsockettransport.Transport)) {
+			rsCtx = ctx
+			link = LinkFromContext(ctx)
+			close(started)
+			<-release
+			onClose(tp)
+		})
+
+		serverCtx, cancelServer := context.WithCancel(t.Context())
+		conn := newFakeConn()
+		origTP := rsockettransport.NewTransport(conn)
+		var closedTP *rsockettransport.Transport
+		done := make(chan struct{})
+		go func() {
+			fst.acceptor(serverCtx, origTP, func(tp *rsockettransport.Transport) { closedTP = tp })
+			close(done)
+		}()
+		<-started
+
+		cancelServer()
+		select {
+		case <-link.Context().Done():
+		case <-time.After(5 * time.Second):
+			t.Fatalf("Link.Context() did not end on server shutdown")
+		}
+		for deadline := time.Now().Add(5 * time.Second); conn.closes.Load() == 0 && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		}
+		if got := conn.closes.Load(); got != 1 {
+			t.Errorf("underlying connection closed %d times on shutdown, want 1", got)
+		}
+		if err := rsCtx.Err(); err != nil {
+			t.Errorf("rsocket-go context ended while handling was still running: %v", err)
+		}
+
+		close(release)
+		<-done
+		if rsCtx.Err() == nil {
+			t.Errorf("rsocket-go context did not end after handling returned")
+		}
+		if closedTP != origTP {
+			t.Errorf("onClose received %p, want original transport %p", closedTP, origTP)
+		}
+	})
+
+	t.Run("lifetime timeout", func(t *testing.T) {
+		const lifetime = 50 * time.Millisecond
+		fst, st := newWrapped(t)
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var (
+			rsCtx context.Context
+			link  *Link
+		)
+		st.Accept(func(ctx context.Context, tp *rsockettransport.Transport, _ func(*rsockettransport.Transport)) {
+			rsCtx = ctx
+			link = LinkFromContext(ctx)
+			// Reading the SETUP frame arms the keep-alive lifetime watch.
+			if _, err := tp.Connection().Read(); err != nil {
+				t.Errorf("Read() of SETUP frame got unexpected error: %v", err)
+			}
+			close(started)
+			<-release
+		})
+
+		conn := newFakeConn()
+		conn.reads <- readResult{frame: setupFrame(t, lifetime)}
+		done := make(chan struct{})
+		go func() {
+			fst.acceptor(t.Context(), rsockettransport.NewTransport(conn), func(*rsockettransport.Transport) {})
+			close(done)
+		}()
+		<-started
+
+		select {
+		case <-link.Context().Done():
+		case <-time.After(5 * time.Second):
+			t.Fatalf("Link.Context() did not end after keep-alive lifetime %v", lifetime)
+		}
+		if got := conn.closes.Load(); got != 1 {
+			t.Errorf("underlying connection closed %d times on lifetime timeout, want 1", got)
+		}
+		if err := rsCtx.Err(); err != nil {
+			t.Errorf("rsocket-go context ended while handling was still running: %v", err)
+		}
+
+		close(release)
+		<-done
+		if rsCtx.Err() == nil {
+			t.Errorf("rsocket-go context did not end after handling returned")
+		}
+	})
+
+	t.Run("handling returns", func(t *testing.T) {
+		fst, st := newWrapped(t)
+		var (
+			rsCtx context.Context
+			link  *Link
+		)
+		st.Accept(func(ctx context.Context, _ *rsockettransport.Transport, _ func(*rsockettransport.Transport)) {
+			rsCtx = ctx
+			link = LinkFromContext(ctx)
+		})
+
+		fst.acceptor(t.Context(), rsockettransport.NewTransport(newFakeConn()), func(*rsockettransport.Transport) {})
+		if link.Context().Err() == nil {
+			t.Errorf("Link.Context() did not end after handling returned")
+		}
+		if rsCtx.Err() == nil {
+			t.Errorf("rsocket-go context did not end after handling returned")
+		}
+	})
+
+	t.Run("close once and stops watch", func(t *testing.T) {
+		const lifetime = 50 * time.Millisecond
+		fst, st := newWrapped(t)
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var (
+			rsCtx context.Context
+			link  *Link
+		)
+		st.Accept(func(ctx context.Context, tp *rsockettransport.Transport, _ func(*rsockettransport.Transport)) {
+			rsCtx = ctx
+			link = LinkFromContext(ctx)
+			if _, err := tp.Connection().Read(); err != nil {
+				t.Errorf("Read() of SETUP frame got unexpected error: %v", err)
+			}
+			close(started)
+			<-release
+		})
+
+		conn := newFakeConn()
+		conn.reads <- readResult{frame: setupFrame(t, lifetime)}
+		done := make(chan struct{})
+		go func() {
+			fst.acceptor(t.Context(), rsockettransport.NewTransport(conn), func(*rsockettransport.Transport) {})
+			close(done)
+		}()
+		<-started
+
+		if err := link.Close(); err != nil {
+			t.Fatalf("first Link.Close() got unexpected error: %v", err)
+		}
+		if err := link.Close(); err != nil {
+			t.Fatalf("second Link.Close() got unexpected error: %v", err)
+		}
+		time.Sleep(4 * lifetime)
+		if got := conn.closes.Load(); got != 1 {
+			t.Errorf("underlying connection closed %d times after two Link.Close() calls, want 1", got)
+		}
+		if err := link.Context().Err(); err != nil {
+			t.Errorf("Link.Context() ended after Link.Close() (watch was not stopped): %v", err)
+		}
+		if err := rsCtx.Err(); err != nil {
+			t.Errorf("rsocket-go context ended while handling was still running: %v", err)
+		}
+
+		close(release)
+		<-done
+		if link.Context().Err() == nil || rsCtx.Err() == nil {
+			t.Errorf("contexts did not end after handling returned: link=%v rsocket=%v", link.Context().Err(), rsCtx.Err())
+		}
+	})
 }

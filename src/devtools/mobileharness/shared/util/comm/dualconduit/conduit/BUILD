@@ -24,8 +24,10 @@ go_library(
     name = "conduit",
     srcs = [
         "conduit.go",
+        "gate.go",
         "manager.go",
         "pump.go",
+        "streamstats.go",
     ],
     importpath = "github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/conduit",
     deps = [
@@ -46,21 +48,27 @@ go_test(
     name = "conduit_test",
     srcs = [
         "conduit_test.go",
+        "gate_test.go",
         "manager_test.go",
         "pump_test.go",
+        "streamstats_test.go",
     ],
     embed = [":conduit"],
     deps = [
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/proto:dual_conduit_go_proto",
+        "//src/devtools/mobileharness/shared/util/comm/dualconduit/rxconn",
+        "//src/devtools/mobileharness/shared/util/comm/dualconduit/rxconn/rxconntest",
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/version",
         "@com_github_rsocket_rsocket_go//:rsocket-go",
         "@com_github_rsocket_rsocket_go//payload",
         "@com_github_rsocket_rsocket_go//rx",
         "@com_github_rsocket_rsocket_go//rx/flux",
         "@com_github_rsocket_rsocket_go//rx/mono",
+        "@io_opentelemetry_go_otel_metric//:metric",
         "@io_opentelemetry_go_otel_sdk_metric//:metric",
         "@io_opentelemetry_go_otel_sdk_metric//metricdata",
         "@io_opentelemetry_go_otel_trace//:trace",
         "@io_opentelemetry_go_otel//:otel",
+        "@io_opentelemetry_go_otel//attribute",
     ],
 )

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/rxconn"
 	"github.com/rsocket/rsocket-go"
 
 	dconpb "github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/proto/dconpb"
@@ -35,6 +36,12 @@ type Manager struct {
 	removeHandlers    []RemoveHandler // List of removal subscribers.
 	durationHistogram metric.Float64Histogram
 	brokenCounter     metric.Int64Counter
+	// streamWindow is the window of the streams of the conduits that are
+	// added from now on.
+	streamWindow int
+	// streamStats holds what the streams report, added up for each set of
+	// labels.
+	streamStats map[streamLabels]*streamStats
 }
 
 // NewManager creates an empty manager for Conduits.
@@ -45,10 +52,196 @@ func NewManager() *Manager {
 // newManager creates an empty manager that reports its metrics to meter.
 func newManager(meter metric.Meter) *Manager {
 	m := &Manager{
-		conduits: make(map[string]*Conduit),
+		conduits:     make(map[string]*Conduit),
+		streamWindow: rxconn.DefaultWindow,
+		streamStats:  make(map[streamLabels]*streamStats),
 	}
 	m.registerMetrics(meter)
+	m.registerStreamMetrics(meter)
 	return m
+}
+
+// SetStreamWindow sets the window of the streams of the conduits that are
+// added from now on: how many bytes this process is ready to hold for one
+// direction of one stream. Each stream applies its own minimum.
+func (m *Manager) SetStreamWindow(bytes int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.streamWindow = bytes
+}
+
+// statsLocked returns the place where the streams of a conduit with the
+// metadata meta report. m.mu is held.
+func (m *Manager) statsLocked(meta *dconpb.EstablishConduitRequest) *streamStats {
+	labels := streamLabelsOf(meta)
+	stats, ok := m.streamStats[labels]
+	if !ok {
+		stats = &streamStats{}
+		m.streamStats[labels] = stats
+	}
+	return stats
+}
+
+type streamMetricKind int
+
+const (
+	streamMetricFloatCounter streamMetricKind = iota
+	streamMetricIntCounter
+	streamMetricIntGauge
+)
+
+type streamMetricSpec struct {
+	name        string
+	description string
+	unit        string
+	kind        streamMetricKind
+	floatValue  func(*streamStats) float64
+	intValue    func(*streamStats) int64
+}
+
+// streamMetrics lists the seven metrics of the streams. The first four show in
+// production whether flow control behaves as designed:
+//
+//   - conduit.stream.credit_wait, on the side that sends: the time that
+//     streams waited for the other side to give them room.
+//   - conduit.stream.inbox_full, on the side that receives: the time that
+//     the inbox of a stream was nearly full, which it is only when its local
+//     peer reads slowly.
+//
+// For a download the acceptor reports the first and the dialer the second.
+// When both go up together, a local peer is slow and flow control does its
+// job. When only the first goes up, senders wait although the receiving
+// peers keep up: flow control costs speed.
+//
+//   - conduit.stream.inbox_bytes: what the inboxes hold now.
+//   - conduit.stream.protocol_errors: streams that were reset because the
+//     other side broke the protocol. It should stay at zero.
+//
+// Three more are about the hand-over to rsocket-go:
+//
+//   - conduit.stream.gate_wait: the time that senders waited for a slot of
+//     the gate. It is how long the connection held the streams back, as
+//     conduit.stream.credit_wait is how long the other side did.
+//   - conduit.stream.left_behind: payloads that reactor-go had not passed on
+//     to rsocket-go when their hand-over returned. The sender then makes
+//     reactor-go deliver them.
+//   - conduit.stream.left_behind_given_up: the times a sender gave up on
+//     such a payload. It should stay at zero.
+var streamMetrics = []streamMetricSpec{
+	{
+		name:        "conduit.stream.credit_wait",
+		description: "Time that streams waited for flow-control credit from the other side, added up over the streams. The first wait of a stream is not counted",
+		unit:        "s",
+		kind:        streamMetricFloatCounter,
+		floatValue:  func(s *streamStats) float64 { return s.creditWait.seconds() },
+	},
+	{
+		name:        "conduit.stream.inbox_full",
+		description: "Time that the inbox of a stream held three quarters of its window or more, added up over the streams",
+		unit:        "s",
+		kind:        streamMetricFloatCounter,
+		floatValue:  func(s *streamStats) float64 { return s.inboxFull.seconds() },
+	},
+	{
+		name:        "conduit.stream.inbox_bytes",
+		description: "Bytes that have arrived for streams and are not yet written to their local connections",
+		unit:        "By",
+		kind:        streamMetricIntGauge,
+		intValue:    func(s *streamStats) int64 { return s.inboxBytes.Load() },
+	},
+	{
+		name:        "conduit.stream.protocol_errors",
+		description: "Number of streams that were reset because the other side broke the flow-control protocol",
+		unit:        "1",
+		kind:        streamMetricIntCounter,
+		intValue:    func(s *streamStats) int64 { return s.protocolErrors.Load() },
+	},
+	{
+		name:        "conduit.stream.gate_wait",
+		description: "Time that streams waited for a slot of the gate of their conduit before they handed data to rsocket-go, added up over the streams",
+		unit:        "s",
+		kind:        streamMetricFloatCounter,
+		floatValue:  func(s *streamStats) float64 { return s.gateWait.seconds() },
+	},
+	{
+		name:        "conduit.stream.left_behind",
+		description: "Number of payloads that reactor-go had not passed on to rsocket-go when their hand-over returned",
+		unit:        "1",
+		kind:        streamMetricIntCounter,
+		intValue:    func(s *streamStats) int64 { return s.leftBehind.Load() },
+	},
+	{
+		name:        "conduit.stream.left_behind_given_up",
+		description: "Number of times a stream gave up on a payload that reactor-go did not pass on to rsocket-go",
+		unit:        "1",
+		kind:        streamMetricIntCounter,
+		intValue:    func(s *streamStats) int64 { return s.leftBehindGivenUp.Load() },
+	},
+}
+
+func (m *Manager) registerStreamMetrics(meter metric.Meter) {
+	var (
+		instruments []metric.Observable
+		observers   []func(metric.Observer, *streamStats, metric.MeasurementOption)
+	)
+	for _, spec := range streamMetrics {
+		desc := metric.WithDescription(spec.description)
+		unit := metric.WithUnit(spec.unit)
+		var (
+			inst    metric.Observable
+			observe func(metric.Observer, *streamStats, metric.MeasurementOption)
+			err     error
+		)
+		switch spec.kind {
+		case streamMetricFloatCounter:
+			var c metric.Float64ObservableCounter
+			c, err = meter.Float64ObservableCounter(spec.name, desc, unit)
+			inst = c
+			read := spec.floatValue
+			observe = func(obs metric.Observer, stats *streamStats, attrs metric.MeasurementOption) {
+				obs.ObserveFloat64(c, read(stats), attrs)
+			}
+		case streamMetricIntCounter, streamMetricIntGauge:
+			var i metric.Int64Observable
+			if spec.kind == streamMetricIntGauge {
+				i, err = meter.Int64ObservableGauge(spec.name, desc, unit)
+			} else {
+				i, err = meter.Int64ObservableCounter(spec.name, desc, unit)
+			}
+			inst = i
+			read := spec.intValue
+			observe = func(obs metric.Observer, stats *streamStats, attrs metric.MeasurementOption) {
+				obs.ObserveInt64(i, read(stats), attrs)
+			}
+		}
+		if err != nil {
+			slog.ErrorContext(context.Background(), "Failed to create stream metric", "name", spec.name, "error", err)
+			continue
+		}
+		instruments = append(instruments, inst)
+		observers = append(observers, observe)
+	}
+	if len(instruments) == 0 {
+		return
+	}
+	_, err := meter.RegisterCallback(func(ctx context.Context, obs metric.Observer) error {
+		m.mu.RLock()
+		all := make(map[streamLabels]*streamStats, len(m.streamStats))
+		for labels, stats := range m.streamStats {
+			all[labels] = stats
+		}
+		m.mu.RUnlock()
+		for labels, stats := range all {
+			attrs := metric.WithAttributes(labels.attributes()...)
+			for _, observe := range observers {
+				observe(obs, stats, attrs)
+			}
+		}
+		return nil
+	}, instruments...)
+	if err != nil {
+		slog.ErrorContext(context.Background(), "Failed to register the callback of the stream metrics", "error", err)
+	}
 }
 
 func (m *Manager) registerMetrics(meter metric.Meter) {
@@ -88,7 +281,7 @@ func (m *Manager) registerMetrics(meter metric.Meter) {
 
 	activeCounter, err := meter.Int64ObservableUpDownCounter(
 		"conduit.active_count",
-		metric.WithDescription("Number of active conduits, by dialer and by the DualConduit protocol version of the other side"),
+		metric.WithDescription("Number of active conduits, by dialer and by the DualConduit protocol version of the conduit"),
 		metric.WithUnit("1"),
 	)
 	if err != nil {
@@ -109,11 +302,7 @@ func (m *Manager) registerMetrics(meter metric.Meter) {
 		// conduit.active_count.
 		type activeGroup struct {
 			dialerID string
-			// peerProtocol is the DualConduit protocol version of the other
-			// side. On an acceptor it tells which dialers still speak an old
-			// protocol. A dialer does not learn the protocol of its
-			// acceptor, so there it is the dialer's own.
-			peerProtocol int32
+			protocol int32
 		}
 		var active []conduitInfo
 		counts := make(map[activeGroup]int64)
@@ -128,7 +317,7 @@ func (m *Manager) registerMetrics(meter metric.Meter) {
 			if c.metadata != nil {
 				dialerID = c.metadata.GetInstanceId()
 			}
-			counts[activeGroup{dialerID: dialerID, peerProtocol: c.peerProtocol.Load()}]++
+			counts[activeGroup{dialerID: dialerID, protocol: c.protocol}]++
 			active = append(active, conduitInfo{
 				id:       c.ID,
 				dialerID: dialerID,
@@ -140,7 +329,8 @@ func (m *Manager) registerMetrics(meter metric.Meter) {
 		for group, count := range counts {
 			obs.ObserveInt64(activeCounter, count, metric.WithAttributes(
 				attribute.String("conduit.dialer_id", group.dialerID),
-				attribute.Int("conduit.peer_protocol", int(group.peerProtocol)),
+				// Keeps "conduit.peer_protocol" as a contract with dashboards and alerts.
+				attribute.Int("conduit.peer_protocol", int(group.protocol)),
 			))
 		}
 
@@ -159,7 +349,7 @@ func (m *Manager) registerMetrics(meter metric.Meter) {
 // the conduit will automatically shut down and remove itself from the manager.
 //
 // Returns ErrAlreadyExists if a Conduit with the same ID already exists.
-func (m *Manager) Add(ctx context.Context, id string, meta *dconpb.EstablishConduitRequest, rs rsocket.CloseableRSocket, beforeClose func(), openSpanContext trace.SpanContext) (*Conduit, error) {
+func (m *Manager) Add(ctx context.Context, id string, meta *dconpb.EstablishConduitRequest, rs rsocket.CloseableRSocket, beforeClose func(), openSpanContext trace.SpanContext, opts ...Option) (*Conduit, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -180,7 +370,10 @@ func (m *Manager) Add(ctx context.Context, id string, meta *dconpb.EstablishCond
 		}
 	}
 
-	c := New(ctx, id, meta, rs, onRemove, beforeClose, openSpanContext, m.durationHistogram, m.brokenCounter)
+	allOpts := make([]Option, 0, 2+len(opts))
+	allOpts = append(allOpts, WithStreamWindow(m.streamWindow), withStreamMetrics(m.statsLocked(meta)))
+	allOpts = append(allOpts, opts...)
+	c := New(ctx, id, meta, rs, onRemove, beforeClose, openSpanContext, m.durationHistogram, m.brokenCounter, allOpts...)
 	m.conduits[id] = c
 	return c, nil
 }

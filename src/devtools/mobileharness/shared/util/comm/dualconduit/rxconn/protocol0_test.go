@@ -17,10 +17,7 @@ func TestPeerProtocol0(t *testing.T) {
 		t.Helper()
 		local, sock := tcpPair(t)
 		p := newFakePeer(t)
-		conn, out, err := Accept(t.Context(), sock, p.incoming(), WithPeerProtocol(0))
-		if err != nil {
-			t.Fatalf("Accept() unexpected error: %v", err)
-		}
+		conn, out := Accept(t.Context(), sock, p.incoming(), WithProtocol(0))
 		p.subscribe(out, rx.RequestMax)
 		return conn, local, p
 	}
@@ -31,10 +28,7 @@ func TestPeerProtocol0(t *testing.T) {
 		t.Helper()
 		local, sock := tcpPair(t)
 		p := newFakePeer(t)
-		conn, err := Open(t.Context(), sock, p.open, WithPeerProtocol(0))
-		if err != nil {
-			t.Fatalf("Open() unexpected error: %v", err)
-		}
+		conn := Open(t.Context(), sock, p.open, WithProtocol(0))
 		if _, err := local.Write([]byte("req")); err != nil {
 			t.Fatalf("local.Write() unexpected error: %v", err)
 		}

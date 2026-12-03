@@ -2,12 +2,79 @@
 package flagutil
 
 import (
+	"flag"
 	"fmt"
+	"math"
+	"os"
 	"strconv"
 	"strings"
 
 	dconpb "github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/proto/dconpb"
+	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/rxconn"
 )
+
+const (
+	// DefaultStreamWindowMiB is the default of the flag stream_window_mib.
+	DefaultStreamWindowMiB = rxconn.DefaultWindow >> 20
+	// StreamWindowFlagName is the name of the CLI flag for the stream window.
+	StreamWindowFlagName = "stream_window_mib"
+	// StreamWindowEnvVar is the environment variable fallback for
+	// stream_window_mib when the flag is not explicitly set on the command line.
+	StreamWindowEnvVar = "DCON_STREAM_WINDOW_MIB"
+	// StreamWindowUsage is the usage text of the flag stream_window_mib.
+	StreamWindowUsage = "Flow control: how many MiB this process is ready to hold for one direction of one stream when the local side of the stream does not read. A whole number from 1 to 65536 (falls back to DCON_STREAM_WINDOW_MIB if not set on the command line). The other side of a conduit may have another value"
+	// maxStreamWindowMiB keeps a typing mistake from asking for a window
+	// that no machine has the memory for (and keeps mib<<20 within int on 32-bit).
+	maxStreamWindowMiB = min(1<<16, math.MaxInt>>20)
+)
+
+// RegisterStreamWindow registers the flag stream_window_mib on fs. The
+// returned func, called after fs.Parse, returns the window in bytes,
+// resolved as resolveStreamWindowBytes does.
+func RegisterStreamWindow(fs *flag.FlagSet) func() (int, error) {
+	mib := fs.Int(StreamWindowFlagName, DefaultStreamWindowMiB, StreamWindowUsage)
+	return func() (int, error) {
+		return resolveStreamWindowBytes(fs, *mib)
+	}
+}
+
+// streamWindowBytes returns the window of a stream, in bytes, for the value
+// mib of the flag stream_window_mib. It returns an error for a value below 1
+// or above maxStreamWindowMiB.
+func streamWindowBytes(mib int) (int, error) {
+	if mib < 1 || mib > maxStreamWindowMiB {
+		return 0, fmt.Errorf("stream_window_mib is %d, want a whole number of MiB from 1 to %d", mib, maxStreamWindowMiB)
+	}
+	return mib << 20, nil
+}
+
+// resolveStreamWindowBytes returns the stream window in bytes using the
+// precedence: explicit --stream_window_mib CLI flag > non-empty
+// DCON_STREAM_WINDOW_MIB env var > default flagMiB. fs is the FlagSet the
+// flag was registered on.
+func resolveStreamWindowBytes(fs *flag.FlagSet, flagMiB int) (int, error) {
+	flagSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == StreamWindowFlagName {
+			flagSet = true
+		}
+	})
+	if flagSet {
+		return streamWindowBytes(flagMiB)
+	}
+	if raw := strings.TrimSpace(os.Getenv(StreamWindowEnvVar)); raw != "" {
+		mib, err := strconv.Atoi(raw)
+		if err != nil {
+			return 0, fmt.Errorf("%s=%q is not a whole number of MiB: %w", StreamWindowEnvVar, raw, err)
+		}
+		bytes, err := streamWindowBytes(mib)
+		if err != nil {
+			return 0, fmt.Errorf("%s: %w", StreamWindowEnvVar, err)
+		}
+		return bytes, nil
+	}
+	return streamWindowBytes(flagMiB)
+}
 
 // MultiString is a custom flag type that collects multiple string values.
 type MultiString []string

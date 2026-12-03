@@ -368,7 +368,8 @@ func TestManagerRemove_ConduitLeavesManagerLast(t *testing.T) {
 		close(inSignal)
 		<-release
 	}
-	if _, err := m.Add(t.Context(), "c1", nil, newMockRSocket(), beforeClose, trace.SpanContext{}); err != nil {
+	mrs := newMockRSocket()
+	if _, err := m.Add(t.Context(), "c1", nil, mrs, beforeClose, trace.SpanContext{}, WithLink(linkFor(mrs), nil)); err != nil {
 		t.Fatalf("Add() got unexpected error: %v", err)
 	}
 	handled := make(chan error, 1)
@@ -421,21 +422,21 @@ func TestManagerRemove_ConduitLeavesManagerLast(t *testing.T) {
 
 // TestManagerActiveCount_ByDialerAndPeerProtocol checks the metric that tells
 // which dialers still speak an old protocol: conduit.active_count has one
-// series per dialer and protocol version of the other side, and counts only
-// the conduits that are ACTIVE.
+// series per dialer and protocol version of the conduit, and counts only the
+// conduits that are ACTIVE.
 func TestManagerActiveCount_ByDialerAndPeerProtocol(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	defer provider.Shutdown(t.Context())
 	m := newManager(provider.Meter("test"))
 
-	add := func(id, dialerID string, peerProtocol int32, beforeClose func()) *Conduit {
+	add := func(id, dialerID string, protocol int32, beforeClose func()) *Conduit {
 		t.Helper()
-		c, err := m.Add(t.Context(), id, &dconpb.EstablishConduitRequest{InstanceId: dialerID}, newMockRSocket(), beforeClose, trace.SpanContext{})
+		mrs := newMockRSocket()
+		c, err := m.Add(t.Context(), id, &dconpb.EstablishConduitRequest{InstanceId: dialerID}, mrs, beforeClose, trace.SpanContext{}, WithProtocol(protocol), WithLink(linkFor(mrs), nil))
 		if err != nil {
 			t.Fatalf("Add(%q) got unexpected error: %v", id, err)
 		}
-		c.SetPeerProtocol(peerProtocol)
 		return c
 	}
 	add("c1", "worker-1", version.ProtocolVersion, nil)

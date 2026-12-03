@@ -203,11 +203,15 @@ func (cs *conns) checkAllEnded() error {
 	all := append([]*Conn(nil), cs.all...)
 	cs.mu.Unlock()
 	for _, c := range all {
+		addr := "<no socket>"
+		if sock := c.socket(); sock != nil {
+			addr = sock.LocalAddr().String()
+		}
 		if !waitReturns(c, waitTime) {
-			return fmt.Errorf("Wait() of Conn %v in state %v did not return within %v", c.conn.LocalAddr(), c.State(), waitTime)
+			return fmt.Errorf("Wait() of Conn %v in state %v did not return within %v", addr, c.State(), waitTime)
 		}
 		if n := c.InvalidEvents(); n != 0 {
-			return fmt.Errorf("Conn.InvalidEvents() of Conn %v = %d, want 0", c.conn.LocalAddr(), n)
+			return fmt.Errorf("Conn.InvalidEvents() of Conn %v = %d, want 0", addr, n)
 		}
 	}
 	return nil
@@ -222,11 +226,7 @@ func responder(ctx context.Context, destination string, cs *conns) func(flux.Flu
 		if err != nil {
 			return Refuse(ctx, incoming, done)
 		}
-		rc, out, err := Accept(ctx, conn, incoming)
-		if err != nil {
-			conn.Close()
-			return Refuse(ctx, incoming, done)
-		}
+		rc, out := Accept(ctx, conn, incoming)
 		cs.add(rc)
 		return out
 	}
@@ -237,10 +237,7 @@ func responder(ctx context.Context, destination string, cs *conns) func(flux.Flu
 func requester(ctx context.Context, t *testing.T, l *link, cs *conns) *net.TCPConn {
 	t.Helper()
 	client, sock := tcpPair(t)
-	rc, err := Open(ctx, sock, l.client.RequestChannel)
-	if err != nil {
-		t.Fatalf("Open() unexpected error: %v", err)
-	}
+	rc := Open(ctx, sock, l.client.RequestChannel)
 	cs.add(rc)
 	return client
 }
@@ -446,7 +443,7 @@ func TestRSocket_ConnectionLostUnderLiveStreams(t *testing.T) {
 // In versions 0.1.x the chunks after the first waited inside rsocket-go for a
 // REQUEST_N that could not arrive, and the Complete of such a stream never
 // returned once the connection had closed. The conduit waited for the stream
-// and its port stayed closed (b/586742408).
+// and its port stayed closed.
 func TestRSocket_StreamOpenedOnSilentConnection(t *testing.T) {
 	const (
 		rounds  = 10
@@ -697,4 +694,408 @@ func TestRSocket_LateRequestDoesNotDeliverHeldPayload(t *testing.T) {
 			t.Fatalf("Responder was not handed %q within %v of the second payload", want, waitTime)
 		}
 	}
+}
+
+type flushSpyConn struct {
+	rsockettransport.Conn
+	flushes *atomic.Int64
+}
+
+func (c *flushSpyConn) Flush() error {
+	err := c.Conn.Flush()
+	c.flushes.Add(1)
+	return err
+}
+
+func (c *flushSpyConn) Addr() string {
+	if ac, ok := c.Conn.(rsockettransport.AddrConn); ok {
+		return ac.Addr()
+	}
+	return ""
+}
+
+type flushSpyServerTransport struct {
+	rsockettransport.ServerTransport
+	flushes *atomic.Int64
+}
+
+func (s *flushSpyServerTransport) Accept(acceptor rsockettransport.ServerTransportAcceptor) {
+	s.ServerTransport.Accept(func(ctx context.Context, tp *rsockettransport.Transport, onClose func(*rsockettransport.Transport)) {
+		acceptor(ctx, rsockettransport.NewTransport(&flushSpyConn{Conn: tp.Connection(), flushes: s.flushes}), func(*rsockettransport.Transport) { onClose(tp) })
+	})
+}
+
+// TestRSocket_CallsFlushAfterWritingFrames checks the assumption that the gate
+// relies on: rsocket-go calls Flush on its transport.Conn when it writes frames
+// of a stream, on both the dialer (client) side and the acceptor (server) side.
+func TestRSocket_CallsFlushAfterWritingFrames(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var serverFlushes, clientFlushes atomic.Int64
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen unexpected error: %v", err)
+	}
+	t.Cleanup(func() { lis.Close() })
+
+	serverTp := func(context.Context) (rsockettransport.ServerTransport, error) {
+		base := rsockettransport.NewTCPServerTransport(func(context.Context) (net.Listener, error) {
+			return lis, nil
+		})
+		return &flushSpyServerTransport{ServerTransport: base, flushes: &serverFlushes}, nil
+	}
+	go func() {
+		_ = rsocket.Receive().
+			Acceptor(func(context.Context, payload.SetupPayload, rsocket.CloseableRSocket) (rsocket.RSocket, error) {
+				return rsocket.NewAbstractSocket(rsocket.RequestChannel(func(in flux.Flux) flux.Flux {
+					return flux.Create(func(_ context.Context, sink flux.Sink) {
+						in.Subscribe(context.Background(),
+							rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }),
+							rx.OnNext(func(p payload.Payload) error {
+								sink.Next(payload.New(bytes.Clone(p.Data()), nil))
+								return nil
+							}),
+							rx.OnComplete(func() { sink.Complete() }),
+						)
+					})
+				})), nil
+			}).
+			Transport(serverTp).
+			Serve(ctx)
+	}()
+
+	baseClient := rsocket.TCPClient().SetAddr(lis.Addr().String()).Build()
+	clientTp := func(ctx context.Context) (*rsockettransport.Transport, error) {
+		tp, err := baseClient(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return rsockettransport.NewTransport(&flushSpyConn{Conn: tp.Connection(), flushes: &clientFlushes}), nil
+	}
+	client, err := rsocket.Connect().
+		SetupPayload(payload.New([]byte("flush-test"), nil)).
+		Transport(clientTp).
+		Start(ctx)
+	if err != nil {
+		t.Fatalf("rsocket.Connect() unexpected error: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	clientBefore := clientFlushes.Load()
+	serverBefore := serverFlushes.Load()
+
+	out := flux.Create(func(_ context.Context, sink flux.Sink) {
+		sink.Next(payload.New([]byte("ping"), nil))
+		sink.Complete()
+	})
+	got := make(chan string, 1)
+	done := make(chan struct{})
+	client.RequestChannel(out).Subscribe(ctx,
+		rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }),
+		rx.OnNext(func(p payload.Payload) error {
+			got <- string(p.Data())
+			return nil
+		}),
+		rx.OnComplete(func() { close(done) }),
+	)
+	select {
+	case <-done:
+	case <-time.After(waitTime):
+		t.Fatalf("RequestChannel did not complete within %v", waitTime)
+	}
+	if s := <-got; s != "ping" {
+		t.Errorf("echoed payload = %q, want %q", s, "ping")
+	}
+	// flushSpyConn increments its counter right after Conn.Flush returns,
+	// which can race with the peer's reply arriving on the read goroutine.
+	waitFlush := func(name string, counter *atomic.Int64, before int64) {
+		t.Helper()
+		for deadline := time.Now().Add(waitTime); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if counter.Load() > before {
+				return
+			}
+		}
+		t.Errorf("%s Flush() delta during stream = %d, want > 0", name, counter.Load()-before)
+	}
+	waitFlush("client", &clientFlushes, clientBefore)
+	waitFlush("server", &serverFlushes, serverBefore)
+}
+
+// TestRSocket_PayloadReleasedWhenNextArrives checks the assumption that the
+// inbox relies on: rsocket-go releases a stream's payload when the next
+// payload of that stream arrives, so callers cannot keep the payload's slice
+// without copying it.
+func TestRSocket_PayloadReleasedWhenNextArrives(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var (
+		kept   payload.Payload
+		copied []byte
+		seen   int
+	)
+	checked := make(chan bool, 1)
+	l := startLink(ctx, t, func(in flux.Flux) flux.Flux {
+		in.Subscribe(context.Background(),
+			rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }),
+			rx.OnNext(func(p payload.Payload) error {
+				seen++
+				if seen == 1 {
+					kept = p
+					copied = bytes.Clone(p.Data())
+					return nil
+				}
+				// When the second payload arrives, rsocket-go has already
+				// released the first one.
+				released := false
+				func() {
+					defer func() {
+						if recover() != nil {
+							released = true
+						}
+					}()
+					if !bytes.Equal(kept.Data(), copied) {
+						released = true
+					}
+				}()
+				checked <- released
+				return nil
+			}),
+		)
+		return flux.Create(func(context.Context, flux.Sink) {})
+	})
+
+	sentDone := make(chan struct{})
+	out := flux.Create(func(_ context.Context, sink flux.Sink) {
+		defer close(sentDone)
+		sink.Next(payload.New([]byte("first-payload"), nil))
+		sink.Next(payload.New([]byte("second-payload"), nil))
+		sink.Complete()
+	})
+	l.client.RequestChannel(out).Subscribe(ctx,
+		rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }))
+
+	select {
+	case released := <-checked:
+		if !released {
+			t.Errorf("first payload remained valid after the second payload arrived; rsocket-go's release behaviour has changed")
+		}
+	case <-time.After(waitTime):
+		t.Fatalf("did not receive two payloads within %v", waitTime)
+	}
+	select {
+	case <-sentDone:
+	case <-time.After(waitTime):
+		t.Fatalf("sender did not finish Complete within %v", waitTime)
+	}
+}
+
+// TestRSocket_OneGoroutineDeliversAllStreams checks the assumption that
+// motivates per-stream flow control and off-goroutine writes: one goroutine
+// delivers the payloads of all streams opened by one side, so blocking inside
+// OnNext of one stream holds up every other stream of that connection.
+func TestRSocket_OneGoroutineDeliversAllStreams(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	open1Seen := make(chan struct{}, 1)
+	open2Seen := make(chan struct{}, 1)
+	stream1Entered := make(chan struct{})
+	releaseStream1 := make(chan struct{})
+	stream2Delivered := make(chan string, 1)
+
+	l := startLink(ctx, t, func(in flux.Flux) flux.Flux {
+		in.Subscribe(context.Background(),
+			rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }),
+			rx.OnNext(func(p payload.Payload) error {
+				switch string(p.Data()) {
+				case "open1":
+					open1Seen <- struct{}{}
+				case "open2":
+					open2Seen <- struct{}{}
+				case "block":
+					close(stream1Entered)
+					<-releaseStream1
+				case "ping":
+					stream2Delivered <- "ping"
+				}
+				return nil
+			}),
+		)
+		return flux.Create(func(context.Context, flux.Sink) {})
+	})
+
+	// Open both streams and wait until both REQUEST_N handshakes have completed.
+	s1 := make(chan flux.Sink, 1)
+	req1 := make(chan struct{}, 2)
+	var d1 atomic.Int64
+	l.client.RequestChannel(flux.Create(func(_ context.Context, sink flux.Sink) {
+		sink.Next(payload.New([]byte("open1"), nil))
+		s1 <- sink
+	}).DoOnRequest(func(n int) {
+		if d1.Add(int64(n)) >= 2 {
+			select {
+			case req1 <- struct{}{}:
+			default:
+			}
+		}
+	})).Subscribe(ctx, rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }))
+
+	s2 := make(chan flux.Sink, 1)
+	req2 := make(chan struct{}, 2)
+	var d2 atomic.Int64
+	l.client.RequestChannel(flux.Create(func(_ context.Context, sink flux.Sink) {
+		sink.Next(payload.New([]byte("open2"), nil))
+		s2 <- sink
+	}).DoOnRequest(func(n int) {
+		if d2.Add(int64(n)) >= 2 {
+			select {
+			case req2 <- struct{}{}:
+			default:
+			}
+		}
+	})).Subscribe(ctx, rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }))
+
+	sink1 := <-s1
+	sink2 := <-s2
+	for _, ch := range []<-chan struct{}{open1Seen, open2Seen, req1, req2} {
+		select {
+		case <-ch:
+		case <-time.After(waitTime):
+			t.Fatalf("streams did not finish opening within %v", waitTime)
+		}
+	}
+
+	// Block the frame-delivery goroutine in stream 1's OnNext.
+	sink1.Next(payload.New([]byte("block"), nil))
+	select {
+	case <-stream1Entered:
+	case <-time.After(waitTime):
+		t.Fatalf("stream 1 did not receive blocking payload within %v", waitTime)
+	}
+
+	// Send on stream 2 while stream 1 is blocked: it must not be delivered yet.
+	sink2.Next(payload.New([]byte("ping"), nil))
+	select {
+	case got := <-stream2Delivered:
+		close(releaseStream1)
+		t.Fatalf("stream 2 received %q while stream 1's OnNext was blocked; rsocket-go no longer delivers all streams on one goroutine", got)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	close(releaseStream1)
+	select {
+	case got := <-stream2Delivered:
+		if got != "ping" {
+			t.Errorf("stream 2 received %q, want %q", got, "ping")
+		}
+	case <-time.After(waitTime):
+		t.Fatalf("stream 2 did not receive payload within %v after stream 1 unblocked", waitTime)
+	}
+}
+
+// TestRSocket_Protocol2_FlowControlAndAcceptDial runs protocol 2 (Open +
+// AcceptDial + WND replenishment across multiple windows) over real rsocket-go,
+// covering both bidirectional data transfer and unreachable-destination reset.
+func TestRSocket_Protocol2_FlowControlAndAcceptDial(t *testing.T) {
+	t.Run("bidirectional_transfer_exceeds_window", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		// Destination reads upload and echoes back a distinct payload larger
+		// than MinWindow so both directions must replenish WND over rsocket-go.
+		const totalBytes = 3 * MinWindow
+		wantUp := bytes.Repeat([]byte("U"), totalBytes)
+		wantDown := bytes.Repeat([]byte("D"), totalBytes)
+		upErr := make(chan error, 1)
+		destination := startDestination(t, func(conn *net.TCPConn) {
+			downDone := make(chan struct{})
+			go func() {
+				defer close(downDone)
+				if _, err := conn.Write(wantDown); err != nil {
+					return
+				}
+				_ = conn.CloseWrite()
+			}()
+			got, err := io.ReadAll(conn)
+			<-downDone
+			if err != nil {
+				upErr <- err
+				return
+			}
+			if !bytes.Equal(got, wantUp) {
+				upErr <- fmt.Errorf("destination got %d bytes, want %d matching upload", len(got), len(wantUp))
+				return
+			}
+			upErr <- nil
+		})
+
+		var cs conns
+		l := startLink(ctx, t, func(in flux.Flux) flux.Flux {
+			c, out := AcceptDial(ctx, func(dialCtx context.Context) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(dialCtx, "tcp", destination)
+			}, in, WithProtocol(2), WithWindow(MinWindow))
+			cs.add(c)
+			return out
+		})
+
+		client, sock := tcpPair(t)
+		reqConn := Open(ctx, sock, l.client.RequestChannel, WithProtocol(2), WithWindow(MinWindow))
+		cs.add(reqConn)
+
+		writeDone := make(chan error, 1)
+		go func() {
+			if _, err := client.Write(wantUp); err != nil {
+				writeDone <- err
+				return
+			}
+			writeDone <- client.CloseWrite()
+		}()
+		gotDown, err := io.ReadAll(client)
+		if err != nil {
+			t.Fatalf("client ReadAll() unexpected error: %v", err)
+		}
+		if err := <-writeDone; err != nil {
+			t.Fatalf("client Write/CloseWrite unexpected error: %v", err)
+		}
+		if !bytes.Equal(gotDown, wantDown) {
+			t.Errorf("client got %d bytes, want %d matching download", len(gotDown), len(wantDown))
+		}
+		if err := <-upErr; err != nil {
+			t.Errorf("destination upload check failed: %v", err)
+		}
+		if err := cs.checkAllEnded(); err != nil {
+			t.Errorf("checkAllEnded() failed: %v", err)
+		}
+	})
+
+	t.Run("accept_dial_failure_resets_client", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		var cs conns
+		l := startLink(ctx, t, func(in flux.Flux) flux.Flux {
+			c, out := AcceptDial(ctx, func(context.Context) (net.Conn, error) {
+				return nil, errors.New("connection refused")
+			}, in, WithProtocol(2), WithWindow(MinWindow))
+			cs.add(c)
+			return out
+		})
+
+		client, sock := tcpPair(t)
+		reqConn := Open(ctx, sock, l.client.RequestChannel, WithProtocol(2), WithWindow(MinWindow))
+		cs.add(reqConn)
+
+		if _, err := client.Write([]byte("ping")); err != nil {
+			t.Fatalf("client.Write() unexpected error: %v", err)
+		}
+		_ = client.SetReadDeadline(time.Now().Add(waitTime))
+		if _, err := io.Copy(io.Discard, client); !errors.Is(err, syscall.ECONNRESET) {
+			t.Errorf("client read after AcceptDial failure = %v, want %v", err, syscall.ECONNRESET)
+		}
+		if err := cs.checkAllEnded(); err != nil {
+			t.Errorf("checkAllEnded() failed: %v", err)
+		}
+	})
 }

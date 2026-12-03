@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/rxconn/rxconntest"
 	"github.com/rsocket/rsocket-go/payload"
 	"github.com/rsocket/rsocket-go"
 	"github.com/rsocket/rsocket-go/rx/flux"
@@ -21,15 +22,50 @@ import (
 
 type mockCloseable struct {
 	rsocket.RSocket
+	mu        sync.Mutex
+	callbacks []func(error)
+	closed    bool
 }
 
-func (m mockCloseable) Close() error          { return nil }
-func (m mockCloseable) OnClose(f func(error)) {}
+func (m *mockCloseable) Close() error {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil
+	}
+	m.closed = true
+	callbacks := m.callbacks
+	m.callbacks = nil
+	m.mu.Unlock()
+	for _, f := range callbacks {
+		f(nil)
+	}
+	return nil
+}
+
+func (m *mockCloseable) OnClose(f func(error)) {
+	m.mu.Lock()
+	closed := m.closed
+	if !closed {
+		m.callbacks = append(m.callbacks, f)
+	}
+	m.mu.Unlock()
+	if closed {
+		f(nil)
+	}
+}
+
+func newMockCloseable(rs rsocket.RSocket) (*mockCloseable, *fakeLink) {
+	mc := &mockCloseable{RSocket: rs}
+	return mc, linkFor(mc)
+}
 
 // echoChannel answers a stream by sending back every payload of the
 // Requester, markers included. It requests payloads the way rsocket-go and a
 // Responder do between them: one payload first, the one that opens the
-// stream, and the rest once that payload has arrived.
+// stream, and the rest once that payload has arrived. When the opening
+// payload carries a protocol-2 WND signal, it answers with a WND signal of
+// its own and echoes the opening data without the WND metadata.
 func echoChannel(msgs flux.Flux) flux.Flux {
 	out := flux.CreateProcessor()
 	var su rx.Subscription
@@ -40,11 +76,22 @@ func echoChannel(msgs flux.Flux) flux.Flux {
 			s.Request(1)
 		}),
 		rx.OnNext(func(p payload.Payload) error {
-			out.Next(payload.Clone(p))
 			if !confirmed {
 				confirmed = true
+				if rxconntest.IsWND(p) {
+					out.Next(payload.New(nil, rxconntest.WNDMetadata(1<<30)))
+					data := append([]byte(nil), p.Data()...)
+					out.Next(payload.New(data, nil))
+				} else {
+					out.Next(payload.Clone(p))
+				}
 				su.Request(rx.RequestMax)
+				return nil
 			}
+			if rxconntest.IsWND(p) {
+				return nil
+			}
+			out.Next(payload.Clone(p))
 			return nil
 		}),
 		rx.OnComplete(func() { out.Complete() }),
@@ -99,7 +146,8 @@ func TestStartListeningLoop_MultipleStreams(t *testing.T) {
 		}),
 	)
 
-	c := New(ctx, "test-id", nil, mockCloseable{fakeRSocket}, func() {}, nil, trace.SpanContext{}, nil, nil)
+	mc, l := newMockCloseable(fakeRSocket)
+	c := New(ctx, "test-id", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, withGateSlots(16), WithLink(l, nil))
 	port := freePort()
 
 	lis, err := net.Listen("tcp", fmt.Sprintf("localhost:%d", port))
@@ -174,8 +222,8 @@ func TestStartListeningLoop_AcceptError(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	fakeRSocket := rsocket.NewAbstractSocket()
-	c := New(ctx, "test-id", nil, mockCloseable{fakeRSocket}, func() {}, nil, trace.SpanContext{}, nil, nil)
+	mc, l := newMockCloseable(rsocket.NewAbstractSocket())
+	c := New(ctx, "test-id", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, WithLink(l, nil))
 	port := freePort()
 
 	lis, err := net.Listen("tcp", fmt.Sprintf("localhost:%d", port))
@@ -209,95 +257,116 @@ func TestStartListeningLoop_AcceptError(t *testing.T) {
 	}
 }
 
-func TestHandleIngressConnection_RxConnNilError(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-
-	fakeRSocket := rsocket.NewAbstractSocket()
-	c := New(ctx, "test-id", nil, mockCloseable{fakeRSocket}, func() {}, nil, trace.SpanContext{}, nil, nil)
-
-	// call handleIngressConnection with nil conn, it should log error and return without panic.
-	handleIngressConnection(c, nil)
+func firstDataPayload(ctx context.Context, t *testing.T, f flux.Flux) []byte {
+	t.Helper()
+	got := make(chan []byte, 1)
+	done := make(chan struct{})
+	f.Subscribe(ctx,
+		rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }),
+		rx.OnNext(func(p payload.Payload) error {
+			if rxconntest.IsWND(p) || len(p.Data()) == 0 {
+				return nil
+			}
+			select {
+			case got <- append([]byte(nil), p.Data()...):
+			default:
+			}
+			return nil
+		}),
+		rx.OnComplete(func() { close(done) }),
+	)
+	select {
+	case b := <-got:
+		return b
+	case <-done:
+		return nil
+	case <-time.After(5 * time.Second):
+		// Not Fatalf: tests call this helper on goroutines of their own.
+		t.Errorf("no data payload arrived within 5s")
+		return nil
+	}
 }
 
 func TestAcceptStream_MultipleStreams(t *testing.T) {
-	// 1. Create Mock Backend Server
-	l, err := net.Listen("tcp", "localhost:0")
-	if err != nil {
-		t.Fatalf("Listen failed: %v", err)
-	}
-	defer l.Close()
-	port := l.Addr().(*net.TCPAddr).Port
-
-	var backendConnections sync.WaitGroup
-	go func() {
-		for {
-			conn, err := l.Accept()
+	// Protocol 1 support: remove protocol 1 from this loop when MinProtocolVersion becomes 2.
+	for _, proto := range []int32{1, 2} {
+		t.Run(fmt.Sprintf("protocol_%d", proto), func(t *testing.T) {
+			// 1. Create Mock Backend Server
+			l, err := net.Listen("tcp", "localhost:0")
 			if err != nil {
-				return
+				t.Fatalf("Listen failed: %v", err)
 			}
-			backendConnections.Add(1)
-			go func(c net.Conn) {
-				defer backendConnections.Done()
-				defer c.Close()
-				io.Copy(c, c)
-			}(conn)
-		}
-	}()
+			defer l.Close()
+			port := l.Addr().(*net.TCPAddr).Port
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	c := New(ctx, "test", nil, mockCloseable{rsocket.NewAbstractSocket()}, func() {}, nil, trace.SpanContext{}, nil, nil)
-
-	// Prepare dummy incoming fluxes
-	incoming := make([]chan payload.Payload, 3)
-	outgoing := make([]flux.Flux, 3)
-
-	for i := 0; i < 3; i++ {
-		ch := make(chan payload.Payload, 10)
-		incoming[i] = ch
-		inFlux := flux.Create(func(sCtx context.Context, sink flux.Sink) {
+			var backendConnections sync.WaitGroup
 			go func() {
-				for p := range ch {
-					sink.Next(p)
+				for {
+					conn, err := l.Accept()
+					if err != nil {
+						return
+					}
+					backendConnections.Add(1)
+					go func(c net.Conn) {
+						defer backendConnections.Done()
+						defer c.Close()
+						io.Copy(c, c)
+					}(conn)
 				}
-				sink.Complete()
 			}()
-		})
-		outgoing[i] = AcceptStream(c, fmt.Sprintf("localhost:%d", port), inFlux)
-	}
 
-	var wg sync.WaitGroup
-	// 2. Validate concurrent independent streams
-	for i := 0; i < 3; i++ {
-		wg.Add(1)
-		go func(id int) {
-			defer wg.Done()
-			msg := fmt.Sprintf("hi%d", id)
-			incoming[id] <- payload.New([]byte(msg), nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			mc, link := newMockCloseable(rsocket.NewAbstractSocket())
+			c := New(ctx, "test", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, WithProtocol(proto), withGateSlots(16), WithLink(link, nil))
 
-			// Extract echoed data
-			res, err := outgoing[id].Take(1).BlockLast(t.Context())
-			if err != nil {
-				t.Errorf("Error reading from flux %d: %v", id, err)
-			} else if res == nil {
-				t.Errorf("Flux %d got nil, want %q", id, msg)
-			} else if string(res.Data()) != msg {
-				t.Errorf("Flux %d got %q, want %q", id, string(res.Data()), msg)
+			// Prepare dummy incoming fluxes
+			incoming := make([]chan payload.Payload, 3)
+			outgoing := make([]flux.Flux, 3)
+
+			for i := 0; i < 3; i++ {
+				ch := make(chan payload.Payload, 10)
+				incoming[i] = ch
+				inFlux := flux.Create(func(sCtx context.Context, sink flux.Sink) {
+					go func() {
+						for p := range ch {
+							sink.Next(p)
+						}
+						sink.Complete()
+					}()
+				})
+				outgoing[i] = AcceptStream(c, fmt.Sprintf("localhost:%d", port), inFlux)
 			}
-		}(i)
+
+			var wg sync.WaitGroup
+			// 2. Validate concurrent independent streams
+			for i := 0; i < 3; i++ {
+				wg.Add(1)
+				go func(id int) {
+					defer wg.Done()
+					msg := fmt.Sprintf("hi%d", id)
+					var meta []byte
+					if proto >= 2 {
+						meta = rxconntest.WNDMetadata(1 << 20)
+					}
+					incoming[id] <- payload.New([]byte(msg), meta)
+
+					res := firstDataPayload(ctx, t, outgoing[id])
+					if string(res) != msg {
+						t.Errorf("Flux %d got %q, want %q", id, string(res), msg)
+					}
+				}(i)
+			}
+			wg.Wait()
+
+			// Close stream 1 by closing channel, verify 2 is fine
+			close(incoming[1])
+			incoming[2] <- payload.New([]byte("alone"), nil)
+
+			cancel()
+			l.Close()
+		})
 	}
-	wg.Wait()
-
-	// Close stream 1 by closing channel, verify 2 is fine
-	close(incoming[1])
-
-	incoming[2] <- payload.New([]byte("alone"), nil)
-	// We consume the echoed data from Flux 2 (not BlockFirst again because a Flux might not be re-subscribable like this if it's hot, but rxconn creates it as cold that buffers? Wait, BlockFirst gets the first element. We already called BlockFirst so we consumed the first. Oh wait, we should just read from a single subscription. Let's just cancel the conduit and verify.)
-
-	cancel()
-	// All backend connections should theoretically return from Accept loop if we close `l` and TCP connections close
-	l.Close()
 }
 
 func TestCombinedLoopAndAccept(t *testing.T) {
@@ -307,7 +376,8 @@ func TestCombinedLoopAndAccept(t *testing.T) {
 	fakeRSocket := rsocket.NewAbstractSocket(
 		rsocket.RequestChannel(echoChannel),
 	)
-	c := New(ctx, "test", nil, mockCloseable{fakeRSocket}, func() {}, nil, trace.SpanContext{}, nil, nil)
+	mc, l := newMockCloseable(fakeRSocket)
+	c := New(ctx, "test", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, WithLink(l, nil))
 
 	// 1. Start Listener
 	port := freePort()
@@ -346,7 +416,7 @@ func TestCombinedLoopAndAccept(t *testing.T) {
 		io.Copy(io.Discard, conn) // Drain unread data to avoid RST
 	}()
 
-	f := AcceptStream(c, fmt.Sprintf("localhost:%d", port2), flux.Just(payload.New([]byte("hello"), nil)))
+	f := AcceptStream(c, fmt.Sprintf("localhost:%d", port2), flux.Just(payload.New([]byte("hello"), rxconntest.WNDMetadata(1<<20))))
 	if f == nil {
 		t.Fatalf("AcceptStream got nil, want non-nil flux")
 	}
@@ -372,7 +442,8 @@ func TestHalfClose_Ingress_ClientCloseWrite(t *testing.T) {
 		}),
 	)
 
-	c := New(ctx, "test", nil, mockCloseable{fakeRSocket}, func() {}, nil, trace.SpanContext{}, nil, nil)
+	mc, l := newMockCloseable(fakeRSocket)
+	c := New(ctx, "test", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, WithLink(l, nil))
 	port := freePort()
 	lis, err := net.Listen("tcp", fmt.Sprintf("localhost:%d", port))
 	if err != nil {
@@ -457,10 +528,11 @@ func TestHalfClose_Egress_ServerCloseWrite(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c := New(ctx, "test", nil, mockCloseable{rsocket.NewAbstractSocket()}, func() {}, nil, trace.SpanContext{}, nil, nil)
+	mc, link := newMockCloseable(rsocket.NewAbstractSocket())
+	c := New(ctx, "test", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, WithLink(link, nil))
 
 	// Incoming channel provides exactly 1 message then completes.
-	f := flux.Just(payload.New([]byte("req"), nil))
+	f := flux.Just(payload.New([]byte("req"), rxconntest.WNDMetadata(1<<20)))
 
 	outFlux := AcceptStream(c, fmt.Sprintf("localhost:%d", port), f)
 
@@ -506,7 +578,8 @@ func TestAcceptStream_UnreachableDestinationRefusesWithRST(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c := New(ctx, "test", nil, mockCloseable{rsocket.NewAbstractSocket()}, func() {}, nil, trace.SpanContext{}, nil, nil)
+	mc, l := newMockCloseable(rsocket.NewAbstractSocket())
+	c := New(ctx, "test", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, WithLink(l, nil))
 
 	in := flux.CreateProcessor()
 	out := AcceptStream(c, unreachable, in)
@@ -546,7 +619,8 @@ func TestAcceptStream_UnreachableDestinationRefusesWithRST(t *testing.T) {
 func TestConduitClose_ConcurrentWithStreamStart(t *testing.T) {
 	for range 20 {
 		ctx, cancel := context.WithCancel(t.Context())
-		c := New(ctx, "race-test", nil, mockCloseable{rsocket.NewAbstractSocket()}, func() {}, nil, trace.SpanContext{}, nil, nil)
+		mc, l := newMockCloseable(rsocket.NewAbstractSocket())
+		c := New(ctx, "race-test", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, WithLink(l, nil))
 		lis, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			cancel()
@@ -587,53 +661,139 @@ func hangingDial(ctx context.Context, _, _ string) (net.Conn, error) {
 }
 
 // TestAcceptStream_DestinationDialHasTimeLimit covers a destination that does
-// not answer the dial. The dial runs on the goroutine that handles the frames
-// of all streams of the conduit, so it must be given up after its time limit.
-// The stream is then refused like one whose destination cannot be reached:
-// its client is reset.
+// not answer the dial.
 //
-// In version 0.2.0 and older the dial had no limit of its own and held up
-// every stream of the conduit until the operating system gave up.
+// On protocol 1 the dial runs on the goroutine that handles the frames of all
+// streams of the conduit, so AcceptStream itself gives up after the time limit.
+// On protocol 2 AcceptStream returns at once and dials on the stream's own
+// goroutine, so another stream on the same conduit is not held up while the
+// hanging dial waits for its time limit. In both cases the timed-out stream is
+// refused with the RST marker.
 func TestAcceptStream_DestinationDialHasTimeLimit(t *testing.T) {
 	const limit = 200 * time.Millisecond
-	c := New(t.Context(), "test", nil, mockCloseable{rsocket.NewAbstractSocket()}, func() {}, nil, trace.SpanContext{}, nil, nil)
-	c.dial = hangingDial
-	c.dialTimeout = limit
 
-	in := flux.CreateProcessor()
-	accepted := make(chan flux.Flux, 1)
-	start := time.Now()
-	go func() { accepted <- AcceptStream(c, "192.0.2.1:9", in) }()
-	var out flux.Flux
-	select {
-	case out = <-accepted:
-		if got := time.Since(start); got < limit/2 {
-			t.Errorf("AcceptStream() returned after %v, want not before the time limit of %v", got, limit)
+	// Protocol 1 support.
+	t.Run("protocol_1", func(t *testing.T) {
+		mc, l := newMockCloseable(rsocket.NewAbstractSocket())
+		c := New(t.Context(), "test", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, WithProtocol(1), WithLink(l, nil))
+		c.dial = hangingDial
+		c.dialTimeout = limit
+
+		in := flux.CreateProcessor()
+		accepted := make(chan flux.Flux, 1)
+		start := time.Now()
+		go func() { accepted <- AcceptStream(c, "192.0.2.1:9", in) }()
+		var out flux.Flux
+		select {
+		case out = <-accepted:
+			if got := time.Since(start); got < limit/2 {
+				t.Errorf("AcceptStream() returned after %v, want not before the time limit of %v", got, limit)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("AcceptStream() did not return within 5s for a dial that hangs, want it to give up after %v", limit)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatalf("AcceptStream() did not return within 5s for a dial that hangs, want it to give up after %v", limit)
-	}
 
-	var markers []string
-	outDone := make(chan struct{})
-	out.Subscribe(t.Context(),
-		rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }),
-		rx.OnNext(func(p payload.Payload) error {
-			meta, _ := p.Metadata()
-			markers = append(markers, string(meta))
-			return nil
-		}),
-		rx.OnComplete(func() { close(outDone) }),
-	)
-	select {
-	case <-outDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("AcceptStream() outgoing Flux did not complete within 5s")
-	}
-	if len(markers) != 1 || markers[0] != "dcon:rst" {
-		t.Errorf("AcceptStream() markers = %q, want [\"dcon:rst\"]", markers)
-	}
-	in.Complete()
+		var markers []string
+		outDone := make(chan struct{})
+		out.Subscribe(t.Context(),
+			rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }),
+			rx.OnNext(func(p payload.Payload) error {
+				meta, _ := p.Metadata()
+				markers = append(markers, string(meta))
+				return nil
+			}),
+			rx.OnComplete(func() { close(outDone) }),
+		)
+		select {
+		case <-outDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("AcceptStream() outgoing Flux did not complete within 5s")
+		}
+		if len(markers) != 1 || markers[0] != "dcon:rst" {
+			t.Errorf("AcceptStream() markers = %q, want [\"dcon:rst\"]", markers)
+		}
+		in.Complete()
+	})
+
+	t.Run("protocol_2", func(t *testing.T) {
+		// A long limit: the second stream must be done well inside it, also
+		// on a loaded machine.
+		const limit = 2 * time.Second
+		fastLis, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("net.Listen unexpected error: %v", err)
+		}
+		defer fastLis.Close()
+		go func() {
+			for {
+				conn, err := fastLis.Accept()
+				if err != nil {
+					return
+				}
+				go func(nc net.Conn) {
+					defer nc.Close()
+					_, _ = io.Copy(nc, nc)
+				}(conn)
+			}
+		}()
+
+		mc, l := newMockCloseable(rsocket.NewAbstractSocket())
+		c := New(t.Context(), "test", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, withGateSlots(16), WithLink(l, nil))
+		c.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+			if address == fastLis.Addr().String() {
+				return (&net.Dialer{}).DialContext(ctx, network, address)
+			}
+			return hangingDial(ctx, network, address)
+		}
+		c.dialTimeout = limit
+
+		in := flux.CreateProcessor()
+		start := time.Now()
+		out := AcceptStream(c, "192.0.2.1:9", in)
+		if got := time.Since(start); got >= limit/2 {
+			t.Errorf("AcceptStream() on protocol 2 blocked for %v, want it to return at once and dial off the frame goroutine", got)
+		}
+
+		// While the first stream is hanging in its dial, a second stream on
+		// the same conduit must connect and echo without waiting for limit.
+		fastIn := flux.Just(payload.New([]byte("fast"), rxconntest.WNDMetadata(1<<20)))
+		fastOut := AcceptStream(c, fastLis.Addr().String(), fastIn)
+		if got := string(firstDataPayload(t.Context(), t, fastOut)); got != "fast" {
+			t.Errorf("second stream during hanging dial echoed %q, want %q", got, "fast")
+		}
+		if elapsed := time.Since(start); elapsed >= limit {
+			t.Errorf("second stream took %v while first stream hung in dial (limit %v), want it not held up", elapsed, limit)
+		}
+
+		var markers []string
+		outDone := make(chan struct{})
+		out.Subscribe(t.Context(),
+			rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }),
+			rx.OnNext(func(p payload.Payload) error {
+				meta, _ := p.Metadata()
+				markers = append(markers, string(meta))
+				return nil
+			}),
+			rx.OnComplete(func() { close(outDone) }),
+		)
+		select {
+		case <-outDone:
+			if got := time.Since(start); got < limit/2 {
+				t.Errorf("outgoing Flux completed after %v, want not before the time limit of %v", got, limit)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("AcceptStream() outgoing Flux did not complete within 5s")
+		}
+		if len(markers) != 1 || markers[0] != "dcon:rst" {
+			t.Errorf("AcceptStream() markers = %q, want [\"dcon:rst\"]", markers)
+		}
+		in.Complete()
+		for deadline := time.Now().Add(5 * time.Second); c.ActiveStreams() != 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		}
+		if got := c.ActiveStreams(); got != 0 {
+			t.Errorf("ActiveStreams() after timed-out dial and inbound Complete = %d, want 0", got)
+		}
+	})
 }
 
 // TestAcceptStream_ConduitCloseEndsDestinationDial covers a conduit that
@@ -641,32 +801,45 @@ func TestAcceptStream_DestinationDialHasTimeLimit(t *testing.T) {
 // dial must end at once: closing does not wait for it, and neither does the
 // goroutine that handles the frames.
 func TestAcceptStream_ConduitCloseEndsDestinationDial(t *testing.T) {
-	c := New(t.Context(), "test", nil, mockCloseable{rsocket.NewAbstractSocket()}, func() {}, nil, trace.SpanContext{}, nil, nil)
-	dialing := make(chan struct{})
-	c.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
-		close(dialing)
-		return hangingDial(ctx, network, address)
-	}
-	c.dialTimeout = time.Minute
+	// Protocol 1 support: remove protocol 1 from this loop when MinProtocolVersion becomes 2.
+	for _, proto := range []int32{1, 2} {
+		t.Run(fmt.Sprintf("protocol_%d", proto), func(t *testing.T) {
+			mc, l := newMockCloseable(rsocket.NewAbstractSocket())
+			c := New(t.Context(), "test", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, WithProtocol(proto), WithLink(l, nil))
+			dialing := make(chan struct{})
+			dialDone := make(chan struct{})
+			c.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+				close(dialing)
+				defer close(dialDone)
+				return hangingDial(ctx, network, address)
+			}
+			c.dialTimeout = time.Minute
 
-	accepted := make(chan struct{})
-	go func() {
-		AcceptStream(c, "192.0.2.1:9", flux.CreateProcessor())
-		close(accepted)
-	}()
-	waitClosed(t, dialing, "the dial of the destination")
+			accepted := make(chan struct{})
+			go func() {
+				AcceptStream(c, "192.0.2.1:9", flux.CreateProcessor())
+				close(accepted)
+			}()
+			waitClosed(t, dialing, "the dial of the destination")
 
-	c.BeginClose()
+			c.BeginClose()
 
-	select {
-	case <-accepted:
-	case <-time.After(5 * time.Second):
-		t.Errorf("AcceptStream() did not return within 5s after the conduit began to close")
-	}
-	select {
-	case <-c.Done():
-	case <-time.After(5 * time.Second):
-		t.Errorf("conduit is %v 5s after it began to close, want %v", c.State(), StateClosed)
+			select {
+			case <-accepted:
+			case <-time.After(5 * time.Second):
+				t.Errorf("AcceptStream() did not return within 5s after the conduit began to close")
+			}
+			select {
+			case <-dialDone:
+			case <-time.After(5 * time.Second):
+				t.Errorf("the dial of the destination did not end within 5s after the conduit began to close")
+			}
+			select {
+			case <-c.Done():
+			case <-time.After(5 * time.Second):
+				t.Errorf("conduit is %v 5s after it began to close, want %v", c.State(), StateClosed)
+			}
+		})
 	}
 }
 
@@ -692,7 +865,8 @@ func (l *blockingCloseListener) Close() error {
 // closed.
 func TestStartListeningLoop_ListenerClosesWithinClosing(t *testing.T) {
 	removed := make(chan struct{})
-	c := New(t.Context(), "test", nil, mockCloseable{rsocket.NewAbstractSocket()}, func() { close(removed) }, nil, trace.SpanContext{}, nil, nil)
+	mc, l := newMockCloseable(rsocket.NewAbstractSocket())
+	c := New(t.Context(), "test", nil, mc, func() { close(removed) }, nil, trace.SpanContext{}, nil, nil, WithLink(l, nil))
 	inner, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("net.Listen got unexpected error: %v", err)
@@ -749,10 +923,11 @@ func TestStartListeningLoop_ListenerClosesWithinClosing(t *testing.T) {
 // must send no marker: the Requester ends the stream on its own side.
 func TestAcceptStream_ConduitClosingIsNotAnswered(t *testing.T) {
 	inPause, release := make(chan struct{}), make(chan struct{})
-	c := New(t.Context(), "test", nil, mockCloseable{rsocket.NewAbstractSocket()}, func() {}, func() {
+	mc, l := newMockCloseable(rsocket.NewAbstractSocket())
+	c := New(t.Context(), "test", nil, mc, func() {}, func() {
 		close(inPause)
 		<-release
-	}, trace.SpanContext{}, nil, nil)
+	}, trace.SpanContext{}, nil, nil, WithLink(l, nil))
 	defer close(release)
 	var dials atomic.Int32
 	c.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -790,12 +965,13 @@ func TestAcceptStream_ConduitClosingIsNotAnswered(t *testing.T) {
 	}
 }
 
-// TestAcceptStream_ConduitBeginsToCloseDuringDial covers a stream whose
-// destination is still being dialled when its conduit begins to close. When
-// the dial returns, the conduit is CLOSING but its context has not ended yet:
-// closing is in the pause after the CLOSE signal. Like a stream that arrives
-// while the conduit is closing, the stream must not be answered and must not
-// be counted, and a destination that was reached must be let go.
+// Protocol 1 support: TestAcceptStream_ConduitBeginsToCloseDuringDial covers a
+// protocol-1 stream whose destination is still being dialled when its conduit
+// begins to close.
+// When the dial returns, the conduit is CLOSING but its context has not ended
+// yet: closing is in the pause after the CLOSE signal. Like a stream that
+// arrives while the conduit is closing, the stream must not be answered and
+// must not be counted, and a destination that was reached must be let go.
 func TestAcceptStream_ConduitBeginsToCloseDuringDial(t *testing.T) {
 	tests := []struct {
 		name string
@@ -809,10 +985,11 @@ func TestAcceptStream_ConduitBeginsToCloseDuringDial(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			inPause, release := make(chan struct{}), make(chan struct{})
-			c := New(t.Context(), "test", nil, mockCloseable{rsocket.NewAbstractSocket()}, func() {}, func() {
+			mc, l := newMockCloseable(rsocket.NewAbstractSocket())
+			c := New(t.Context(), "test", nil, mc, func() {}, func() {
 				close(inPause)
 				<-release
-			}, trace.SpanContext{}, nil, nil)
+			}, trace.SpanContext{}, nil, nil, WithProtocol(1), WithLink(l, nil))
 			defer close(release)
 			dialing, finishDial := make(chan struct{}), make(chan struct{})
 			destination, destinationPeer := net.Pipe()
@@ -868,5 +1045,150 @@ func TestAcceptStream_ConduitBeginsToCloseDuringDial(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestAcceptStream_Protocol2_ConduitClosesDuringDial covers a protocol-2
+// stream whose destination dial finishes while its conduit is closing: once
+// closing leaves the beforeClose pause and ends the conduit context, any
+// destination connection is closed, ActiveStreams returns to 0, and the
+// conduit reaches CLOSED.
+func TestAcceptStream_Protocol2_ConduitClosesDuringDial(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialErr error
+	}{
+		{name: "dial_succeeds"},
+		{name: "dial_fails", dialErr: errors.New("connection refused")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			inPause, release := make(chan struct{}), make(chan struct{})
+			mc, l := newMockCloseable(rsocket.NewAbstractSocket())
+			c := New(t.Context(), "test", nil, mc, func() {}, func() {
+				close(inPause)
+				<-release
+			}, trace.SpanContext{}, nil, nil, WithLink(l, nil))
+			dialing, finishDial := make(chan struct{}), make(chan struct{})
+			destination, destinationPeer := net.Pipe()
+			defer destinationPeer.Close()
+			c.dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+				close(dialing)
+				if tc.dialErr == nil {
+					<-finishDial
+					return destination, nil
+				}
+				select {
+				case <-finishDial:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				return nil, tc.dialErr
+			}
+
+			out := AcceptStream(c, "192.0.2.1:9", flux.CreateProcessor())
+			out.Subscribe(t.Context(),
+				rx.OnSubscribe(func(_ context.Context, su rx.Subscription) { su.Request(rx.RequestMax) }),
+			)
+			waitClosed(t, dialing, "the dial of the destination")
+
+			c.BeginClose()
+			waitClosed(t, inPause, "the pause of closing")
+			close(finishDial)
+			close(release)
+
+			waitClosed(t, c.Done(), "the close of the conduit")
+			if got := c.ActiveStreams(); got != 0 {
+				t.Errorf("ActiveStreams() after conduit close = %d, want 0", got)
+			}
+			if tc.dialErr == nil {
+				destinationPeer.SetReadDeadline(time.Now().Add(5 * time.Second))
+				if _, err := destinationPeer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+					t.Errorf("the destination read error %v, want %v: its connection is closed", err, io.EOF)
+				}
+			}
+		})
+	}
+}
+
+// TestConduit_FlushedRefillsGate verifies that a conduit's gate limits from
+// the start and New connects the link's flush hook to refill it.
+func TestConduit_FlushedRefillsGate(t *testing.T) {
+	mc, l := newMockCloseable(rsocket.NewAbstractSocket())
+	c := New(t.Context(), "test", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, withGateSlots(2), WithLink(l, nil))
+	never := make(chan struct{})
+	// 2 slots are initially free; the third Take waits until the link flushes.
+	for range 2 {
+		if !c.gate.Take(never) {
+			t.Fatalf("gate.Take() for free slot = false, want true")
+		}
+	}
+	taken := make(chan bool, 1)
+	go func() { taken <- c.gate.Take(never) }()
+	select {
+	case got := <-taken:
+		t.Fatalf("third gate.Take() returned %t before flush, want it to wait", got)
+	case <-time.After(30 * time.Millisecond):
+	}
+	l.flush()
+	select {
+	case got := <-taken:
+		if !got {
+			t.Errorf("gate.Take() after flush = false, want true")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("gate.Take() did not wake after flush")
+	}
+}
+
+// TestConduit_SeparateGates verifies that each conduit owns an independent gate.
+func TestConduit_SeparateGates(t *testing.T) {
+	mc1, l1 := newMockCloseable(rsocket.NewAbstractSocket())
+	mc2, l2 := newMockCloseable(rsocket.NewAbstractSocket())
+	c1 := New(t.Context(), "c1", nil, mc1, func() {}, nil, trace.SpanContext{}, nil, nil, withGateSlots(2), WithLink(l1, nil))
+	c2 := New(t.Context(), "c2", nil, mc2, func() {}, nil, trace.SpanContext{}, nil, nil, withGateSlots(2), WithLink(l2, nil))
+	leave := make(chan struct{})
+	defer close(leave)
+
+	for range 2 {
+		if !c1.gate.Take(leave) {
+			t.Fatalf("c1.gate.Take() = false, want true")
+		}
+	}
+	// Exhausting c1's gate does not affect c2's gate.
+	for range 2 {
+		if !c2.gate.Take(leave) {
+			t.Fatalf("c2.gate.Take() = false while c1 gate is full, want true")
+		}
+	}
+
+	w1, w2 := make(chan bool, 1), make(chan bool, 1)
+	go func() { w1 <- c1.gate.Take(leave) }()
+	go func() { w2 <- c2.gate.Take(leave) }()
+	waitWaiting(t, c1.gate, 1)
+	waitWaiting(t, c2.gate, 1)
+
+	l1.flush()
+	select {
+	case got := <-w1:
+		if !got {
+			t.Errorf("c1 waiter = false after c1 flush, want true")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("c1 waiter did not wake after c1 flush")
+	}
+	select {
+	case got := <-w2:
+		t.Fatalf("c2 waiter returned %t after c1 flush, want it still waiting", got)
+	case <-time.After(30 * time.Millisecond):
+	}
+	l2.flush()
+	select {
+	case got := <-w2:
+		if !got {
+			t.Errorf("c2 waiter = false after c2 flush, want true")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("c2 waiter did not wake after c2 flush")
 	}
 }

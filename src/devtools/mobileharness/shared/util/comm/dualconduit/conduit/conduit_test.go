@@ -30,7 +30,7 @@ func TestConduitCloseViaPumpCtx(t *testing.T) {
 
 	c := New(ctx, "test-id", nil, mrs, func() {
 		close(removed)
-	}, nil, trace.SpanContext{}, nil, nil)
+	}, nil, trace.SpanContext{}, nil, nil, WithLink(linkFor(mrs), nil))
 
 	if c.ID != "test-id" {
 		t.Errorf("New() ID = %v, want %v", c.ID, "test-id")
@@ -71,7 +71,7 @@ func TestConduitCloseViaRSocket(t *testing.T) {
 
 	c := New(ctx, "test-id2", nil, mrs, func() {
 		close(removed)
-	}, nil, trace.SpanContext{}, nil, nil)
+	}, nil, trace.SpanContext{}, nil, nil, WithLink(linkFor(mrs), nil))
 
 	// Simulate RSocket connection drop.
 	mrs.Close()
@@ -101,7 +101,7 @@ func TestConduitExplicitClose(t *testing.T) {
 
 	c := New(ctx, "test-id3", nil, mrs, func() {
 		removed = true
-	}, nil, trace.SpanContext{}, nil, nil)
+	}, nil, trace.SpanContext{}, nil, nil, WithLink(linkFor(mrs), nil))
 
 	// Explicitly close the Conduit.
 	if err := c.Close(); err != nil {
@@ -139,7 +139,7 @@ func TestConduitCloseIdempotent(t *testing.T) {
 
 	c := New(ctx, "test-id4", nil, mrs, func() {
 		removedCount++
-	}, nil, trace.SpanContext{}, nil, nil)
+	}, nil, trace.SpanContext{}, nil, nil, WithLink(linkFor(mrs), nil))
 
 	// Explicitly close the Conduit multiple times.
 	if err := c.Close(); err != nil {
@@ -170,10 +170,38 @@ func TestConduitBrokenCounter(t *testing.T) {
 		Type:                dconpb.EstablishConduitRequest_CONDUIT_TYPE_FORWARD,
 	}
 
-	c := New(ctx, "test-id-broken", meta, mrs, nil, nil, trace.SpanContext{}, nil, counter)
+	c := New(ctx, "test-id-broken", meta, mrs, nil, nil, trace.SpanContext{}, nil, counter, WithLink(linkFor(mrs), nil))
 	if err := c.Close(); err != nil {
 		t.Errorf("Close() err = %v, want %v", err, nil)
 	}
+}
+
+// fakeLink is a test link. Close runs closeFn (if set); flush runs the hook
+// registered by OnFlush.
+type fakeLink struct {
+	onFlush atomic.Pointer[func()]
+	closeFn func() error
+}
+
+func (l *fakeLink) OnFlush(fn func()) { l.onFlush.Store(&fn) }
+
+func (l *fakeLink) Close() error {
+	if l.closeFn != nil {
+		return l.closeFn()
+	}
+	return nil
+}
+
+func (l *fakeLink) flush() {
+	if fn := l.onFlush.Load(); fn != nil {
+		(*fn)()
+	}
+}
+
+// linkFor returns a fakeLink whose Close closes rs, mimicking a transport
+// close that causes rsocket-go to close the RSocket and report OnClose.
+func linkFor(rs interface{ Close() error }) *fakeLink {
+	return &fakeLink{closeFn: rs.Close}
 }
 
 var _ rsocket.CloseableRSocket = (*mockRSocket)(nil)
@@ -216,7 +244,8 @@ func (m *mockRSocket) RequestChannel(msgs flux.Flux) flux.Flux {
 // it, so that the conduit is removed and its session can replace it.
 func TestConduitClose_DoesNotWaitForStuckStream(t *testing.T) {
 	removed := make(chan struct{})
-	c := New(t.Context(), "stuck-stream", nil, mockCloseable{rsocket.NewAbstractSocket()}, func() { close(removed) }, nil, trace.SpanContext{}, nil, nil)
+	mc, l := newMockCloseable(rsocket.NewAbstractSocket())
+	c := New(t.Context(), "stuck-stream", nil, mc, func() { close(removed) }, nil, trace.SpanContext{}, nil, nil, WithLink(l, nil))
 	c.streamWait = 50 * time.Millisecond
 	if !c.streamStarted() {
 		t.Fatalf("streamStarted() = false on an open conduit, want true")
@@ -256,17 +285,6 @@ func TestConduitClose_DoesNotWaitForStuckStream(t *testing.T) {
 	}
 }
 
-// closeHookRSocket calls onClose when the conduit closes the connection.
-type closeHookRSocket struct {
-	*mockRSocket
-	onClose func()
-}
-
-func (r closeHookRSocket) Close() error {
-	r.onClose()
-	return r.mockRSocket.Close()
-}
-
 // TestConduitClose_StepsRunInOrder checks the order of the closing steps and
 // the state in each of them: the peer is signalled while the context is still
 // alive; then the context ends and the entry point closes; the connection is
@@ -282,7 +300,11 @@ func TestConduitClose_StepsRunInOrder(t *testing.T) {
 		defer mu.Unlock()
 		steps = append(steps, step)
 	}
-	rs := closeHookRSocket{mockRSocket: newMockRSocket(), onClose: func() { record("connection closed") }}
+	mrs := newMockRSocket()
+	l := &fakeLink{closeFn: func() error {
+		record("connection closed")
+		return mrs.Close()
+	}}
 	var c *Conduit
 	onRemove := func() {
 		if got := c.State(); got != StateClosed {
@@ -302,7 +324,7 @@ func TestConduitClose_StepsRunInOrder(t *testing.T) {
 		}
 		record("peer signalled")
 	}
-	c = New(t.Context(), "steps", nil, rs, onRemove, beforeClose, trace.SpanContext{}, nil, nil)
+	c = New(t.Context(), "steps", nil, mrs, onRemove, beforeClose, trace.SpanContext{}, nil, nil, WithLink(l, nil))
 	entryClosed := make(chan struct{})
 	c.AtEntryClose(func() {
 		if c.Context().Err() == nil {
@@ -348,7 +370,7 @@ func TestConduitClose_StepsRunInOrder(t *testing.T) {
 func TestConduitClose_LostConnectionSkipsPeerSignal(t *testing.T) {
 	var signalled atomic.Bool
 	mrs := newMockRSocket()
-	c := New(t.Context(), "lost", nil, mrs, nil, func() { signalled.Store(true) }, trace.SpanContext{}, nil, nil)
+	c := New(t.Context(), "lost", nil, mrs, nil, func() { signalled.Store(true) }, trace.SpanContext{}, nil, nil, WithLink(linkFor(mrs), nil))
 
 	// The connection closes: rsocket-go calls the OnClose callback.
 	mrs.Close()
@@ -363,11 +385,183 @@ func TestConduitClose_LostConnectionSkipsPeerSignal(t *testing.T) {
 	}
 }
 
+// TestConduit_ConnectionLostSkipsPeerSignal covers an owner that gives the
+// connection up itself, as a dialer does when the keep-alive lifetime runs
+// out. rsocket-go reports that close too, but later. The conduit must close
+// as one whose connection is lost: no signal to the peer, the reason on its
+// trace, and one log line.
+func TestConduit_ConnectionLostSkipsPeerSignal(t *testing.T) {
+	logs := captureLogs(t)
+	var signalled atomic.Bool
+	mrs := newMockRSocket()
+	c := New(t.Context(), "given-up", nil, mrs, nil, func() { signalled.Store(true) }, trace.SpanContext{}, nil, nil, WithLink(linkFor(mrs), nil))
+
+	reason := errors.New("nothing was received")
+	c.ConnectionLost(reason)
+	// The report of rsocket-go, and a second call, change nothing.
+	c.ConnectionLost(errors.New("another reason"))
+
+	select {
+	case <-c.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatalf("conduit is %v 5s after ConnectionLost(), want %v", c.State(), StateClosed)
+	}
+	if signalled.Load() {
+		t.Errorf("the peer was signalled over a connection that was given up")
+	}
+	if err := c.telemetry.Error(); !errors.Is(err, reason) {
+		t.Errorf("telemetry.Error() after ConnectionLost(%v) = %v, want that error", reason, err)
+	}
+	if got := strings.Count(logs.String(), socketClosedLog); got != 1 {
+		t.Errorf("%q logged %d times, want once; log:\n%s", socketClosedLog, got, logs.String())
+	}
+}
+
+// step6RSocket is an RSocket for the tests of the last step of closing. It
+// counts the calls of Close, and it reports a close to the conduit only when
+// the test says so.
+type step6RSocket struct {
+	*mockRSocket
+	// block, if not nil, holds every Close up until it is closed.
+	block chan struct{}
+
+	mu        sync.Mutex
+	callbacks []func(error)
+	closes    int
+}
+
+func (r *step6RSocket) OnClose(cb func(error)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.callbacks = append(r.callbacks, cb)
+}
+
+func (r *step6RSocket) Close() error {
+	r.mu.Lock()
+	r.closes++
+	r.mu.Unlock()
+	if r.block != nil {
+		<-r.block
+	}
+	return nil
+}
+
+// reportClosed does what rsocket-go does when its loops have ended.
+func (r *step6RSocket) reportClosed() {
+	r.mu.Lock()
+	callbacks := slices.Clone(r.callbacks)
+	r.mu.Unlock()
+	for _, cb := range callbacks {
+		cb(nil)
+	}
+}
+
+func (r *step6RSocket) closeCalls() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.closes
+}
+
+// closeWithin closes c and fails the test if that takes longer than limit.
+// It returns how long it took.
+func closeWithin(t *testing.T, c *Conduit, limit time.Duration) time.Duration {
+	t.Helper()
+	start := time.Now()
+	closed := make(chan struct{})
+	go func() {
+		c.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(limit):
+		t.Fatalf("Close() did not return within %v; state %v", limit, c.State())
+	}
+	return time.Since(start)
+}
+
+// TestConduitClose_ClosesTheTransportAndLeavesTheRSocketToRSocketGo covers
+// the last step of closing on a conduit that was given the close of its
+// transport: the conduit closes the transport, rsocket-go closes the RSocket
+// itself and reports it, and the conduit does not close the RSocket a second
+// time. The close is the conduit's own, not a lost connection.
+func TestConduitClose_ClosesTheTransportAndLeavesTheRSocketToRSocketGo(t *testing.T) {
+	rs := &step6RSocket{mockRSocket: newMockRSocket()}
+	var transportCloses atomic.Int32
+	closeTransport := func() error {
+		transportCloses.Add(1)
+		rs.reportClosed()
+		return nil
+	}
+	c := New(t.Context(), "step6", nil, rs, nil, nil, trace.SpanContext{}, nil, nil, WithLink(&fakeLink{closeFn: closeTransport}, nil))
+	c.socketWait = time.Minute
+
+	closeWithin(t, c, 5*time.Second)
+	if got := transportCloses.Load(); got != 1 {
+		t.Errorf("transport closed %d times, want once", got)
+	}
+	if got := rs.closeCalls(); got != 0 {
+		t.Errorf("RSocket.Close() called %d times, want never: rsocket-go had closed it", got)
+	}
+	if c.connLost.Load() {
+		t.Errorf("connLost = true after Close(), want false: the conduit closed the transport itself")
+	}
+}
+
+// TestConduitClose_TransportDoneEndsTheWaitForTheRSocket covers a connection
+// whose handling has returned without a report from rsocket-go, as when the
+// SETUP was refused: the conduit closes the RSocket itself, and does not wait
+// for the time limit.
+func TestConduitClose_TransportDoneEndsTheWaitForTheRSocket(t *testing.T) {
+	rs := &step6RSocket{mockRSocket: newMockRSocket()}
+	transportDone := make(chan struct{})
+	closeTransport := func() error {
+		close(transportDone)
+		return nil
+	}
+	c := New(t.Context(), "step6", nil, rs, nil, nil, trace.SpanContext{}, nil, nil, WithLink(&fakeLink{closeFn: closeTransport}, transportDone))
+	c.socketWait = time.Minute
+
+	closeWithin(t, c, 5*time.Second)
+	if got := rs.closeCalls(); got != 1 {
+		t.Errorf("RSocket.Close() called %d times, want once", got)
+	}
+}
+
+// TestConduitClose_RSocketThatNeverClosesDoesNotHoldClosing covers an
+// rsocket-go that does not report the close and whose Close does not return:
+// it is held up in its own close of the connection. The conduit waits for
+// the time limit, calls Close without waiting for it, and is CLOSED and
+// removed all the same, so that its session can replace it.
+func TestConduitClose_RSocketThatNeverClosesDoesNotHoldClosing(t *testing.T) {
+	rs := &step6RSocket{mockRSocket: newMockRSocket(), block: make(chan struct{})}
+	t.Cleanup(func() { close(rs.block) })
+	removed := make(chan struct{})
+	c := New(t.Context(), "step6", nil, rs, func() { close(removed) }, nil, trace.SpanContext{}, nil, nil, WithLink(&fakeLink{}, nil))
+	c.socketWait = 50 * time.Millisecond
+
+	took := closeWithin(t, c, 5*time.Second)
+	if took < c.socketWait {
+		t.Errorf("Close() returned after %v, want it to wait %v for rsocket-go", took, c.socketWait)
+	}
+	select {
+	case <-removed:
+	default:
+		t.Errorf("Close() returned without removing the conduit")
+	}
+	for deadline := time.Now().Add(5 * time.Second); rs.closeCalls() == 0 && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	}
+	if got := rs.closeCalls(); got != 1 {
+		t.Errorf("RSocket.Close() called %d times within 5s, want once", got)
+	}
+}
+
 // TestConduitBeginClose_ReturnsAtOnce covers a close that is triggered on a
 // goroutine of rsocket-go, which must not wait for the steps of closing.
 func TestConduitBeginClose_ReturnsAtOnce(t *testing.T) {
 	release := make(chan struct{})
-	c := New(t.Context(), "begin", nil, newMockRSocket(), nil, func() { <-release }, trace.SpanContext{}, nil, nil)
+	mrs := newMockRSocket()
+	c := New(t.Context(), "begin", nil, mrs, nil, func() { <-release }, trace.SpanContext{}, nil, nil, WithLink(linkFor(mrs), nil))
 
 	returned := make(chan struct{})
 	go func() {
@@ -396,7 +590,8 @@ func TestConduitBeginClose_ReturnsAtOnce(t *testing.T) {
 // conduit can begin to close, and that it runs nothing once closing has
 // begun.
 func TestConduitIfActive(t *testing.T) {
-	c := New(t.Context(), "claim", nil, newMockRSocket(), nil, nil, trace.SpanContext{}, nil, nil)
+	mrs := newMockRSocket()
+	c := New(t.Context(), "claim", nil, mrs, nil, nil, trace.SpanContext{}, nil, nil, WithLink(linkFor(mrs), nil))
 	closing := make(chan struct{})
 	ran := c.IfActive(func() {
 		go func() {
@@ -434,7 +629,8 @@ func waitClosed(t *testing.T, ch <-chan struct{}, what string) {
 // acceptor relies on it to take the endpoint of a reverse conduit out of the
 // mesh before the entry port closes.
 func TestConduitClose_EntryPointClosesInReverseOrder(t *testing.T) {
-	c := New(t.Context(), "order", nil, newMockRSocket(), nil, nil, trace.SpanContext{}, nil, nil)
+	mrs := newMockRSocket()
+	c := New(t.Context(), "order", nil, mrs, nil, nil, trace.SpanContext{}, nil, nil, WithLink(linkFor(mrs), nil))
 	var order []string
 	c.AtEntryClose(func() { order = append(order, "listener") })
 	c.AtEntryClose(func() { order = append(order, "mesh endpoint") })
@@ -518,7 +714,7 @@ const socketClosedLog = "Conduit underlying socket closed"
 func TestConduitClose_OwnCloseOfConnectionIsNotLostConnection(t *testing.T) {
 	logs := captureLogs(t)
 	rs := &closeReportingRSocket{mockRSocket: newMockRSocket(), closeErr: errors.New("use of closed network connection")}
-	c := New(t.Context(), "clean", nil, rs, nil, nil, trace.SpanContext{}, nil, nil)
+	c := New(t.Context(), "clean", nil, rs, nil, nil, trace.SpanContext{}, nil, nil, WithLink(linkFor(rs), nil))
 
 	if err := c.Close(); err != nil {
 		t.Fatalf("Close() got unexpected error: %v", err)
@@ -540,7 +736,7 @@ func TestConduitClose_LostConnectionIsLoggedAndRecorded(t *testing.T) {
 	logs := captureLogs(t)
 	wantErr := errors.New("i/o timeout")
 	rs := &closeReportingRSocket{mockRSocket: newMockRSocket(), closeErr: wantErr}
-	c := New(t.Context(), "lost", nil, rs, nil, nil, trace.SpanContext{}, nil, nil)
+	c := New(t.Context(), "lost", nil, rs, nil, nil, trace.SpanContext{}, nil, nil, WithLink(linkFor(rs), nil))
 
 	// The connection closes: rsocket-go calls the OnClose callbacks.
 	rs.Close()
@@ -559,4 +755,67 @@ func TestConduitClose_LostConnectionIsLoggedAndRecorded(t *testing.T) {
 	if got := logs.String(); !strings.Contains(got, socketClosedLog) {
 		t.Errorf("a lost connection was not logged as %q; log:\n%s", socketClosedLog, got)
 	}
+}
+
+// TestConduit_LostAndLostErr checks Lost and LostErr across a clean close, a
+// lost connection with an error (where only the first call counts), and a lost
+// connection with a nil error.
+func TestConduit_LostAndLostErr(t *testing.T) {
+	t.Run("clean_close_is_not_lost", func(t *testing.T) {
+		rs := &closeReportingRSocket{mockRSocket: newMockRSocket(), closeErr: errors.New("use of closed network connection")}
+		c := New(t.Context(), "clean", nil, rs, nil, nil, trace.SpanContext{}, nil, nil, WithLink(linkFor(rs), nil))
+		select {
+		case <-c.Lost():
+			t.Fatalf("Lost() closed on an active conduit")
+		default:
+		}
+		if err := c.LostErr(); err != nil {
+			t.Errorf("LostErr() on an active conduit = %v, want nil", err)
+		}
+		if err := c.Close(); err != nil {
+			t.Fatalf("Close() unexpected error: %v", err)
+		}
+		select {
+		case <-c.Lost():
+			t.Errorf("Lost() closed after clean Close(), want open")
+		default:
+		}
+		if err := c.LostErr(); err != nil {
+			t.Errorf("LostErr() after clean Close() = %v, want nil", err)
+		}
+	})
+
+	t.Run("first_error_wins", func(t *testing.T) {
+		mrs := newMockRSocket()
+		c := New(t.Context(), "lost-err", nil, mrs, nil, nil, trace.SpanContext{}, nil, nil, WithLink(linkFor(mrs), nil))
+		first := errors.New("first error")
+		c.ConnectionLost(first)
+		// Lost is closed synchronously before closing finishes.
+		select {
+		case <-c.Lost():
+		default:
+			t.Errorf("Lost() not closed when ConnectionLost returned")
+		}
+		c.ConnectionLost(errors.New("second error"))
+		if err := c.LostErr(); !errors.Is(err, first) {
+			t.Errorf("LostErr() = %v, want %v", err, first)
+		}
+		waitClosed(t, c.Done(), "conduit close")
+	})
+
+	t.Run("first_nil_error_wins", func(t *testing.T) {
+		mrs := newMockRSocket()
+		c := New(t.Context(), "lost-nil", nil, mrs, nil, nil, trace.SpanContext{}, nil, nil, WithLink(linkFor(mrs), nil))
+		c.ConnectionLost(nil)
+		c.ConnectionLost(errors.New("late error"))
+		select {
+		case <-c.Lost():
+		default:
+			t.Errorf("Lost() not closed after ConnectionLost(nil)")
+		}
+		if err := c.LostErr(); err != nil {
+			t.Errorf("LostErr() after ConnectionLost(nil) = %v, want nil", err)
+		}
+		waitClosed(t, c.Done(), "conduit close")
+	})
 }

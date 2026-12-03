@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/rxconn"
 	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/version"
 	"github.com/rsocket/rsocket-go"
 
@@ -95,13 +96,26 @@ type Conduit struct {
 
 	// connLost: the RSocket connection closed under the conduit. The close
 	// of the connection in the last step of closing does not set it.
+	// lost is closed and lostErr is stored on the first ConnectionLost call.
 	connLost atomic.Bool
+	lost     chan struct{}
+	lostErr  atomic.Pointer[error]
 	// closingSocket: closing has reached the step that closes the RSocket
 	// connection, so a close of the connection from here on is the
 	// conduit's own.
 	closingSocket atomic.Bool
 	// closed is closed when the conduit is CLOSED.
 	closed chan struct{}
+	// socketClosed is closed when rsocket-go reports OnClose for c.rsocket.
+	socketClosedOnce sync.Once
+	socketClosed     chan struct{}
+	// link is the owner's handle on the connection under rsocket-go. Step 6
+	// closes it so rsocket-go's read and write loops drain and close c.rsocket
+	// themselves without stopping LoopWrite early. transportDone, if non-nil,
+	// closes when the server connection handler returns (covering refused
+	// SETUPs where rsocket-go never invokes OnClose).
+	link          link
+	transportDone <-chan struct{}
 
 	// mu guards the state, the number of streams and the fields below, so
 	// that a stream is either counted or refused when closing begins.
@@ -117,25 +131,93 @@ type Conduit struct {
 	streamsZero       chan struct{}
 	// streamWait is how long closing waits for the streams to end.
 	streamWait time.Duration
+	// socketWait is how long closing waits for rsocket-go to report that
+	// the connection has closed, once the transport under it is closed.
+	socketWait time.Duration
 
 	// dial connects to the destination of a stream, and dialTimeout limits
 	// how long it may take.
 	dial        func(ctx context.Context, network, address string) (net.Conn, error)
 	dialTimeout time.Duration
 
-	// Protocol 0 support: the DualConduit protocol the other side of the
-	// conduit speaks.
-	peerProtocol atomic.Int32
+	// protocol is the DualConduit protocol of the conduit: the one of its
+	// dialer. Every stream of the conduit is run in it.
+	protocol int32
+
+	// streamWindow is the window of every stream of the conduit: how many
+	// bytes this side is ready to hold for one direction of one stream.
+	streamWindow int
+	// gateSlots is the number of slots of gate, configured before gate is built.
+	gateSlots int
+	// gate limits how many items of the data queues of the streams are
+	// inside rsocket-go at one time.
+	gate *gate
+	// streamMetrics receives what the streams and the gate of the conduit
+	// report. It may be nil.
+	streamMetrics streamReporter
 }
 
-// SetPeerProtocol records the DualConduit protocol the other side of the
-// conduit speaks, when it is not the one of this side. It must be called
-// before the conduit carries its first stream.
+// link is the owner's handle on the connection under the conduit.
+type link interface {
+	OnFlush(fn func()) // calls fn after each flush of the connection
+	Close() error      // closes the connection under rsocket-go
+}
+
+// streamReporter receives what the streams of a conduit report, and the
+// waits of its gate.
+type streamReporter interface {
+	rxconn.Metrics
+	// GateWait is called when a sender starts (true) and stops (false)
+	// waiting for a slot of the gate.
+	GateWait(waiting bool)
+}
+
+// Option configures a Conduit.
+type Option func(*Conduit)
+
+// WithStreamWindow sets the window of the streams of the conduit, in bytes.
+// Without it the window is rxconn.DefaultWindow.
+func WithStreamWindow(bytes int) Option {
+	return func(c *Conduit) { c.streamWindow = bytes }
+}
+
+// WithProtocol sets the DualConduit protocol of the conduit before it is
+// visible in the manager. Without it the protocol is version.ProtocolVersion.
+func WithProtocol(protocol int32) Option {
+	return func(c *Conduit) { c.protocol = protocol }
+}
+
+// withStreamMetrics makes the streams and the gate of the conduit report to
+// m.
+func withStreamMetrics(m streamReporter) Option {
+	return func(c *Conduit) { c.streamMetrics = m }
+}
+
+// WithLink gives the conduit its handle on the connection under rsocket-go.
+// New connects l.OnFlush to the gate, and step 6 of closing calls l.Close()
+// and waits for rsocket-go to close the RSocket. A link is required whenever
+// rs is not nil.
 //
-// Protocol 0 support: only the acceptor calls it, for a dialer that is older
-// than itself.
-func (c *Conduit) SetPeerProtocol(protocol int32) {
-	c.peerProtocol.Store(protocol)
+// transportDone closes when the server connection handler returns (covering
+// refused SETUPs where rsocket-go never invokes OnClose); it is nil on the
+// dialer.
+func WithLink(l link, transportDone <-chan struct{}) Option {
+	return func(c *Conduit) {
+		c.link = l
+		c.transportDone = transportDone
+	}
+}
+
+// withGateSlots sets the number of slots of the gate of the conduit.
+func withGateSlots(slots int) Option {
+	return func(c *Conduit) { c.gateSlots = slots }
+}
+
+// flushed tells the conduit that rsocket-go has flushed its connection: the
+// slots of its gate are free again. New passes it to link.OnFlush. It never
+// waits, and it may be called from more than one goroutine.
+func (c *Conduit) flushed() {
+	c.gate.Refill()
 }
 
 // State returns the state of the conduit.
@@ -188,6 +270,12 @@ func (c *Conduit) streamFinished() {
 // session from replacing it, for good.
 const defaultStreamWait = 5 * time.Second
 
+// defaultSocketWait is how long the last step of closing waits for rsocket-go
+// to report that the connection has closed, after the conduit has closed the
+// transport under it. rsocket-go reports it when its read and write loops
+// have ended, which they do at once on a closed transport.
+const defaultSocketWait = 5 * time.Second
+
 // waitStreams waits until all counted streams have finished, for at most
 // c.streamWait. It returns the number of streams that had not finished by
 // then. It is called once, while the conduit is CLOSING.
@@ -224,7 +312,8 @@ func (c *Conduit) Context() context.Context {
 }
 
 // New creates the tunnel and sets up the bidirectional lifecycle bridge.
-func New(ctx context.Context, id string, meta *dconpb.EstablishConduitRequest, rs rsocket.CloseableRSocket, onRemove func(), beforeClose func(), openSpanContext trace.SpanContext, durationHistogram metric.Float64Histogram, brokenCounter metric.Int64Counter) *Conduit {
+// When rs is not nil, a link must be passed with WithLink.
+func New(ctx context.Context, id string, meta *dconpb.EstablishConduitRequest, rs rsocket.CloseableRSocket, onRemove func(), beforeClose func(), openSpanContext trace.SpanContext, durationHistogram metric.Float64Histogram, brokenCounter metric.Int64Counter, opts ...Option) *Conduit {
 	if meta != nil {
 		slog.InfoContext(ctx, "Creating Conduit", "id", id, "type", meta.Type, "destination", meta.DestinationEndpoint, "entry_port", meta.EntryPort)
 	} else {
@@ -243,14 +332,26 @@ func New(ctx context.Context, id string, meta *dconpb.EstablishConduitRequest, r
 		telemetry:         NewTelemetry(openSpanContext),
 		durationHistogram: durationHistogram,
 		brokenCounter:     brokenCounter,
+		lost:              make(chan struct{}),
 		closed:            make(chan struct{}),
+		socketClosed:      make(chan struct{}),
 		streamsZero:       make(chan struct{}),
 		streamWait:        defaultStreamWait,
+		socketWait:        defaultSocketWait,
 		dial:              (&net.Dialer{}).DialContext,
 		dialTimeout:       destinationDialTimeout,
+		protocol:          version.ProtocolVersion,
+		streamWindow:      rxconn.DefaultWindow,
+		gateSlots:         gateSlots,
 	}
-	// Protocol 0 support.
-	c.peerProtocol.Store(version.ProtocolVersion)
+	for _, opt := range opts {
+		opt(c)
+	}
+	var onWait func(bool)
+	if c.streamMetrics != nil {
+		onWait = c.streamMetrics.GateWait
+	}
+	c.gate = newGate(c.gateSlots, onWait)
 
 	// The end of the parent context is a request to close: pumpCtx ends
 	// with it. pumpCtx also ends when the conduit ends it itself while it
@@ -258,25 +359,59 @@ func New(ctx context.Context, id string, meta *dconpb.EstablishConduitRequest, r
 	context.AfterFunc(pumpCtx, c.BeginClose)
 
 	if rs != nil {
+		c.link.OnFlush(c.flushed)
 		// The connection closed: the peer closed it, the network failed, or
 		// the keep-alive lifetime ran out. This runs on a goroutine of
 		// rsocket-go, so it only starts closing.
 		rs.OnClose(func(err error) {
+			c.socketClosedOnce.Do(func() { close(c.socketClosed) })
 			if c.closingSocket.Load() {
 				// The conduit closed the connection itself, in the last
 				// step of closing: nothing was lost.
 				return
 			}
-			slog.InfoContext(pumpCtx, "Conduit underlying socket closed", "id", id, "error", err)
-			if err != nil {
-				c.telemetry.RecordError(err)
-			}
-			c.connLost.Store(true)
-			c.BeginClose()
+			c.ConnectionLost(err)
 		})
 	}
 
 	return c
+}
+
+// ConnectionLost tells the conduit that its connection is lost, and starts
+// closing it: the conduit then sends nothing to its peer. It returns at once,
+// and only the first call counts. err, if not nil, says why.
+//
+// rsocket-go reports a connection that closed, and the conduit calls
+// ConnectionLost itself then. An owner that gives the connection up, as when
+// the keep-alive lifetime runs out, calls it before it ends the context of
+// the conduit: the report of rsocket-go comes only when its read loop has
+// ended, and closing would have begun as if the connection were alive.
+func (c *Conduit) ConnectionLost(err error) {
+	if !c.connLost.CompareAndSwap(false, true) {
+		return
+	}
+	slog.InfoContext(c.pumpCtx, "Conduit underlying socket closed", "id", c.ID, "error", err)
+	if err != nil {
+		c.lostErr.Store(&err)
+		c.telemetry.RecordError(err)
+	}
+	close(c.lost)
+	c.BeginClose()
+}
+
+// Lost returns a channel that is closed when the conduit learns that its
+// connection is lost, by the first call of ConnectionLost.
+func (c *Conduit) Lost() <-chan struct{} {
+	return c.lost
+}
+
+// LostErr returns the error that the first ConnectionLost was given, or
+// nil if there was none or the connection is not lost.
+func (c *Conduit) LostErr() error {
+	if p := c.lostErr.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 // AtEntryClose registers fn to close a part of the entry point of the
@@ -368,8 +503,26 @@ func (c *Conduit) runClose() {
 	if c.rsocket != nil {
 		slog.DebugContext(c.pumpCtx, "Conduit closing underlying RSocket", "id", c.ID)
 		c.closingSocket.Store(true)
-		if err := c.rsocket.Close(); err != nil {
-			slog.ErrorContext(c.pumpCtx, "Conduit failed to close underlying RSocket", "id", c.ID, "error", err)
+		_ = c.link.Close()
+		timer := time.NewTimer(c.socketWait)
+		defer timer.Stop()
+		select {
+		case <-c.socketClosed:
+		case <-c.transportDone:
+			if err := c.rsocket.Close(); err != nil {
+				slog.ErrorContext(c.pumpCtx, "Conduit failed to close underlying RSocket", "id", c.ID, "error", err)
+			}
+		case <-timer.C:
+			slog.WarnContext(c.pumpCtx, "Conduit underlying RSocket did not report close after transport close; closing directly, without waiting for it", "id", c.ID, "waited", c.socketWait)
+			// rsocket-go may be inside its own close of this
+			// connection, and held up there. Close would then wait for
+			// that close, without limit. So the conduit does not wait
+			// for this Close.
+			go func() {
+				if err := c.rsocket.Close(); err != nil {
+					slog.ErrorContext(c.pumpCtx, "Conduit failed to close underlying RSocket", "id", c.ID, "error", err)
+				}
+			}()
 		}
 	}
 

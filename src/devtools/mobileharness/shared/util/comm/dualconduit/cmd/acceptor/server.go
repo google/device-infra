@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/acceptor"
+	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/cmd/flagutil"
 	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/cmd/logutil"
 	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/cmd/otelutil"
 	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/mesh"
@@ -33,6 +34,7 @@ func main() {
 	httpPort := flag.Int("http_port", 80, "The port for HTTP data plane in Envoy")
 	tcpPort := flag.Int("tcp_port", 443, "The port for TCP data plane in Envoy")
 	clusterDiscoveryType := flag.String("cluster_discovery_type", "strict_dns", "The cluster discovery type for registered services in xDS (static, strict_dns, logical_dns)")
+	resolveStreamWindow := flagutil.RegisterStreamWindow(flag.CommandLine)
 	flag.Parse()
 
 	version.PrintBanner()
@@ -43,7 +45,13 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	slog.InfoContext(ctx, "Starting dualconduit-acceptor", "version", version.Version)
+	streamWindow, err := resolveStreamWindow()
+	if err != nil {
+		slog.ErrorContext(ctx, "Invalid stream window", "error", err)
+		os.Exit(1)
+	}
+
+	slog.InfoContext(ctx, "Starting dualconduit-acceptor", "version", version.Version, "stream_window_mib", streamWindow>>20)
 
 	// Initialize OpenTelemetry telemetry (traces and metrics)
 	shutdownTelemetry, err := otelutil.InitTelemetry(ctx, serviceName)
@@ -88,6 +96,7 @@ func main() {
 			slog.ErrorContext(ctx, "Failed to create acceptor", "error", err)
 			os.Exit(1)
 		}
+		srv.Manager.SetStreamWindow(streamWindow)
 		if err := srv.Run(ctx); err != nil {
 			slog.ErrorContext(ctx, "Acceptor error", "error", err)
 			os.Exit(1)

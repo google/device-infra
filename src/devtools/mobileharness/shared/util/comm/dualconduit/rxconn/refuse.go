@@ -35,7 +35,7 @@ func Refuse(ctx context.Context, incoming flux.Flux, done func()) flux.Flux {
 		}()
 	}
 
-	return safeOutFlux(func(sink flux.Sink) {
+	return safeOutFlux(func(pipe *outPipe) {
 		go func() {
 			// The request goes first; see Accept.
 			select {
@@ -46,8 +46,10 @@ func Refuse(ctx context.Context, incoming flux.Flux, done func()) flux.Flux {
 			if failed.Load() || ctx.Err() != nil {
 				return
 			}
-			safeNext(ctx, sink, payload.New(nil, markerRST))
-			safeComplete(ctx, sink)
+			if !pipe.Next(ctx, encodeRST(), ctx.Done()) || failed.Load() || ctx.Err() != nil {
+				return
+			}
+			pipe.Complete(ctx, ctx.Done())
 		}()
 	}, nil)
 }

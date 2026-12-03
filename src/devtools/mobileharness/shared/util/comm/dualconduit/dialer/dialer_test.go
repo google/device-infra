@@ -1,9 +1,12 @@
 package dialer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"runtime"
 	"strings"
@@ -16,6 +19,7 @@ import (
 	dconpb "github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/proto/dconpb"
 	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/session"
 	dcontransport "github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/transport"
+	"github.com/rsocket/rsocket-go/core"
 	rsockettransport "github.com/rsocket/rsocket-go/core/transport"
 	"github.com/rsocket/rsocket-go/payload"
 	"github.com/rsocket/rsocket-go"
@@ -1088,16 +1092,16 @@ func TestWatchHealth_ReportsForwardPortWithoutConduit(t *testing.T) {
 }
 
 // TestConduit_SilentConnectionClosedWhileClientDoesNotRead covers a
-// connection that dies while a stream is writing to a client that does not
-// read: the goroutine that handles the frames of the connection is blocked
-// in that write. The dialer must still close the conduit when its keep-alive
-// lifetime has run out, so that its session can replace it. rsocket-go by
-// itself closes a connection only when its frame handlers have returned.
+// connection that dies while a stream is downloading to a client that does not
+// read: the writer goroutine is blocked in its write to the client and the
+// inbox holds the unread bytes. The dialer must still close the conduit when
+// its keep-alive lifetime has run out, so that its session can replace it.
 func TestConduit_SilentConnectionClosedWhileClientDoesNotRead(t *testing.T) {
 	const (
 		lifetime = 3 * time.Second
 		limit    = 30 * time.Second
 	)
+	logs := captureLogs(t)
 	acc := startTestAcceptor(t)
 	relay := nettest.StartRelay(t, acc.addr)
 	s, err := New(t.Context(), "test-host", "127.0.0.1", func() (rsockettransport.ClientTransporter, error) {
@@ -1135,8 +1139,8 @@ func TestConduit_SilentConnectionClosedWhileClientDoesNotRead(t *testing.T) {
 	if acc.answered.Load() == 0 {
 		t.Fatalf("the answer did not leave the acceptor within 20s")
 	}
-	// Let what is on its way arrive: the dialer is then blocked in its write
-	// to the client.
+	// Let what is on its way arrive: the dialer's writer is then blocked in
+	// its write to the client while the inbox holds the remaining data.
 	time.Sleep(time.Second)
 	open := func() bool {
 		_, err := s.Manager.Conduit(resp.ConduitId)
@@ -1156,6 +1160,144 @@ func TestConduit_SilentConnectionClosedWhileClientDoesNotRead(t *testing.T) {
 	} else {
 		t.Logf("dialer closed the conduit %v after the last frame (lifetime %v)", time.Since(start).Round(10*time.Millisecond), lifetime)
 	}
+	// The conduit closed as one whose connection is lost (either watchedConn's
+	// keep-alive lifetime or rsocket-go's deadline closed the silent socket).
+	if got := logs.String(); !strings.Contains(got, "Conduit underlying socket closed") {
+		t.Errorf("log does not say that the connection was lost (got logs:\n%s)", got)
+	}
+}
+
+// preAddTimeoutConn is a transport.Conn whose SETUP write waits until
+// watchedConn closes the connection on keep-alive timeout, so onDead fires
+// before Manager.Add runs. Read stays open until releaseRead closes so
+// rsocket-go's OnClose cannot win the first ConnectionLost call ahead of
+// onDead.
+type preAddTimeoutConn struct {
+	closedOnce  sync.Once
+	closed      chan struct{}
+	releaseRead chan struct{}
+	wrotePush   atomic.Bool
+}
+
+func (c *preAddTimeoutConn) Close() error {
+	c.closedOnce.Do(func() { close(c.closed) })
+	return nil
+}
+func (c *preAddTimeoutConn) SetDeadline(time.Time) error     { return nil }
+func (c *preAddTimeoutConn) SetCounter(*core.TrafficCounter) {}
+func (c *preAddTimeoutConn) Read() (core.BufferedFrame, error) {
+	<-c.releaseRead
+	return nil, io.EOF
+}
+func (c *preAddTimeoutConn) Write(f core.WriteableFrame) error {
+	switch f.Header().Type() {
+	case core.FrameTypeSetup:
+		<-c.closed
+	case core.FrameTypeMetadataPush:
+		c.wrotePush.Store(true)
+	}
+	return nil
+}
+func (c *preAddTimeoutConn) Flush() error { return nil }
+
+// TestEstablishConduit_LifetimeExpiresBeforeAdd covers the case where the
+// keep-alive lifetime runs out before Manager.Add returns: onDead waits for
+// the conduit and still closes it as one whose connection was lost, logging
+// the lost connection and sending no CLOSE signal on a reverse conduit.
+func TestEstablishConduit_LifetimeExpiresBeforeAdd(t *testing.T) {
+	logs := captureLogs(t)
+	conn := &preAddTimeoutConn{
+		closed:      make(chan struct{}),
+		releaseRead: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	releaseRead := func() { releaseOnce.Do(func() { close(conn.releaseRead) }) }
+	defer releaseRead()
+
+	s, err := New(t.Context(), "test-host", "127.0.0.1", func() (rsockettransport.ClientTransporter, error) {
+		return func(context.Context) (*rsockettransport.Transport, error) {
+			return rsockettransport.NewTransport(conn), nil
+		}, nil
+	}, RetryPolicy{}, 20*time.Millisecond)
+	if err != nil {
+		t.Fatalf("New() got unexpected error: %v", err)
+	}
+	defer s.Manager.Shutdown()
+	s.keepAliveLifetime = 60 * time.Millisecond
+
+	// Unblock Read once onDead has reported the lost connection, so step 6's
+	// wait for rsocket-go's OnClose finishes immediately.
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go func() {
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopWatch:
+				return
+			case <-ticker.C:
+				if strings.Contains(logs.String(), "Conduit underlying socket closed") {
+					releaseRead()
+					return
+				}
+			}
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, err = s.EstablishConduit(ctx, &dconpb.EstablishConduitRequest{
+		Type:                dconpb.EstablishConduitRequest_CONDUIT_TYPE_REVERSE,
+		DestinationEndpoint: "127.0.0.1:1",
+		ServerName:          "srv",
+		InstanceId:          "inst",
+		Protocol:            dconpb.EstablishConduitRequest_PROTOCOL_TCP,
+	})
+	if err == nil {
+		t.Fatalf("EstablishConduit() succeeded after lifetime expired before Add, want Unavailable error")
+	}
+	if got := status.Code(err); got != codes.Unavailable {
+		t.Errorf("EstablishConduit() status code = %v, want %v (err: %v)", got, codes.Unavailable, err)
+	}
+	if !strings.Contains(err.Error(), errKeepAliveLifetime.Error()) {
+		t.Errorf("EstablishConduit() error = %q, want it to contain %q", err.Error(), errKeepAliveLifetime.Error())
+	}
+	if got := logs.String(); !strings.Contains(got, "Conduit underlying socket closed") {
+		t.Errorf("log does not say that the connection was lost (got logs:\n%s)", got)
+	}
+	if conn.wrotePush.Load() {
+		t.Errorf("reverse conduit sent a CLOSE METADATA_PUSH on a connection whose lifetime had already run out")
+	}
+}
+
+// logBuffer collects log output from several goroutines.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// captureLogs sends the log output of the test to the returned buffer. A test
+// that uses it must not run in parallel with others.
+func captureLogs(t *testing.T) *logBuffer {
+	t.Helper()
+	logs := &logBuffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return logs
 }
 
 // TestEstablishConduit_CallerGoneBeforeHandOverLeavesNoConduit covers a

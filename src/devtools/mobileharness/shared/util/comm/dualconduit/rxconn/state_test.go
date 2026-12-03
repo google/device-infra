@@ -9,7 +9,7 @@ import "testing"
 // marked invalid in the transition table.
 func TestTransitions_ImpossibleEvents(t *testing.T) {
 	impossible := map[State][]event{
-		StateInit:             {evRData, evRFin, evRRst, evRFail},
+		StateInit:             {evRData, evRFin, evRRst, evRFail, evRProtoErr},
 		StateHalfClosedLocal:  {evLData, evLFin},
 		StateHalfClosedRemote: {evRData, evRFin},
 	}
@@ -63,42 +63,15 @@ func TestTransitions_Rules(t *testing.T) {
 			if (ev == evRFail || ev == evCClose) && st.next != StateClosed {
 				t.Errorf("transitions[%v][%v].next = %v, want %v", s, ev, st.next, StateClosed)
 			}
-			if st.out != outNone && ev != evLData && ev != evLFin && ev != evLRst {
-				t.Errorf("transitions[%v][%v].out = %v, want signals sent only for local events", s, ev, st.out)
+			if st.out != outNone && ev != evLData && ev != evLFin && ev != evLRst && ev != evRProtoErr {
+				t.Errorf("transitions[%v][%v].out = %v, want signals sent only for local events and R_PROTO_ERR", s, ev, st.out)
+			}
+			if ev == evRProtoErr && s != StateClosed && (st.out != outRst || !st.complete || st.local != localReset || st.next != StateClosed) {
+				t.Errorf("transitions[%v][%v] = %+v, want RST and Complete sent and the socket reset", s, ev, st)
 			}
 			if (st.local == localWrite) != (ev == evRData && s != StateClosed) {
 				t.Errorf("transitions[%v][%v].local = %v, want a write for R_DATA only", s, ev, st.local)
 			}
 		}
-	}
-}
-
-func TestStep_Signals(t *testing.T) {
-	data := []byte("x")
-	tests := []struct {
-		name string
-		st   step
-		want []outSignal
-	}{
-		{name: "nothing", st: step{}, want: nil},
-		{name: "data", st: step{out: outData}, want: []outSignal{outData}},
-		{name: "complete_only", st: step{complete: true}, want: []outSignal{outComplete}},
-		{name: "rst_then_complete", st: step{out: outRst, complete: true}, want: []outSignal{outRst, outComplete}},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := tc.st.signals(data)
-			if len(got) != len(tc.want) {
-				t.Fatalf("signals() returned %d signals, want %d", len(got), len(tc.want))
-			}
-			for i, cmd := range got {
-				if cmd.sig != tc.want[i] {
-					t.Errorf("signals()[%d].sig = %v, want %v", i, cmd.sig, tc.want[i])
-				}
-			}
-			if len(got) > 0 && got[0].sig == outData && string(got[0].data) != "x" {
-				t.Errorf("signals()[0].data = %q, want %q", got[0].data, "x")
-			}
-		})
 	}
 }
