@@ -99,6 +99,12 @@ public class DeviceInfoManager {
     return Optional.ofNullable(deviceInfos.get(deviceControlId));
   }
 
+  /** Returns whether delayed removal is currently scheduled for {@code deviceControlId}. */
+  public boolean hasPendingRemoval(String deviceControlId) {
+    ListenableScheduledFuture<?> future = removalFutures.get(deviceControlId);
+    return future != null && !future.isDone();
+  }
+
   /** Do <b>not</b> make it public. */
   @SuppressWarnings("Interruption")
   void add(DeviceId deviceId, @Nullable ApiConfig apiConfig, boolean retainDeviceInfo) {

@@ -39,6 +39,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.GuardedBy;
@@ -213,15 +214,8 @@ public class DeviceCacheManager {
     Set<String> cachedIds = new HashSet<>();
     Map<String, CacheInfo> caches = cachesByCacheType.get(cacheType);
     if (caches != null) {
-      caches
-          .entrySet()
-          .removeIf(entry ->
-              clock
-                  .instant()
-                  .isAfter(
-                      Instant.ofEpochSecond(
-                          entry.getValue().expireTimestamp().getSeconds(),
-                          entry.getValue().expireTimestamp().getNanos())));
+      Instant now = clock.instant();
+      caches.entrySet().removeIf(entry -> isExpired(entry.getValue(), now));
       caches.forEach((key, value) -> {
         if (deviceType == null
             || value.deviceType().isEmpty()
@@ -244,6 +238,35 @@ public class DeviceCacheManager {
       }
       return result.buildOrThrow();
     }
+  }
+
+  /**
+   * Atomically evicts expired entries across all {@link CacheType}s and returns {@code true} if
+   * {@code deviceControlId} has any active cache entry whose stored device type matches {@code
+   * deviceTypePredicate} ({@link Optional#empty()} indicates a wildcard cache entry).
+   */
+  public boolean hasCachedDeviceMatching(
+      String deviceControlId, Predicate<Optional<String>> deviceTypePredicate) {
+    synchronized (cachesByCacheType) {
+      Instant now = clock.instant();
+      boolean matched = false;
+      for (Map<String, CacheInfo> caches : cachesByCacheType.values()) {
+        caches.entrySet().removeIf(entry -> isExpired(entry.getValue(), now));
+        if (!matched) {
+          CacheInfo cacheInfo = caches.get(deviceControlId);
+          if (cacheInfo != null && deviceTypePredicate.test(cacheInfo.deviceType())) {
+            matched = true;
+          }
+        }
+      }
+      return matched;
+    }
+  }
+
+  private static boolean isExpired(CacheInfo cacheInfo, Instant now) {
+    Timestamp expireTimestamp = cacheInfo.expireTimestamp();
+    return now.isAfter(
+        Instant.ofEpochSecond(expireTimestamp.getSeconds(), expireTimestamp.getNanos()));
   }
 
   @GuardedBy("cachesByCacheType")
