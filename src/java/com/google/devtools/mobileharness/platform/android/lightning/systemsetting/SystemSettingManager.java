@@ -18,9 +18,11 @@ package com.google.devtools.mobileharness.platform.android.lightning.systemsetti
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.api.model.lab.DeviceInfo;
+import com.google.devtools.mobileharness.platform.android.device.AndroidDeviceHelper;
 import com.google.devtools.mobileharness.platform.android.systemsetting.AndroidSystemSettingUtil;
-import com.google.wireless.qa.mobileharness.shared.api.device.AndroidDevice;
 import com.google.wireless.qa.mobileharness.shared.api.device.Device;
+import java.util.Optional;
 
 /**
  * Class for managing Android device system settings and configuration.
@@ -52,13 +54,23 @@ public class SystemSettingManager {
    */
   public int getDeviceSdkVersion(Device device)
       throws MobileHarnessException, InterruptedException {
-    Integer deviceSdkVersion = null;
-    if (device instanceof AndroidDevice androidDevice) {
-      deviceSdkVersion = androidDevice.getSdkVersion();
+    return getDeviceSdkVersion(device.info());
+  }
+
+  /**
+   * Gets the SDK version of the device using {@link DeviceInfo}.
+   *
+   * @throws MobileHarnessException if fails to execute the commands or timeout, or fails to parse
+   *     sdk version from device property.
+   * @throws InterruptedException if the thread executing the commands is interrupted
+   */
+  public int getDeviceSdkVersion(DeviceInfo deviceInfo)
+      throws MobileHarnessException, InterruptedException {
+    Optional<Integer> cachedSdkVersion =
+        deviceInfo.properties().getInteger(AndroidDeviceHelper.PROPERTY_NAME_CACHED_SDK_VERSION);
+    if (cachedSdkVersion.isPresent()) {
+      return cachedSdkVersion.get();
     }
-    if (deviceSdkVersion == null) {
-      deviceSdkVersion = systemSettingUtil.getDeviceSdkVersion(device.getDeviceId());
-    }
-    return deviceSdkVersion;
+    return systemSettingUtil.getDeviceSdkVersion(deviceInfo.deviceId().controlId());
   }
 }
