@@ -158,13 +158,18 @@ final class AllDetectorsAndDispatchers {
   }
 
   private static Detector createDetector(String detectorClassSimpleName) {
+    return createDetector(detectorClassSimpleName, new Class<?>[0]);
+  }
+
+  private static Detector createDetector(
+      String detectorClassSimpleName, Class<?>[] parameterTypes, Object... args) {
     String detectorClassName = Detector.class.getPackageName() + "." + detectorClassSimpleName;
     try {
       return REFLECTION_UTIL
           .loadClass(
               detectorClassName, Detector.class, AllDetectorsAndDispatchers.class.getClassLoader())
-          .getConstructor()
-          .newInstance();
+          .getConstructor(parameterTypes)
+          .newInstance(args);
     } catch (MobileHarnessException | ReflectiveOperationException e) {
       throw new IllegalStateException(
           String.format("Detector class [%s] is not added as runtime_deps", detectorClassName), e);
