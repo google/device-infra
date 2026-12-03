@@ -41,21 +41,50 @@ public class ShellUtilsTest extends TestCase {
   public void testShellEscapeIfNotQuoted() throws Exception {
     // Already quoted
     assertThat(ShellUtils.shellEscapeIfNotQuoted("'foo bar'")).isEqualTo("'foo bar'");
-    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"foo bar\"")).isEqualTo("\"foo bar\"");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"foo bar\"")).isEqualTo("'foo bar'");
     assertThat(ShellUtils.shellEscapeIfNotQuoted("'foo\"bar\"'")).isEqualTo("'foo\"bar\"'");
     assertThat(ShellUtils.shellEscapeIfNotQuoted("''")).isEqualTo("''");
-    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"\"")).isEqualTo("\"\"");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"\"")).isEqualTo("''");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("'foo'")).isEqualTo("foo");
 
-    // Escaped quotes within quotes
+    // Quoted words with shell metacharacters inside
+    String gtestFlags = "'--gtest_output=xml:/sdcard/a.xml --gtest_filter=*'";
+    assertThat(ShellUtils.shellEscapeIfNotQuoted(gtestFlags)).isEqualTo(gtestFlags);
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("'$(id); `id` | id'"))
+        .isEqualTo("'$(id); `id` | id'");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"a;b|c&d\"")).isEqualTo("'a;b|c&d'");
+
+    // Escaped quotes within quotes are unquoted and escaped once
     assertThat(ShellUtils.shellEscapeIfNotQuoted("'a'\\''b'")).isEqualTo("'a'\\''b'");
-    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"a\\\"b\"")).isEqualTo("\"a\\\"b\"");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"a\\\"b\"")).isEqualTo("'a\"b'");
 
-    // Multiple quoted segments forming one token
-    assertThat(ShellUtils.shellEscapeIfNotQuoted("'a'\"b\"'c'")).isEqualTo("'a'\"b\"'c'");
+    // Already escaped values are not escaped again
+    for (String value : ImmutableList.of("a'b", "a\"b", "$(id)", "'a' 'b'", "foo bar")) {
+      assertThat(ShellUtils.shellEscapeIfNotQuoted(shellEscape(value)))
+          .isEqualTo(shellEscape(value));
+    }
+
+    // Multiple quoted segments forming one token are unquoted and escaped
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("'a'\"b\"'c'")).isEqualTo("abc");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("'a';id;'b'")).isEqualTo("'a;id;b'");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("'a'|id|'b'")).isEqualTo("'a|id|b'");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("'a'\n'b'")).isEqualTo("'a\nb'");
+
+    // Double-quoted words with expansions are not expanded
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"$(id)\"")).isEqualTo("'$(id)'");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"`id`\"")).isEqualTo("'`id`'");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"${HOME}\"")).isEqualTo("'${HOME}'");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"a\\nb\"")).isEqualTo("'a\\nb'");
+
+    // Backslashes inside double quotes follow POSIX rules
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"com.Foo\\$Inner\""))
+        .isEqualTo("'com.Foo$Inner'");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"a\\`b\"")).isEqualTo("'a`b'");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"a\\\nb\"")).isEqualTo("ab");
 
     // Quoted special characters
     assertThat(ShellUtils.shellEscapeIfNotQuoted("'*'")).isEqualTo("'*'");
-    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"?\"")).isEqualTo("\"?\"");
+    assertThat(ShellUtils.shellEscapeIfNotQuoted("\"?\"")).isEqualTo("'?'");
 
     // Strings that look quoted but aren't (multiple tokens)
     assertThat(ShellUtils.shellEscapeIfNotQuoted("\"a\" \"b\"")).isEqualTo("'\"a\" \"b\"'");
@@ -69,6 +98,22 @@ public class ShellUtilsTest extends TestCase {
     // Invalid quotes
     assertThat(ShellUtils.shellEscapeIfNotQuoted("\"foo bar")).isEqualTo("'\"foo bar'");
     assertThat(ShellUtils.shellEscapeIfNotQuoted("foo bar\"")).isEqualTo("'foo bar\"'");
+  }
+
+  public void testUnquoteIfQuoted() throws Exception {
+    assertThat(ShellUtils.unquoteIfQuoted("'com.Foo#test'")).isEqualTo("com.Foo#test");
+    assertThat(ShellUtils.unquoteIfQuoted("\"com.Foo\\$Inner\"")).isEqualTo("com.Foo$Inner");
+    assertThat(ShellUtils.unquoteIfQuoted("\"a\\\\b\\\"c\\nd\"")).isEqualTo("a\\b\"c\\nd");
+    assertThat(ShellUtils.unquoteIfQuoted("'a\\$b'")).isEqualTo("a\\$b");
+    assertThat(ShellUtils.unquoteIfQuoted("'a'\\''b'")).isEqualTo("a'b");
+    assertThat(ShellUtils.unquoteIfQuoted("''")).isEmpty();
+
+    // Not quoted words are returned as-is
+    assertThat(ShellUtils.unquoteIfQuoted("com.Foo")).isEqualTo("com.Foo");
+    assertThat(ShellUtils.unquoteIfQuoted("'")).isEqualTo("'");
+    assertThat(ShellUtils.unquoteIfQuoted("'a' 'b'")).isEqualTo("'a' 'b'");
+    assertThat(ShellUtils.unquoteIfQuoted("'a'b\"")).isEqualTo("'a'b\"");
+    assertThat(ShellUtils.unquoteIfQuoted("'a'\"b'")).isEqualTo("'a'\"b'");
   }
 
   public void testPrettyPrintArgv() {
