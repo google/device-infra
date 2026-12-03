@@ -25,7 +25,9 @@ java_library(
     visibility = [
         "//java/com/google/devtools/mobileharness/infra/controller/test/local/utp/common:__pkg__",
         "//java/com/google/devtools/mobileharness/infra/controller/test/local/utp/converter/driver/android/instrumentation:__pkg__",
+        "//java/com/google/devtools/mobileharness/infra/controller/test/local/utp/driver:__pkg__",
         "//javatests/com/google/devtools/mobileharness/infra/controller/test/local/utp/common:__pkg__",
+        "//javatests/com/google/devtools/mobileharness/infra/controller/test/local/utp/driver:__pkg__",
     ],
     deps = [
         "//src/java/com/google/devtools/mobileharness/api/model/error",
