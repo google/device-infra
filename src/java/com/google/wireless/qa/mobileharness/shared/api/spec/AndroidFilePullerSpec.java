@@ -26,6 +26,7 @@ public interface AndroidFilePullerSpec {
       help =
           "The file/dir paths of the gen files on device. "
               + "You can specify multiple file/dir paths and separate them with ','. "
+              + "Paths must not contain '..' segments. "
               + "If the files/dirs exist before running test, they will be deleted before the test "
               + "by default.")
   String PARAM_FILE_PATH_ON_DEVICE =

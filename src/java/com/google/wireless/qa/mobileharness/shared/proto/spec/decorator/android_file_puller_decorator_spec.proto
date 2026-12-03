@@ -30,9 +30,10 @@ message AndroidFilePullerDecoratorSpec {
     optional AndroidFilePullerDecoratorSpec ext = 242932780;
   }
 
-  optional string file_path_on_device = 1 [
-    (field_detail) = { help: "Comma separated paths of gen files on device." }
-  ];
+  optional string file_path_on_device = 1 [(field_detail) = {
+    help: "Comma separated paths of gen files on device. Must not contain '..' "
+          "segments."
+  }];
 
   optional bool remove_files_before_test = 2 [
     default = true,
@@ -59,7 +60,7 @@ message AndroidFilePullerDecoratorSpec {
   optional string pulled_file_dir = 5 [(field_detail) = {
     help: "The directory relative to the test's gen file directory to pull the "
           "files to. If not set, the files will be pulled to the test's gen "
-          "file directory."
+          "file directory. Must not contain '..' segments."
   }];
 
   optional string pulled_file_paths = 9 [(field_detail) = {
@@ -68,6 +69,7 @@ message AndroidFilePullerDecoratorSpec {
           "corresponding path in file_path_on_device. If an element in the "
           "list is empty, the corresponding file will be pulled directly to the"
           " test's gen file directory. Mutually exclusive with pulled_file_dir."
+          " Must not contain '..' segments."
   }];
 
   optional bool preserve_absolute_path = 6 [

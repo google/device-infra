@@ -30,6 +30,7 @@ import com.google.devtools.mobileharness.platform.android.file.AndroidFileUtil;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidAdbUtil;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.path.PathUtil;
+import com.google.devtools.mobileharness.shared.util.path.PathValidator;
 import com.google.wireless.qa.mobileharness.shared.api.annotation.DecoratorAnnotation;
 import com.google.wireless.qa.mobileharness.shared.api.decorator.base.LifecycleDecorator;
 import com.google.wireless.qa.mobileharness.shared.api.decorator.base.LifecycleDecorator.SetupContext;
@@ -41,6 +42,8 @@ import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.TestInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.in.spec.SpecConfigable;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidFilePullerDecoratorSpec;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -61,12 +64,15 @@ public class AndroidFilePullerDecorator extends LifecycleDecorator
   /** Finding metadata key of the missing paths, joined by {@link #PATH_DELIMITER}. */
   private static final String FINDING_METADATA_KEY_PATHS = "paths";
 
+  private record PullTarget(String devicePath, Path hostPath) {}
+
   private final AndroidFileUtil androidFileUtil;
   private final LocalFileUtil localFileUtil;
   private final AndroidAdbUtil androidAdbUtil;
 
   private AndroidFilePullerDecoratorSpec spec;
-  private ImmutableList<String> fileOrDirPathsOnDevice;
+  private ImmutableList<PullTarget> pullTargets;
+
   private boolean ignoreFilesNotExist = true;
   private boolean needTeardown = false;
 
@@ -109,13 +115,11 @@ public class AndroidFilePullerDecorator extends LifecycleDecorator
       needTeardown = false;
       return SetupResult.continueDecorated();
     }
-    needTeardown = true;
 
-    fileOrDirPathsOnDevice =
-        Splitter.on(PATH_DELIMITER)
-            .splitToStream(spec.getFilePathOnDevice())
-            .map(String::trim)
-            .collect(toImmutableList());
+    // Rejects '..' path traversal before changing device files or running the decorated driver.
+    Path genFileDir = toNormalizedPath(testInfo.getGenFileDir());
+    pullTargets = resolvePullTargets(spec, genFileDir);
+    needTeardown = true;
 
     // If the parameter is not set, or not equals to false, cleans up existing files under given
     // device path.
@@ -124,7 +128,8 @@ public class AndroidFilePullerDecorator extends LifecycleDecorator
       removeFilesBeforeTest = spec.getRemoveFilesBeforeTest();
     }
     if (removeFilesBeforeTest) {
-      for (String path : fileOrDirPathsOnDevice) {
+      for (PullTarget target : pullTargets) {
+        String path = target.devicePath();
         try {
           androidFileUtil.removeFiles(deviceId, path);
           testInfo.log().atInfo().alsoTo(logger).log("Remove file/dir in device: %s", path);
@@ -157,29 +162,10 @@ public class AndroidFilePullerDecorator extends LifecycleDecorator
     String deviceId = getDevice().getDeviceId();
     // Pulls the device files to PUBLIC_TMP dir of the test. MobileHarness client will get and
     // send them to Sponge automatically.
-    ImmutableList<String> pulledFilePaths = ImmutableList.of();
-    if (spec.hasPulledFilePaths()) {
-      pulledFilePaths =
-          Splitter.on(PATH_DELIMITER)
-              .trimResults()
-              .splitToStream(spec.getPulledFilePaths())
-              .collect(toImmutableList());
-    }
     List<String> missingPaths = new ArrayList<>();
-    for (int i = 0; i < fileOrDirPathsOnDevice.size(); i++) {
-      String path = fileOrDirPathsOnDevice.get(i);
-      String targetRootDirOrPath;
-      if (!pulledFilePaths.isEmpty()) {
-        String pulledPath = i < pulledFilePaths.size() ? pulledFilePaths.get(i) : "";
-        targetRootDirOrPath =
-            pulledPath.isEmpty()
-                ? testInfo.getGenFileDir()
-                : PathUtil.join(testInfo.getGenFileDir(), pulledPath);
-      } else if (!spec.getPulledFileDir().isEmpty()) {
-        targetRootDirOrPath = PathUtil.join(testInfo.getGenFileDir(), spec.getPulledFileDir());
-      } else {
-        targetRootDirOrPath = testInfo.getGenFileDir();
-      }
+    for (PullTarget target : pullTargets) {
+      String path = target.devicePath();
+      String targetPath = target.hostPath().toString();
       boolean isPathExist = false;
 
       // First check if file existed on device.
@@ -195,10 +181,6 @@ public class AndroidFilePullerDecorator extends LifecycleDecorator
 
       // Now pull existing files from device.
       try {
-        String targetPath =
-            spec.getPreserveAbsolutePath()
-                ? PathUtil.join(targetRootDirOrPath, path)
-                : targetRootDirOrPath;
         localFileUtil.prepareParentDir(targetPath);
         String info = androidFileUtil.pull(deviceId, path, targetPath);
         testInfo.log().atInfo().alsoTo(logger).log("%s", info);
@@ -236,6 +218,72 @@ public class AndroidFilePullerDecorator extends LifecycleDecorator
       } else {
         testInfo.resultWithCause().setNonPassing(Test.TestResult.FAIL, exception);
       }
+    }
+  }
+
+  /** Returns the device/host pull targets, rejecting {@code ..} segments in all path parameters. */
+  private static ImmutableList<PullTarget> resolvePullTargets(
+      AndroidFilePullerDecoratorSpec spec, Path genFileDir) throws MobileHarnessException {
+    ImmutableList<String> devicePaths =
+        Splitter.on(PATH_DELIMITER)
+            .splitToStream(spec.getFilePathOnDevice())
+            .map(String::trim)
+            .collect(toImmutableList());
+    ImmutableList<String> pulledFilePaths =
+        spec.hasPulledFilePaths()
+            ? Splitter.on(PATH_DELIMITER)
+                .trimResults()
+                .splitToStream(spec.getPulledFilePaths())
+                .collect(toImmutableList())
+            : ImmutableList.of();
+    rejectParentDirSegment(spec.getPulledFileDir(), "pulled_file_dir");
+    for (String pulledPath : pulledFilePaths) {
+      rejectParentDirSegment(pulledPath, "pulled_file_paths");
+    }
+    ImmutableList.Builder<PullTarget> targets = ImmutableList.builder();
+    for (int i = 0; i < devicePaths.size(); i++) {
+      String devicePath = devicePaths.get(i);
+      rejectParentDirSegment(devicePath, "file_path_on_device");
+      String relativeDir;
+      if (pulledFilePaths.isEmpty()) {
+        relativeDir = spec.getPulledFileDir();
+      } else {
+        relativeDir = i < pulledFilePaths.size() ? pulledFilePaths.get(i) : "";
+      }
+      String rawTarget =
+          spec.getPreserveAbsolutePath()
+              ? PathUtil.join(genFileDir.toString(), relativeDir, devicePath)
+              : PathUtil.join(genFileDir.toString(), relativeDir);
+      Path hostPath = toNormalizedPath(rawTarget);
+      // Defense-in-depth backstop in case a normalized target still escapes genFileDir.
+      if (!hostPath.startsWith(genFileDir)) {
+        throw new MobileHarnessException(
+            AndroidErrorId.ANDROID_FILE_PULLER_DECORATOR_INVALID_PATH,
+            String.format(
+                "Target path [%s] escapes allowed base directory [%s].", hostPath, genFileDir));
+      }
+      targets.add(new PullTarget(devicePath, hostPath));
+    }
+    return targets.build();
+  }
+
+  private static void rejectParentDirSegment(String path, String parameterName)
+      throws MobileHarnessException {
+    if (PathValidator.hasParentDirSegment(path)) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_FILE_PULLER_DECORATOR_INVALID_PATH,
+          PathValidator.parentDirSegmentErrorMessage(path, parameterName));
+    }
+  }
+
+  private static Path toNormalizedPath(String path) throws MobileHarnessException {
+    try {
+      return Path.of(path).toAbsolutePath().normalize();
+    } catch (InvalidPathException e) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_FILE_PULLER_DECORATOR_INVALID_PATH,
+          String.format("Invalid path [%s].", path),
+          e);
     }
   }
 

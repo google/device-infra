@@ -20,6 +20,7 @@ import com.google.common.base.Splitter;
 import com.google.common.base.Strings;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.shared.util.base.StrUtil;
+import com.google.devtools.mobileharness.shared.util.path.PathValidator;
 import com.google.wireless.qa.mobileharness.shared.api.spec.AndroidFilePullerSpec;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.in.spec.SpecConfigable;
@@ -70,12 +71,19 @@ public class AndroidFilePullerDecoratorJobValidator
                       + " between them. Or you may accidently add a demiliter '%s' at the"
                       + " beginning or end of the value.",
                   AndroidFilePullerSpec.PATH_DELIMITER, AndroidFilePullerSpec.PATH_DELIMITER));
+        } else {
+          checkNoParentDirSegment(path, "file_path_on_device", errors);
         }
+      }
+
+      if (spec.hasPulledFileDir()) {
+        checkNoParentDirSegment(spec.getPulledFileDir(), "pulled_file_dir", errors);
       }
 
       if (spec.hasPulledFilePaths()) {
         List<String> pulledPaths =
             Splitter.on(AndroidFilePullerSpec.PATH_DELIMITER)
+                .trimResults()
                 .splitToList(spec.getPulledFilePaths());
         if (pulledPaths.size() != paths.size()) {
           errors.add(
@@ -84,9 +92,19 @@ public class AndroidFilePullerDecoratorJobValidator
                       + " in file_path_on_device (%d) for AndroidFilePullerDecorator.",
                   pulledPaths.size(), paths.size()));
         }
+        for (String pulledPath : pulledPaths) {
+          checkNoParentDirSegment(pulledPath, "pulled_file_paths", errors);
+        }
       }
     }
 
     return errors;
+  }
+
+  private static void checkNoParentDirSegment(
+      String path, String parameterName, List<String> errors) {
+    if (PathValidator.hasParentDirSegment(path)) {
+      errors.add(PathValidator.parentDirSegmentErrorMessage(path, parameterName));
+    }
   }
 }
