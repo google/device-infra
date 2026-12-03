@@ -17,36 +17,19 @@
 package com.google.devtools.mobileharness.shared.util.comm.filetransfer.cloud.rpc.service;
 
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
-import com.google.devtools.mobileharness.infra.lab.Annotations.CloudRpcGrpcService;
-import com.google.devtools.mobileharness.infra.lab.Annotations.LocalOnlyGrpcService;
 import com.google.devtools.mobileharness.infra.lab.common.dir.DirUtil;
 import com.google.devtools.mobileharness.infra.lab.controller.FileClassifier;
 import com.google.devtools.mobileharness.infra.lab.controller.JobManager;
 import com.google.devtools.mobileharness.shared.util.comm.filetransfer.common.TaggedFileHandler;
 import com.google.devtools.mobileharness.shared.util.comm.filetransfer.common.proto.TaggedFileMetadataProto.TaggedFileMetadata;
-import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.inject.AbstractModule;
 import com.google.inject.Provides;
-import com.google.inject.multibindings.Multibinder;
 import com.google.wireless.qa.mobileharness.shared.constant.DirCommon;
-import io.grpc.BindableService;
 import java.nio.file.Path;
 import javax.inject.Singleton;
 
 /** Bindings for CloudFileTransferService. */
 public final class CloudFileTransferServiceModule extends AbstractModule {
-  @Override
-  protected void configure() {
-    if (Flags.enableCloudFileTransfer.getNonNull()) {
-      Multibinder.newSetBinder(binder(), BindableService.class, LocalOnlyGrpcService.class)
-          .addBinding()
-          .to(CloudFileTransferServiceGrpcImpl.class);
-    }
-    Multibinder.newSetBinder(binder(), BindableService.class, CloudRpcGrpcService.class)
-        .addBinding()
-        .to(CloudFileTransferServiceGrpcImpl.class);
-  }
-
   @Provides
   @Singleton
   CloudFileTransferServiceImpl provideCloudFileTransferServiceImpl()
@@ -56,6 +39,7 @@ public final class CloudFileTransferServiceModule extends AbstractModule {
   }
 
   @Provides
+  @Singleton
   CloudFileTransferServiceGrpcImpl provideCloudFileTransferServiceGrpcImpl(
       CloudFileTransferServiceImpl cloudFileTransferServiceImpl, JobManager jobManager)
       throws MobileHarnessException {
