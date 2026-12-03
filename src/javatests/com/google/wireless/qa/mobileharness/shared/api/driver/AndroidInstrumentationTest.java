@@ -758,20 +758,19 @@ public class AndroidInstrumentationTest {
             any()))
         .thenReturn("test_package_name");
 
-    doAnswer(
-            invocation -> {
-              TestInfo testInfo = invocation.getArgument(0, TestInfo.class);
-              AppInstallStartHandler appInstallStartHandler =
-                  invocation.getArgument(3, AppInstallStartHandler.class);
-              AppInstallFinishHandler appInstallFinishHandler =
-                  invocation.getArgument(4, AppInstallFinishHandler.class);
+    doAnswer(invocation -> {
+          TestInfo testInfo = invocation.getArgument(0, TestInfo.class);
+          AppInstallStartHandler appInstallStartHandler =
+              invocation.getArgument(3, AppInstallStartHandler.class);
+          AppInstallFinishHandler appInstallFinishHandler =
+              invocation.getArgument(4, AppInstallFinishHandler.class);
 
-              appInstallStartHandler.onAppInstallStart(testInfo, "fake_basic_services_package");
-              appInstallStartHandler.onAppInstallStart(testInfo, "fake_test_services_package");
-              appInstallFinishHandler.onAppInstallFinish(testInfo, "fake_basic_services_package");
-              appInstallFinishHandler.onAppInstallFinish(testInfo, "fake_test_services_package");
-              return null;
-            })
+          appInstallStartHandler.onAppInstallStart(testInfo, "fake_basic_services_package");
+          appInstallStartHandler.onAppInstallStart(testInfo, "fake_test_services_package");
+          appInstallFinishHandler.onAppInstallFinish(testInfo, "fake_basic_services_package");
+          appInstallFinishHandler.onAppInstallFinish(testInfo, "fake_test_services_package");
+          return null;
+        })
         .when(androidInstrumentationUtil)
         .prepareServicesApks(any(), any(), anyInt(), any(), any());
 

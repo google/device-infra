@@ -88,11 +88,10 @@ public class ShutdownHookManagerTest {
     doThrow(InterruptedException.class).when(task1).run();
 
     AtomicBoolean task2Interrupted = new AtomicBoolean();
-    doAnswer(
-            invocation -> {
-              task2Interrupted.set(Thread.currentThread().isInterrupted());
-              return null;
-            })
+    doAnswer(invocation -> {
+          task2Interrupted.set(Thread.currentThread().isInterrupted());
+          return null;
+        })
         .when(task2)
         .run();
 

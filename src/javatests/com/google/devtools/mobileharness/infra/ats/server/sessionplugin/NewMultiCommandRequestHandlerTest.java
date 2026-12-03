@@ -1890,16 +1890,15 @@ public final class NewMultiCommandRequestHandlerTest {
             .putCommandDetails(
                 prepareResult.commandDetail().get().getId(), prepareResult.commandDetail().get());
     when(sessionInfo.getAllJobs()).thenReturn(ImmutableList.of(jobInfo, jobInfo2));
-    doAnswer(
-            invocation -> {
-              Path path = invocation.getArgument(0, Path.class);
-              LocalFileUtil localFileUtil = new LocalFileUtil();
-              localFileUtil.prepareDir(path);
-              Path resultFile = path.resolve("result.xml");
-              java.nio.file.Files.createFile(resultFile);
-              localFileUtil.zipDir(path.toString(), path + ".zip");
-              return Optional.of(result);
-            })
+    doAnswer(invocation -> {
+          Path path = invocation.getArgument(0, Path.class);
+          LocalFileUtil localFileUtil = new LocalFileUtil();
+          localFileUtil.prepareDir(path);
+          Path resultFile = path.resolve("result.xml");
+          java.nio.file.Files.createFile(resultFile);
+          localFileUtil.zipDir(path.toString(), path + ".zip");
+          return Optional.of(result);
+        })
         .when(sessionResultHandlerUtil)
         .processResult(any(), any(), any(), any(), eq(ImmutableList.of(jobInfo, jobInfo2)), any());
 
@@ -2497,14 +2496,13 @@ public final class NewMultiCommandRequestHandlerTest {
     // Any existing manifest file with the name "FILES" won't be included in the new generated
     // manifest file:
     String logFile3 = "some-subdir/FILES";
-    doAnswer(
-            invocation -> {
-              String outputDir = invocation.getArgument(0, String.class);
-              return ImmutableList.of(
-                  new File(outputDir + "/" + logFile1),
-                  new File(outputDir + "/" + logFile2),
-                  new File(outputDir + "/" + logFile3));
-            })
+    doAnswer(invocation -> {
+          String outputDir = invocation.getArgument(0, String.class);
+          return ImmutableList.of(
+              new File(outputDir + "/" + logFile1),
+              new File(outputDir + "/" + logFile2),
+              new File(outputDir + "/" + logFile3));
+        })
         .when(localFileUtil)
         .listFiles(any(String.class), /* recursively= */ eq(true));
 
@@ -2630,16 +2628,15 @@ public final class NewMultiCommandRequestHandlerTest {
   }
 
   private void mockProcessResult(ReportProto.Result result) throws Exception {
-    doAnswer(
-            invocation -> {
-              Path path = invocation.getArgument(0, Path.class);
-              LocalFileUtil localFileUtil = new LocalFileUtil();
-              localFileUtil.prepareDir(path);
-              Path resultFile = path.resolve("result.xml");
-              java.nio.file.Files.createFile(resultFile);
-              localFileUtil.zipDir(path.toString(), path + ".zip");
-              return Optional.of(result);
-            })
+    doAnswer(invocation -> {
+          Path path = invocation.getArgument(0, Path.class);
+          LocalFileUtil localFileUtil = new LocalFileUtil();
+          localFileUtil.prepareDir(path);
+          Path resultFile = path.resolve("result.xml");
+          java.nio.file.Files.createFile(resultFile);
+          localFileUtil.zipDir(path.toString(), path + ".zip");
+          return Optional.of(result);
+        })
         .when(sessionResultHandlerUtil)
         .processResult(any(), any(), any(), any(), eq(ImmutableList.of(jobInfo)), any());
   }

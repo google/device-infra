@@ -105,6 +105,7 @@ java_library(
     ],
     deps = [
         ":device",
+        "//src/java/com/google/devtools/mobileharness/api/model/error",
         "@maven//:com_google_guava_guava",
     ],
 )

@@ -386,14 +386,13 @@ public final class XtsPackageUnzipCacheTest {
   @Test
   public void release_removesOnlySessionSymlink_preservesSharedCachedFilesOnDisk()
       throws Exception {
-    doAnswer(
-            invocation -> {
-              Path cachedDir = Path.of(invocation.getArgument(1, String.class));
-              Path toolsDir = cachedDir.resolve("android-cts/tools");
-              Files.createDirectories(toolsDir);
-              Files.writeString(toolsDir.resolve("cts-tradefed"), "binary-content");
-              return "unzipped";
-            })
+    doAnswer(invocation -> {
+          Path cachedDir = Path.of(invocation.getArgument(1, String.class));
+          Path toolsDir = cachedDir.resolve("android-cts/tools");
+          Files.createDirectories(toolsDir);
+          Files.writeString(toolsDir.resolve("cts-tradefed"), "binary-content");
+          return "unzipped";
+        })
         .when(localFileUtil)
         .unzipFile(eq(ZIP_PATH_1), anyString(), eq(Duration.ofHours(1)), eq(""));
     String session1Dir = DirUtil.getPublicGenDir() + "/session_1/cts";
@@ -607,17 +606,16 @@ public final class XtsPackageUnzipCacheTest {
 
   @Test
   public void acquire_cachedDirWithInternalSymlinks_sumsOnlyRegularFileBytes() throws Exception {
-    doAnswer(
-            invocation -> {
-              Path cachedDir = Path.of(invocation.getArgument(1, String.class));
-              Path toolsDir = cachedDir.resolve("android-cts/tools");
-              Files.createDirectories(toolsDir);
-              Files.write(toolsDir.resolve("tradefed.jar"), new byte[1024]);
-              Files.write(toolsDir.resolve("cts-tradefed.jar"), new byte[2048]);
-              Files.createSymbolicLink(
-                  toolsDir.resolve("symlink.jar"), toolsDir.resolve("tradefed.jar"));
-              return "unzipped";
-            })
+    doAnswer(invocation -> {
+          Path cachedDir = Path.of(invocation.getArgument(1, String.class));
+          Path toolsDir = cachedDir.resolve("android-cts/tools");
+          Files.createDirectories(toolsDir);
+          Files.write(toolsDir.resolve("tradefed.jar"), new byte[1024]);
+          Files.write(toolsDir.resolve("cts-tradefed.jar"), new byte[2048]);
+          Files.createSymbolicLink(
+              toolsDir.resolve("symlink.jar"), toolsDir.resolve("tradefed.jar"));
+          return "unzipped";
+        })
         .when(localFileUtil)
         .unzipFile(eq(ZIP_PATH_1), anyString(), eq(Duration.ofHours(1)), eq(""));
     String dir1 = DirUtil.getPublicGenDir() + "/session_1/cts";
@@ -848,15 +846,14 @@ public final class XtsPackageUnzipCacheTest {
       CountDownLatch allowUnzipFinish,
       AtomicInteger unzipCallCount)
       throws MobileHarnessException, InterruptedException {
-    doAnswer(
-            invocation -> {
-              unzipCallCount.incrementAndGet();
-              unzipStarted.countDown();
-              if (!allowUnzipFinish.await(5, SECONDS)) {
-                throw new AssertionError("Timed out waiting for allowUnzipFinish");
-              }
-              return "unzipped";
-            })
+    doAnswer(invocation -> {
+          unzipCallCount.incrementAndGet();
+          unzipStarted.countDown();
+          if (!allowUnzipFinish.await(5, SECONDS)) {
+            throw new AssertionError("Timed out waiting for allowUnzipFinish");
+          }
+          return "unzipped";
+        })
         .when(localFileUtil)
         .unzipFile(eq(zipPath), anyString(), any(Duration.class), anyString());
   }

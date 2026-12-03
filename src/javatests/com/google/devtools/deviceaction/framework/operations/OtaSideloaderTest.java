@@ -105,11 +105,10 @@ public final class OtaSideloaderTest {
 
   @Test
   public void sideload_prepareSideTimeout(@TestParameter boolean autoReboot) throws Exception {
-    doAnswer(
-            invocation -> {
-              Thread.sleep(2000);
-              return null;
-            })
+    doAnswer(invocation -> {
+          Thread.sleep(2000);
+          return null;
+        })
         .when(mockDevice)
         .reboot(any(RebootMode.class));
 
