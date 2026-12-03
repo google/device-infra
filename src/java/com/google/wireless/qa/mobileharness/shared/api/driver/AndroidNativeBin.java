@@ -286,10 +286,24 @@ public class AndroidNativeBin extends BaseDriver implements AndroidNativeBinSpec
     logger.atInfo().log("Looking for matching binary files to run %s", testName);
     for (String binFilePath : binFilePaths) {
       if (binFilePath.endsWith(testName)) {
-        // Resolved file paths containing unzip_file have the following pattern:
-        // ".../unzip_file=path/to/bin/path/to/bin"
-        // We can use this pattern to extract the target "path/to/bin"
-        String unzipFileKey = AndroidBuildSpecKey.UNZIP_FILE.name().toLowerCase(Locale.ROOT) + "=";
+        // Resolved file paths containing unzip_file have one of two patterns:
+        // "..._unzip_file/path/to/bin" (from LabResolveFiles.getRelativePath) or
+        // ".../unzip_file=path/to/bin/path/to/bin" (legacy local extracted path).
+        String unzipFilePrefix = AndroidBuildSpecKey.UNZIP_FILE.name().toLowerCase(Locale.ROOT);
+        String unzipFileKey = unzipFilePrefix + "=";
+        String unzipFileSlashKey = unzipFilePrefix + "/";
+        if (!binFilePath.contains(unzipFileKey) && binFilePath.contains(unzipFileSlashKey)) {
+          Iterable<String> fields = Splitter.on(unzipFileSlashKey).split(binFilePath);
+          if (Iterables.size(fields) != 2) {
+            throw new MobileHarnessException(
+                AndroidErrorId.ANDROID_NATIVE_BIN_ANDROID_BUILD_ERROR,
+                String.format(
+                    "Unexpected android-build path [%s], should contain exactly one instance of"
+                        + " [%s]",
+                    binFilePath, unzipFileSlashKey));
+          }
+          return Iterables.get(fields, 1);
+        }
         Iterable<String> fields = Splitter.on(unzipFileKey).split(binFilePath);
         if (Iterables.size(fields) != 2) {
           throw new MobileHarnessException(
