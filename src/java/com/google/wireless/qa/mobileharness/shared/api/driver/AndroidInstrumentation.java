@@ -18,6 +18,7 @@ package com.google.wireless.qa.mobileharness.shared.api.driver;
 
 import static com.google.common.base.Strings.isNullOrEmpty;
 import static com.google.common.base.Strings.nullToEmpty;
+import static com.google.devtools.mobileharness.platform.android.instrumentation.AndroidInstrumentationOptionsProcessor.SKIPPED_OPTION_MAP;
 import static com.google.wireless.qa.mobileharness.shared.constant.PropertyName.Test.AndroidInstrumentation.ANDROID_INSTRUMENTATION_SMART_SHARD_TEST_NAMES;
 import static com.google.wireless.qa.mobileharness.shared.constant.PropertyName.Test.AndroidInstrumentation.ANDROID_INSTRUMENTATION_TEST_END_EPOCH_MS;
 import static com.google.wireless.qa.mobileharness.shared.constant.PropertyName.Test.AndroidInstrumentation.ANDROID_INSTRUMENTATION_TEST_START_EPOCH_MS;
@@ -39,6 +40,7 @@ import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
 import com.google.devtools.mobileharness.platform.android.event.util.AppInstallEventUtil;
+import com.google.devtools.mobileharness.platform.android.instrumentation.AndroidInstrumentationOptionsProcessor;
 import com.google.devtools.mobileharness.platform.android.instrumentation.AndroidInstrumentationSetting;
 import com.google.devtools.mobileharness.platform.android.instrumentation.AndroidInstrumentationUtil;
 import com.google.devtools.mobileharness.platform.android.instrumentation.PrepareTestArgsParams;
@@ -86,7 +88,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -171,9 +172,6 @@ public class AndroidInstrumentation extends BaseDriver
           ARGUMENT_SHARD_INDEX);
 
   @StepAnnotation private final InstallApkStep installApkStep;
-
-  /** An entry in the sequence option maps, to skip the run of the option entry. */
-  private static final ImmutableMap<String, String> SKIPPED_OPTION_MAP = ImmutableMap.of();
 
   /** {@code AndroidInstrumentationUtil} fir instrument test on device. */
   private final AndroidInstrumentationUtil androidInstrumentationUtil;
@@ -280,7 +278,8 @@ public class AndroidInstrumentation extends BaseDriver
             testInfo, deviceId, testPackageName, testApk, /* analyzeApk= */ false);
 
     // Gets the option maps.
-    List<Map<String, String>> optionMaps = getOptionMaps(job);
+    List<Map<String, String>> optionMaps =
+        AndroidInstrumentationOptionsProcessor.getOptionMaps(job.params());
 
     // Cleans $EXTERNAL_STORAGE/googletest/ dir.
     Optional<String> externalStoragePath =
@@ -979,65 +978,6 @@ public class AndroidInstrumentation extends BaseDriver
     }
 
     return testPackageName;
-  }
-
-  /**
-   * Finalizes the option maps. The result contains at least one option map, even the map is empty.
-   */
-  private List<Map<String, String>> getOptionMaps(JobInfo jobInfo) {
-    // Finalizes the option maps.
-    List<Map<String, String>> optionMaps = new ArrayList<>();
-    String paramOption = jobInfo.params().get(AndroidInstrumentationDriverSpec.PARAM_OPTIONS);
-    boolean commaEncoded = false;
-    if (paramOption != null
-        && paramOption.contains(AndroidInstrumentationDriverSpec.COMMA_ESCAPED)) {
-      commaEncoded = true;
-      paramOption =
-          paramOption.replace(
-              AndroidInstrumentationDriverSpec.COMMA_ESCAPED,
-              AndroidInstrumentationDriverSpec.COMMA_ENCODED);
-    }
-    Map<String, String> singletonOptionMap = new HashMap<>(StrUtil.toMap(paramOption, true));
-    if (!singletonOptionMap.isEmpty()) {
-      optionMaps.add(singletonOptionMap);
-    } else {
-      for (int i = 0; ; i++) {
-        String paramKey = AndroidInstrumentationDriverSpec.PARAM_OPTIONS + "_" + i;
-        String paramValue = jobInfo.params().get(paramKey);
-        if (paramValue == null) {
-          break;
-        } else if (paramValue.equals(AndroidInstrumentationDriverSpec.SKIPPED_OPTION_STR)) {
-          optionMaps.add(SKIPPED_OPTION_MAP);
-          continue;
-        }
-        if (paramValue.contains(AndroidInstrumentationDriverSpec.COMMA_ESCAPED)) {
-          commaEncoded = true;
-          paramValue =
-              paramValue.replace(
-                  AndroidInstrumentationDriverSpec.COMMA_ESCAPED,
-                  AndroidInstrumentationDriverSpec.COMMA_ENCODED);
-        }
-        Map<String, String> sequentialOptionMap = new HashMap<>(StrUtil.toMap(paramValue, true));
-        if (sequentialOptionMap.isEmpty()) {
-          break;
-        }
-        optionMaps.add(sequentialOptionMap);
-      }
-      if (optionMaps.isEmpty()) {
-        // No options specified, adds an empty option map.
-        optionMaps.add(singletonOptionMap);
-      }
-    }
-
-    if (commaEncoded) {
-      for (Map<String, String> optionMap : optionMaps) {
-        for (Map.Entry<String, String> entry : optionMap.entrySet()) {
-          entry.setValue(
-              entry.getValue().replace(AndroidInstrumentationDriverSpec.COMMA_ENCODED, ","));
-        }
-      }
-    }
-    return optionMaps;
   }
 
   /**
