@@ -1,7 +1,8 @@
+import {OverlayContainer} from '@angular/cdk/overlay';
 import {ChangeDetectionStrategy, Component} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
-import {NoopAnimationsModule} from '@angular/platform-browser/animations';
+import {provideNoopAnimations} from '@angular/platform-browser/animations';
 import {provideRouter} from '@angular/router';
 
 import {
@@ -15,7 +16,6 @@ import {IS_ASSISTANT_ENABLED} from '../../../../shared/components/diagnose_in_as
 import {JobOverviewTab} from './job_overview_tab';
 
 @Component({
-  standalone: true,
   imports: [JobOverviewTab],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `<app-job-overview-tab [job]="job"></app-job-overview-tab>`,
@@ -114,8 +114,9 @@ describe('JobOverviewTab Component', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [JobOverviewTab, TestHostComponent, NoopAnimationsModule],
+      imports: [TestHostComponent],
       providers: [
+        provideNoopAnimations(),
         provideRouter([]),
         {provide: IS_ASSISTANT_ENABLED, useValue: () => true},
       ],
@@ -189,9 +190,25 @@ describe('JobOverviewTab Component', () => {
     expect(component.isMultiDevice()).toBeFalse();
     expect(component.hasDimensions()).toBeTrue();
     expect(component.deviceRequirementsBasic()).toEqual({
-      'Device Type': 'AndroidRealDevice',
-      'Driver': 'AndroidInstrumentation',
-      'Decorator(s)': 'AndroidAdbShell',
+      deviceType: 'AndroidRealDevice',
+      driver: 'AndroidInstrumentation',
+      decorators: ['AndroidAdbShell'],
+    });
+
+    const noDeviceFixture = TestBed.createComponent(TestHostComponent);
+    noDeviceFixture.componentInstance.job = {
+      ...mockJob,
+      config: {},
+    };
+    noDeviceFixture.detectChanges();
+    const noDeviceComponent: JobOverviewTab =
+      noDeviceFixture.debugElement.query(
+        By.directive(JobOverviewTab),
+      ).componentInstance;
+    expect(noDeviceComponent.deviceRequirementsBasic()).toEqual({
+      deviceType: '',
+      driver: '',
+      decorators: [],
     });
   });
 
@@ -412,5 +429,22 @@ describe('JobOverviewTab Component', () => {
       By.directive(JobOverviewTab),
     ).componentInstance;
     expect(emptyComponent.sortedTests()).toEqual([]);
+  });
+
+  it('opens the time zone details of a timestamp on click', () => {
+    const overlayContainer = TestBed.inject(OverlayContainer);
+    const trigger: HTMLElement = fixture.nativeElement.querySelector(
+      '.timestamp-interactive',
+    );
+
+    trigger.click();
+    fixture.detectChanges();
+
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const panel = overlayContainer
+      .getContainerElement()
+      .querySelector('.timezone-details-panel');
+    expect(panel).not.toBeNull();
+    expect(panel!.textContent).toContain('Time Zone Details');
   });
 });

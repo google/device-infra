@@ -10,12 +10,11 @@
   margin: 0 auto;
 }
 
+// The detail sheet. Its width, not the viewport's, drives the responsive
+// layout below (`@container detail-sheet`), so the page adapts the same way in
+// a narrow window, in split screen, and embedded.
 .main-card {
-  background-color: white;
-  border-radius: 1rem;
-  box-shadow:
-    0 10px 15px -3px rgba(0, 0, 0, 0.1),
-    0 4px 6px -2px rgba(0, 0, 0, 0.05);
+  @include overview.detail-sheet();
 }
 
 .card-header {
@@ -34,31 +33,6 @@
   align-items: center;
   min-width: 0;
   flex-grow: 1;
-
-  .back-nav-btn {
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 6px;
-    border-radius: 50%;
-    color: #5f6368;
-    margin-right: 0.5rem;
-    text-decoration: none;
-
-    &:hover {
-      background-color: #f1f3f4;
-      color: #202124;
-    }
-
-    mat-icon {
-      font-size: 20px;
-      width: 20px;
-      height: 20px;
-    }
-  }
 
   .breadcrumbs-list {
     display: flex;
@@ -142,8 +116,7 @@
     color: gm3.$error;
   }
 
-  &:disabled,
-  &.kill-disabled {
+  &:disabled {
     background-color: transparent;
     border-color: rgba(gm3.$on-surface, 0.12);
     color: rgba(gm3.$on-surface, 0.38);
@@ -190,20 +163,12 @@
 }
 
 .job-title-bar {
-  position: relative;
-  z-index: 10;
   margin-bottom: 1.5rem;
 
   .title-bar-content-wrapper {
     display: flex;
     flex-direction: column;
     gap: 1.5rem;
-
-    @media (min-width: 992px) {
-      flex-direction: row;
-      justify-content: space-between;
-      align-items: stretch;
-    }
   }
 
   .title-left-section {
@@ -243,24 +208,14 @@
 
   .metadata-grid {
     display: grid;
-    grid-template-columns: max-content 1fr;
+    grid-template-columns: max-content minmax(0, max-content) max-content auto;
     gap: 0.75rem 1rem;
     align-items: center;
     font-size: 0.75rem;
 
     .status-indicator {
-      grid-column: 1 / -1;
-      margin-top: 0.25rem;
-    }
-
-    @media (min-width: 992px) {
-      grid-template-columns: max-content minmax(0, max-content) max-content auto;
-
-      .status-indicator {
-        grid-column: 4;
-        grid-row: 1;
-        margin-top: 0;
-      }
+      grid-column: 4;
+      grid-row: 1;
     }
   }
 
@@ -278,18 +233,10 @@
     border-radius: 4px;
     background-color: #f1f3f4;
     color: #3c4043;
-    width: 100%;
-    max-width: 130px;
+    width: fit-content;
+    max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
-
-    @media (min-width: 768px) {
-      max-width: 260px;
-    }
-
-    @media (min-width: 992px) {
-      max-width: none;
-    }
 
     .value-text {
       display: block;
@@ -298,19 +245,6 @@
       white-space: nowrap;
       min-width: 0;
       flex-grow: 1;
-    }
-
-    .session-hover-container {
-      position: relative;
-      display: block;
-      min-width: 0;
-      flex-grow: 1;
-
-      &:hover {
-        .session-details-panel {
-          display: block;
-        }
-      }
     }
 
     .session-link-value {
@@ -324,93 +258,6 @@
 
       &:hover {
         text-decoration: underline;
-      }
-    }
-
-    .session-details-panel {
-      display: none;
-      position: absolute;
-      bottom: 100%;
-      left: 50%;
-      transform: translateX(-50%);
-      margin-bottom: 8px;
-      width: 280px;
-      background-color: #fff;
-      border: 1px solid #e0e0e0;
-      border-radius: 8px;
-      padding: 12px;
-      z-index: 100;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-      text-align: left;
-      line-height: 1.4;
-
-      .panel-section-title {
-        font-size: 11px;
-        line-height: 1rem;
-        font-weight: 500;
-        color: #9ca3af;
-        letter-spacing: 0.5px;
-        margin-bottom: 4px;
-      }
-
-      .panel-section-value {
-        color: #3c4043;
-        font-size: 11px;
-        font-weight: 500;
-        word-break: break-all;
-
-        &.text-success {
-          color: #1e8e3e;
-        }
-        &.text-primary {
-          color: #1a73e8;
-        }
-        &.text-danger {
-          color: #dc2626;
-        }
-      }
-
-      .panel-row-grid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 8px;
-        border-top: 1px solid #f1f3f4;
-        padding-top: 8px;
-        margin-top: 8px;
-
-        &.margin-top-small {
-          margin-top: 8px;
-        }
-      }
-
-      .panel-grid-item {
-        display: flex;
-        flex-direction: column;
-      }
-
-      .panel-arrow {
-        position: absolute;
-        top: 100%;
-        left: 50%;
-        transform: translateX(-50%);
-        width: 0;
-        height: 0;
-        border-left: 5px solid transparent;
-        border-right: 5px solid transparent;
-        border-top: 5px solid #fff;
-
-        &::after {
-          content: '';
-          position: absolute;
-          top: -6px;
-          left: -5px;
-          width: 0;
-          height: 0;
-          border-left: 5px solid transparent;
-          border-right: 5px solid transparent;
-          border-top: 5px solid #e0e0e0;
-          z-index: -1;
-        }
       }
     }
   }
@@ -458,14 +305,9 @@
     height: 14px;
     width: 1px;
     background-color: #dadce0;
-    display: none;
-
-    @media (min-width: 992px) {
-      display: block;
-      margin: 0 0.25rem;
-      grid-column: 3;
-      grid-row: 1;
-    }
+    margin: 0 0.25rem;
+    grid-column: 3;
+    grid-row: 1;
   }
 
   .status-indicator {
@@ -473,10 +315,7 @@
     align-items: center;
     gap: 0.375rem;
     flex-wrap: wrap;
-
-    @media (min-width: 992px) {
-      margin-left: 0.5rem;
-    }
+    margin-left: 0.5rem;
 
     mat-icon {
       font-size: 16px;
@@ -565,11 +404,6 @@
     padding: 1.25rem;
     width: 100%;
     box-sizing: border-box;
-
-    @media (min-width: 992px) {
-      width: 380px;
-      flex-shrink: 0;
-    }
   }
 
   .summary-card-header {
@@ -622,10 +456,6 @@
       font-weight: 500;
       min-width: 0;
       overflow: hidden;
-
-      &.relative-hover-item {
-        overflow: visible;
-      }
     }
 
     .grid-value-stack {
@@ -634,6 +464,112 @@
       gap: 0.375rem;
     }
   }
+}
+
+// Trigger wrappers and overlay panels for device requirements popovers anchored
+// via `TapPopover`.
+.device-requirement-hover-item {
+  display: inline-block;
+}
+
+.device-requirement-hover-panel {
+  box-sizing: border-box;
+  width: 280px;
+  max-width: calc(100vw - 16px);
+  background-color: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  text-align: left;
+  line-height: 1.4;
+  font-family: overview.$labconsole-font;
+
+  // M3 label-small, no uppercase.
+  .hover-panel-title {
+    font-size: 11px;
+    line-height: 1rem;
+    font-weight: 500;
+    color: #5f6368;
+    letter-spacing: 0.5px;
+    margin-bottom: 8px;
+  }
+
+  .hover-grid {
+    display: grid;
+    grid-template-columns: 70px minmax(0, 1fr);
+    gap: 6px 12px;
+    align-items: start;
+    font-size: 12px;
+
+    .lbl {
+      color: #9aa0a6;
+      font-weight: 500;
+    }
+
+    .val {
+      min-width: 0;
+      color: #3c4043;
+      font-family: overview.$labconsole-font;
+      word-break: break-all;
+      font-weight: 500;
+
+      .text-truncate {
+        display: block;
+        max-width: 100%;
+      }
+    }
+  }
+
+  .hover-dimensions-stack {
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .value-stack-container {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .dimension-key {
+    color: #1a73e8;
+  }
+
+  .text-success {
+    color: #137333;
+  }
+
+  .empty-fallback-text {
+    font-style: italic;
+    color: #9ca3af;
+    font-family: overview.$labconsole-font;
+  }
+
+  .text-truncate {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .text-monospace {
+    font-family: 'Roboto Mono', monospace;
+  }
+}
+
+.hover-link {
+  border-bottom: 1px dotted #bdc1c6;
+  cursor: help;
+  display: inline-block;
+}
+
+.dev-type-link.hover-link {
+  color: #202124;
+  font-weight: 500;
+  font-family: 'Roboto Mono', monospace;
 }
 
 // Tabs styles
@@ -703,11 +639,6 @@
   }
 }
 
-.tab-content-container {
-  position: relative;
-  z-index: 1;
-}
-
 @keyframes pulse-animation-live {
   0%,
   100% {
@@ -720,19 +651,6 @@
 
 .tab-content-container {
   margin-top: 1.5rem;
-}
-
-.spin-animation {
-  animation: spin 1.5s linear infinite;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .loading-message,
@@ -760,48 +678,45 @@
   }
 }
 
-.m3-button {
-  display: inline-flex;
-  align-items: center;
-  padding: 8px 16px;
-  border-radius: 9999px;
-  background-color: #1a73e8;
-  color: white;
-  text-decoration: none;
-  font-weight: 500;
-  font-size: 0.875rem;
+// A wide sheet has room for the Device Requirements card next to the title.
+@container detail-sheet (min-width: 880px) {
+  .job-title-bar {
+    .title-bar-content-wrapper {
+      flex-direction: row;
+      justify-content: space-between;
+      align-items: stretch;
+    }
 
-  &:hover {
-    background-color: #1557b0;
-  }
-}
-
-.under-development-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 2rem;
-  background-color: #f8f9fa;
-  border-radius: 8px;
-  border: 1px dashed #dadce0;
-  text-align: center;
-}
-
-.under-development-text {
-  color: #3c4043;
-  font-size: 0.9375rem;
-  font-weight: 500;
-  margin: 0;
-  line-height: 1.5;
-
-  a {
-    color: #1a73e8;
-    text-decoration: none;
-    font-weight: 500;
-
-    &:hover {
-      text-decoration: underline;
+    .device-req-summary-card {
+      width: 380px;
+      flex-shrink: 0;
     }
   }
 }
+
+// A sheet of 760px or less moves the status below the IDs, so the IDs keep
+// their full width.
+@container detail-sheet (max-width: 760px) {
+  .job-title-bar {
+    .metadata-grid {
+      grid-template-columns: max-content minmax(0, 1fr);
+
+      .status-indicator {
+        grid-column: 1 / -1;
+        grid-row: auto;
+        margin: 0.25rem 0 0;
+      }
+    }
+
+    .vertical-separator {
+      display: none;
+    }
+  }
+}
+
+// A narrow sheet (a 640px window, or about 600px embedded) wraps the header
+// actions below the breadcrumb and tightens the padding.
+@include overview.detail-sheet-narrow-chrome(
+  '.header-breadcrumbs',
+  '.job-title-bar'
+);

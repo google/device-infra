@@ -173,11 +173,6 @@ $entity-table-max-height: clamp(380px, 65vh, 760px);
     background-color: #d93025;
     color: white;
   }
-
-  &.type-chip-busy {
-    background-color: #e8f0fe;
-    color: #1a73e8;
-  }
 }
 
 /// Compact red warning icon button shown next to the status of a device that
@@ -247,122 +242,6 @@ $entity-table-max-height: clamp(380px, 65vh, 760px);
     min-width: 0;
     color: #202124;
     word-break: break-all;
-  }
-}
-
-.timestamp-value-row {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-}
-
-.timestamp-display-val {
-  border-bottom: 1px dotted #bdc1c6;
-  cursor: help;
-  display: inline-block;
-  padding-bottom: 1px;
-  color: #202124;
-  font-weight: 500;
-
-  &.timestamp-na {
-    color: #9ca3af;
-    font-style: italic;
-    border-bottom: none;
-    cursor: default;
-  }
-}
-
-.timestamp-duration-text {
-  font-size: 10px;
-  color: #9ca3af;
-  font-weight: normal;
-  font-family: Roboto, sans-serif;
-}
-
-.timestamp-interactive-container {
-  position: relative;
-  display: inline-block;
-
-  &:hover {
-    .timezone-details-panel {
-      display: block;
-    }
-  }
-}
-
-.timezone-details-panel {
-  display: none;
-  position: absolute;
-  top: 50%;
-  bottom: auto;
-  left: 100%;
-  transform: translateY(-50%);
-  margin-bottom: 0;
-  margin-left: 8px;
-  width: 280px;
-  background-color: #fff;
-  border: 1px solid #e0e0e0;
-  border-radius: 8px;
-  padding: 12px;
-  z-index: 100;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-  text-align: left;
-  line-height: 1.4;
-
-  &::after {
-    content: '';
-    position: absolute;
-    right: 100%;
-    top: 0;
-    width: 8px;
-    height: 100%;
-    background: transparent;
-  }
-
-  // M3 label-small, no uppercase.
-  .panel-header-title {
-    font-size: 11px;
-    line-height: 1rem;
-    font-weight: 500;
-    color: #5f6368;
-    letter-spacing: 0.5px;
-    margin-bottom: 8px;
-    font-family: Roboto, sans-serif;
-  }
-
-  .panel-grid {
-    display: grid;
-    grid-template-columns: 50px 1fr;
-    gap: 6px 12px;
-    align-items: start;
-    font-size: 10px;
-
-    .grid-label {
-      color: #9aa0a6;
-      font-weight: 500;
-      font-family: Roboto, sans-serif;
-    }
-
-    .grid-value {
-      color: #3c4043;
-      font-family: 'Roboto Mono', monospace;
-      word-break: break-all;
-      font-weight: 500;
-    }
-  }
-
-  .panel-arrow {
-    position: absolute;
-    top: 50%;
-    left: auto;
-    right: 100%;
-    transform: translateY(-50%);
-    width: 0;
-    height: 0;
-    border-left: 5px solid transparent;
-    border-top: 5px solid transparent;
-    border-bottom: 5px solid transparent;
-    border-right: 5px solid #fff;
   }
 }
 
@@ -463,26 +342,25 @@ app-info-card.warning-info-card {
   padding: 0;
 }
 
-.error-msg-text,
-.warning-msg-text {
-  font-weight: 500;
-  margin-top: 0;
-  margin-bottom: 0.5rem;
-}
-
 .trace-pre {
   background-color: gm3.$error-container;
   color: gm3.$on-error-container;
   padding: 0.75rem;
   border-radius: 0.5rem;
   max-height: 250px;
-  overflow-y: auto;
+  overflow: auto;
   @include common.shared-scrollbar-style();
   font-family: 'Roboto Mono', monospace;
   font-size: 0.8rem;
   white-space: pre-wrap;
   word-break: break-all;
   margin: 0;
+
+  code {
+    font-family: inherit;
+    color: inherit;
+    font-size: inherit;
+  }
 }
 
 // Search bar on properties tab
@@ -520,166 +398,54 @@ app-info-card.warning-info-card {
   }
 }
 
-// Hover trigger items for device requirements
-.device-requirement-hover-item,
-.relative-hover-item {
-  position: relative;
-  display: inline-block;
-
-  &:hover {
-    .device-requirement-hover-panel {
-      display: block;
-    }
-  }
+// Flat GM3 detail sheet container whose inline width drives `@container
+// detail-sheet` responsive rules across test, job, and session detail pages.
+@mixin detail-sheet() {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  container: detail-sheet / inline-size;
+  overflow-x: clip;
+  background-color: gm3.$surface;
+  border: 1px solid gm3.$surface-container-highest;
+  border-radius: 20px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
-.device-requirement-hover-panel {
-  display: none;
-  position: absolute;
-  top: 100%;
-  right: 0;
-  margin-top: 8px;
-  width: 280px;
-  background-color: #fff;
-  border: 1px solid #e0e0e0;
-  border-radius: 8px;
-  padding: 12px;
-  z-index: 100;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-  text-align: left;
-  line-height: 1.4;
-  font-family: Roboto, sans-serif;
-
-  // M3 label-small, no uppercase.
-  .hover-panel-title {
-    font-size: 11px;
-    line-height: 1rem;
-    font-weight: 500;
-    color: #5f6368;
-    letter-spacing: 0.5px;
-    margin-bottom: 8px;
-  }
-
-  .hover-grid {
-    display: grid;
-    grid-template-columns: 70px minmax(0, 1fr);
-    gap: 6px 12px;
-    align-items: start;
-    font-size: 12px;
-
-    .lbl {
-      color: #9aa0a6;
-      font-weight: 500;
+// Narrow-sheet (<= 640px) chrome shared by test, job, and session detail pages:
+// wraps header actions below the breadcrumb and tightens card/tab spacing.
+@mixin detail-sheet-narrow-chrome($breadcrumbs-selector, $title-bar-selector) {
+  @container detail-sheet (max-width: 640px) {
+    .card-header {
+      flex-wrap: wrap;
+      gap: 0.625rem 0.75rem;
+      padding: 0.75rem 1rem;
+      min-height: 0;
     }
-    .val {
-      min-width: 0;
-      color: #3c4043;
-      font-family: typography.$labconsole-font;
-      word-break: break-all;
-      font-weight: 500;
 
-      &.value-stack-container {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-        min-width: 0;
-      }
+    #{$breadcrumbs-selector} {
+      flex: 1 1 100%;
+      max-width: 100%;
 
-      &.text-success {
-        color: #137333;
-      }
-
-      .text-truncate {
-        display: block;
-        max-width: 100%;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+      .breadcrumbs-list {
+        font-size: 0.9375rem;
       }
     }
 
-    .dimension-key {
-      color: #1a73e8;
-    }
-  }
-
-  .hover-dimensions-stack {
-    font-size: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-
-    .dimension-key {
-      color: #1a73e8;
+    .header-actions:empty {
+      display: none;
     }
 
-    &.text-success {
-      color: #137333;
+    .card-body {
+      padding: 0.875rem 1rem;
+    }
+
+    #{$title-bar-selector} {
+      margin-bottom: 1rem;
+    }
+
+    .tabs-nav {
+      gap: 1rem;
     }
   }
-
-  .empty-fallback-text {
-    font-style: italic;
-    color: #9ca3af;
-    font-family: Roboto, sans-serif;
-  }
-
-  .text-truncate {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .text-monospace {
-    font-family: 'Roboto Mono', monospace;
-  }
-
-  .text-sans {
-    font-family: Roboto, sans-serif;
-  }
-
-  .panel-arrow {
-    position: absolute;
-    bottom: 100%;
-    right: 20px;
-    width: 0;
-    height: 0;
-    border-left: 5px solid transparent;
-    border-right: 5px solid transparent;
-    border-bottom: 5px solid #fff;
-
-    &::after {
-      content: '';
-      position: absolute;
-      top: -1px;
-      left: -5px;
-      width: 0;
-      height: 0;
-      border-left: 5px solid transparent;
-      border-right: 5px solid transparent;
-      border-bottom: 5px solid #e0e0e0;
-      z-index: -1;
-    }
-  }
-}
-
-.hover-link {
-  border-bottom: 1px dotted #bdc1c6;
-  cursor: help;
-  display: inline-block;
-}
-
-.dev-type-link.hover-link {
-  color: #202124;
-  font-weight: 500;
-  font-family: 'Roboto Mono', monospace;
-}
-
-.truncate-text.hover-link {
-  color: #1a73e8;
-}
-
-.comma {
-  color: #5f6368;
-  margin-right: 2px;
 }

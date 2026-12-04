@@ -1,0 +1,32 @@
+@let ts = info();
+@if (ts.displayValue === 'N/A') {
+  <span class="timestamp-display-val timestamp-na">N/A</span>
+} @else {
+  <span
+    class="timestamp-display-val timestamp-interactive"
+    [appTapPopover]="tzPanel"
+  >
+    {{ ts.displayValue }}
+  </span>
+  @if (ts.durationText) {
+    <span class="timestamp-duration-text">{{ ts.durationText }}</span>
+  }
+
+  <ng-template #tzPanel>
+    <div class="timezone-details-panel">
+      <div class="panel-header-title">Time Zone Details</div>
+      <div class="panel-grid">
+        <span class="grid-label">Local</span>
+        <span class="grid-value">{{ ts.localStr }}</span>
+
+        <span class="grid-label">UTC</span>
+        <span class="grid-value">{{ ts.utcStr }}</span>
+
+        @if (ts.elapsedHtml) {
+          <span class="grid-label">Elapsed</span>
+          <span class="grid-value">{{ ts.elapsedHtml }}</span>
+        }
+      </div>
+    </div>
+  </ng-template>
+}

@@ -1,7 +1,8 @@
-import {CommonModule} from '@angular/common';
+import {KeyValuePipe} from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   computed,
   inject,
@@ -10,15 +11,11 @@ import {
 import {toSignal} from '@angular/core/rxjs-interop';
 import {MatIconModule} from '@angular/material/icon';
 import {MatTooltipModule} from '@angular/material/tooltip';
-import {ActivatedRoute, Router, RouterModule} from '@angular/router';
+import {ActivatedRoute, Router, RouterLink} from '@angular/router';
 import {of} from 'rxjs';
 import {catchError, map, tap} from 'rxjs/operators';
 import {JOB_ACTION_UI_CONFIG} from '../../core/constants/action_bar_config';
-import {
-  APP_DATA,
-  getLegacyFeUrl,
-  stayOnLegacyFe,
-} from '../../core/models/app_data';
+import {APP_DATA, getLegacyFeUrl} from '../../core/models/app_data';
 import {
   GetJobRequest,
   JobOverviewData,
@@ -28,10 +25,11 @@ import {
 import {JOB_SERVICE} from '../../core/services/job/job_service';
 import {ActionButton} from '../../shared/components/action_button/action_button';
 import {LegacyConsoleBanner} from '../../shared/components/legacy_console_banner/legacy_console_banner';
-import {useCopyToClipboard} from '../../shared/composables/copy';
+import {useCopiedIds} from '../../shared/composables/copy';
 import {useJobActions} from '../../shared/composables/job_actions';
 import {usePageTitle} from '../../shared/composables/page_title';
 import {useSilentResource} from '../../shared/composables/silent_resource';
+import {TapPopover} from '../../shared/directives/tap_popover/tap_popover';
 import {TooltipIfTruncatedDirective} from '../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
 import {DetailTab, parseDetailTab} from '../../shared/utils/enum_utils';
 import {JobFilesTab} from './components/job_files_tab/job_files_tab';
@@ -47,20 +45,20 @@ import {JobPageData} from './models/job_page_ui';
  */
 @Component({
   selector: 'app-job-detail',
-  standalone: true,
   templateUrl: './job_detail.ng.html',
   styleUrl: './job_detail.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
+    KeyValuePipe,
     MatIconModule,
     MatTooltipModule,
-    RouterModule,
+    RouterLink,
     JobOverviewTab,
     JobTimelineTab,
     JobLogTab,
     JobFilesTab,
     ActionButton,
+    TapPopover,
     TooltipIfTruncatedDirective,
     LegacyConsoleBanner,
   ],
@@ -70,12 +68,15 @@ export class JobDetail {
   private readonly router = inject(Router);
   private readonly jobService = inject(JOB_SERVICE);
   private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly appData = inject(APP_DATA);
   protected readonly jobActions = useJobActions();
   readonly isKillingJob = this.jobActions.isKillingJob;
   readonly legacyFeUrl = getLegacyFeUrl(this.appData.applicationId ?? '');
-  readonly stayOnLegacyFe = stayOnLegacyFe;
-  readonly copyToClipboard = useCopyToClipboard();
+  private readonly jobIdCopy = useCopiedIds('Job ID copied to clipboard!');
+  private readonly sessionIdCopy = useCopiedIds(
+    'Session ID copied to clipboard!',
+  );
 
   readonly jobActionUiConfig = JOB_ACTION_UI_CONFIG;
 
@@ -87,14 +88,21 @@ export class JobDetail {
   readonly activeTab = signal<DetailTab>('overview');
   readonly timelineVisited = signal<boolean>(false);
   private activeJobId: string | null = null;
+  private scrollConfigTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly requestedTab = toSignal(
     this.activatedRoute.queryParamMap.pipe(
       map((q) => parseDetailTab(q.get('tab'))),
     ),
     {initialValue: null},
   );
-  readonly copiedJobId = signal<boolean>(false);
-  readonly copiedSessionId = signal<boolean>(false);
+  readonly copiedJobId = computed(() =>
+    Object.values(this.jobIdCopy.copiedIds()).some(Boolean),
+  );
+  readonly copiedSessionId = computed(() =>
+    Object.values(this.sessionIdCopy.copiedIds()).some(Boolean),
+  );
+  readonly copyJobId = this.jobIdCopy.copyId;
+  readonly copySessionId = this.sessionIdCopy.copyId;
 
   private readonly silentResourceResult = useSilentResource<
     JobPageData,
@@ -152,6 +160,9 @@ export class JobDetail {
 
   constructor() {
     usePageTitle(this.pageTitle);
+    this.destroyRef.onDestroy(() => {
+      this.clearScrollConfigTimer();
+    });
   }
 
   readonly job = computed(() => this.jobPageData()?.jobOverviewData || null);
@@ -238,10 +249,19 @@ export class JobDetail {
     }
   }
 
+  private clearScrollConfigTimer() {
+    if (this.scrollConfigTimer !== null) {
+      clearTimeout(this.scrollConfigTimer);
+      this.scrollConfigTimer = null;
+    }
+  }
+
   scrollToJobConfig(event: Event) {
     event.preventDefault();
     this.setActiveTab('overview');
-    setTimeout(() => {
+    this.clearScrollConfigTimer();
+    this.scrollConfigTimer = setTimeout(() => {
+      this.scrollConfigTimer = null;
       const element =
         this.elementRef.nativeElement.querySelector('#overview-config');
       if (element) {
@@ -255,20 +275,4 @@ export class JobDetail {
       this.silentResourceResult.reloadSilent();
     });
   };
-
-  copyJobId(id: string) {
-    this.copyToClipboard(id, 'Job ID copied to clipboard!');
-    this.copiedJobId.set(true);
-    setTimeout(() => {
-      this.copiedJobId.set(false);
-    }, 2000);
-  }
-
-  copySessionId(id: string) {
-    this.copyToClipboard(id, 'Session ID copied to clipboard!');
-    this.copiedSessionId.set(true);
-    setTimeout(() => {
-      this.copiedSessionId.set(false);
-    }, 2000);
-  }
 }

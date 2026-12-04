@@ -1,5 +1,6 @@
 @use '../../styles/overview';
 @use '../../styles/common';
+@use '../../styles/gm3';
 
 :host {
   display: block;
@@ -11,11 +12,6 @@ input,
 select,
 textarea {
   font-family: overview.$labconsole-font;
-}
-
-// Scrollbar (using common shared scroll style)
-.custom-scrollbar {
-  @include common.shared-scrollbar-style();
 }
 
 @keyframes fadeIn {
@@ -97,7 +93,9 @@ textarea {
   background: transparent;
   color: #5f6368;
   cursor: pointer;
-  transition: background-color 0.2s, color 0.2s;
+  transition:
+    background-color 0.2s,
+    color 0.2s;
   flex-shrink: 0;
 
   &:hover {
@@ -140,7 +138,9 @@ textarea {
   flex-direction: column;
   height: 100%;
   background-color: #fff;
-  transition: width 0.25s cubic-bezier(0.2, 0, 0, 1), border-right 0.25s;
+  transition:
+    width 0.25s cubic-bezier(0.2, 0, 0, 1),
+    border-right 0.25s;
 
   &.full-width {
     width: 100%;
@@ -204,10 +204,6 @@ textarea {
     .view-mode-btn {
       padding: 0 0.5rem;
     }
-
-    .download-all-btn {
-      padding: 0 0.75rem;
-    }
   }
 }
 
@@ -245,7 +241,9 @@ textarea {
   font-family: overview.$labconsole-font;
   font-size: 0.75rem;
   height: 32px;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
   outline: none;
   color: #1f2937;
 
@@ -319,39 +317,6 @@ textarea {
   }
 }
 
-// M3 Pill button with v6 colors
-.download-all-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  padding: 0 1rem;
-  height: 32px;
-  background-color: #e8f0fe;
-  color: #1967d2;
-  border-radius: 8px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  border: none;
-  cursor: pointer;
-  transition: background-color 0.2s, box-shadow 0.2s;
-
-  &:hover {
-    background-color: #d2e3fc;
-    box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  }
-
-  &.flex-grow {
-    flex-grow: 1;
-  }
-
-  mat-icon {
-    font-size: 1.125rem;
-    width: 1.125rem;
-    height: 1.125rem;
-  }
-}
-
 // Explorer column title
 .explorer-title-strip {
   border-bottom: 1px solid #e5e7eb;
@@ -373,7 +338,8 @@ textarea {
 }
 
 // Tree Nodes / Lists styling
-.directory-node, .file-node {
+.directory-node,
+.file-node {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -490,7 +456,10 @@ textarea {
   color: #9aa0a6;
   cursor: pointer;
   text-decoration: none;
-  transition: opacity 0.2s, background-color 0.2s, color 0.2s;
+  transition:
+    opacity 0.2s,
+    background-color 0.2s,
+    color 0.2s;
   flex-shrink: 0;
 
   .file-node:hover & {
@@ -529,29 +498,6 @@ textarea {
   }
 }
 
-.preview-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  color: #9aa0a6;
-  user-select: none;
-  background-color: #f8f9fa;
-
-  mat-icon {
-    font-size: 3.5rem;
-    width: 3.5rem;
-    height: 3.5rem;
-    margin-bottom: 0.75rem;
-  }
-
-  p {
-    font-size: 0.875rem;
-    margin: 0;
-  }
-}
-
 .preview-loading-state {
   display: flex;
   flex-direction: column;
@@ -569,7 +515,6 @@ textarea {
     height: 3.5rem;
     margin-bottom: 0.75rem;
     color: #1967d2;
-    animation: spin 1.5s linear infinite;
   }
 
   .loading-title {
@@ -587,15 +532,6 @@ textarea {
     text-overflow: ellipsis;
     white-space: nowrap;
     display: block;
-  }
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
   }
 }
 
@@ -619,6 +555,36 @@ textarea {
   box-sizing: border-box;
   background-color: #fff;
   border-top-right-radius: 8px;
+}
+
+// GM3 outlined pill that leads back to the file list in the list-detail view.
+// Hidden unless the detail sheet is narrow (see the container queries below).
+.preview-back-btn {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  height: 30px;
+  padding-block: 0;
+  padding-inline: 6px 10px;
+  border: 1px solid gm3.$outline-variant;
+  border-radius: 9999px;
+  background-color: gm3.$surface;
+  color: gm3.$primary;
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    background-color: gm3.$surface-container;
+  }
+
+  mat-icon {
+    font-size: 16px;
+    width: 16px;
+    height: 16px;
+  }
 }
 
 .preview-title-wrapper {
@@ -657,14 +623,12 @@ textarea {
   flex-shrink: 0;
   white-space: nowrap;
 
-  &:has(.preview-cns-btn),
-  &:has(.preview-download-btn) {
+  &:has(.preview-cns-btn) {
     border-left: 1px solid #e5e7eb;
     padding-left: 1rem;
   }
 }
 
-.preview-download-btn,
 .preview-cns-btn {
   display: inline-flex;
   align-items: center;
@@ -708,7 +672,9 @@ textarea {
   background: transparent;
   color: #5f6368;
   cursor: pointer;
-  transition: background-color 0.2s, color 0.2s;
+  transition:
+    background-color 0.2s,
+    color 0.2s;
 
   &:hover {
     background-color: rgba(28, 27, 31, 0.08);
@@ -744,54 +710,6 @@ textarea {
     justify-content: center;
     padding: 0;
   }
-}
-
-// Image Previewer
-.image-preview-wrapper {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  gap: 1.25rem;
-}
-
-.image-box-border {
-  border: 1px solid #e5e7eb;
-  background-color: #fff;
-  padding: 1.25rem;
-  border-radius: 12px;
-  box-shadow:
-    0 10px 15px -3px rgba(0, 0, 0, 0.1),
-    0 4px 6px -2px rgba(0, 0, 0, 0.05); // v6 Card dropshadow
-  max-width: 100%;
-  max-height: 48vh;
-  overflow: auto;
-  box-sizing: border-box;
-}
-
-.image-placeholder {
-  width: 20rem;
-  height: 20rem;
-  background-color: #e8eaed;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #9aa0a6;
-  user-select: none;
-  border-radius: 12px;
-
-  mat-icon {
-    font-size: 4rem;
-    width: 4rem;
-    height: 4rem;
-  }
-}
-
-.image-label {
-  font-size: 0.8125rem;
-  color: #5f6368;
-  font-weight: 500;
 }
 
 // Code / Plain text preview block (v6 Outlined Card hybrid)
@@ -927,11 +845,6 @@ textarea {
   }
 }
 
-// Tree view depth lines (Vertical indicators)
-.node-content-wrapper {
-  position: relative;
-}
-
 // File size after the name, separated by spacing only.
 .file-meta-subline {
   display: inline-flex;
@@ -948,5 +861,44 @@ textarea {
     font-weight: 400;
     letter-spacing: -0.01em;
     white-space: nowrap;
+  }
+}
+
+// In a detail sheet of 960px or less, the explorer next to an open file
+// narrows to 236px so the preview keeps most of the width.
+@container detail-sheet (max-width: 960px) {
+  .file-explorer-panel.split-width {
+    width: 236px;
+  }
+
+  .file-preview-panel {
+    inset-block: 0;
+    inset-inline: 236px 0;
+  }
+}
+
+// In a detail sheet of 680px or less, the tab is a Material 3 list-detail
+// view: the file list fills the tab, and an open file covers it with a
+// full-width preview that has a Files back button. The covered list stays laid
+// out (keeping its scroll position) but hidden from pointer and keyboard.
+@container detail-sheet (max-width: 680px) {
+  .file-explorer-panel.split-width {
+    width: 100%;
+    border-inline-end: none;
+    visibility: hidden;
+  }
+
+  .file-preview-panel {
+    inset: 0;
+    border-inline-start: none;
+  }
+
+  .preview-header {
+    padding: 0.625rem 0.75rem;
+    gap: 0.5rem;
+  }
+
+  .preview-back-btn {
+    display: flex;
   }
 }

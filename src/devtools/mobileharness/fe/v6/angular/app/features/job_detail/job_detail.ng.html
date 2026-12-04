@@ -24,23 +24,25 @@
               </a>
               <mat-icon class="chevron-icon">chevron_right</mat-icon>
             }
-            <span class="breadcrumb-item-text monospaced-text" title="Job ID: {{ job.id }}">{{ job.id }}</span>
+            <span class="breadcrumb-item-text" title="Job ID: {{ job.id }}">{{ job.id }}</span>
           </div>
         </div>
 
         <div class="header-actions">
           <!-- Kill Job Button: explicitly guarded by independent operational capability check -->
           @if (killActionState(); as killAction) {
-            <app-action-button
-              [action]="killAction"
-              [label]="jobActionUiConfig.kill.label"
-              [icon]="jobActionUiConfig.kill.icon"
-              [customClass]="jobActionUiConfig.kill.customClass || ''"
-              [testId]="jobActionUiConfig.kill.testIdPrefix"
-              [loading]="isKillingJob()"
-              [loadingLabel]="jobActionUiConfig.kill.loadingLabel"
-              (actionClick)="onKillJobClicked(job)"
-            ></app-action-button>
+            @if (killAction.visible) {
+              <app-action-button
+                [action]="killAction"
+                [label]="jobActionUiConfig.kill.label"
+                [icon]="jobActionUiConfig.kill.icon"
+                [customClass]="jobActionUiConfig.kill.customClass || ''"
+                [testId]="jobActionUiConfig.kill.testIdPrefix"
+                [loading]="isKillingJob()"
+                [loadingLabel]="jobActionUiConfig.kill.loadingLabel"
+                (actionClick)="onKillJobClicked(job)"
+              ></app-action-button>
+            }
           }
 
             <!-- Sponge Button -->
@@ -149,7 +151,7 @@
                   <!-- Driver -->
                   @let firstDev = job.config.devices?.device?.[0];
                   <span class="grid-label">Driver</span>
-                  <span class="grid-value text-monospace text-truncate" [title]="firstDev?.driver || 'N/A'">
+                  <span class="grid-value" [title]="firstDev?.driver || 'N/A'">
                     {{ firstDev?.driver || 'N/A' }}
                   </span>
 
@@ -159,103 +161,119 @@
                     <div class="grid-value-stack">
                       @for (dev of job.config.devices?.device; track $index) {
                         <div class="device-requirement-hover-item">
-                          <span class="dev-type-link hover-link">
+                          <span
+                            class="dev-type-link hover-link"
+                            [appTapPopover]="deviceReqPanel"
+                            popoverPreferredPosition="below-end"
+                          >
                             {{ dev.deviceType }}
                           </span>
 
-                          <!-- Device requirement hover details panel -->
-                          <div class="device-requirement-hover-panel">
-                            <div class="hover-panel-title">Device {{ $index + 1 }} Requirements</div>
-                            <div class="hover-grid">
-                              <span class="lbl">Device Type</span>
-                              <span class="val text-truncate">{{ dev.deviceType }}</span>
+                          <!-- Device requirement details popover -->
+                          <ng-template #deviceReqPanel>
+                            <div class="device-requirement-hover-panel">
+                              <div class="hover-panel-title">Device {{ $index + 1 }} Requirements</div>
+                              <div class="hover-grid">
+                                <span class="lbl">Device Type</span>
+                                <span class="val text-truncate">{{ dev.deviceType }}</span>
 
-                              <span class="lbl">Driver</span>
-                              <span class="val text-truncate">{{ dev.driver || 'N/A' }}</span>
+                                <span class="lbl">Driver</span>
+                                <span class="val text-truncate">{{ dev.driver || 'N/A' }}</span>
 
-                              <span class="lbl">Dimensions</span>
-                              <div class="val value-stack-container">
-                                @if (dev.dimensions && (dev.dimensions | keyvalue).length > 0) {
-                                  @for (dim of dev.dimensions | keyvalue; track dim.key) {
-                                    <div class="text-truncate"><span class="dimension-key text-monospace">{{ dim.key }}</span>: <span class="text-monospace">{{ dim.value }}</span></div>
-                                  }
-                                } @else {
-                                  <div class="empty-fallback-text">None</div>
-                                }
-                              </div>
-
-                              <span class="lbl">Decorators</span>
-                              <div class="val value-stack-container">
-                                @if (dev.decorators && dev.decorators.length > 0) {
-                                  <div class="text-success value-stack-container">
-                                    @for (dec of dev.decorators; track dec) {
-                                      <div class="text-truncate">{{ dec.trim() }}</div>
+                                <span class="lbl">Dimensions</span>
+                                <div class="val value-stack-container">
+                                  @let devDims = dev.dimensions ? (dev.dimensions | keyvalue) : [];
+                                  @if (devDims.length > 0) {
+                                    @for (dim of devDims; track dim.key) {
+                                      <div class="text-truncate"><span class="dimension-key text-monospace">{{ dim.key }}</span>: <span class="text-monospace">{{ dim.value }}</span></div>
                                     }
-                                  </div>
-                                } @else {
-                                  <div class="empty-fallback-text">None</div>
-                                }
+                                  } @else {
+                                    <div class="empty-fallback-text">None</div>
+                                  }
+                                </div>
+
+                                <span class="lbl">Decorators</span>
+                                <div class="val value-stack-container">
+                                  @if (dev.decorators && dev.decorators.length > 0) {
+                                    <div class="text-success value-stack-container">
+                                      @for (dec of dev.decorators; track dec) {
+                                        <div class="text-truncate">{{ dec.trim() }}</div>
+                                      }
+                                    </div>
+                                  } @else {
+                                    <div class="empty-fallback-text">None</div>
+                                  }
+                                </div>
                               </div>
                             </div>
-                            <div class="panel-arrow"></div>
-                          </div>
+                          </ng-template>
                         </div>
                       }
                     </div>
                   } @else {
                     <!-- Device Type -->
                     <span class="grid-label">Device Type</span>
-                    <span class="grid-value text-monospace text-truncate" [title]="firstDev?.deviceType || 'N/A'">
+                    <span class="grid-value" [title]="firstDev?.deviceType || 'N/A'">
                       {{ firstDev?.deviceType || 'N/A' }}
                     </span>
 
                     <!-- Dimensions -->
                     <span class="grid-label">Dimensions</span>
-                    <div class="grid-value relative-hover-item">
-                      @let dims = firstDev?.dimensions || {};
-                      @let dimCount = (dims | keyvalue).length;
-                      <span class="dev-type-link hover-link">
+                    <div class="grid-value">
+                      @let dimEntries = (firstDev?.dimensions || {}) | keyvalue;
+                      @let dimCount = dimEntries.length;
+                      <span
+                        class="dev-type-link hover-link"
+                        [appTapPopover]="dimsPanel"
+                        popoverPreferredPosition="below-end"
+                      >
                         {{ dimCount === 1 ? '1 Dimension' : dimCount + ' Dimensions' }}
                       </span>
-                      <!-- Dimensions hover panel -->
-                      <div class="device-requirement-hover-panel">
-                        <div class="hover-panel-title">Configured Dimensions</div>
-                        <div class="hover-dimensions-stack">
-                          @if (dimCount > 0) {
-                            @for (dim of dims | keyvalue; track dim.key) {
-                              <div class="text-truncate"><span class="dimension-key text-monospace">{{ dim.key }}</span>: <span class="text-monospace">{{ dim.value }}</span></div>
+                      <!-- Dimensions popover -->
+                      <ng-template #dimsPanel>
+                        <div class="device-requirement-hover-panel">
+                          <div class="hover-panel-title">Configured Dimensions</div>
+                          <div class="hover-dimensions-stack">
+                            @if (dimCount > 0) {
+                              @for (dim of dimEntries; track dim.key) {
+                                <div class="text-truncate"><span class="dimension-key text-monospace">{{ dim.key }}</span>: <span class="text-monospace">{{ dim.value }}</span></div>
+                              }
+                            } @else {
+                              <div class="empty-fallback-text">None</div>
                             }
-                          } @else {
-                            <div class="empty-fallback-text">None</div>
-                          }
+                          </div>
                         </div>
-                        <div class="panel-arrow"></div>
-                      </div>
+                      </ng-template>
                     </div>
 
                     <!-- Decorators -->
                     <span class="grid-label">Decorators</span>
-                    <div class="grid-value relative-hover-item">
+                    <div class="grid-value">
                       @let decsList = firstDev?.decorators || [];
-                      <span class="dev-type-link hover-link">
+                      <span
+                        class="dev-type-link hover-link"
+                        [appTapPopover]="decsPanel"
+                        popoverPreferredPosition="below-end"
+                      >
                         {{ decsList.length === 1 ? '1 Decorator' : decsList.length + ' Decorators' }}
                       </span>
-                      <!-- Decorators hover panel -->
-                      <div class="device-requirement-hover-panel">
-                        <div class="hover-panel-title">Active Decorators</div>
-                        <div class="hover-dimensions-stack">
-                          @if (decsList.length > 0) {
-                            <div class="text-success value-stack-container">
-                              @for (dec of decsList; track dec) {
-                                <div class="text-truncate">{{ dec.trim() }}</div>
-                              }
-                            </div>
-                          } @else {
-                            <div class="empty-fallback-text">None</div>
-                          }
+                      <!-- Decorators popover -->
+                      <ng-template #decsPanel>
+                        <div class="device-requirement-hover-panel">
+                          <div class="hover-panel-title">Active Decorators</div>
+                          <div class="hover-dimensions-stack">
+                            @if (decsList.length > 0) {
+                              <div class="text-success value-stack-container">
+                                @for (dec of decsList; track dec) {
+                                  <div class="text-truncate">{{ dec.trim() }}</div>
+                                }
+                              </div>
+                            } @else {
+                              <div class="empty-fallback-text">None</div>
+                            }
+                          </div>
                         </div>
-                        <div class="panel-arrow"></div>
-                      </div>
+                      </ng-template>
                     </div>
                   }
                 </div>
@@ -305,7 +323,7 @@
                     (finished)="onTimelineFinished()"
                   ></app-job-timeline-tab>
                 } @placeholder {
-                  <div class="tab-loading-placeholder">Loading timeline...</div>
+                  <div>Loading timeline...</div>
                 }
               </div>
             }
@@ -321,7 +339,7 @@
                     (streamCompleted)="onLogStreamCompleted()"
                   ></app-job-log-tab>
                 } @placeholder {
-                  <div class="tab-loading-placeholder">Loading logs...</div>
+                  <div>Loading logs...</div>
                 }
               </div>
             }
@@ -332,7 +350,7 @@
                 @defer {
                   <app-job-files-tab [jobId]="job.id" [fileExplorer]="job.fileExplorer || {}"></app-job-files-tab>
                 } @placeholder {
-                  <div class="tab-loading-placeholder">Loading files...</div>
+                  <div>Loading files...</div>
                 }
               </div>
             }

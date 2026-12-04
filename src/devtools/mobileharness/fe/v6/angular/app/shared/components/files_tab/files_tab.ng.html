@@ -55,7 +55,6 @@
               <button (click)="setViewMode('flat')"
                       class="view-mode-btn"
                       [class.active]="viewMode() === 'flat'"
-                      [class.flex-grow]="isSplitView()"
               >
                 <mat-icon>list</mat-icon>
                 <span>Flat</span>
@@ -63,7 +62,6 @@
               <button (click)="setViewMode('tree')"
                       class="view-mode-btn"
                       [class.active]="viewMode() === 'tree'"
-                      [class.flex-grow]="isSplitView()"
               >
                 <mat-icon>account_tree</mat-icon>
                 <span>Tree</span>
@@ -77,7 +75,7 @@
         </div>
 
         <!-- Scrollable Explorer List -->
-        <div class="files-list-container custom-scrollbar">
+        <div class="files-list-container">
           <!-- Tree View -->
           @if (viewMode() === 'tree') {
             <div>
@@ -115,7 +113,7 @@
                         >{{ node.name }}</span>
                       </a>
                       <span class="file-meta-subline">
-                        <span class="meta-text font-mono">{{ getFileMetaString(node.size) }}</span>
+                        <span class="meta-text">{{ getFileMetaString(node.size) }}</span>
                       </span>
                     </div>
                   </div>
@@ -145,7 +143,7 @@
                       >{{ file.path }}</span>
                     </a>
                     <span class="file-meta-subline">
-                      <span class="meta-text font-mono">{{ getFileMetaString(file.size) }}</span>
+                      <span class="meta-text">{{ getFileMetaString(file.size) }}</span>
                     </span>
                   </div>
                 </div>
@@ -166,6 +164,11 @@
         <div id="file-preview-panel" class="file-preview-panel">
           <div class="preview-container animate-fade-in">
             <div class="preview-header">
+              <!-- Shown only in the narrow list-detail view, where the preview covers the file list. -->
+              <button type="button" (click)="closeFileViewer()" class="preview-back-btn" aria-label="Back to files list">
+                <mat-icon aria-hidden="true">arrow_back</mat-icon>
+                <span>Files</span>
+              </button>
               <div class="preview-title-wrapper">
                 <mat-icon>{{ getFileIcon(activeFile()?.path || '') }}</mat-icon>
                 <h3 [matTooltip]="activeFile()?.path || ''"
@@ -178,7 +181,7 @@
             @if (loadingContent()) {
               <!-- Loading state -->
               <div class="preview-loading-state animate-fade-in">
-                <mat-icon>sync</mat-icon>
+                <mat-icon class="spin-animation">sync</mat-icon>
                 <p class="loading-title">Fetching file content...</p>
                 <span class="loading-path"
                       [matTooltip]="activeFile()?.path || ''"

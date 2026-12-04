@@ -1,0 +1,76 @@
+@use '../../styles/typography';
+
+:host {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.timestamp-display-val {
+  border-bottom: 1px dotted #bdc1c6;
+  cursor: help;
+  display: inline-block;
+  padding-bottom: 1px;
+  color: #202124;
+  font-weight: 500;
+
+  &.timestamp-na {
+    color: #9ca3af;
+    font-style: italic;
+    border-bottom: none;
+    cursor: default;
+  }
+}
+
+.timestamp-duration-text {
+  font-size: 10px;
+  color: #9ca3af;
+  font-weight: normal;
+  font-family: typography.$labconsole-font;
+}
+
+.timezone-details-panel {
+  box-sizing: border-box;
+  width: 306px;
+  max-width: calc(100vw - 16px);
+  background-color: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  text-align: left;
+  line-height: 1.4;
+
+  // M3 label-small, no uppercase.
+  .panel-header-title {
+    font-size: 11px;
+    line-height: 1rem;
+    font-weight: 500;
+    color: #5f6368;
+    letter-spacing: 0.5px;
+    margin-bottom: 8px;
+    font-family: typography.$labconsole-font;
+  }
+
+  .panel-grid {
+    display: grid;
+    grid-template-columns: 50px 1fr;
+    gap: 6px 12px;
+    align-items: start;
+    font-size: 10px;
+
+    .grid-label {
+      color: #9aa0a6;
+      font-weight: 500;
+      font-family: typography.$labconsole-font;
+    }
+
+    .grid-value {
+      color: #3c4043;
+      font-family: 'Roboto Mono', monospace;
+      word-break: break-all;
+      font-weight: 500;
+    }
+  }
+}

@@ -7,9 +7,9 @@
         <app-diagnose-in-assistant titleAction [prompt]="prompt" />
       }
       @if (errors.length > 1) {
-        <span operations class="count-badge error-count-badge">{{ errors.length }} errors</span>
+        <span operations class="count-badge">{{ errors.length }} errors</span>
       }
-      <div class="info-card-content zero-padding accordion-list">
+      <div class="info-card-content zero-padding">
         @for (err of errors; track err.message + $index) {
           <app-accordion-item
             [title]="err.message"
@@ -30,9 +30,9 @@
   @if (warningsList && warningsList.length > 0) {
     <app-info-card id="overview-warning" cardTitle="Warning Details" icon="warning" [collapsible]="false" class="warning-info-card">
       @if (warningsList.length > 1) {
-        <span operations class="count-badge warning-count-badge">{{ warningsList.length }} warnings</span>
+        <span operations class="count-badge">{{ warningsList.length }} warnings</span>
       }
-      <div class="info-card-content zero-padding accordion-list">
+      <div class="info-card-content zero-padding">
         @for (warn of warningsList; track warn.message + $index) {
           <app-accordion-item
             [title]="warn.message"
@@ -126,8 +126,8 @@
               </td>
             </ng-container>
 
-            <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true" class="table-header-row"></tr>
-            <tr mat-row *matRowDef="let row; columns: displayedColumns;" class="table-body-row"></tr>
+            <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></tr>
+            <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
           </table>
         </div>
       </div>
@@ -136,7 +136,7 @@
   }
 
   <!-- Execution Details Card -->
-  <app-info-card id="overview-execution" class="execution-card" cardTitle="Execution Details" [collapsible]="false">
+  <app-info-card id="overview-execution" cardTitle="Execution Details" [collapsible]="false">
     <div class="info-card-content">
       <dl class="detail-list-grid">
         @if (session().executionDetails?.user) {
@@ -157,31 +157,8 @@
           @let info = timestampInfoMap()[item.key];
           @if (info && info.displayValue !== 'N/A') {
             <dt>{{ item.label }}</dt>
-            <dd class="timestamp-value-row">
-              <div class="timestamp-interactive-container">
-                <span class="timestamp-display-val">
-                  {{ info.displayValue }}
-                </span>
-                <div class="timezone-details-panel">
-                  <div class="panel-header-title">Time Zone Details</div>
-                  <div class="panel-grid">
-                    <span class="grid-label">Local</span>
-                    <span class="grid-value">{{ info.localStr }}</span>
-
-                    <span class="grid-label">UTC</span>
-                    <span class="grid-value">{{ info.utcStr }}</span>
-
-                    @if (info.elapsedHtml) {
-                      <span class="grid-label">Elapsed</span>
-                      <span class="grid-value">{{ info.elapsedHtml }}</span>
-                    }
-                  </div>
-                  <div class="panel-arrow"></div>
-                </div>
-              </div>
-              @if (info.durationText) {
-                <span class="timestamp-duration-text">{{ info.durationText }}</span>
-              }
+            <dd>
+              <app-timestamp-display [info]="info" />
             </dd>
           }
         }
@@ -190,7 +167,7 @@
   </app-info-card>
 
   <!-- Session Properties Card -->
-  <app-info-card id="overview-properties" cardTitle="Session Properties" [collapsible]="true" [expanded]="true" class="properties-card">
+  <app-info-card id="overview-properties" cardTitle="Session Properties" [collapsible]="true" [expanded]="true">
     <div class="info-card-content">
       @if (hasProperties()) {
         <mat-form-field
@@ -221,7 +198,7 @@
           <div class="data-block">
             <dl class="data-block-grid">
               @for (prop of filteredProps; track prop.key) {
-                <div class="data-block-row contents">
+                <div class="contents">
                   <dt>{{ prop.key }}</dt>
                   <dd>{{ prop.value }}</dd>
                 </div>

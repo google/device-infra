@@ -9,7 +9,7 @@
       @if (errors.length > 1) {
         <span operations class="count-badge error-count-badge">{{ errors.length }} errors</span>
       }
-      <div class="info-card-content zero-padding accordion-list">
+      <div class="info-card-content zero-padding">
         @for (err of errors; track err.message + $index) {
           <app-accordion-item
             [title]="err.message"
@@ -32,7 +32,7 @@
       @if (warnings.length > 1) {
         <span operations class="count-badge warning-count-badge">{{ warnings.length }} warnings</span>
       }
-      <div class="info-card-content zero-padding accordion-list">
+      <div class="info-card-content zero-padding">
         @for (warn of warnings; track warn.message + $index) {
           <app-accordion-item
             [title]="warn.message"
@@ -162,8 +162,8 @@
               </td>
             </ng-container>
 
-            <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true" class="table-header-row"></tr>
-            <tr mat-row *matRowDef="let row; columns: displayedColumns;" class="table-body-row"></tr>
+            <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></tr>
+            <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
           </table>
         </div>
       </div>
@@ -173,7 +173,7 @@
   <!-- Execution Details -->
   @let details = test().executionDetails;
 
-  <app-info-card id="overview-execution" class="execution-card" cardTitle="Execution Details" [collapsible]="false">
+  <app-info-card id="overview-execution" cardTitle="Execution Details" [collapsible]="false">
     <div class="info-card-content">
       <dl class="detail-list-grid">
         @if (details?.user) {
@@ -193,35 +193,8 @@
         @for (item of timestampKeys; track item.key) {
           @let info = timestampInfoMap()[item.key];
           <dt>{{ item.label }}</dt>
-          <dd class="timestamp-value-row">
-            @if (info.displayValue === 'N/A') {
-              <span class="timestamp-display-val timestamp-na">N/A</span>
-            } @else {
-              <div class="timestamp-interactive-container">
-                <span class="timestamp-display-val">
-                  {{ info.displayValue }}
-                </span>
-                <div class="timezone-details-panel">
-                  <div class="panel-header-title">Time Zone Details</div>
-                  <div class="panel-grid">
-                    <span class="grid-label">Local</span>
-                    <span class="grid-value">{{ info.localStr }}</span>
-
-                    <span class="grid-label">UTC</span>
-                    <span class="grid-value">{{ info.utcStr }}</span>
-
-                    @if (info.elapsedHtml) {
-                      <span class="grid-label">Elapsed</span>
-                      <span class="grid-value">{{ info.elapsedHtml }}</span>
-                    }
-                  </div>
-                  <div class="panel-arrow"></div>
-                </div>
-              </div>
-              @if (info.durationText) {
-                <span class="timestamp-duration-text">{{ info.durationText }}</span>
-              }
-            }
+          <dd>
+            <app-timestamp-display [info]="info" />
           </dd>
         }
       </dl>
@@ -229,7 +202,7 @@
   </app-info-card>
 
   <!-- Test Properties -->
-  <app-info-card id="overview-properties" cardTitle="Test Properties" [collapsible]="true" [expanded]="true" class="properties-card">
+  <app-info-card id="overview-properties" cardTitle="Test Properties" [collapsible]="true" [expanded]="true">
     <div class="info-card-content">
       @if (hasProperties()) {
         <mat-form-field

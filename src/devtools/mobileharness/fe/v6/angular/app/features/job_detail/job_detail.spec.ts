@@ -321,4 +321,125 @@ describe('JobDetail Component', () => {
       doneUnspecifiedResultFixture.componentInstance.resultPillLabel(),
     ).toBeNull();
   }));
+
+  it('tracks copiedJobId and copiedSessionId state and resets after timeout', fakeAsync(() => {
+    const clipboard = TestBed.inject(
+      ClipboardService,
+    ) as jasmine.SpyObj<ClipboardService>;
+    const snackBar = TestBed.inject(
+      SnackBarService,
+    ) as jasmine.SpyObj<SnackBarService>;
+    clipboard.copyToClipboard.and.returnValue(true);
+
+    expect(component.copiedJobId()).toBeFalse();
+    expect(component.copiedSessionId()).toBeFalse();
+
+    component.copyJobId('job_456');
+    expect(component.copiedJobId()).toBeTrue();
+    expect(snackBar.showSuccess).toHaveBeenCalledWith(
+      'Job ID copied to clipboard!',
+    );
+
+    component.copySessionId('session_789');
+    expect(component.copiedSessionId()).toBeTrue();
+    expect(snackBar.showSuccess).toHaveBeenCalledWith(
+      'Session ID copied to clipboard!',
+    );
+
+    tick(2000);
+    expect(component.copiedJobId()).toBeFalse();
+    expect(component.copiedSessionId()).toBeFalse();
+  }));
+
+  it('scrolls to #overview-config and cancels pending scroll timer on repeat or destroy', fakeAsync(() => {
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+
+    const configEl = fixture.nativeElement.querySelector(
+      '#overview-config',
+    ) as HTMLElement;
+    expect(configEl).not.toBeNull();
+    const scrollSpy = spyOn(configEl, 'scrollIntoView');
+
+    const firstEvent = new MouseEvent('click');
+    const firstPreventSpy = spyOn(firstEvent, 'preventDefault');
+    component.setActiveTab('log', false);
+    component.scrollToJobConfig(firstEvent);
+    expect(firstPreventSpy).toHaveBeenCalled();
+    expect(component.activeTab()).toBe('overview');
+
+    // Calling again before 100ms clears the first pending timer.
+    tick(50);
+    const secondEvent = new MouseEvent('click');
+    component.scrollToJobConfig(secondEvent);
+    tick(50);
+    expect(scrollSpy).not.toHaveBeenCalled();
+
+    tick(50);
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+    expect(scrollSpy).toHaveBeenCalledWith({
+      behavior: 'smooth',
+      block: 'start',
+    });
+
+    // Destroying while a scroll timer is pending cancels it.
+    scrollSpy.calls.reset();
+    component.scrollToJobConfig(new MouseEvent('click'));
+    fixture.destroy();
+    tick(100);
+    expect(scrollSpy).not.toHaveBeenCalled();
+  }));
+
+  it('omits app-action-button from .header-actions when kill action is not visible', fakeAsync(() => {
+    mockJobService.getJob.and.returnValue(
+      of({
+        job: mockJobData,
+        actions: {
+          kill: {
+            visible: false,
+            enabled: false,
+            isReady: true,
+            tooltip: '',
+          },
+        },
+      }),
+    );
+
+    const hiddenActionFixture = TestBed.createComponent(JobDetail);
+    hiddenActionFixture.detectChanges();
+    tick();
+    hiddenActionFixture.detectChanges();
+
+    const headerActions = hiddenActionFixture.nativeElement.querySelector(
+      '.header-actions',
+    ) as HTMLElement;
+    expect(headerActions.querySelector('app-action-button')).toBeNull();
+    expect(headerActions.children.length).toBe(0);
+
+    mockJobService.getJob.and.returnValue(
+      of({
+        job: mockJobData,
+        actions: {
+          kill: {
+            visible: true,
+            enabled: true,
+            isReady: true,
+            tooltip: '',
+          },
+        },
+      }),
+    );
+
+    const visibleActionFixture = TestBed.createComponent(JobDetail);
+    visibleActionFixture.detectChanges();
+    tick();
+    visibleActionFixture.detectChanges();
+
+    expect(
+      visibleActionFixture.nativeElement.querySelector(
+        '.header-actions app-action-button',
+      ),
+    ).not.toBeNull();
+  }));
 });

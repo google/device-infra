@@ -1,10 +1,9 @@
-import {CommonModule} from '@angular/common';
+import {KeyValuePipe} from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
   computed,
   input,
-  Signal,
   signal,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
@@ -15,7 +14,7 @@ import {MatInputModule} from '@angular/material/input';
 import {MatSortModule, Sort, SortDirection} from '@angular/material/sort';
 import {MatTableModule} from '@angular/material/table';
 import {MatTooltipModule} from '@angular/material/tooltip';
-import {RouterModule} from '@angular/router';
+import {RouterLink} from '@angular/router';
 
 import {JobOverviewData} from '../../../../core/models/job_overview';
 import {
@@ -35,11 +34,9 @@ import {
   NavItem,
 } from '../../../../shared/components/master_detail_layout/master_detail_layout';
 import {NavLink} from '../../../../shared/components/nav_link/nav_link';
+import {TimestampDisplay} from '../../../../shared/components/timestamp_display/timestamp_display';
 import {useCopiedIds} from '../../../../shared/composables/copy';
-import {
-  createSearchFilter,
-  FilterEntry,
-} from '../../../../shared/composables/search_filter';
+import {createSearchFilter} from '../../../../shared/composables/search_filter';
 import {
   getTestStatusBadge,
   getTestSummaryResultBadge,
@@ -55,9 +52,8 @@ import {dateUtils} from '../../../../shared/utils/date_utils';
 /** Component for rendering the job overview tab content. */
 @Component({
   selector: 'app-job-overview-tab',
-  standalone: true,
   imports: [
-    CommonModule,
+    KeyValuePipe,
     FormsModule,
     MatButtonModule,
     MatFormFieldModule,
@@ -66,12 +62,13 @@ import {dateUtils} from '../../../../shared/utils/date_utils';
     MatSortModule,
     MatTableModule,
     MatTooltipModule,
-    RouterModule,
+    RouterLink,
     InfoCard,
     DiagnoseInAssistant,
     MasterDetailLayout,
     AccordionItem,
     NavLink,
+    TimestampDisplay,
   ],
   templateUrl: './job_overview_tab.ng.html',
   styleUrl: './job_overview_tab.scss',
@@ -115,8 +112,7 @@ export class JobOverviewTab {
   );
   readonly propertiesSearchTerm = this.propertiesFilter.searchTerm;
   readonly hasProperties = this.propertiesFilter.hasData;
-  readonly filteredProperties: Signal<Array<FilterEntry<string>>> =
-    this.propertiesFilter.filteredData;
+  readonly filteredProperties = this.propertiesFilter.filteredData;
   /** Whether a property value is an http(s) URL to render as a link. */
   readonly isHttpUrl = isHttpUrl;
   readonly timestampKeys = STANDARD_TIMESTAMP_KEYS;
@@ -210,21 +206,12 @@ export class JobOverviewTab {
   });
 
   readonly deviceRequirementsBasic = computed(() => {
-    const devices = this.job().config.devices?.device || [];
-    const firstDev = devices[0];
-    const basic: Record<string, string> = {};
-    if (firstDev) {
-      if (firstDev.deviceType) {
-        basic['Device Type'] = firstDev.deviceType;
-      }
-      if (firstDev.driver) {
-        basic['Driver'] = firstDev.driver;
-      }
-      if (firstDev.decorators && firstDev.decorators.length > 0) {
-        basic['Decorator(s)'] = firstDev.decorators.join(', ');
-      }
-    }
-    return basic;
+    const firstDev = this.job().config.devices?.device?.[0];
+    return {
+      deviceType: firstDev?.deviceType ?? '',
+      driver: firstDev?.driver ?? '',
+      decorators: firstDev?.decorators ?? [],
+    };
   });
 
   private getTestDurationSec(test: TestSummary): number | null {

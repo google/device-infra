@@ -7,9 +7,9 @@
         <app-diagnose-in-assistant titleAction [prompt]="prompt" />
       }
       @if (errors.length > 1) {
-        <span operations class="count-badge error-count-badge">{{ errors.length }} errors</span>
+        <span operations class="count-badge">{{ errors.length }} errors</span>
       }
-      <div class="info-card-content zero-padding accordion-list">
+      <div class="info-card-content zero-padding">
         @for (err of errors; track err.message + $index) {
           <app-accordion-item
             [title]="err.message"
@@ -30,9 +30,9 @@
   @if (warningsList && warningsList.length > 0) {
     <app-info-card id="overview-warning" cardTitle="Warning Details" icon="warning" [collapsible]="false" class="warning-info-card">
       @if (warningsList.length > 1) {
-        <span operations class="count-badge warning-count-badge">{{ warningsList.length }} warnings</span>
+        <span operations class="count-badge">{{ warningsList.length }} warnings</span>
       }
-      <div class="info-card-content zero-padding accordion-list">
+      <div class="info-card-content zero-padding">
         @for (warn of warningsList; track warn.message + $index) {
           <app-accordion-item
             [title]="warn.message"
@@ -166,8 +166,8 @@
               </td>
             </ng-container>
 
-            <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true" class="table-header-row"></tr>
-            <tr mat-row *matRowDef="let row; columns: displayedColumns;" class="table-body-row"></tr>
+            <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></tr>
+            <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
           </table>
         </div>
       </div>
@@ -175,7 +175,7 @@
   }
 
   <!-- Execution Details Card -->
-  <app-info-card id="overview-execution" class="execution-card" cardTitle="Execution Details" [collapsible]="false">
+  <app-info-card id="overview-execution" cardTitle="Execution Details" [collapsible]="false">
     <div class="info-card-content">
       <dl class="detail-list-grid">
         @if (job().executionDetails?.user) {
@@ -195,35 +195,8 @@
         @for (item of timestampKeys; track item.key) {
           @let info = timestampInfoMap()[item.key];
           <dt>{{ item.label }}</dt>
-          <dd class="timestamp-value-row">
-            @if (info.displayValue === 'N/A') {
-              <span class="timestamp-display-val timestamp-na">N/A</span>
-            } @else {
-              <div class="timestamp-interactive-container">
-                <span class="timestamp-display-val">
-                  {{ info.displayValue }}
-                </span>
-                <div class="timezone-details-panel">
-                  <div class="panel-header-title">Time Zone Details</div>
-                  <div class="panel-grid">
-                    <span class="grid-label">Local</span>
-                    <span class="grid-value">{{ info.localStr }}</span>
-
-                    <span class="grid-label">UTC</span>
-                    <span class="grid-value">{{ info.utcStr }}</span>
-
-                    @if (info.elapsedHtml) {
-                      <span class="grid-label">Elapsed</span>
-                      <span class="grid-value">{{ info.elapsedHtml }}</span>
-                    }
-                  </div>
-                  <div class="panel-arrow"></div>
-                </div>
-              </div>
-              @if (info.durationText) {
-                <span class="timestamp-duration-text">{{ info.durationText }}</span>
-              }
-            }
+          <dd>
+            <app-timestamp-display [info]="info" />
           </dd>
         }
       </dl>
@@ -238,15 +211,6 @@
         <div id="device-requirements-section" class="device-req-section">
           <div class="section-header">
             <h4 class="section-title">Device Requirements</h4>
-            <!--
-            @if (!isMultiDevice()) {
-              @let firstDev = job().config.devices?.device?.[0];
-              <a [href]="getDeviceSearchLink(firstDev?.deviceType || '', firstDev?.dimensions || {})" target="_blank" class="block-search-link">
-                <span>View Matching Devices</span>
-                <mat-icon>open_in_new</mat-icon>
-              </a>
-            }
-            -->
           </div>
 
           @if (isMultiDevice()) {
@@ -259,12 +223,6 @@
                       <mat-icon>devices</mat-icon>
                       <span>Device {{ index + 1 }}</span>
                     </h5>
-                    <!--
-                    <a [href]="getDeviceSearchLink(dev.deviceType, dev.dimensions)" target="_blank" class="block-search-link">
-                      <span>View Matching Devices</span>
-                      <mat-icon>open_in_new</mat-icon>
-                    </a>
-                    -->
                   </div>
 
                   <div class="block-grid">
@@ -295,11 +253,12 @@
                         }
                       </dl>
                     </div>
-                    @if (dev.dimensions && (dev.dimensions | keyvalue).length > 0) {
+                    @let devDims = dev.dimensions ? (dev.dimensions | keyvalue) : [];
+                    @if (devDims.length > 0) {
                       <div>
                         <div class="block-label">Dimensions</div>
                         <dl class="monospace-list">
-                          @for (dim of dev.dimensions | keyvalue; track dim.key) {
+                          @for (dim of devDims; track dim.key) {
                             <div class="monospace-list-row contents">
                               <dt>{{ dim.key }}</dt>
                               <dd class="truncate-value">{{ dim.value }}</dd>
@@ -316,24 +275,23 @@
             <div class="device-req-single">
               <dl class="monospace-list">
                 @let basic = deviceRequirementsBasic();
-                @if (basic['Device Type']) {
+                @if (basic.deviceType) {
                   <div class="monospace-list-row contents">
                     <dt>Device Type</dt>
-                    <dd class="truncate-value" [matTooltip]="basic['Device Type']">{{ basic['Device Type'] }}</dd>
+                    <dd class="truncate-value" [matTooltip]="basic.deviceType">{{ basic.deviceType }}</dd>
                   </div>
                 }
-                @if (basic['Driver']) {
+                @if (basic.driver) {
                   <div class="monospace-list-row contents">
                     <dt>Driver</dt>
-                    <dd class="truncate-value" [matTooltip]="basic['Driver']">{{ basic['Driver'] }}</dd>
+                    <dd class="truncate-value" [matTooltip]="basic.driver">{{ basic.driver }}</dd>
                   </div>
                 }
-                @if (basic['Decorator(s)']) {
-                  @let decsList = basic['Decorator(s)'].split(',');
+                @if (basic.decorators.length > 0) {
                   <div class="monospace-list-row contents">
                     <dt>Decorator(s)</dt>
                     <dd class="value-stack-container">
-                      @for (dec of decsList; track dec) {
+                      @for (dec of basic.decorators; track dec) {
                         <div class="text-truncate" [matTooltip]="dec.trim()">{{ dec.trim() }}</div>
                       }
                     </dd>
@@ -403,7 +361,7 @@
   </app-info-card>
 
   <!-- Job Properties -->
-  <app-info-card id="overview-properties" cardTitle="Job Properties" [collapsible]="true" [expanded]="true" class="properties-card">
+  <app-info-card id="overview-properties" cardTitle="Job Properties" [collapsible]="true" [expanded]="true">
     <div class="info-card-content">
       @if (hasProperties()) {
         <mat-form-field appearance="outline" class="overview-search-field" subscriptSizing="dynamic">

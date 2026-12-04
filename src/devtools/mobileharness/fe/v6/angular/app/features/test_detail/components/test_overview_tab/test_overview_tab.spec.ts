@@ -1,3 +1,4 @@
+import {OverlayContainer} from '@angular/cdk/overlay';
 import {ChangeDetectionStrategy, Component} from '@angular/core';
 import {
   ComponentFixture,
@@ -6,7 +7,7 @@ import {
   tick,
 } from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
-import {NoopAnimationsModule} from '@angular/platform-browser/animations';
+import {provideNoopAnimations} from '@angular/platform-browser/animations';
 import {provideRouter} from '@angular/router';
 
 import {
@@ -25,7 +26,6 @@ import {dateUtils} from '../../../../shared/utils/date_utils';
 import {TestOverviewTab} from './test_overview_tab';
 
 @Component({
-  standalone: true,
   imports: [TestOverviewTab],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `<app-test-overview-tab [test]="test"></app-test-overview-tab>`,
@@ -77,8 +77,9 @@ describe('TestOverviewTab Component', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [TestOverviewTab, TestHostComponent, NoopAnimationsModule],
+      imports: [TestHostComponent],
       providers: [
+        provideNoopAnimations(),
         provideRouter([]),
         {provide: IS_ASSISTANT_ENABLED, useValue: () => true},
       ],
@@ -663,5 +664,22 @@ describe('TestOverviewTab Component', () => {
     expect(subChip.getAttribute('href')).toContain(
       'q=Why%20did%20test%20sub_01%20(SubTestCase1)%20fail%3F',
     );
+  });
+
+  it('opens the time zone details of a timestamp on click', () => {
+    const overlayContainer = TestBed.inject(OverlayContainer);
+    const trigger: HTMLElement = fixture.nativeElement.querySelector(
+      '.timestamp-interactive',
+    );
+
+    trigger.click();
+    fixture.detectChanges();
+
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const panel = overlayContainer
+      .getContainerElement()
+      .querySelector('.timezone-details-panel');
+    expect(panel).not.toBeNull();
+    expect(panel!.textContent).toContain('Time Zone Details');
   });
 });

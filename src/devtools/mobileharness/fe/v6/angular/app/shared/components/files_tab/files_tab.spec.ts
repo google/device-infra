@@ -1,7 +1,7 @@
-import {ChangeDetectionStrategy, Component} from '@angular/core';
+import {ChangeDetectionStrategy, Component, signal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
-import {NoopAnimationsModule} from '@angular/platform-browser/animations';
+import {provideNoopAnimations} from '@angular/platform-browser/animations';
 
 import {Observable, of, throwError} from 'rxjs';
 
@@ -11,7 +11,6 @@ import * as safeDom from '../../utils/safe_dom';
 import {FilesTab} from './files_tab';
 
 @Component({
-  standalone: true,
   imports: [FilesTab],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -62,6 +61,33 @@ class TestHostComponent {
   }
 }
 
+/** Hosts the files tab inside a detail sheet container of a given width. */
+@Component({
+  imports: [FilesTab],
+  styles: `
+    .sheet {
+      container: detail-sheet / inline-size;
+    }
+  `,
+  template: `
+    <div class="sheet" [style.width.px]="sheetWidth()">
+      <app-files-tab
+        id="sheet_resource"
+        [fileExplorer]="fileExplorer"
+        [getFileContent]="getFileContent"
+      />
+    </div>
+  `,
+})
+class DetailSheetHost {
+  readonly sheetWidth = signal(1200);
+  readonly fileExplorer: FileExplorer = {
+    files: [{path: 'logs/run.log', size: 100, viewable: true}],
+  };
+  readonly getFileContent = (path: string): Observable<string> =>
+    of(`content of ${path}`);
+}
+
 describe('FilesTab Component', () => {
   let fixture: ComponentFixture<TestHostComponent>;
   let component: FilesTab;
@@ -74,8 +100,11 @@ describe('FilesTab Component', () => {
     ]);
 
     await TestBed.configureTestingModule({
-      imports: [FilesTab, TestHostComponent, NoopAnimationsModule],
-      providers: [{provide: SnackBarService, useValue: snackBarSpy}],
+      imports: [TestHostComponent],
+      providers: [
+        provideNoopAnimations(),
+        {provide: SnackBarService, useValue: snackBarSpy},
+      ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(TestHostComponent);
@@ -191,5 +220,111 @@ describe('FilesTab Component', () => {
       viewable: true,
     });
     expect(component.isFileTooLarge()).toBeTrue();
+  });
+
+  it('closes the preview with the Files back button', async () => {
+    component.selectFile(fixture.componentInstance.fileExplorer.files![0]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    fixture.debugElement
+      .query(By.css('.preview-back-btn'))
+      .nativeElement.click();
+    fixture.detectChanges();
+
+    expect(component.activeFile()).toBeNull();
+    expect(
+      fixture.debugElement.query(By.css('.file-preview-panel')),
+    ).toBeNull();
+  });
+});
+
+describe('FilesTab layout in a detail sheet', () => {
+  let fixture: ComponentFixture<DetailSheetHost>;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [DetailSheetHost],
+      providers: [
+        provideNoopAnimations(),
+        {
+          provide: SnackBarService,
+          useValue: jasmine.createSpyObj('SnackBarService', ['showSuccess']),
+        },
+      ],
+    }).compileComponents();
+    fixture = TestBed.createComponent(DetailSheetHost);
+    document.body.appendChild(fixture.nativeElement);
+  });
+
+  afterEach(() => {
+    fixture.destroy();
+    fixture.nativeElement.remove();
+  });
+
+  function element(selector: string): HTMLElement {
+    return fixture.debugElement.query(By.css(selector)).nativeElement;
+  }
+
+  async function openFileInSheet(width: number) {
+    fixture.componentInstance.sheetWidth.set(width);
+    fixture.detectChanges();
+    element('.file-node').click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  it('keeps the wide explorer column in a wide sheet', async () => {
+    await openFileInSheet(1200);
+
+    const explorer = element('.file-explorer-panel');
+    expect(explorer.getBoundingClientRect().width).toBeGreaterThanOrEqual(320);
+    expect(getComputedStyle(explorer).visibility).toBe('visible');
+    expect(getComputedStyle(element('.preview-back-btn')).display).toBe('none');
+  });
+
+  it('narrows the explorer to 236px in a sheet of 960px or less', async () => {
+    await openFileInSheet(900);
+
+    const explorer = element('.file-explorer-panel');
+    const wrapper = element('.split-view-wrapper');
+    const previewOffset =
+      element('.file-preview-panel').getBoundingClientRect().left -
+      wrapper.getBoundingClientRect().left -
+      wrapper.clientLeft;
+    expect(getComputedStyle(explorer).width).toBe('236px');
+    expect(previewOffset).toBe(236);
+    expect(getComputedStyle(explorer).visibility).toBe('visible');
+    expect(getComputedStyle(element('.preview-back-btn')).display).toBe('none');
+  });
+
+  it('shows the preview full width with a Files button in a sheet of 680px or less', async () => {
+    await openFileInSheet(600);
+
+    const wrapper = element('.split-view-wrapper');
+    expect(getComputedStyle(element('.file-explorer-panel')).visibility).toBe(
+      'hidden',
+    );
+    expect(element('.file-preview-panel').getBoundingClientRect().width).toBe(
+      wrapper.clientWidth,
+    );
+    expect(getComputedStyle(element('.preview-back-btn')).display).toBe('flex');
+  });
+
+  it('shows the full-width file list again after the Files button in a narrow sheet', async () => {
+    await openFileInSheet(600);
+
+    element('.preview-back-btn').click();
+    fixture.detectChanges();
+
+    const explorer = element('.file-explorer-panel');
+    expect(
+      fixture.debugElement.query(By.css('.file-preview-panel')),
+    ).toBeNull();
+    expect(getComputedStyle(explorer).visibility).toBe('visible');
+    expect(explorer.getBoundingClientRect().width).toBe(
+      element('.split-view-wrapper').clientWidth,
+    );
   });
 });

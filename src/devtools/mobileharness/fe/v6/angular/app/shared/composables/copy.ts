@@ -32,6 +32,14 @@ export function useCopiedIds(
   const copyToClipboard = useCopyToClipboard();
   const copiedIds = signal<Record<string, boolean>>({});
   const resetTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  inject(DestroyRef).onDestroy(() => {
+    for (const timer of resetTimers.values()) {
+      clearTimeout(timer);
+    }
+    resetTimers.clear();
+  });
+
   const copyId = (id: string) => {
     if (!copyToClipboard(id, toastMessage)) {
       return;

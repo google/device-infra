@@ -1,6 +1,5 @@
 @use '../../../../shared/styles/overview';
 @use '../../../../shared/styles/common';
-@use '@angular/material' as mat;
 
 :host {
   display: block;
@@ -54,13 +53,6 @@
   td.mat-mdc-cell {
     color: #3c4043;
   }
-
-  tr.table-body-row {
-    position: relative;
-    &:hover {
-      z-index: 200;
-    }
-  }
 }
 
 .job-id-container {
@@ -113,7 +105,6 @@
   font-size: 0.75rem;
   white-space: nowrap;
 }
-
 
 .copy-button {
   background: none;
@@ -183,56 +174,5 @@
 .status-gray {
   background-color: #f1f3f4;
   color: #5f6368;
-}
-
-.spin-animation {
-  animation: spin 2s linear infinite;
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-.trace-pre {
-  margin: 0;
-  padding: 12px;
-  background-color: #f8f9fa;
-  border-radius: 4px;
-  font-family: monospace;
-  font-size: 12px;
-  overflow-x: auto;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.timestamp-na {
-  color: #bdc1c6;
-  font-style: italic;
-}
-
-::ng-deep .mat-mdc-tooltip.time-tooltip {
-  white-space: pre;
-  max-width: none;
-  width: max-content;
-  z-index: 10000;
-
-  > div {
-    white-space: pre;
-    max-width: none;
-    width: max-content;
-    padding: 8px 12px;
-    border: 1px solid #e0e0e0;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  }
-
-  @include mat.tooltip-overrides((
-    container-color: #ffffff,
-    container-shape: 6px,
-    supporting-text-color: #3c4043,
-    supporting-text-font: overview.$labconsole-font,
-    supporting-text-size: 11px,
-    supporting-text-line-height: 1.6,
-  ));
 }
 

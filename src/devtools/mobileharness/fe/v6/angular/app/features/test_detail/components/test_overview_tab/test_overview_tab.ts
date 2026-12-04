@@ -1,4 +1,3 @@
-import {CommonModule} from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -12,7 +11,6 @@ import {MatIconModule} from '@angular/material/icon';
 import {MatInputModule} from '@angular/material/input';
 import {MatTableModule} from '@angular/material/table';
 import {MatTooltipModule} from '@angular/material/tooltip';
-import {RouterModule} from '@angular/router';
 
 import {
   getTestSummaryDevicesList,
@@ -33,6 +31,7 @@ import {
   NavItem,
 } from '../../../../shared/components/master_detail_layout/master_detail_layout';
 import {NavLink} from '../../../../shared/components/nav_link/nav_link';
+import {TimestampDisplay} from '../../../../shared/components/timestamp_display/timestamp_display';
 import {useCopiedIds} from '../../../../shared/composables/copy';
 import {createSearchFilter} from '../../../../shared/composables/search_filter';
 import {getTestSummaryResultBadge} from '../../../../shared/composables/status_badge';
@@ -64,9 +63,7 @@ const NAV_ITEM_PROPERTIES: NavItem = {
 /** Component for rendering the test overview tab content. */
 @Component({
   selector: 'app-test-overview-tab',
-  standalone: true,
   imports: [
-    CommonModule,
     FormsModule,
     MatButtonModule,
     MatFormFieldModule,
@@ -74,12 +71,12 @@ const NAV_ITEM_PROPERTIES: NavItem = {
     MatIconModule,
     MatTableModule,
     MatTooltipModule,
-    RouterModule,
     AccordionItem,
     DiagnoseInAssistant,
     InfoCard,
     MasterDetailLayout,
     NavLink,
+    TimestampDisplay,
   ],
   templateUrl: './test_overview_tab.ng.html',
   styleUrl: './test_overview_tab.scss',

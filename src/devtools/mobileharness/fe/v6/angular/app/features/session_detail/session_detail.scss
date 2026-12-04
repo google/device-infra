@@ -15,12 +15,11 @@
   margin: 0 auto;
 }
 
+// The detail sheet. Its width, not the viewport's, drives the responsive
+// layout below (`@container detail-sheet`), so the page adapts the same way in
+// a narrow window, in split screen, and embedded.
 .main-card {
-  background-color: white;
-  border-radius: 1rem;
-  box-shadow:
-    0 10px 15px -3px rgba(0, 0, 0, 0.1),
-    0 4px 6px -2px rgba(0, 0, 0, 0.05);
+  @include overview.detail-sheet();
 }
 
 .card-header {
@@ -39,31 +38,6 @@
   align-items: center;
   min-width: 0;
   flex-grow: 1;
-
-  .back-nav-btn {
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 6px;
-    border-radius: 50%;
-    color: #5f6368;
-    margin-right: 0.5rem;
-    text-decoration: none;
-
-    &:hover {
-      background-color: #f1f3f4;
-      color: #202124;
-    }
-
-    mat-icon {
-      font-size: 20px;
-      width: 20px;
-      height: 20px;
-    }
-  }
 
   .breadcrumbs-list {
     display: flex;
@@ -149,20 +123,12 @@
 }
 
 .session-title-bar {
-  position: relative;
   margin-bottom: 1.5rem;
-  z-index: 10;
 
   .title-bar-content-wrapper {
     display: flex;
     flex-direction: column;
     gap: 1.5rem;
-
-    @media (min-width: 992px) {
-      flex-direction: row;
-      justify-content: space-between;
-      align-items: stretch;
-    }
   }
 
   .title-left-section {
@@ -178,48 +144,16 @@
     min-width: 0;
   }
 
-  // M3 label-medium, no uppercase.
-  .title-label {
-    font-size: 0.75rem;
-    line-height: 1rem;
-    font-weight: 500;
-    letter-spacing: 0.5px;
-    color: gm3.$on-surface-variant;
-    margin-bottom: 0.25rem;
-  }
-
-  .session-title {
-    font-size: 1.25rem;
-    font-family: overview.$labconsole-headline-font;
-    font-weight: 500;
-    color: #202124;
-    margin: 0 0 0.75rem 0;
-    line-height: 1.375;
-    text-overflow: ellipsis;
-    overflow: hidden;
-    white-space: nowrap;
-  }
-
   .metadata-grid {
     display: grid;
-    grid-template-columns: max-content 1fr;
+    grid-template-columns: max-content minmax(0, max-content) max-content auto;
     gap: 0.75rem 1rem;
     align-items: center;
     font-size: 0.75rem;
 
     .status-indicator {
-      grid-column: 1 / -1;
-      margin-top: 0.25rem;
-    }
-
-    @media (min-width: 992px) {
-      grid-template-columns: max-content minmax(0, max-content) max-content auto;
-
-      .status-indicator {
-        grid-column: 4;
-        grid-row: 1;
-        margin-top: 0;
-      }
+      grid-column: 4;
+      grid-row: 1;
     }
   }
 
@@ -237,18 +171,10 @@
     border-radius: 4px;
     background-color: #f1f3f4;
     color: #3c4043;
-    width: 100%;
-    max-width: 130px;
+    width: fit-content;
+    max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
-
-    @media (min-width: 768px) {
-      max-width: 260px;
-    }
-
-    @media (min-width: 992px) {
-      max-width: none;
-    }
 
     .value-text {
       display: block;
@@ -303,14 +229,9 @@
     height: 14px;
     width: 1px;
     background-color: #dadce0;
-    display: none;
-
-    @media (min-width: 992px) {
-      display: block;
-      margin: 0 0.25rem;
-      grid-column: 3;
-      grid-row: 1;
-    }
+    margin: 0 0.25rem;
+    grid-column: 3;
+    grid-row: 1;
   }
 
   .status-indicator {
@@ -318,10 +239,7 @@
     align-items: center;
     gap: 0.375rem;
     flex-wrap: wrap;
-
-    @media (min-width: 992px) {
-      margin-left: 0.5rem;
-    }
+    margin-left: 0.5rem;
 
     mat-icon {
       font-size: 16px;
@@ -392,11 +310,6 @@
     padding: 1.25rem;
     width: 100%;
     box-sizing: border-box;
-
-    @media (min-width: 992px) {
-      width: 300px;
-      flex-shrink: 0;
-    }
   }
 
   .session-details-title {
@@ -507,8 +420,6 @@
 }
 
 .tab-content-container {
-  position: relative;
-  z-index: 1;
   margin-top: 1.5rem;
 }
 
@@ -519,19 +430,6 @@
   }
   50% {
     opacity: 0.5;
-  }
-}
-
-.spin-animation {
-  animation: spin 1.5s linear infinite;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
   }
 }
 
@@ -560,18 +458,45 @@
   }
 }
 
-.m3-button {
-  display: inline-flex;
-  align-items: center;
-  padding: 8px 16px;
-  border-radius: 9999px;
-  background-color: #1a73e8;
-  color: white;
-  text-decoration: none;
-  font-weight: 500;
-  font-size: 0.875rem;
+// A wide sheet has room for the Session Details card next to the IDs.
+@container detail-sheet (min-width: 880px) {
+  .session-title-bar {
+    .title-bar-content-wrapper {
+      flex-direction: row;
+      justify-content: space-between;
+      align-items: stretch;
+    }
 
-  &:hover {
-    background-color: #1557b0;
+    .session-details-card {
+      width: 300px;
+      flex-shrink: 0;
+    }
   }
 }
+
+// A sheet of 760px or less moves the status below the session ID, so the ID
+// keeps its full width.
+@container detail-sheet (max-width: 760px) {
+  .session-title-bar {
+    .metadata-grid {
+      grid-template-columns: max-content minmax(0, 1fr);
+
+      .status-indicator {
+        grid-column: 1 / -1;
+        grid-row: auto;
+        margin: 0.25rem 0 0;
+      }
+    }
+
+    .vertical-separator {
+      display: none;
+    }
+  }
+}
+
+// A narrow sheet (a 640px window, or about 600px embedded) wraps the header
+// actions below the breadcrumb and tightens the padding.
+@include overview.detail-sheet-narrow-chrome(
+  '.header-breadcrumbs',
+  '.session-title-bar'
+);
