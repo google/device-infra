@@ -34,7 +34,6 @@ import com.google.devtools.mobileharness.platform.android.packagemanager.Android
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidAdbUtil;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidProperty;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidSettings;
-import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidVersion;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.DumpSysType;
 import com.google.devtools.mobileharness.platform.android.shared.autovalue.UtilArgs;
 import com.google.devtools.mobileharness.platform.android.systemsetting.AndroidSystemSettingUtil.AppOpsMode;
@@ -196,27 +195,17 @@ public class LanguageSettingUtil {
             ? systemSettingManager.getDeviceSdkVersion(device)
             : androidSystemSettingUtil.getDeviceSdkVersion(deviceId);
 
-    String originalLanguage;
-    String originalCountry;
-    boolean skipSwitch;
-    Optional<EffectiveLocale> effectiveLocale = Optional.empty();
-    if (sdkVersion < AndroidVersion.NOUGAT.getStartSdkVersion()) {
-      originalLanguage = adbUtil.getProperty(deviceId, AndroidProperty.LANGUAGE);
-      originalCountry = adbUtil.getProperty(deviceId, AndroidProperty.REGION);
-      skipSwitch = isTargetLocale(language, country, originalLanguage, originalCountry);
-    } else {
-      // On API 24+, the platform no longer updates the legacy language and region properties, so
-      // they can be stale. The effective locale of the current user is the restore baseline
-      // instead. Only the user's own locale setting can skip the switch: the device default locale
-      // is global, so it may not be what the current user sees.
-      effectiveLocale = getEffectiveLocale(log, deviceId, sdkVersion);
-      Optional<Locale> baseline = effectiveLocale.map(EffectiveLocale::locale);
-      originalLanguage = baseline.map(Locale::getLanguage).orElse(null);
-      originalCountry = baseline.map(Locale::getCountry).orElse(null);
-      skipSwitch =
-          effectiveLocale.map(EffectiveLocale::fromUserSetting).orElse(false)
-              && isTargetLocale(language, country, originalLanguage, originalCountry);
-    }
+    // On API 24+, the platform no longer updates the legacy language and region properties, so
+    // they can be stale. The effective locale of the current user is the restore baseline
+    // instead. Only the user's own locale setting can skip the switch: the device default locale
+    // is global, so it may not be what the current user sees.
+    Optional<EffectiveLocale> effectiveLocale = getEffectiveLocale(log, deviceId, sdkVersion);
+    Optional<Locale> baseline = effectiveLocale.map(EffectiveLocale::locale);
+    String originalLanguage = baseline.map(Locale::getLanguage).orElse(null);
+    String originalCountry = baseline.map(Locale::getCountry).orElse(null);
+    boolean skipSwitch =
+        effectiveLocale.map(EffectiveLocale::fromUserSetting).orElse(false)
+            && isTargetLocale(language, country, originalLanguage, originalCountry);
 
     if (skipSwitch) {
       SharedLogUtil.logMsg(

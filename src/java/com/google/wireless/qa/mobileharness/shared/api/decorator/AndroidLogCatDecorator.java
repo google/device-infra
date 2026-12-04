@@ -206,7 +206,6 @@ public class AndroidLogCatDecorator extends LifecycleDecorator implements Androi
     } else {
       logFilePath = null;
     }
-    int sdkVersion = getDeviceSdkVersion(deviceId);
 
     if (jobInfo.params().getBool(AndroidLogCatSpec.PARAM_SET_LOG_BUFFER_SIZE, true)) {
       int bufferSize = AndroidLogCatSpec.LOG_BUFFER_SIZE_MAX_KB;
@@ -258,7 +257,7 @@ public class AndroidLogCatDecorator extends LifecycleDecorator implements Androi
 
     isAsyncLog = jobInfo.params().isTrue(AndroidLogCatSpec.PARAM_ASYNC_LOG);
     if (isAsyncLog) {
-      startAsyncLog(testInfo, sdkVersion);
+      startAsyncLog(testInfo);
     } else {
       stopwatch = Stopwatch.createStarted();
     }
@@ -388,7 +387,7 @@ public class AndroidLogCatDecorator extends LifecycleDecorator implements Androi
   }
 
   /** Runs logcat asynchronously during the test is running. */
-  private void startAsyncLog(final TestInfo testInfo, final int sdkVersion)
+  private void startAsyncLog(final TestInfo testInfo)
       throws MobileHarnessException, InterruptedException {
     String deviceId = getDevice().getDeviceId();
 
@@ -425,9 +424,7 @@ public class AndroidLogCatDecorator extends LifecycleDecorator implements Androi
               LineCallback.stopWhen(line -> {
                 try {
                   // Keep line separator consistent with actual adb command output.
-                  String lineSeparator =
-                      sdkVersion < AndroidVersion.NOUGAT.getStartSdkVersion() ? "\r\n" : "\n";
-                  finalLogFileWriter.write(line + lineSeparator);
+                  finalLogFileWriter.write(line + "\n");
                 } catch (IOException e) {
                   testInfo
                       .findings()

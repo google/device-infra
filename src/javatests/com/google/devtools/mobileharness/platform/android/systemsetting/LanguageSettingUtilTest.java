@@ -124,8 +124,6 @@ public final class LanguageSettingUtilTest {
   @Test
   public void switchLanguage_byDeviceInfoWithCountryOnApi30_installsGrantsInstrumentsAndSetsProps()
       throws Exception {
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.LANGUAGE)).thenReturn("en");
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.REGION)).thenReturn("US");
     when(androidSystemSettingUtil.getDeviceSdkVersion(DEVICE_ID)).thenReturn(30);
     when(androidUserUtil.getCurrentUser(DEVICE_ID, 30)).thenReturn(10);
 
@@ -187,8 +185,9 @@ public final class LanguageSettingUtilTest {
 
   @Test
   public void switchLanguage_byDeviceInfoSameLocaleIgnoreCase_skipsSwitch() throws Exception {
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.LANGUAGE)).thenReturn("zh");
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.REGION)).thenReturn("cn");
+    when(androidSystemSettingUtil.getDeviceSdkVersion(DEVICE_ID)).thenReturn(33);
+    when(androidUserUtil.getCurrentUser(DEVICE_ID, 33)).thenReturn(10);
+    when(adbUtil.settings(API_33_USER_10_ARGS, GET_SYSTEM_LOCALES)).thenReturn("zh-CN");
 
     languageSettingUtil.switchLanguage(deviceInfo, "ZH", "CN");
 
@@ -208,8 +207,6 @@ public final class LanguageSettingUtilTest {
   @Test
   public void switchLanguage_byDeviceInfoUnknownPackageOnFirstGrant_uninstallsAndRetries()
       throws Exception {
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.LANGUAGE)).thenReturn("en");
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.REGION)).thenReturn("US");
     when(androidSystemSettingUtil.getDeviceSdkVersion(DEVICE_ID)).thenReturn(30);
     when(androidUserUtil.getCurrentUser(DEVICE_ID, 30)).thenReturn(0);
     UtilArgs utilArgs =
@@ -236,21 +233,18 @@ public final class LanguageSettingUtilTest {
 
   @Test
   public void switchLanguage_byDeviceWithCountry_returnsLocaleRestoreState() throws Exception {
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.LANGUAGE)).thenReturn("en");
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.REGION)).thenReturn("us");
-    when(systemSettingManager.getDeviceSdkVersion(device)).thenReturn(23);
-    when(androidUserUtil.getCurrentUser(DEVICE_ID, 23)).thenReturn(0);
+    when(systemSettingManager.getDeviceSdkVersion(device)).thenReturn(33);
+    when(androidUserUtil.getCurrentUser(DEVICE_ID, 33)).thenReturn(10);
+    when(adbUtil.settings(API_33_USER_10_ARGS, GET_SYSTEM_LOCALES)).thenReturn("en-US");
 
     Optional<LocaleRestoreState> result =
         languageSettingUtil.switchLanguage(device, "zh", "cn", TIMEOUT, log);
 
-    assertThat(result).hasValue(new LocaleRestoreState("en", "us", 23, true));
+    assertThat(result).hasValue(new LocaleRestoreState("en", "US", 33, true));
   }
 
   @Test
   public void switchLanguage_byDeviceWithCountry_installsViaApkInstaller() throws Exception {
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.LANGUAGE)).thenReturn("en");
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.REGION)).thenReturn("us");
     when(systemSettingManager.getDeviceSdkVersion(device)).thenReturn(24);
     when(androidUserUtil.getCurrentUser(DEVICE_ID, 24)).thenReturn(0);
 
@@ -265,8 +259,9 @@ public final class LanguageSettingUtilTest {
 
   @Test
   public void switchLanguage_byDeviceSameLanguageWithoutCountry_returnsEmpty() throws Exception {
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.LANGUAGE)).thenReturn("zh");
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.REGION)).thenReturn("us");
+    when(systemSettingManager.getDeviceSdkVersion(device)).thenReturn(33);
+    when(androidUserUtil.getCurrentUser(DEVICE_ID, 33)).thenReturn(10);
+    when(adbUtil.settings(API_33_USER_10_ARGS, GET_SYSTEM_LOCALES)).thenReturn("zh-US");
 
     Optional<LocaleRestoreState> result =
         languageSettingUtil.switchLanguage(device, "zh", /* country= */ "", TIMEOUT, log);
@@ -277,8 +272,9 @@ public final class LanguageSettingUtilTest {
   @Test
   public void switchLanguage_byDeviceSameLanguageAndCountry_skipsInstallAndInstrumentation()
       throws Exception {
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.LANGUAGE)).thenReturn("zh");
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.REGION)).thenReturn("cn");
+    when(systemSettingManager.getDeviceSdkVersion(device)).thenReturn(33);
+    when(androidUserUtil.getCurrentUser(DEVICE_ID, 33)).thenReturn(10);
+    when(adbUtil.settings(API_33_USER_10_ARGS, GET_SYSTEM_LOCALES)).thenReturn("zh-CN");
 
     languageSettingUtil.switchLanguage(device, "zh", "cn", TIMEOUT, log);
 
@@ -288,8 +284,6 @@ public final class LanguageSettingUtilTest {
   @Test
   public void switchLanguage_byDeviceGrantPermissionFailsTwice_throwsGrantPermissionError()
       throws Exception {
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.LANGUAGE)).thenReturn("en");
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.REGION)).thenReturn("us");
     when(systemSettingManager.getDeviceSdkVersion(device)).thenReturn(24);
     doThrow(
             new MobileHarnessException(
@@ -312,8 +306,6 @@ public final class LanguageSettingUtilTest {
 
   @Test
   public void switchLanguage_byDeviceSignalTimeoutOnce_retriesAfterSleep() throws Exception {
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.LANGUAGE)).thenReturn("en");
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.REGION)).thenReturn("us");
     when(systemSettingManager.getDeviceSdkVersion(device)).thenReturn(24);
     doThrow(
             new MobileHarnessException(
@@ -336,8 +328,6 @@ public final class LanguageSettingUtilTest {
   @Test
   public void switchLanguage_byDeviceSignalTimeoutTwice_throwsTimeoutErrorWithInstrumentOutput()
       throws Exception {
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.LANGUAGE)).thenReturn("en");
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.REGION)).thenReturn("us");
     when(systemSettingManager.getDeviceSdkVersion(device)).thenReturn(24);
     when(instrumentationUtil.instrument(
             eq(DEVICE_ID), eq(24), any(AndroidInstrumentationSetting.class), any(Duration.class)))
@@ -361,8 +351,6 @@ public final class LanguageSettingUtilTest {
   @Test
   public void switchLanguage_byDeviceInstrumentationFails_propagatesExceptionDirectly()
       throws Exception {
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.LANGUAGE)).thenReturn("en");
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.REGION)).thenReturn("us");
     when(systemSettingManager.getDeviceSdkVersion(device)).thenReturn(24);
     MobileHarnessException cause =
         new MobileHarnessException(
@@ -720,19 +708,6 @@ public final class LanguageSettingUtilTest {
             createInstrumentSetting(ImmutableMap.of("language", "zh", "country", "CN")),
             Duration.ofMinutes(1));
     assertThat(result).hasValue(new LocaleRestoreState(null, null, 33, true));
-  }
-
-  @Test
-  public void switchLanguage_byDeviceOnApi23WithSameLegacyLocale_skipsSwitch() throws Exception {
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.LANGUAGE)).thenReturn("zh");
-    when(adbUtil.getProperty(DEVICE_ID, AndroidProperty.REGION)).thenReturn("CN");
-    when(systemSettingManager.getDeviceSdkVersion(device)).thenReturn(23);
-
-    Optional<LocaleRestoreState> result =
-        languageSettingUtil.switchLanguage(device, "zh", "CN", TIMEOUT, log);
-
-    assertThat(result).isEmpty();
-    verifyNoInteractions(apkInstaller, instrumentationUtil);
   }
 
   private static AndroidInstrumentationSetting createInstrumentSetting(
