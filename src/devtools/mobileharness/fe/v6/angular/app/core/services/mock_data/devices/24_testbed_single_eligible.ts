@@ -4,7 +4,7 @@
 
 import {DeviceConfig} from '../../../models/device_config_models';
 import {DeviceOverview, TestbedConfig} from '../../../models/device_overview';
-import {MockDeviceScenario} from '../models';
+import {MOCK_CALLER_IDENTITIES, MockDeviceScenario} from '../models';
 
 const DEVICE_ID = 'TESTBED-SINGLE-ELIGIBLE-SUB';
 const HOST_NAME = 'host-tb-single.example.com';
@@ -12,7 +12,7 @@ const HOST_NAME = 'host-tb-single.example.com';
 const CONFIG: DeviceConfig = {
   permissions: {
     owners: ['testbed-owner'],
-    executors: ['testbed-runner'],
+    executors: ['testbed-runner', ...MOCK_CALLER_IDENTITIES],
   },
   wifi: {type: 'none', ssid: '', psk: '', scanSsid: false},
   dimensions: {supported: [], required: []},
@@ -54,7 +54,7 @@ const OVERVIEW: DeviceOverview = {
   },
   permissions: CONFIG.permissions,
   capabilities: {
-    supportedDrivers: ['MoblyTest'],
+    supportedDrivers: ['AcidRemoteDriver', 'MoblyTest'],
     supportedDecorators: [],
   },
   dimensions: {
@@ -73,6 +73,7 @@ const OVERVIEW: DeviceOverview = {
       dimensions: [
         {name: 'model', value: 'Pixel 8'},
         {name: 'version', value: '14'},
+        {name: 'communication_type', value: 'ADB'},
       ],
     },
   ],

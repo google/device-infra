@@ -6,7 +6,7 @@
 
 import {DeviceConfig} from '../../../models/device_config_models';
 import {DeviceOverview} from '../../../models/device_overview';
-import {MockDeviceScenario} from '../models';
+import {MOCK_CALLER_IDENTITIES, MockDeviceScenario} from '../models';
 import {MOCK_DEVICE_ERRORS} from './07_out_of_service_failed';
 
 const DEVICE_ID = '43021FDAQ000UM';
@@ -39,10 +39,15 @@ const OVERVIEW: DeviceOverview = {
   },
   permissions: {
     owners: ['user-a', 'group-infra-team', 'derekchen'],
-    executors: ['test-runner-service-account', 'auto-recovery-service'],
+    executors: [
+      'test-runner-service-account',
+      'auto-recovery-service',
+      ...MOCK_CALLER_IDENTITIES,
+    ],
   },
   capabilities: {
     supportedDrivers: [
+      'AcidRemoteDriver',
       'AndroidGUnit',
       'AndroidInstrumentation',
       'AndroidMonkey',
@@ -190,7 +195,11 @@ const OVERVIEW: DeviceOverview = {
 const CONFIG: DeviceConfig = {
   permissions: {
     owners: ['user-a', 'group-infra-team', 'derekchen'],
-    executors: ['test-runner-service-account', 'auto-recovery-service'],
+    executors: [
+      'test-runner-service-account',
+      'auto-recovery-service',
+      ...MOCK_CALLER_IDENTITIES,
+    ],
   },
   wifi: {
     type: 'pre-configured',

@@ -40,18 +40,27 @@ const OVERVIEW: DeviceOverview = {
     hardware: 'g/2445a',
     build: 'AP1A.240605.002',
   },
+  // The mock caller is neither an owner nor an executor, so remote control
+  // offers no Run as candidates.
   permissions: {
     owners: ['user-a', 'group-infra-team'],
     executors: ['test-runner-service-account'],
   },
   capabilities: {
-    supportedDrivers: ['AndroidInstrumentation'],
+    supportedDrivers: ['AcidRemoteDriver', 'AndroidInstrumentation'],
     supportedDecorators: ['AndroidLogCatDecorator'],
   },
   dimensions: {
     supported: {
       'From Device Config': {
         dimensions: [{name: 'pool', value: 'quarantine-test'}],
+      },
+      'Detected by OmniLab': {
+        dimensions: [
+          {name: 'communication_type', value: 'USB'},
+          {name: 'communication_type', value: 'ADB'},
+          {name: 'sdk_version', value: '35'},
+        ],
       },
     },
     required: {},

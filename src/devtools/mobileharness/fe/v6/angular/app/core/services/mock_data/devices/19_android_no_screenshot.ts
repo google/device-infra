@@ -4,7 +4,7 @@
 
 import {DeviceConfig} from '../../../models/device_config_models';
 import {DeviceOverview} from '../../../models/device_overview';
-import {MockDeviceScenario} from '../models';
+import {MOCK_CALLER_IDENTITIES, MockDeviceScenario} from '../models';
 
 const DEVICE_ID = 'android-no-screenshot-01';
 
@@ -32,14 +32,22 @@ const OVERVIEW: DeviceOverview = {
   },
   permissions: {
     owners: ['user-c'],
-    executors: [],
+    executors: [...MOCK_CALLER_IDENTITIES],
   },
   capabilities: {
-    supportedDrivers: ['AndroidInstrumentation'],
+    supportedDrivers: ['AcidRemoteDriver', 'AndroidInstrumentation'],
     supportedDecorators: ['AndroidLogCatDecorator'], // Missing AndroidScreenshotDecorator
   },
   dimensions: {
-    supported: {},
+    supported: {
+      'Detected by OmniLab': {
+        dimensions: [
+          {name: 'communication_type', value: 'USB'},
+          {name: 'communication_type', value: 'ADB'},
+          {name: 'sdk_version', value: '31'},
+        ],
+      },
+    },
     required: {},
   },
   properties: {},
@@ -48,7 +56,7 @@ const OVERVIEW: DeviceOverview = {
 const CONFIG: DeviceConfig = {
   permissions: {
     owners: ['user-c'],
-    executors: [],
+    executors: [...MOCK_CALLER_IDENTITIES],
   },
   wifi: {type: 'none', ssid: '', psk: '', scanSsid: false},
   dimensions: {supported: [], required: []},

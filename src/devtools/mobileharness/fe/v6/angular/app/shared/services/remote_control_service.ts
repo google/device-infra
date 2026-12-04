@@ -1,4 +1,4 @@
-import {Injectable, inject} from '@angular/core';
+import {Injectable, Type, inject} from '@angular/core';
 import {MatDialog} from '@angular/material/dialog';
 import {
   CheckRemoteControlEligibilityResponse,
@@ -10,6 +10,7 @@ import {
 import {HOST_SERVICE} from '@deviceinfra/app/core/services/host/host_service';
 import {ConfirmDialog} from '@deviceinfra/app/shared/components/confirm_dialog/confirm_dialog';
 import {SnackBarService} from '@deviceinfra/app/shared/services/snackbar_service';
+import {getErrorMessage} from '@deviceinfra/app/shared/utils/error_utils';
 import {openInNewTab} from '@deviceinfra/app/shared/utils/safe_dom';
 import {Observable, of, throwError} from 'rxjs';
 import {catchError, filter, switchMap, tap} from 'rxjs/operators';
@@ -20,6 +21,7 @@ import {IncompatibleDevicesContent} from '../components/remote_control/feedback/
 import {
   PROXY_TYPE_LABELS,
   RemoteControlDeviceInfo,
+  RemoteControlDialogData,
 } from '../components/remote_control/remote_control.types';
 
 /** Service for managing remote control sessions. */
@@ -34,7 +36,6 @@ export class RemoteControlService {
     selectedDevices: RemoteControlDeviceInfo[],
     isSubDevice = false,
   ): Observable<unknown> {
-    // 1. Quantity Check
     if (selectedDevices.length === 0) {
       this.snackBar.showError('Please select at least one device.');
       return of(undefined);
@@ -54,30 +55,53 @@ export class RemoteControlService {
     return this.hostService
       .checkRemoteControlEligibility(hostName, targets)
       .pipe(
+        // Handles only the eligibility request. A failure to start the session
+        // is reported where the session starts, so it must not reach this.
+        catchError((err: unknown) => {
+          console.error(err);
+          this.snackBar.showError(
+            `Failed to check proxy compatibility: ${getErrorMessage(err)}`,
+          );
+          return throwError(() => err);
+        }),
         switchMap((response) => {
-          if (response.status !== EligibilityStatus.READY) {
+          if (
+            response.status !== EligibilityStatus.READY ||
+            !response.sessionOptions
+          ) {
             this.showIneligibilityDialog(response, selectedDevices);
             return of(undefined);
           }
 
+          const dialogData: RemoteControlDialogData = {
+            devices: selectedDevices,
+            eligibilityResults: response.results,
+            sessionOptions: response.sessionOptions,
+            isSubDevice,
+            hostName,
+          };
+
           const dialogRef = this.dialog.open(RemoteControlDialog, {
             panelClass: 'remote-control-dialog-panel',
-            width: '672px',
+            width: '640px',
+            maxWidth: 'calc(100vw - 32px)',
             maxHeight: '90vh',
-            data: {
-              devices: selectedDevices,
-              eligibilityResults: response.results,
-              sessionOptions: response.sessionOptions!,
-              isSubDevice,
-            },
+            autoFocus: '.rc-modal-container',
+            ariaLabel: 'Remote control',
+            data: dialogData,
+            // A click outside does not close the dialog. The dialog closes
+            // itself on Escape.
             disableClose: true,
           });
 
           return dialogRef.afterClosed().pipe(
             filter((req): req is RemoteControlDevicesRequest => !!req),
             tap((req) => {
+              const count = req.deviceConfigs.length;
               this.snackBar.showSuccess(
-                `Starting remote control for ${req.deviceConfigs.length} devices...`,
+                count === 1
+                  ? 'Starting remote control session...'
+                  : `Starting remote control for ${count} devices...`,
               );
             }),
             switchMap((req) =>
@@ -89,22 +113,32 @@ export class RemoteControlService {
                     );
                     return;
                   }
+                  const failures: string[] = [];
                   for (const session of res.sessions) {
                     if (session.sessionUrl) {
-                      console.log('acid url: ', session.sessionUrl);
                       openInNewTab(session.sessionUrl);
                     } else {
-                      this.snackBar.showError(
-                        `Invalid session URL for device ${session.deviceId}`,
+                      failures.push(
+                        session.errorMessage ||
+                          `No session URL returned for device ${session.deviceId}`,
                       );
                     }
                   }
+                  // One snackbar for all failed devices: separate snackbars
+                  // would replace each other and leave only the last visible.
+                  if (failures.length === 1) {
+                    this.snackBar.showError(
+                      `Failed to start remote control: ${failures[0]}`,
+                    );
+                  } else if (failures.length > 1) {
+                    this.snackBar.showError(
+                      `Failed to start remote control for ${failures.length} devices: ${failures.join('; ')}`,
+                    );
+                  }
                 }),
                 catchError((err: unknown) => {
-                  const errorMessage =
-                    err instanceof Error ? err.message : 'Unknown error';
                   this.snackBar.showError(
-                    `Failed to start remote control: ${errorMessage}`,
+                    `Failed to start remote control: ${getErrorMessage(err)}`,
                   );
                   return throwError(() => err);
                 }),
@@ -112,22 +146,31 @@ export class RemoteControlService {
             ),
           );
         }),
-        catchError((err: unknown) => {
-          console.error(err);
-          const errorMessage =
-            err instanceof Error ? err.message : 'Unknown error';
-          this.snackBar.showError(
-            `Failed to check proxy compatibility: ${errorMessage}`,
-          );
-          return throwError(() => err);
-        }),
       );
+  }
+
+  private openFeedbackDialog(
+    title: string,
+    contentComponent: Type<unknown>,
+    contentComponentInputs: Record<string, unknown>,
+    type: 'warning' | 'error' = 'warning',
+  ): void {
+    this.dialog.open(ConfirmDialog, {
+      panelClass: ['confirm-dialog-panel', 'gm3-confirm-dialog-panel'],
+      data: {
+        title,
+        contentComponent,
+        contentComponentInputs,
+        type,
+        primaryButtonLabel: 'Close',
+      },
+    });
   }
 
   private showIneligibilityDialog(
     response: CheckRemoteControlEligibilityResponse,
     selectedDevices: RemoteControlDeviceInfo[],
-  ) {
+  ): void {
     switch (response.status) {
       case EligibilityStatus.BLOCK_DEVICES_INELIGIBLE: {
         const invalidDevices = response.results
@@ -136,73 +179,47 @@ export class RemoteControlService {
             id: d.deviceId,
             reason: d.ineligibilityReason?.message || 'Unknown reason',
           }));
-        this.dialog.open(ConfirmDialog, {
-          panelClass: 'confirm-dialog-panel',
-          data: {
-            title: 'Unable to Start Remote Control',
-            contentComponent: IncompatibleDevicesContent,
-            contentComponentInputs: {
-              'invalidDevices': invalidDevices,
-              'isSingleDevice': selectedDevices.length === 1,
-            },
-            type: 'warning',
-            primaryButtonLabel: 'Got it',
+        this.openFeedbackDialog(
+          'Unable to Start Remote Control',
+          IncompatibleDevicesContent,
+          {
+            'invalidDevices': invalidDevices,
+            'isSingleDevice': selectedDevices.length === 1,
           },
-        });
+        );
         break;
       }
       case EligibilityStatus.BLOCK_NO_COMMON_PROXY: {
-        if (selectedDevices.length === 1) {
-          const device = selectedDevices[0];
-          this.dialog.open(ConfirmDialog, {
-            panelClass: 'confirm-dialog-panel',
-            data: {
-              title: 'Connection Error',
-              contentComponent: ConnectionErrorContent,
-              contentComponentInputs: {
-                'device': {id: device.id},
-                'isTestbed': device.isTestbed,
-              },
-              type: 'warning',
-              primaryButtonLabel: 'Got it',
-            },
+        const eligibleResults = response.results.filter((d) => d.isEligible);
+        if (selectedDevices.length === 1 || eligibleResults.length === 1) {
+          const singleEligibleId = eligibleResults[0]?.deviceId;
+          const device =
+            selectedDevices.find((d) => d.id === singleEligibleId) ??
+            selectedDevices[0];
+          this.openFeedbackDialog('Connection Error', ConnectionErrorContent, {
+            'device': {id: device.id},
+            'isTestbed': device.isTestbed,
           });
         } else {
-          const capabilitiesList = response.results
-            .filter((d) => d.isEligible)
-            .map((d) => {
-              const modes = d.supportedProxyTypes
-                .map((m: DeviceProxyType) => PROXY_TYPE_LABELS[m] || 'Unknown')
-                .join(', ');
-              return {id: d.deviceId, modes: modes || 'None'};
-            });
-
-          this.dialog.open(ConfirmDialog, {
-            panelClass: 'confirm-dialog-panel',
-            data: {
-              title: 'Connection Error',
-              contentComponent: ConnectionErrorContent,
-              contentComponentInputs: {'capabilitiesList': capabilitiesList},
-              type: 'warning',
-              primaryButtonLabel: 'Got it',
-            },
+          const capabilitiesList = eligibleResults.map((d) => {
+            const modes = d.supportedProxyTypes
+              .map((m: DeviceProxyType) => PROXY_TYPE_LABELS[m] || 'Unknown')
+              .join(', ');
+            return {id: d.deviceId, modes: modes || 'None'};
+          });
+          this.openFeedbackDialog('Connection Error', ConnectionErrorContent, {
+            'capabilitiesList': capabilitiesList,
           });
         }
         break;
       }
       case EligibilityStatus.BLOCK_ALL_PERMISSION_DENIED: {
-        this.dialog.open(ConfirmDialog, {
-          panelClass: 'confirm-dialog-panel',
-          data: {
-            title: 'Access Denied',
-            contentComponent: AccessDeniedContent,
-            contentComponentInputs: {
-              'devices': selectedDevices.map((d) => ({id: d.id})),
-            },
-            type: 'error',
-            primaryButtonLabel: 'Got it',
-          },
-        });
+        this.openFeedbackDialog(
+          'Access Denied',
+          AccessDeniedContent,
+          {'devices': selectedDevices.map((d) => ({id: d.id}))},
+          'error',
+        );
         break;
       }
       default:

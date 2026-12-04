@@ -1,14 +1,17 @@
 @use '@angular/material' as mat;
 @use '../../styles/common';
+@use '../../styles/gm3';
 @use '../../styles/typography';
 
 ::ng-deep body .confirm-dialog-panel {
   width: 100%;
 
-  @include mat.dialog-overrides((
-    container-shape: .5rem,
-    container-max-width: fit-content,
-  ));
+  @include mat.dialog-overrides(
+    (
+      container-shape: 0.5rem,
+      container-max-width: fit-content,
+    )
+  );
 }
 
 .confirm-dialog-container {
@@ -473,8 +476,6 @@
   @include common.shared-button('secondary');
 }
 
-
-
 @media (max-width: 640px) {
   .sub-modal-content {
     padding: 1.5rem 1rem;
@@ -494,6 +495,118 @@
     .html-content {
       margin-bottom: 1rem;
       width: 100%;
+    }
+  }
+}
+
+// Scoped GM3 alert dialog presentation (opt-in via `gm3-confirm-dialog-panel`).
+::ng-deep body .gm3-confirm-dialog-panel {
+  width: 100%;
+
+  @include mat.dialog-overrides(
+    (
+      container-shape: 28px,
+      container-max-width: min(512px, calc(100vw - 32px)),
+      container-small-max-width: calc(100vw - 32px),
+      container-color: gm3.$surface,
+      container-elevation-shadow: (
+        0 12px 36px rgba(15, 23, 42, 0.16),
+        0 2px 8px rgba(15, 23, 42, 0.06),
+      ),
+    )
+  );
+}
+
+:host-context(.gm3-confirm-dialog-panel) {
+  .confirm-dialog-container {
+    width: 512px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 24px;
+    border-radius: 28px;
+    border: 1px solid gm3.$surface-container-highest;
+    box-sizing: border-box;
+  }
+
+  .confirm-dialog-header {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+
+    .sub-modal-icon {
+      width: 36px;
+      height: 36px;
+      font-size: 20px;
+      line-height: 20px;
+      border-radius: 9999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+
+      &.warning-icon {
+        background-color: gm3.$warning-container;
+        color: #b06000;
+      }
+
+      &.error-icon {
+        background-color: gm3.$error-container;
+        color: gm3.$error;
+      }
+    }
+
+    h3 {
+      font-family:
+        'Google Sans',
+        Roboto,
+        -apple-system,
+        BlinkMacSystemFont,
+        sans-serif;
+      font-size: 20px;
+      line-height: 28px;
+      font-weight: 400;
+      letter-spacing: -0.005em;
+      color: gm3.$on-surface;
+      margin: 0;
+    }
+  }
+
+  .sub-modal-content {
+    text-align: left;
+    color: gm3.$on-surface-variant;
+
+    .html-content {
+      margin-bottom: 16px;
+    }
+  }
+
+  .sub-modal-actions {
+    justify-content: flex-end;
+    padding-top: 8px;
+
+    .primary-button {
+      height: 40px;
+      padding: 0 24px;
+      border-radius: 9999px;
+      background-color: gm3.$primary;
+      color: gm3.$on-primary;
+      font-size: 0.875rem;
+      font-weight: 500;
+      border: none;
+      box-shadow: none;
+
+      &:hover:not(:disabled) {
+        background-color: gm3.$primary-hover;
+      }
+
+      &.destructive {
+        background-color: gm3.$error;
+
+        &:hover:not(:disabled) {
+          background-color: #8c1d18;
+        }
+      }
     }
   }
 }

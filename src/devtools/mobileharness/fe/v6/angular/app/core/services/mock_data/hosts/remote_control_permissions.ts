@@ -5,7 +5,12 @@ import {
   HostConnectivityState,
   HostOverview,
 } from '../../../models/host_overview';
-import {MockHostScenario} from '../models';
+import {
+  MOCK_CALLER,
+  MOCK_CALLER_GROUPS,
+  MOCK_CALLER_IDENTITIES,
+  MockHostScenario,
+} from '../models';
 import {
   createDefaultUiStatus,
   createDeviceActions,
@@ -51,6 +56,9 @@ function createHostOverview(
     properties: {},
   };
 }
+
+/** An owner and an executor group that the mock caller is not part of. */
+const OTHER_PEOPLE: readonly string[] = ['other-user', 'other-team'];
 
 // Single scenario containing devices with various permission states
 const DEVICES_PERMISSIONS_ALL: DeviceSummary[] = [
@@ -129,6 +137,7 @@ const DEVICES_PERMISSIONS_ALL: DeviceSummary[] = [
     requiredDims: '',
     model: 'Pixel 6 Pro',
     version: '12',
+    actions: createDeviceActions('ALL_PERMISSIONS'),
   },
 ];
 
@@ -141,6 +150,17 @@ const SCENARIO_RC_PERMISSIONS_ALL_DATA: MockHostScenario = {
   hostConfigResult: {hostConfig: undefined, uiStatus: createDefaultUiStatus()},
   defaultDeviceConfig: null,
   actions: createHostActions(),
+  // Owners and executors decide the Run as candidates. The backend does not
+  // reject a device for lack of permission: a caller who is neither an owner
+  // nor an executor gets an eligible device with no Run as candidates.
+  remoteControlEligibility: {
+    'RC-NO-PERM-1': {ownersAndExecutors: OTHER_PEOPLE},
+    'RC-NO-PERM-2': {ownersAndExecutors: OTHER_PEOPLE},
+    'RC-VALID-USER-1': {ownersAndExecutors: [MOCK_CALLER]},
+    'RC-VALID-GROUP-1': {ownersAndExecutors: MOCK_CALLER_GROUPS},
+    'RC-VALID-1': {ownersAndExecutors: MOCK_CALLER_IDENTITIES},
+    'RC-INVALID-ineligible-busy': {ownersAndExecutors: MOCK_CALLER_IDENTITIES},
+  },
 };
 
 /**

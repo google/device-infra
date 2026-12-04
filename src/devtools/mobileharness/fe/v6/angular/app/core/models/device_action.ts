@@ -3,9 +3,10 @@ import {ActionButtonState} from './action_common';
  * Reason code for a device being ineligible for remote control.
  */
 export type IneligibilityReasonCode =
+  | 'INELIGIBILITY_REASON_CODE_UNSPECIFIED' // The backend gave no specific reason code
   | 'PERMISSION_DENIED' // User lacks permission for the device
   | 'DEVICE_NOT_IDLE' // Device state is not IDLE (e.g., BUSY, MISSING)
-  | 'DEVICE_TYPE_NOT_SUPPORTED' // Device type is not supported (e.g., FailedDevice, AbnormalTestbedDevice, or non-AndroidRealDevice in multi-selection mode)
+  | 'DEVICE_TYPE_NOT_SUPPORTED' // Device type is not supported (FailedDevice, AbnormalTestbedDevice), or the device cannot start together with the other selected devices (it is not an AndroidRealDevice, or it is a testbed)
   | 'HOST_OS_NOT_SUPPORTED' // Host OS is not supported
   | 'ACID_NOT_SUPPORTED' // Device does not support AcidRemoteDriver
   | 'DEVICE_NOT_FOUND'; // Device or sub-device not found in lab info
@@ -85,34 +86,6 @@ export declare interface TakeScreenshotResponse {
 export declare interface GetLogcatResponse {
   logUrl: string;
   capturedAt: string;
-}
-
-/**
- * Flash options for remote control.
- */
-export declare interface FlashOptions {
-  branch: string;
-  buildId: string;
-  target: string;
-}
-
-/**
- * Request for RemoteControl API.
- */
-export declare interface RemoteControlRequest {
-  runAs: string;
-  timeoutHours: number;
-  proxyType: 'DEFAULT' | 'TCP' | 'ADB' | 'VNC';
-  videoResolution: 'DEFAULT' | 'HIGH' | 'LOW';
-  maxVideoSize: 'DEFAULT' | '1024';
-  flashOptions?: FlashOptions;
-}
-
-/**
- * Response for RemoteControl API.
- */
-export declare interface RemoteControlResponse {
-  sessionUrl: string;
 }
 
 /**
