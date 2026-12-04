@@ -74,12 +74,6 @@ public abstract class NativeBinArgs {
   /** Optional: Callback for each line of stderr output. */
   public abstract Optional<LineCallback> stderrLineCallback();
 
-  /**
-   * Optional: Calls '{@code echo $?}' after shell command to get shell command exit code in command
-   * output. For device sdk <= 23, adb shell doesn't return exit code of program (b/137390305).
-   */
-  public abstract Optional<Boolean> echoCommandExitCode();
-
   public static Builder builder() {
     return new AutoValue_NativeBinArgs.Builder();
   }
@@ -107,8 +101,6 @@ public abstract class NativeBinArgs {
     public abstract NativeBinArgs.Builder setStdoutLineCallback(LineCallback stdoutLineCallback);
 
     public abstract NativeBinArgs.Builder setStderrLineCallback(LineCallback stderrLineCallback);
-
-    public abstract NativeBinArgs.Builder setEchoCommandExitCode(boolean echoCommandExitCode);
 
     public abstract NativeBinArgs build();
   }

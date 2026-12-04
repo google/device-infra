@@ -31,7 +31,6 @@ import com.google.devtools.mobileharness.platform.android.file.AndroidFileUtil;
 import com.google.devtools.mobileharness.platform.android.lightning.systemsetting.SystemSettingManager;
 import com.google.devtools.mobileharness.platform.android.nativebin.NativeBinArgs;
 import com.google.devtools.mobileharness.platform.android.nativebin.NativeBinUtil;
-import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidVersion;
 import com.google.devtools.mobileharness.platform.android.systemstate.AndroidSystemStateUtil;
 import com.google.devtools.mobileharness.shared.util.command.CommandResult;
 import com.google.devtools.mobileharness.shared.util.command.LineCallback;
@@ -98,7 +97,6 @@ public class AndroidNativeBin extends BaseDriver implements AndroidNativeBinSpec
       ImmutableSet.of(
           AndroidErrorId.ANDROID_RUN_NATIVE_BIN_FAILURE,
           AndroidErrorId.NATIVE_BIN_UTIL_RUN_NATIVE_BIN_NULL_COMMAND_RESULT_ERROR,
-          AndroidErrorId.NATIVE_BIN_UTIL_RUN_NATIVE_BIN_NON_ZERO_EXIT_CODE_FROM_ECHO,
           AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_ERROR,
           AndroidErrorId.ANDROID_ADB_SYNC_CMD_START_ERROR);
 
@@ -128,16 +126,11 @@ public class AndroidNativeBin extends BaseDriver implements AndroidNativeBinSpec
     String testUser = params.get(PARAM_TEST_USER);
     String testPath = testInfo.locator().getName();
     String runDir = params.get(PARAM_RUN_DIR, DEFAULT_RUN_DIR);
-    Optional<Integer> sdkVersion = getDeviceSdkVersion();
 
     // Save test binary to device.
     prepareTestBinary(testInfo, runDir);
 
-    String cpuAffinity = null;
-    // taskset is only available in device with API > 22.
-    if (sdkVersion.orElse(0) > AndroidVersion.LOLLIPOP.getEndSdkVersion()) {
-      cpuAffinity = params.get(PARAM_CPU_AFFINITY);
-    }
+    String cpuAffinity = params.get(PARAM_CPU_AFFINITY);
 
     String runEnvironment = params.getOptional(PARAM_RUN_ENVIRONMENT).orElse("");
     if (jobInfo.properties().has(PropertyName.Job.SESSION_ID)) {
@@ -190,12 +183,6 @@ public class AndroidNativeBin extends BaseDriver implements AndroidNativeBinSpec
       if (cpuAffinity != null) {
         nativeBinArgsBuilder.setCpuAffinity(cpuAffinity);
       }
-      // Calls '{@code echo $?}' after shell command to get shell command exit code in command
-      // output. For device sdk <= 23, adb shell doesn't return exit code of program (b/137390305).
-      boolean echoCommandExitCode =
-          sdkVersion.isPresent()
-              && sdkVersion.get() <= AndroidVersion.MARSHMALLOW.getStartSdkVersion();
-      nativeBinArgsBuilder.setEchoCommandExitCode(echoCommandExitCode);
 
       commandResult = nativeBinUtil.runNativeBin(deviceId, nativeBinArgsBuilder.build());
       testInfo
@@ -357,7 +344,6 @@ public class AndroidNativeBin extends BaseDriver implements AndroidNativeBinSpec
       throws MobileHarnessException, InterruptedException {
     String deviceId = getDevice().getDeviceId();
     JobInfo jobInfo = testInfo.jobInfo();
-    // sdkVersion affects log only.
     int sdkVersion = getDeviceSdkVersion().orElse(0);
 
     // Remount device if runDir contains /system or /vendor since these directories are read-only.
@@ -414,7 +400,7 @@ public class AndroidNativeBin extends BaseDriver implements AndroidNativeBinSpec
     return params.get(PARAM_OPTIONS);
   }
 
-  Optional<Integer> getDeviceSdkVersion() throws InterruptedException {
+  private Optional<Integer> getDeviceSdkVersion() throws InterruptedException {
     Integer sdkVersion = null;
     try {
       sdkVersion = systemSettingManager.getDeviceSdkVersion(getDevice());

@@ -59,8 +59,7 @@ public interface AndroidNativeBinSpec {
   @ParamAnnotation(
       required = false,
       help =
-          "Launch the binary by taskset with a given CPU affinity."
-              + "\"taskset\" and this flag is only available for device with API > 22."
+          "Launch the binary by taskset with a given CPU affinity. "
               + "The CPU affinity is represented as a bitmask in hexadecimal:"
               + "1 is processor #0"
               + "3 is processors #0 and #1"

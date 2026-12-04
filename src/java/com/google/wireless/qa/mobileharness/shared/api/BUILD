@@ -158,7 +158,6 @@ java_library(
         "//src/java/com/google/wireless/qa/mobileharness/shared/api/driver:android_test_loop_test",
         "//src/java/com/google/wireless/qa/mobileharness/shared/api/driver:mobly_test",
         "//src/java/com/google/wireless/qa/mobileharness/shared/api/validator/env:android_hd_video_decorator_env_validator",
-        "//src/java/com/google/wireless/qa/mobileharness/shared/api/validator/env:android_native_bin_env_validator",
         "//src/java/com/google/wireless/qa/mobileharness/shared/api/validator/env:android_network_activity_logging_env_validator",
         "//src/java/com/google/wireless/qa/mobileharness/shared/api/validator/env:android_orientation_decorator_env_validator",
         "//src/java/com/google/wireless/qa/mobileharness/shared/api/validator/env:android_perfetto_decorator_env_validator",
