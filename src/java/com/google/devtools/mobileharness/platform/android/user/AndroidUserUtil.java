@@ -119,30 +119,20 @@ public class AndroidUserUtil {
 
   /**
    * Creates a new user with the given USER_NAME, printing the new user identifier of the user.
-   * Minimal API requires 17 for both root and non-root device.
+   * Supports both root and non-root device.
    *
    * @param serial serial number of the device
-   * @param sdkVersion device sdk version
    * @param userName user name to be created
    */
-  public int createUser(String serial, int sdkVersion, String userName)
+  public int createUser(String serial, String userName)
       throws MobileHarnessException, InterruptedException {
-    if (sdkVersion <= AndroidVersion.JELLY_BEAN.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
-          "Multi user support require min api 17.");
-    }
-
-    return createUser(
-        serial, sdkVersion, AndroidCreateUserArgs.builder().setUserName(userName).build());
+    return createUser(serial, AndroidCreateUserArgs.builder().setUserName(userName).build());
   }
 
   /**
    * Creates a new user with the given USER_NAME, printing the new user identifier of the user.
-   * Minimal API requires 24 for both root and non-root device.
    *
-   * <p>Supports both root and non-root device, minimal API 24 for guest option and minimal API 28
-   * for ephemeral option.
+   * <p>Supports both root and non-root device, minimal API 28 for ephemeral option.
    *
    * @param serial serial number of the device
    * @param sdkVersion device sdk version
@@ -153,11 +143,6 @@ public class AndroidUserUtil {
   public int createUser(
       String serial, int sdkVersion, String userName, boolean ephemeral, boolean guest)
       throws MobileHarnessException, InterruptedException {
-    if (guest && sdkVersion < AndroidVersion.NOUGAT.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
-          "Create guest user require min api 24.");
-    }
     if (ephemeral && sdkVersion < AndroidVersion.PI.getStartSdkVersion()) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
@@ -166,7 +151,6 @@ public class AndroidUserUtil {
 
     return createUser(
         serial,
-        sdkVersion,
         AndroidCreateUserArgs.builder()
             .setEphemeral(ephemeral)
             .setGuest(guest)
@@ -176,22 +160,13 @@ public class AndroidUserUtil {
 
   /**
    * Creates a new user with the given USER_NAME, printing the new user identifier of the user.
-   * Minimal API requires 17 for both root and non-root device.
+   * Supports both root and non-root device.
    *
    * @param serial serial number of the device
-   * @param sdkVersion device sdk version
    * @param userArgs arguments to command line for "pm create-user"
    */
-  public int createUser(String serial, int sdkVersion, AndroidCreateUserArgs userArgs)
+  public int createUser(String serial, AndroidCreateUserArgs userArgs)
       throws MobileHarnessException, InterruptedException {
-    // There won't be extra check in this level of function to make sure args are
-    // available in different sdk version.
-    if (sdkVersion <= AndroidVersion.JELLY_BEAN.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
-          "Multi user support require min api 17.");
-    }
-
     final StringBuilder sb = new StringBuilder();
     String[] cmd =
         new String[] {
@@ -252,7 +227,6 @@ public class AndroidUserUtil {
     try {
       return createUser(
           serial,
-          sdkVersion,
           AndroidCreateUserArgs.builder()
               .setProfileOf(0)
               .setManaged(true)

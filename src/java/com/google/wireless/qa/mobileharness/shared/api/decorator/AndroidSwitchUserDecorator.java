@@ -397,7 +397,7 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
 
     cleanupOldTestUsersIfLimitReached(serial, sdkVersion);
     try {
-      int userId = userUtil.createUser(serial, sdkVersion, OMNILAB_CREATED_USER);
+      int userId = userUtil.createUser(serial, OMNILAB_CREATED_USER);
       testInfo
           .log()
           .atInfo()

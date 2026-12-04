@@ -63,10 +63,10 @@ public final class AndroidUserUtilTest {
   }
 
   @Test
-  public void createUser_successApi17() throws Exception {
+  public void createUser_success() throws Exception {
     mockCreateUserCommandOutput("Success: created user id 11");
 
-    int userId = userUtil.createUser(SERIAL, 17, "test");
+    int userId = userUtil.createUser(SERIAL, "test");
 
     assertThat(userId).isEqualTo(11);
     verify(adb)
@@ -74,12 +74,11 @@ public final class AndroidUserUtilTest {
   }
 
   @Test
-  public void createUser_errorApi17() throws Exception {
+  public void createUser_error() throws Exception {
     mockCreateUserCommandOutput("Error: couldn't create User.");
 
     assertThat(
-            assertThrows(
-                    MobileHarnessException.class, () -> userUtil.createUser(SERIAL, 17, "test"))
+            assertThrows(MobileHarnessException.class, () -> userUtil.createUser(SERIAL, "test"))
                 .getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_CREATE_USER_ERROR);
   }
@@ -109,18 +108,6 @@ public final class AndroidUserUtilTest {
     verify(adb)
         .runShell(
             eq(SERIAL), contains("--ephemeral test"), any(Duration.class), any(LineCallback.class));
-  }
-
-  @Test
-  public void createUser_guest_errorBelow24() throws Exception {
-    assertThat(
-            assertThrows(
-                    MobileHarnessException.class,
-                    () ->
-                        userUtil.createUser(
-                            SERIAL, 23, "test", /* ephemeral= */ false, /* guest= */ true))
-                .getErrorId())
-        .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT);
   }
 
   @Test
