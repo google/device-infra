@@ -1450,7 +1450,7 @@ public class JobRunner implements Runnable {
             jobInfo.resultWithCause(),
             Test.TestResult.ERROR,
             createExceptionWithoutStackTrace(
-                InfraErrorId.CLIENT_JR_JOB_HAS_ERROR_TEST,
+                InfraErrorId.JOB_HAS_ERROR_TEST,
                 "Job has >=1 ERROR test(s). You can get the detailed ERROR info in the test"
                     + " level, ",
                 jobError),
