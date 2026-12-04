@@ -340,41 +340,33 @@ public class AndroidUserUtil {
   }
 
   /**
-   * Lists all existing users. Only works with API level >= 17. Supports production build.
+   * Lists all existing users. Supports production build.
    *
    * @param serial serial number of the device
    * @return list of user ids. There should be at least one, user 0, the primary user.
-   * @throws MobileHarnessException if failed to list user or the device API level is < 17.
+   * @throws MobileHarnessException if failed to list users.
    */
-  public List<Integer> listUsers(String serial, int sdkVersion)
+  public List<Integer> listUsers(String serial, int unusedSdkVersion)
       throws MobileHarnessException, InterruptedException {
-    List<AndroidUserInfo> userInfoList = listUsersInfo(serial, sdkVersion);
+    List<AndroidUserInfo> userInfoList = listUsersInfo(serial);
     List<Integer> results = new ArrayList<>();
     userInfoList.forEach(userInfo -> results.add(userInfo.userId()));
     return results;
   }
 
   /**
-   * Lists all existing users' info. Only works with API level >= 17. Supports production build.
+   * Lists all existing users' info. Supports production build.
    *
    * @param serial serial number of the device
-   * @return list of user ids. There should be at least one, user 0, the primary user.
-   * @throws MobileHarnessException if failed to list user or the device API level is < 17.
+   * @return list of {@link AndroidUserInfo}. There should be at least one, user 0, the primary
+   *     user.
+   * @throws MobileHarnessException if failed to list users.
    */
-  public List<AndroidUserInfo> listUsersInfo(String serial, int sdkVersion)
+  public List<AndroidUserInfo> listUsersInfo(String serial)
       throws MobileHarnessException, InterruptedException {
-    if (sdkVersion <= AndroidVersion.JELLY_BEAN.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
-          "Multi user support require min api 17.");
-    }
     // Output of "pm list users" command is expected to be:
     // Users:
     //         UserInfo{0:Owner:13} running
-    //         UserInfo{14:Work profile:30}
-    // Running or for earlier Android platform:
-    // Users:
-    //         UserInfo{0:Owner:13}
     //         UserInfo{14:Work profile:30}
     List<AndroidUserInfo> results = new ArrayList<>();
     String cmdOutput = null;
@@ -450,9 +442,7 @@ public class AndroidUserUtil {
                   ? exception.getMessage()
                   : String.format(
                       "Command output: %s\nCurrent foreground user: %s\nSystem users info: %s",
-                      output,
-                      getCurrentUser(serial, sdkVersion),
-                      listUsersInfo(serial, sdkVersion)))),
+                      output, getCurrentUser(serial, sdkVersion), listUsersInfo(serial)))),
           exception);
     }
   }
@@ -575,7 +565,7 @@ public class AndroidUserUtil {
                   ? exception.getMessage()
                   : String.format(
                       "expect current id: %s%nsystem users info: %s",
-                      userId, listUsersInfo(serial, sdkVersion)))),
+                      userId, listUsersInfo(serial)))),
           exception);
     }
   }

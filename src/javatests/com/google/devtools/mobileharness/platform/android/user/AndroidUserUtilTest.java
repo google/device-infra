@@ -255,7 +255,6 @@ public final class AndroidUserUtilTest {
   public void listUsers() throws Exception {
     mockListUser("0", "12");
 
-    assertThrows(MobileHarnessException.class, () -> userUtil.listUsers(SERIAL, 16));
     assertThat(userUtil.listUsers(SERIAL, 17)).containsExactly(0, 12);
   }
 
@@ -263,7 +262,7 @@ public final class AndroidUserUtilTest {
   public void listUsersInfo() throws Exception {
     mockListUser("0", "10", "11");
 
-    List<AndroidUserInfo> userInfoList = userUtil.listUsersInfo(SERIAL, 17);
+    List<AndroidUserInfo> userInfoList = userUtil.listUsersInfo(SERIAL);
     assertThat(userInfoList).hasSize(3);
     assertThat(userInfoList.get(0).userId()).isEqualTo(0);
     assertThat(userInfoList.get(0).userName()).isEqualTo("owner");
@@ -275,7 +274,10 @@ public final class AndroidUserUtilTest {
   public void listUsersInfo_numberFormatError() throws Exception {
     mockListUser("x", "y", "z");
 
-    assertThrows(MobileHarnessException.class, () -> userUtil.listUsersInfo(SERIAL, 17));
+    assertThat(
+            assertThrows(MobileHarnessException.class, () -> userUtil.listUsersInfo(SERIAL))
+                .getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_LIST_USERS_ERROR);
   }
 
   @Test
