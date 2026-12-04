@@ -203,7 +203,7 @@ public class AndroidDeviceInitializer {
   private void enableUnknownSources(String serial)
       throws MobileHarnessException, InterruptedException {
     if (!DeviceUtil.inSharedLab()) {
-      systemSettingUtil.enableUnknownSources(serial, systemSettingUtil.getDeviceSdkVersion(serial));
+      systemSettingUtil.enableUnknownSources(serial);
     } else {
       logger.atSevere().log(
           "Ignoring attempt to enable unknown sources on device %s"

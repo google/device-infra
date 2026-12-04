@@ -853,7 +853,7 @@ public abstract class AndroidRealDeviceDelegate {
 
       logger.atInfo().log("Enable device %s unknown sources...", deviceId);
       try {
-        systemSettingUtil.enableUnknownSources(deviceId, sdkVersion);
+        systemSettingUtil.enableUnknownSources(deviceId);
         logger.atInfo().log("Device %s unknown sources is enabled", deviceId);
       } catch (MobileHarnessException e) {
         logger.atInfo().log(

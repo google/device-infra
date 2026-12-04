@@ -277,7 +277,7 @@ public class AndroidSystemSettingUtilTest {
             AndroidSystemSettingUtil.SHORT_COMMAND_TIMEOUT))
         .thenReturn("Null");
 
-    settingUtil.enableUnknownSources(DEVICE_ID, /* sdkVersion= */ 17);
+    settingUtil.enableUnknownSources(DEVICE_ID);
 
     verify(adbUtil)
         .settings(
@@ -309,7 +309,7 @@ public class AndroidSystemSettingUtilTest {
             AndroidSystemSettingUtil.SHORT_COMMAND_TIMEOUT))
         .thenReturn("0");
 
-    settingUtil.enableUnknownSources(DEVICE_ID, /* sdkVersion= */ 17);
+    settingUtil.enableUnknownSources(DEVICE_ID);
 
     verify(adbUtil)
         .settings(

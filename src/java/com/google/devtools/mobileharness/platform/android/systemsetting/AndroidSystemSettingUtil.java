@@ -728,53 +728,50 @@ public class AndroidSystemSettingUtil {
     }
   }
 
-  /** Enable Unknown sources option. Only works with API level >= 17. Supports production build. */
-  public void enableUnknownSources(String serial, int sdkVersion)
+  /** Enable Unknown sources option. Supports production build. */
+  public void enableUnknownSources(String serial)
       throws MobileHarnessException, InterruptedException {
     try {
-      // We only try to take action when API is >=17.
-      if (sdkVersion >= 17) {
-        String secureValue =
-            adbUtil.settings(
-                UtilArgs.builder().setSerial(serial).build(),
-                AndroidSettings.Spec.create(
-                    AndroidSettings.Command.GET,
-                    AndroidSettings.NameSpace.SECURE,
-                    ADB_SHELL_SETTINGS_UNKNOWN_SOURCES),
-                SHORT_COMMAND_TIMEOUT);
-        String globalValue =
-            adbUtil.settings(
-                UtilArgs.builder().setSerial(serial).build(),
-                AndroidSettings.Spec.create(
-                    AndroidSettings.Command.GET,
-                    AndroidSettings.NameSpace.GLOBAL,
-                    ADB_SHELL_SETTINGS_UNKNOWN_SOURCES),
-                SHORT_COMMAND_TIMEOUT);
-        if (Objects.equals(secureValue, "0")) {
-          logger.atInfo().log("Enable secure unknown source");
+      String secureValue =
           adbUtil.settings(
               UtilArgs.builder().setSerial(serial).build(),
               AndroidSettings.Spec.create(
-                  AndroidSettings.Command.PUT,
+                  AndroidSettings.Command.GET,
                   AndroidSettings.NameSpace.SECURE,
-                  String.format(ADB_SHELL_SETTINGS_SET_UNKNOWN_SOURCES_TEMPLATE, "1")),
+                  ADB_SHELL_SETTINGS_UNKNOWN_SOURCES),
               SHORT_COMMAND_TIMEOUT);
-        } else if (Objects.equals(secureValue, "1")) {
-          logger.atInfo().log("Secure unknown source enabled, skipped");
-        } else if (Objects.equals(globalValue, "0")) {
-          logger.atInfo().log("Enable global unknown source");
+      String globalValue =
           adbUtil.settings(
               UtilArgs.builder().setSerial(serial).build(),
               AndroidSettings.Spec.create(
-                  AndroidSettings.Command.PUT,
+                  AndroidSettings.Command.GET,
                   AndroidSettings.NameSpace.GLOBAL,
-                  String.format(ADB_SHELL_SETTINGS_SET_UNKNOWN_SOURCES_TEMPLATE, "1")),
+                  ADB_SHELL_SETTINGS_UNKNOWN_SOURCES),
               SHORT_COMMAND_TIMEOUT);
-        } else if (Objects.equals(globalValue, "1")) {
-          logger.atInfo().log("Global unknown source enabled, skipped");
-        } else {
-          logger.atWarning().log("Failed to find secure/global unknown source options, aborted");
-        }
+      if (Objects.equals(secureValue, "0")) {
+        logger.atInfo().log("Enable secure unknown source");
+        adbUtil.settings(
+            UtilArgs.builder().setSerial(serial).build(),
+            AndroidSettings.Spec.create(
+                AndroidSettings.Command.PUT,
+                AndroidSettings.NameSpace.SECURE,
+                String.format(ADB_SHELL_SETTINGS_SET_UNKNOWN_SOURCES_TEMPLATE, "1")),
+            SHORT_COMMAND_TIMEOUT);
+      } else if (Objects.equals(secureValue, "1")) {
+        logger.atInfo().log("Secure unknown source enabled, skipped");
+      } else if (Objects.equals(globalValue, "0")) {
+        logger.atInfo().log("Enable global unknown source");
+        adbUtil.settings(
+            UtilArgs.builder().setSerial(serial).build(),
+            AndroidSettings.Spec.create(
+                AndroidSettings.Command.PUT,
+                AndroidSettings.NameSpace.GLOBAL,
+                String.format(ADB_SHELL_SETTINGS_SET_UNKNOWN_SOURCES_TEMPLATE, "1")),
+            SHORT_COMMAND_TIMEOUT);
+      } else if (Objects.equals(globalValue, "1")) {
+        logger.atInfo().log("Global unknown source enabled, skipped");
+      } else {
+        logger.atWarning().log("Failed to find secure/global unknown source options, aborted");
       }
     } catch (MobileHarnessException e) {
       throw new MobileHarnessException(
