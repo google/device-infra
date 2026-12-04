@@ -37,6 +37,7 @@ java_library(
         ":annotations",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/admin:admin_service_grpc_impl",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/admin:admin_service_module",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config:ats_config_service_grpc_impl",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config:config_service_grpc_impl",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config:config_service_module",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/device:device_service_grpc_impl",
