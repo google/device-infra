@@ -61,6 +61,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.function.BooleanSupplier;
 import javax.annotation.Nullable;
 
 /**
@@ -103,13 +104,17 @@ public class LocalDeviceDispatch {
 
   private final DeviceManagementFilter deviceManagementFilter;
 
+  /** Whether the lab is draining, passed to every new {@link LocalDeviceRunner}. */
+  private final BooleanSupplier labDraining;
+
   public LocalDeviceDispatch(
       List<Class<? extends Dispatcher>> dispatcherClasses,
       LocalDeviceManager deviceManager,
       ExecutorService threadPool,
       EventBus globalInternalBus,
       ExternalDeviceManager externalDeviceManager,
-      DeviceManagementFilter deviceManagementFilter) {
+      DeviceManagementFilter deviceManagementFilter,
+      BooleanSupplier labDraining) {
     this.dispatcherClasses = ImmutableList.copyOf(dispatcherClasses);
     this.deviceManager = deviceManager;
     this.labStat = StatManager.getInstance().getOrCreateLabStat(LabLocator.LOCALHOST.ip());
@@ -120,6 +125,7 @@ public class LocalDeviceDispatch {
     this.dispatcherToDevice = new HashMap<>();
     this.externalDeviceManager = externalDeviceManager;
     this.deviceManagementFilter = deviceManagementFilter;
+    this.labDraining = labDraining;
   }
 
   @VisibleForTesting
@@ -130,7 +136,8 @@ public class LocalDeviceDispatch {
       ExecutorService threadPool,
       EventBus globalInternalBus,
       ExternalDeviceManager externalDeviceManager,
-      DeviceManagementFilter deviceManagementFilter) {
+      DeviceManagementFilter deviceManagementFilter,
+      BooleanSupplier labDraining) {
     this.dispatcherClasses = ImmutableList.of();
     this.deviceManager = deviceManager;
     this.labStat = StatManager.getInstance().getOrCreateLabStat(LabLocator.LOCALHOST.ip());
@@ -141,6 +148,7 @@ public class LocalDeviceDispatch {
     this.dispatcherToDevice = dispatcherToDevice;
     this.externalDeviceManager = externalDeviceManager;
     this.deviceManagementFilter = deviceManagementFilter;
+    this.labDraining = labDraining;
   }
 
   @SuppressWarnings("FloggerLogWithCause")
@@ -308,7 +316,8 @@ public class LocalDeviceDispatch {
                 dispatchResult.deviceType(),
                 globalInternalBus,
                 deviceStat,
-                externalDeviceManager);
+                externalDeviceManager,
+                labDraining);
         Future<?> future =
             threadPool.submit(
                 threadRenaming(
