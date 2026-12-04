@@ -71,7 +71,6 @@ class RemoteControlButtonBuilder {
 
     RemoteControlEligibilityContext context =
         RemoteControlEligibilityContext.builder()
-            .setIsMultipleSelection(false)
             .setIsSubDevice(false)
             .setHasCommSubDevice(hasCommSub)
             .setDeviceStatus(deviceInfo.getDeviceStatus())

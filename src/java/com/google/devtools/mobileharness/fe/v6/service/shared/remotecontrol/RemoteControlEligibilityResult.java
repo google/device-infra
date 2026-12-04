@@ -20,6 +20,7 @@ import com.google.auto.value.AutoValue;
 import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.DeviceProxyType;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.IneligibilityReasonCode;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.RunAsCandidate;
 import java.util.Optional;
 
 /** Result of a remote control eligibility check. */
@@ -34,9 +35,11 @@ public abstract class RemoteControlEligibilityResult {
 
   public abstract ImmutableList<DeviceProxyType> supportedProxyTypes();
 
-  public abstract ImmutableList<String> runAsCandidates();
-
-  public abstract Builder toBuilder();
+  /**
+   * The identities that the caller can run a session as: the caller first when present, then the
+   * groups that the caller belongs to. Empty for an ineligible result.
+   */
+  public abstract ImmutableList<RunAsCandidate> runAsCandidates();
 
   public static Builder builder() {
     return new AutoValue_RemoteControlEligibilityResult.Builder()
@@ -57,7 +60,7 @@ public abstract class RemoteControlEligibilityResult {
     public abstract Builder setSupportedProxyTypes(
         ImmutableList<DeviceProxyType> supportedProxyTypes);
 
-    public abstract Builder setRunAsCandidates(ImmutableList<String> runAsCandidates);
+    public abstract Builder setRunAsCandidates(ImmutableList<RunAsCandidate> runAsCandidates);
 
     public abstract RemoteControlEligibilityResult build();
   }
