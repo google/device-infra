@@ -104,6 +104,7 @@ java_library(
         "//src/java/com/google/devtools/deviceinfra/platform/android/lightning/internal/sdk/adb",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
         "//src/java/com/google/devtools/mobileharness/platform/android/event/util",
+        "//src/java/com/google/devtools/mobileharness/platform/android/instrumentation:android_instrumentation_options_processor",
         "//src/java/com/google/devtools/mobileharness/platform/android/instrumentation:android_instrumentation_util",
         "//src/java/com/google/devtools/mobileharness/platform/android/instrumentation/parser",
         "//src/java/com/google/devtools/mobileharness/platform/android/instrumentation/result:test_suite_result_converter",
