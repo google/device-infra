@@ -218,7 +218,6 @@ public final class AndroidFileUtilTest {
 
   @Test
   public void getFileInfo_file() throws Exception {
-    int sdkVersion = 28;
     String fileParentDir = "/data/test_dir/";
     String fileName = "test_file";
     String filePath = PathUtil.join(fileParentDir, fileName);
@@ -236,20 +235,18 @@ public final class AndroidFileUtilTest {
               AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_FAILURE, "Failed to execute command");
         });
 
-    assertThat(androidFileUtil.getFileInfo(SERIAL, sdkVersion, filePath, /* followSymlink= */ true))
+    assertThat(androidFileUtil.getFileInfo(SERIAL, filePath, /* followSymlink= */ true))
         .hasValue(
             FileInfo.builder()
                 .setPath(filePath)
                 .setType(FileType.FILE)
                 .setPermissions(FilePermissions.from("rw-rw-rw-"))
                 .build());
-    assertThat(androidFileUtil.getFileInfo(SERIAL, sdkVersion, filePath, /* followSymlink= */ true))
-        .isEmpty();
+    assertThat(androidFileUtil.getFileInfo(SERIAL, filePath, /* followSymlink= */ true)).isEmpty();
   }
 
   @Test
   public void getFileInfo_dir() throws Exception {
-    int sdkVersion = 28;
     String dirParentDir = "/data/test_dir/";
     String dirName = "test_dir";
     String dirPath = PathUtil.join(dirParentDir, dirName);
@@ -261,7 +258,7 @@ public final class AndroidFileUtilTest {
             any(LineCallback.class)))
         .thenReturn("drwxrwxrwx root     root              2019-07-17 05:28 test_dir");
 
-    assertThat(androidFileUtil.getFileInfo(SERIAL, sdkVersion, dirPath, /* followSymlink= */ true))
+    assertThat(androidFileUtil.getFileInfo(SERIAL, dirPath, /* followSymlink= */ true))
         .hasValue(
             FileInfo.builder()
                 .setPath(dirPath)
@@ -272,16 +269,14 @@ public final class AndroidFileUtilTest {
 
   @Test
   public void getFileInfo_dirIsRootDir() throws Exception {
-    int sdkVersion = 28;
     String dirPath = "/";
 
-    assertThat(androidFileUtil.getFileInfo(SERIAL, sdkVersion, dirPath, /* followSymlink= */ true))
+    assertThat(androidFileUtil.getFileInfo(SERIAL, dirPath, /* followSymlink= */ true))
         .hasValue(FileInfo.builder().setPath(dirPath).setType(FileType.DIR).build());
   }
 
   @Test
   public void getFileInfo_symlinkDir_notFollow() throws Exception {
-    int sdkVersion = 28;
     String dirParentDir = "/data/test_dir/";
     String dirName = "test_dir";
     String dirPath = PathUtil.join(dirParentDir, dirName);
@@ -294,7 +289,7 @@ public final class AndroidFileUtilTest {
         .thenReturn(
             "lrwxrwxrwx root   root    2019-07-17 05:28 test_dir -> /data/local/original_test_dir");
 
-    assertThat(androidFileUtil.getFileInfo(SERIAL, sdkVersion, dirPath, /* followSymlink= */ false))
+    assertThat(androidFileUtil.getFileInfo(SERIAL, dirPath, /* followSymlink= */ false))
         .hasValue(
             FileInfo.builder()
                 .setPath(dirPath)
@@ -304,8 +299,7 @@ public final class AndroidFileUtilTest {
   }
 
   @Test
-  public void getFileInfo_symlinkDir_followSymlink_api28() throws Exception {
-    int sdkVersion = 28;
+  public void getFileInfo_symlinkDir_followSymlink() throws Exception {
     String dirParentDir = "/data/test_dir/";
     String dirName = "test_dir";
     String dirPath = PathUtil.join(dirParentDir, dirName);
@@ -324,38 +318,7 @@ public final class AndroidFileUtilTest {
             any(LineCallback.class)))
         .thenReturn("drwxrwx--x root   root    2019-07-18 15:16 test_dir");
 
-    assertThat(androidFileUtil.getFileInfo(SERIAL, sdkVersion, dirPath, /* followSymlink= */ true))
-        .hasValue(
-            FileInfo.builder()
-                .setPath(dirPath)
-                .setType(FileType.SYMLINK)
-                .setSymlinkType(FileType.DIR)
-                .setPermissions(FilePermissions.from("rwxrwxrwx"))
-                .build());
-  }
-
-  @Test
-  public void getFileInfo_symlinkDir_followSymlink_api23() throws Exception {
-    int sdkVersion = 23;
-    String dirParentDir = "/data/test_dir/";
-    String dirName = "test_dir";
-    String dirPath = PathUtil.join(dirParentDir, dirName);
-
-    when(adb.runShell(
-            eq(SERIAL),
-            eq(AndroidFileUtil.ADB_SHELL_LIST_FILES + " -l " + dirParentDir),
-            eq(AndroidFileUtil.DEFAULT_LS_COMMAND_TIMEOUT),
-            any(LineCallback.class)))
-        .thenReturn(
-            "lrwxrwxrwx root   root    2019-07-17 05:28 test_dir -> /data/local/original_test_dir");
-    when(adb.runShell(
-            eq(SERIAL),
-            eq(AndroidFileUtil.ADB_SHELL_LIST_FILES + " -F " + dirParentDir),
-            eq(AndroidFileUtil.DEFAULT_LS_COMMAND_TIMEOUT),
-            any(LineCallback.class)))
-        .thenReturn("ld test_dir");
-
-    assertThat(androidFileUtil.getFileInfo(SERIAL, sdkVersion, dirPath, /* followSymlink= */ true))
+    assertThat(androidFileUtil.getFileInfo(SERIAL, dirPath, /* followSymlink= */ true))
         .hasValue(
             FileInfo.builder()
                 .setPath(dirPath)
@@ -368,83 +331,78 @@ public final class AndroidFileUtilTest {
   @Test
   public void getPushedFileOrDirFinalDestinationPathOnDevice_srcIsFile_desIsExistedFile()
       throws Exception {
-    int sdkVersion = 28;
     androidFileUtil =
         spy(
             new AndroidFileUtil(
                 adb, fileUtil, androidUserUtil, androidSystemSettingUtil, androidSystemSpecUtil));
     String srcFilePathOnHost = "/path/to/srcFile";
     String desFilePathOnDevice = "/data/local/desFile";
-    doReturn(false).when(androidFileUtil).isDirExist(SERIAL, sdkVersion, desFilePathOnDevice);
+    doReturn(false).when(androidFileUtil).isDirExist(SERIAL, desFilePathOnDevice);
     when(fileUtil.isDirExist(srcFilePathOnHost)).thenReturn(false);
 
     assertThat(
             androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-                SERIAL, sdkVersion, srcFilePathOnHost, desFilePathOnDevice))
+                SERIAL, srcFilePathOnHost, desFilePathOnDevice))
         .isEqualTo(desFilePathOnDevice);
   }
 
   @Test
   public void getPushedFileOrDirFinalDestinationPathOnDevice_srcIsFile_desIsExistedDir()
       throws Exception {
-    int sdkVersion = 28;
     androidFileUtil =
         spy(
             new AndroidFileUtil(
                 adb, fileUtil, androidUserUtil, androidSystemSettingUtil, androidSystemSpecUtil));
     String srcFilePathOnHost = "/path/to/srcFile";
     String desDirPathOnDevice = "/data/local/desDir/";
-    doReturn(true).when(androidFileUtil).isDirExist(SERIAL, sdkVersion, desDirPathOnDevice);
+    doReturn(true).when(androidFileUtil).isDirExist(SERIAL, desDirPathOnDevice);
     when(fileUtil.isDirExist(srcFilePathOnHost)).thenReturn(false);
 
     assertThat(
             androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-                SERIAL, sdkVersion, srcFilePathOnHost, desDirPathOnDevice))
+                SERIAL, srcFilePathOnHost, desDirPathOnDevice))
         .isEqualTo(PathUtil.join(desDirPathOnDevice, PathUtil.basename(srcFilePathOnHost)));
   }
 
   @Test
   public void getPushedFileOrDirFinalDestinationPathOnDevice_srcIsFile_desIsNotExistedFile()
       throws Exception {
-    int sdkVersion = 28;
     androidFileUtil =
         spy(
             new AndroidFileUtil(
                 adb, fileUtil, androidUserUtil, androidSystemSettingUtil, androidSystemSpecUtil));
     String srcFilePathOnHost = "/path/to/srcFile";
     String desFilePathOnDevice = "/data/local/desFile";
-    doReturn(false).when(androidFileUtil).isDirExist(SERIAL, sdkVersion, desFilePathOnDevice);
+    doReturn(false).when(androidFileUtil).isDirExist(SERIAL, desFilePathOnDevice);
     when(fileUtil.isDirExist(srcFilePathOnHost)).thenReturn(false);
 
     assertThat(
             androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-                SERIAL, sdkVersion, srcFilePathOnHost, desFilePathOnDevice))
+                SERIAL, srcFilePathOnHost, desFilePathOnDevice))
         .isEqualTo(desFilePathOnDevice);
   }
 
   @Test
   public void getPushedFileOrDirFinalDestinationPathOnDevice_srcIsFile_desIsNotExistedDir()
       throws Exception {
-    int sdkVersion = 28;
     androidFileUtil =
         spy(
             new AndroidFileUtil(
                 adb, fileUtil, androidUserUtil, androidSystemSettingUtil, androidSystemSpecUtil));
     String srcFilePathOnHost = "/path/to/srcFile";
     String desDirPathOnDevice = "/data/local/desDir/";
-    doReturn(false).when(androidFileUtil).isDirExist(SERIAL, sdkVersion, desDirPathOnDevice);
+    doReturn(false).when(androidFileUtil).isDirExist(SERIAL, desDirPathOnDevice);
     when(fileUtil.isDirExist(srcFilePathOnHost)).thenReturn(false);
 
     assertThat(
             androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-                SERIAL, sdkVersion, srcFilePathOnHost, desDirPathOnDevice))
+                SERIAL, srcFilePathOnHost, desDirPathOnDevice))
         .isEmpty();
   }
 
   @Test
   public void getPushedFileOrDirFinalDestinationPathOnDevice_srcIsDir_desIsExistedFile()
       throws Exception {
-    int sdkVersion = 28;
     androidFileUtil =
         spy(
             new AndroidFileUtil(
@@ -452,19 +410,18 @@ public final class AndroidFileUtilTest {
     String srcDirPathOnHost = "/path/to/srcDir";
     String desFilePathOnDevice = "/data/local/desFile";
     doReturn(true).when(androidFileUtil).isFileOrDirExisted(SERIAL, desFilePathOnDevice);
-    doReturn(false).when(androidFileUtil).isDirExist(SERIAL, sdkVersion, desFilePathOnDevice);
+    doReturn(false).when(androidFileUtil).isDirExist(SERIAL, desFilePathOnDevice);
     when(fileUtil.isDirExist(srcDirPathOnHost)).thenReturn(true);
 
     assertThat(
             androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-                SERIAL, sdkVersion, srcDirPathOnHost, desFilePathOnDevice))
+                SERIAL, srcDirPathOnHost, desFilePathOnDevice))
         .isEmpty();
   }
 
   @Test
   public void getPushedFileOrDirFinalDestinationPathOnDevice_srcIsDir_desIsExistedDir()
       throws Exception {
-    int sdkVersion = 28;
     androidFileUtil =
         spy(
             new AndroidFileUtil(
@@ -472,19 +429,18 @@ public final class AndroidFileUtilTest {
     String srcDirPathOnHost = "/path/to/srcDir";
     String desDirPathOnDevice = "/data/local/desDir";
     doReturn(true).when(androidFileUtil).isFileOrDirExisted(SERIAL, desDirPathOnDevice);
-    doReturn(true).when(androidFileUtil).isDirExist(SERIAL, sdkVersion, desDirPathOnDevice);
+    doReturn(true).when(androidFileUtil).isDirExist(SERIAL, desDirPathOnDevice);
     when(fileUtil.isDirExist(srcDirPathOnHost)).thenReturn(true);
 
     assertThat(
             androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-                SERIAL, sdkVersion, srcDirPathOnHost, desDirPathOnDevice))
+                SERIAL, srcDirPathOnHost, desDirPathOnDevice))
         .isEqualTo(PathUtil.join(desDirPathOnDevice, PathUtil.basename(srcDirPathOnHost)));
   }
 
   @Test
   public void getPushedFileOrDirFinalDestinationPathOnDevice_srcIsDir_desIsNotExistedFile()
       throws Exception {
-    int sdkVersion = 28;
     androidFileUtil =
         spy(
             new AndroidFileUtil(
@@ -496,14 +452,13 @@ public final class AndroidFileUtilTest {
 
     assertThat(
             androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-                SERIAL, sdkVersion, srcDirPathOnHost, desFilePathOnDevice))
+                SERIAL, srcDirPathOnHost, desFilePathOnDevice))
         .isEqualTo(desFilePathOnDevice);
   }
 
   @Test
   public void getPushedFileOrDirFinalDestinationPathOnDevice_srcIsDir_desIsNotExistedDir()
       throws Exception {
-    int sdkVersion = 28;
     androidFileUtil =
         spy(
             new AndroidFileUtil(
@@ -515,7 +470,7 @@ public final class AndroidFileUtilTest {
 
     assertThat(
             androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-                SERIAL, sdkVersion, srcDirPathOnHost, desDirPathOnDevice))
+                SERIAL, srcDirPathOnHost, desDirPathOnDevice))
         .isEqualTo(desDirPathOnDevice);
   }
 
@@ -588,7 +543,6 @@ public final class AndroidFileUtilTest {
 
   @Test
   public void isDirExist() throws Exception {
-    int sdkVersion = 28;
     String fileOrDirParentDirPath = "/sdcard/dir/";
     String fileOrDirBasename = "test";
     String fileOrDirPath = PathUtil.join(fileOrDirParentDirPath, fileOrDirBasename);
@@ -603,14 +557,13 @@ public final class AndroidFileUtilTest {
     when(adb.runShellWithRetry(SERIAL, "ls " + fileOrDirPath))
         .thenReturn(AndroidFileUtil.OUTPUT_NO_FILE_OR_DIR);
 
-    assertThat(androidFileUtil.isDirExist(SERIAL, sdkVersion, fileOrDirPath)).isTrue();
-    assertThat(androidFileUtil.isDirExist(SERIAL, sdkVersion, fileOrDirPath)).isFalse();
-    assertThat(androidFileUtil.isDirExist(SERIAL, sdkVersion, fileOrDirPath)).isFalse();
+    assertThat(androidFileUtil.isDirExist(SERIAL, fileOrDirPath)).isTrue();
+    assertThat(androidFileUtil.isDirExist(SERIAL, fileOrDirPath)).isFalse();
+    assertThat(androidFileUtil.isDirExist(SERIAL, fileOrDirPath)).isFalse();
   }
 
   @Test
-  public void isDirExist_symlink_api28() throws Exception {
-    int sdkVersion = 28;
+  public void isDirExist_symlink() throws Exception {
     String fileOrDirParentDirPath = "/sdcard/dir/";
     String fileOrDirBasename = "test";
     String fileOrDirPath = PathUtil.join(fileOrDirParentDirPath, fileOrDirBasename);
@@ -646,52 +599,13 @@ public final class AndroidFileUtilTest {
               AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_FAILURE, "Failed to execute command");
         });
 
-    assertThat(androidFileUtil.isDirExist(SERIAL, sdkVersion, fileOrDirPath)).isTrue();
-    assertThat(androidFileUtil.isDirExist(SERIAL, sdkVersion, fileOrDirPath)).isFalse();
-    assertThat(androidFileUtil.isDirExist(SERIAL, sdkVersion, fileOrDirPath)).isFalse();
-  }
-
-  @Test
-  public void isDirExist_symlink_api23() throws Exception {
-    int sdkVersion = 23;
-    String fileOrDirParentDirPath = "/sdcard/dir/";
-    String fileOrDirBasename = "test";
-    String fileOrDirPath = PathUtil.join(fileOrDirParentDirPath, fileOrDirBasename);
-
-    when(adb.runShell(
-            eq(SERIAL),
-            eq(AndroidFileUtil.ADB_SHELL_LIST_FILES + " -l " + fileOrDirParentDirPath),
-            eq(AndroidFileUtil.DEFAULT_LS_COMMAND_TIMEOUT),
-            any(LineCallback.class)))
-        .thenReturn(
-            "lrwxrwxrwx root   root    2019-07-17 05:28 "
-                + fileOrDirBasename
-                + " -> /linked_target")
-        .thenReturn(
-            "lrwxrwxrwx root   root    2019-07-17 05:29 "
-                + fileOrDirBasename
-                + " -> /linked_target")
-        .thenReturn(
-            "lrwxrwxrwx root   root    2019-07-17 05:29 "
-                + fileOrDirBasename
-                + " -> /linked_target");
-    when(adb.runShell(
-            eq(SERIAL),
-            eq(AndroidFileUtil.ADB_SHELL_LIST_FILES + " -F " + fileOrDirParentDirPath),
-            eq(AndroidFileUtil.DEFAULT_LS_COMMAND_TIMEOUT),
-            any(LineCallback.class)))
-        .thenReturn("ld " + fileOrDirBasename)
-        .thenReturn("l- " + fileOrDirBasename)
-        .thenReturn("l? " + fileOrDirBasename);
-
-    assertThat(androidFileUtil.isDirExist(SERIAL, sdkVersion, fileOrDirPath)).isTrue();
-    assertThat(androidFileUtil.isDirExist(SERIAL, sdkVersion, fileOrDirPath)).isFalse();
-    assertThat(androidFileUtil.isDirExist(SERIAL, sdkVersion, fileOrDirPath)).isFalse();
+    assertThat(androidFileUtil.isDirExist(SERIAL, fileOrDirPath)).isTrue();
+    assertThat(androidFileUtil.isDirExist(SERIAL, fileOrDirPath)).isFalse();
+    assertThat(androidFileUtil.isDirExist(SERIAL, fileOrDirPath)).isFalse();
   }
 
   @Test
   public void isFileExist() throws Exception {
-    int sdkVersion = 28;
     String fileOrDirParentDirPath = "/sdcard/dir/";
     String fileOrDirBasename = "test";
     String fileOrDirPath = PathUtil.join(fileOrDirParentDirPath, fileOrDirBasename);
@@ -706,14 +620,13 @@ public final class AndroidFileUtilTest {
     when(adb.runShellWithRetry(SERIAL, "ls " + fileOrDirPath))
         .thenReturn(AndroidFileUtil.OUTPUT_NO_FILE_OR_DIR);
 
-    assertThat(androidFileUtil.isFileExist(SERIAL, sdkVersion, fileOrDirPath)).isFalse();
-    assertThat(androidFileUtil.isFileExist(SERIAL, sdkVersion, fileOrDirPath)).isTrue();
-    assertThat(androidFileUtil.isFileExist(SERIAL, sdkVersion, fileOrDirPath)).isFalse();
+    assertThat(androidFileUtil.isFileExist(SERIAL, fileOrDirPath)).isFalse();
+    assertThat(androidFileUtil.isFileExist(SERIAL, fileOrDirPath)).isTrue();
+    assertThat(androidFileUtil.isFileExist(SERIAL, fileOrDirPath)).isFalse();
   }
 
   @Test
-  public void isFileExist_symlink_api28() throws Exception {
-    int sdkVersion = 28;
+  public void isFileExist_symlink() throws Exception {
     String fileOrDirParentDirPath = "/sdcard/dir/";
     String fileOrDirBasename = "test";
     String fileOrDirPath = PathUtil.join(fileOrDirParentDirPath, fileOrDirBasename);
@@ -749,47 +662,9 @@ public final class AndroidFileUtilTest {
               AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_FAILURE, "Failed to execute command");
         });
 
-    assertThat(androidFileUtil.isFileExist(SERIAL, sdkVersion, fileOrDirPath)).isFalse();
-    assertThat(androidFileUtil.isFileExist(SERIAL, sdkVersion, fileOrDirPath)).isTrue();
-    assertThat(androidFileUtil.isFileExist(SERIAL, sdkVersion, fileOrDirPath)).isFalse();
-  }
-
-  @Test
-  public void isFileExist_symlink_api23() throws Exception {
-    int sdkVersion = 23;
-    String fileOrDirParentDirPath = "/sdcard/dir/";
-    String fileOrDirBasename = "test";
-    String fileOrDirPath = PathUtil.join(fileOrDirParentDirPath, fileOrDirBasename);
-
-    when(adb.runShell(
-            eq(SERIAL),
-            eq(AndroidFileUtil.ADB_SHELL_LIST_FILES + " -l " + fileOrDirParentDirPath),
-            eq(AndroidFileUtil.DEFAULT_LS_COMMAND_TIMEOUT),
-            any(LineCallback.class)))
-        .thenReturn(
-            "lrwxrwxrwx root   root    2019-07-17 05:28 "
-                + fileOrDirBasename
-                + " -> /linked_target")
-        .thenReturn(
-            "lrwxrwxrwx root   root    2019-07-17 05:29 "
-                + fileOrDirBasename
-                + " -> /linked_target")
-        .thenReturn(
-            "lrwxrwxrwx root   root    2019-07-17 05:29 "
-                + fileOrDirBasename
-                + " -> /linked_target");
-    when(adb.runShell(
-            eq(SERIAL),
-            eq(AndroidFileUtil.ADB_SHELL_LIST_FILES + " -F " + fileOrDirParentDirPath),
-            eq(AndroidFileUtil.DEFAULT_LS_COMMAND_TIMEOUT),
-            any(LineCallback.class)))
-        .thenReturn("ld " + fileOrDirBasename)
-        .thenReturn("l- " + fileOrDirBasename)
-        .thenReturn("l? " + fileOrDirBasename);
-
-    assertThat(androidFileUtil.isFileExist(SERIAL, sdkVersion, fileOrDirPath)).isFalse();
-    assertThat(androidFileUtil.isFileExist(SERIAL, sdkVersion, fileOrDirPath)).isTrue();
-    assertThat(androidFileUtil.isFileExist(SERIAL, sdkVersion, fileOrDirPath)).isFalse();
+    assertThat(androidFileUtil.isFileExist(SERIAL, fileOrDirPath)).isFalse();
+    assertThat(androidFileUtil.isFileExist(SERIAL, fileOrDirPath)).isTrue();
+    assertThat(androidFileUtil.isFileExist(SERIAL, fileOrDirPath)).isFalse();
   }
 
   @Test

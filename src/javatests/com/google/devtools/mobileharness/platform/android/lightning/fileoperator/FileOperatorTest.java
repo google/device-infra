@@ -237,7 +237,7 @@ public final class FileOperatorTest {
     when(localFileUtil.isFileOrDirExist(srcPathOnHost)).thenReturn(true);
     when(checksumUtil.fingerprint(srcPathOnHost)).thenReturn(md5);
     when(androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-            DEVICE_ID, sdkVersion, srcPathOnHost, desPathOnDevice))
+            DEVICE_ID, srcPathOnHost, desPathOnDevice))
         .thenReturn(desFinalPathOnDevice);
     when(androidFileUtil.push(DEVICE_ID, sdkVersion, srcPathOnHost, desPathOnDevice, PUSH_TIMEOUT))
         .thenReturn("log");
@@ -272,7 +272,7 @@ public final class FileOperatorTest {
     when(localFileUtil.isFileOrDirExist(srcPathOnHost)).thenReturn(true);
     when(checksumUtil.fingerprint(srcPathOnHost)).thenReturn(md5);
     when(androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-            DEVICE_ID, sdkVersion, srcPathOnHost, desPathOnDevice))
+            DEVICE_ID, srcPathOnHost, desPathOnDevice))
         .thenReturn(desFinalPathOnDevice);
     when(androidFileUtil.push(
             DEVICE_ID, sdkVersion, srcPathOnHost, desPathOnDevice, /* pushTimeout= */ null))
@@ -307,7 +307,7 @@ public final class FileOperatorTest {
     when(localFileUtil.isFileOrDirExist(srcPathOnHost)).thenReturn(true);
     when(checksumUtil.fingerprint(srcPathOnHost)).thenReturn(md5);
     when(androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-            DEVICE_ID, sdkVersion, srcPathOnHost, desPathOnDevice))
+            DEVICE_ID, srcPathOnHost, desPathOnDevice))
         .thenReturn(desFinalPathOnDevice);
     when(androidFileUtil.push(
             DEVICE_ID, sdkVersion, srcPathOnHost, desPathOnDevice, /* pushTimeout= */ null))
@@ -355,7 +355,7 @@ public final class FileOperatorTest {
     when(systemSettingUtil.getDeviceSdkVersion(DEVICE_ID)).thenReturn(sdkVersion);
     when(localFileUtil.isFileOrDirExist(srcPathOnHost)).thenReturn(true);
     when(androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-            DEVICE_ID, sdkVersion, srcPathOnHost, desPathOnDevice))
+            DEVICE_ID, srcPathOnHost, desPathOnDevice))
         .thenReturn("");
 
     assertThat(
@@ -439,8 +439,7 @@ public final class FileOperatorTest {
         testLog);
 
     verify(androidFileUtil, never())
-        .getPushedFileOrDirFinalDestinationPathOnDevice(
-            DEVICE_ID, sdkVersion, srcPathOnHost, desPathOnDevice);
+        .getPushedFileOrDirFinalDestinationPathOnDevice(DEVICE_ID, srcPathOnHost, desPathOnDevice);
     verify(checksumUtil, never()).fingerprint(srcPathOnHost);
     verify(device, never()).setProperty(anyString(), anyString());
     verify(androidFileUtil)
@@ -468,8 +467,7 @@ public final class FileOperatorTest {
         testLog);
 
     verify(androidFileUtil, never())
-        .getPushedFileOrDirFinalDestinationPathOnDevice(
-            DEVICE_ID, sdkVersion, srcPathOnHost, desPathOnDevice);
+        .getPushedFileOrDirFinalDestinationPathOnDevice(DEVICE_ID, srcPathOnHost, desPathOnDevice);
     verify(checksumUtil, never()).fingerprint(srcPathOnHost);
     verify(device, never()).setProperty(anyString(), anyString());
     verify(androidFileUtil)
@@ -483,7 +481,7 @@ public final class FileOperatorTest {
     int sdkVersion = 28;
     when(systemSettingUtil.getDeviceSdkVersion(DEVICE_ID)).thenReturn(sdkVersion);
     when(localFileUtil.isFileOrDirExist(srcPathOnHost)).thenReturn(true);
-    when(androidFileUtil.isDirExist(DEVICE_ID, sdkVersion, "/des_path")).thenReturn(false);
+    when(androidFileUtil.isDirExist(DEVICE_ID, "/des_path")).thenReturn(false);
     fileOperator.pushFileOrDir(
         device,
         FilePushArgs.builder()
@@ -607,7 +605,7 @@ public final class FileOperatorTest {
     when(checksumUtil.fingerprint(srcPathOnHost)).thenReturn(md5);
     when(device.getProperty(cachedPropertyKeyForDesPath)).thenReturn(md5);
     when(androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-            DEVICE_ID, sdkVersion, srcPathOnHost, desPathOnDevice))
+            DEVICE_ID, srcPathOnHost, desPathOnDevice))
         .thenReturn(desFinalPathOnDevice);
     when(androidFileUtil.isFileOrDirExisted(DEVICE_ID, desFinalPathOnDevice))
         .thenReturn(fileExistedOnDevice);

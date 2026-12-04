@@ -197,7 +197,7 @@ public class FileOperator {
     if (cacheFiles) {
       // TODO: Create a new class to provide APIs to handle caching pushed dirs/files
       CachedPushedTarget cachedPushedTarget =
-          getPushedTargetCachedPropertyKey(deviceId, sdkVersion, srcPathOnHost, desPathOnDevice);
+          getPushedTargetCachedPropertyKey(deviceId, srcPathOnHost, desPathOnDevice);
       propertyKey = cachedPushedTarget.propertyKey();
       if (propertyKey.isEmpty()) {
         throw new MobileHarnessException(
@@ -334,8 +334,7 @@ public class FileOperator {
       throws MobileHarnessException, InterruptedException {
     String dirPath = fileOrDirPath.endsWith("/") ? fileOrDirPath : PathUtil.dirname(fileOrDirPath);
     String deviceId = device.getDeviceId();
-    int sdkVersion = systemSettingUtil.getDeviceSdkVersion(deviceId);
-    if (androidFileUtil.isDirExist(deviceId, sdkVersion, dirPath)) {
+    if (androidFileUtil.isDirExist(deviceId, dirPath)) {
       SharedLogUtil.logMsg(
           logger, log, "Destination dir %s already existed in device %s", dirPath, deviceId);
       return;
@@ -392,11 +391,11 @@ public class FileOperator {
    *     destination path on device
    */
   private CachedPushedTarget getPushedTargetCachedPropertyKey(
-      String serial, int sdkVersion, String srcPathOnHost, String desPathOnDevice)
+      String serial, String srcPathOnHost, String desPathOnDevice)
       throws MobileHarnessException, InterruptedException {
     String desFinalPathOnDevice =
         androidFileUtil.getPushedFileOrDirFinalDestinationPathOnDevice(
-            serial, sdkVersion, srcPathOnHost, desPathOnDevice);
+            serial, srcPathOnHost, desPathOnDevice);
     if (desFinalPathOnDevice.isEmpty()) {
       logger.atWarning().log(
           "Cannot get pushed target (src:%s|des:%s) cached property key for device %s.",

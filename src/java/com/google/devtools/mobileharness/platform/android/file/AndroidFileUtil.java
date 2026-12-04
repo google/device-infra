@@ -117,9 +117,6 @@ public class AndroidFileUtil {
       Pattern.compile(
           "^(?<fileOrDirAttr>[\\s\\S]{10})[\\s\\S]*\\d{2}:\\d{2}\\s+(?<fileOrDirName>[\\s\\S]*)");
 
-  private static final Pattern ADB_SHELL_LIST_WITH_OPTION_F_PATTERN =
-      Pattern.compile("^l[d\\-?]\\s+(?<fileOrDirName>[\\s\\S]*)");
-
   /** ADB shell command to make the file executable. */
   @VisibleForTesting static final String ADB_SHELL_MAKE_FILE_EXECUTABLE = "chmod 777 %s";
 
@@ -362,15 +359,13 @@ public class AndroidFileUtil {
    * case, returns {@link Optional#empty()}.
    *
    * @param serial serial number of the device
-   * @param sdkVersion SDK version of device
    * @param targetPath path of file/dir
    * @param followSymlink whether to dereference file type of {@code targetPath} if it's a symbolic
    *     link
    * @throws MobileHarnessException if failed to run the command.
    * @throws InterruptedException if the thread executing the commands is interrupted.
    */
-  public Optional<FileInfo> getFileInfo(
-      String serial, int sdkVersion, String targetPath, boolean followSymlink)
+  public Optional<FileInfo> getFileInfo(String serial, String targetPath, boolean followSymlink)
       throws MobileHarnessException, InterruptedException {
     FileInfo.Builder fileInfoBuilder = FileInfo.builder().setPath(targetPath);
     if (targetPath.equals("/")) {
@@ -440,8 +435,7 @@ public class AndroidFileUtil {
     }
 
     // At this point, it's sure target file/dir a symbolic link file/dir
-    Optional<FileType> symlinkFileOrDirType =
-        getSymlinkFileOrDirType(serial, sdkVersion, targetPath);
+    Optional<FileType> symlinkFileOrDirType = getSymlinkFileOrDirType(serial, targetPath);
     if (symlinkFileOrDirType.isEmpty() || symlinkFileOrDirType.get() == FileType.UNKNOWN) {
       return Optional.of(fileInfoBuilder.setSymlinkType(FileType.UNKNOWN).build());
     } else {
@@ -453,7 +447,6 @@ public class AndroidFileUtil {
    * Gets the final destination file/dir path on device to source file/dir on host.
    *
    * @param serial serial number of the device
-   * @param sdkVersion SDK version of device
    * @param srcFileOrDirOnHost source file path on lab server host machine, could be a file or
    *     directory
    * @param desFileOrDirOnDevice destination file path on the device
@@ -463,7 +456,7 @@ public class AndroidFileUtil {
    * @throws InterruptedException if the thread executing the commands is interrupted.
    */
   public String getPushedFileOrDirFinalDestinationPathOnDevice(
-      String serial, int sdkVersion, String srcFileOrDirOnHost, String desFileOrDirOnDevice)
+      String serial, String srcFileOrDirOnHost, String desFileOrDirOnDevice)
       throws MobileHarnessException, InterruptedException {
     /*
      * Below is an analysis for adb push (version 1.0.36)
@@ -479,7 +472,7 @@ public class AndroidFileUtil {
      * X:  adb push will fail
      */
     if (!localFileUtil.isDirExist(srcFileOrDirOnHost)) {
-      if (isDirExist(serial, sdkVersion, desFileOrDirOnDevice)) {
+      if (isDirExist(serial, desFileOrDirOnDevice)) {
         return PathUtil.join(desFileOrDirOnDevice, PathUtil.basename(srcFileOrDirOnHost));
       } else if (desFileOrDirOnDevice.endsWith("/")) {
         logger.atWarning().log(
@@ -494,7 +487,7 @@ public class AndroidFileUtil {
 
     if (!isFileOrDirExisted(serial, desFileOrDirOnDevice)) {
       return desFileOrDirOnDevice;
-    } else if (isDirExist(serial, sdkVersion, desFileOrDirOnDevice)) {
+    } else if (isDirExist(serial, desFileOrDirOnDevice)) {
       return PathUtil.join(desFileOrDirOnDevice, PathUtil.basename(srcFileOrDirOnHost));
     } else {
       logger.atWarning().log(
@@ -589,15 +582,13 @@ public class AndroidFileUtil {
    * Returns true only if it's a directory (not file) and exists on device.
    *
    * @param serial serial number of the device
-   * @param sdkVersion SDK version of device
    * @param dirPath dir path on device
    * @throws MobileHarnessException if failed to run the command.
    * @throws InterruptedException if the thread executing the commands is interrupted.
    */
-  public boolean isDirExist(String serial, int sdkVersion, String dirPath)
+  public boolean isDirExist(String serial, String dirPath)
       throws MobileHarnessException, InterruptedException {
-    Optional<FileInfo> fileInfo =
-        getFileInfo(serial, sdkVersion, dirPath, /* followSymlink= */ true);
+    Optional<FileInfo> fileInfo = getFileInfo(serial, dirPath, /* followSymlink= */ true);
     if (fileInfo.isEmpty()) {
       // Try the best to decide if target dir exists
       return isFileOrDirExisted(serial, dirPath);
@@ -611,15 +602,13 @@ public class AndroidFileUtil {
    * Returns true only if it's a file (not directory) and exists on device.
    *
    * @param serial serial number of the device
-   * @param sdkVersion SDK version of device
    * @param filePath file path on device
    * @throws MobileHarnessException if failed to run the command.
    * @throws InterruptedException if the thread executing the commands is interrupted.
    */
-  public boolean isFileExist(String serial, int sdkVersion, String filePath)
+  public boolean isFileExist(String serial, String filePath)
       throws MobileHarnessException, InterruptedException {
-    Optional<FileInfo> fileInfo =
-        getFileInfo(serial, sdkVersion, filePath, /* followSymlink= */ true);
+    Optional<FileInfo> fileInfo = getFileInfo(serial, filePath, /* followSymlink= */ true);
     if (fileInfo.isEmpty()) {
       // Try the best to decide if target file exists
       return isFileOrDirExisted(serial, filePath);
@@ -947,7 +936,7 @@ public class AndroidFileUtil {
 
     String desDirPathOnDevice =
         getPushedFileOrDirFinalDestinationPathOnDevice(
-            serial, sdkVersion, srcFileOrDirOnHost, desFileOrDirOnDevice);
+            serial, srcFileOrDirOnHost, desFileOrDirOnDevice);
     if (desDirPathOnDevice.isEmpty()) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_FILE_UTIL_ILLEGAL_ARGUMENT,
@@ -1243,25 +1232,16 @@ public class AndroidFileUtil {
    * Gets the symlink pointed file/dir's type. Returns empty Optional if symlink points to
    * non-existent file/dir.
    */
-  private Optional<FileType> getSymlinkFileOrDirType(
-      String serial, int sdkVersion, String targetPath) throws InterruptedException {
+  private Optional<FileType> getSymlinkFileOrDirType(String serial, String targetPath)
+      throws InterruptedException {
     // Append '/' to ensure it lists children of targetParentDirPath, required if
     // targetParentDirPath is a symlink
     String targetDirName = PathUtil.dirname(targetPath);
     String targetParentDirPath = targetDirName.equals("/") ? "/" : targetDirName + "/";
     String targetBasename = PathUtil.basename(targetPath);
     String output;
-    String followSymlinkCmd;
-    Pattern listResultPattern;
+    String followSymlinkCmd = "ls -l -L " + targetParentDirPath;
     StringBuilder lsFollowSymlinkOutput = new StringBuilder();
-    if (sdkVersion >= AndroidVersion.NOUGAT.getStartSdkVersion()) {
-      followSymlinkCmd = "ls -l -L " + targetParentDirPath;
-      listResultPattern = ADB_SHELL_LIST_DETAILS_PATTERN;
-    } else {
-      // For API < 24, "ls" command doesn't support "-L" option
-      followSymlinkCmd = "ls -F " + targetParentDirPath;
-      listResultPattern = ADB_SHELL_LIST_WITH_OPTION_F_PATTERN;
-    }
     // Dereference symbolic link to show information for the linked file/dir
     try {
       output =
@@ -1275,7 +1255,7 @@ public class AndroidFileUtil {
     }
     Optional<String> matchTargetLine =
         filterMatchTargetLineInListOutput(
-            output, targetBasename, listResultPattern, "fileOrDirName");
+            output, targetBasename, ADB_SHELL_LIST_DETAILS_PATTERN, "fileOrDirName");
 
     if (matchTargetLine.isEmpty()) {
       logger.atInfo().log(
@@ -1283,30 +1263,11 @@ public class AndroidFileUtil {
       return Optional.empty();
     }
 
-    if (sdkVersion >= AndroidVersion.NOUGAT.getStartSdkVersion()) {
-      char fileOrDirIndicator = matchTargetLine.get().charAt(0);
-      if (fileOrDirIndicator == ADB_SHELL_LIST_FILE_INDICATOR) {
-        return Optional.of(FileType.FILE);
-      } else if (fileOrDirIndicator == ADB_SHELL_LIST_DIR_INDICATOR) {
-        return Optional.of(FileType.DIR);
-      } else {
-        logger.atInfo().log("Type for symbolic link %s is unknown:%n%s", targetPath, output);
-        return Optional.of(FileType.UNKNOWN);
-      }
-    }
-
-    String fileOrDirIndicator = matchTargetLine.get().substring(0, 2);
-    if (fileOrDirIndicator.equals(
-        String.valueOf(ADB_SHELL_LIST_SYMLINK_INDICATOR) + ADB_SHELL_LIST_FILE_INDICATOR)) {
+    char fileOrDirIndicator = matchTargetLine.get().charAt(0);
+    if (fileOrDirIndicator == ADB_SHELL_LIST_FILE_INDICATOR) {
       return Optional.of(FileType.FILE);
-    } else if (fileOrDirIndicator.equals(
-        String.valueOf(ADB_SHELL_LIST_SYMLINK_INDICATOR) + ADB_SHELL_LIST_DIR_INDICATOR)) {
+    } else if (fileOrDirIndicator == ADB_SHELL_LIST_DIR_INDICATOR) {
       return Optional.of(FileType.DIR);
-    } else if (fileOrDirIndicator.equals(ADB_SHELL_LIST_SYMLINK_INDICATOR + "?")) {
-      // The final target for symlink doesn't exist
-      logger.atInfo().log(
-          "Symbolic link %s points to a non-existent file/dir%n%s", targetPath, output);
-      return Optional.empty();
     } else {
       logger.atInfo().log("Type for symbolic link %s is unknown:%n%s", targetPath, output);
       return Optional.of(FileType.UNKNOWN);
@@ -1319,7 +1280,7 @@ public class AndroidFileUtil {
 
   /**
    * Filters out the file/dir info line in "adb shell ls" output for {@code fileOrDirName}. For
-   * symbolic link target, the ls out must have been dereferenced with ls option "-L" or "-F".
+   * symbolic link target, the ls out must have been dereferenced with ls option "-L".
    */
   private static Optional<String> filterMatchTargetLineInListOutput(
       String lsOutput, String fileOrDirName, Pattern pattern, String fileOrDirGroupNameInPattern) {

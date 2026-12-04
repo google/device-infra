@@ -433,7 +433,7 @@ public class AndroidHdVideoDecorator extends AsyncTimerDecorator implements Andr
     JobInfo jobInfo = testInfo.jobInfo();
     String videoStorageRootDir = androidFileUtil.getExternalStoragePath(deviceId, sdkVersion);
     try {
-      if (!androidFileUtil.isDirExist(deviceId, sdkVersion, videoStorageRootDir)) {
+      if (!androidFileUtil.isDirExist(deviceId, videoStorageRootDir)) {
         videoStorageRootDir = DATA_LOCAL_TMP_DIR;
       }
     } catch (MobileHarnessException e) {
