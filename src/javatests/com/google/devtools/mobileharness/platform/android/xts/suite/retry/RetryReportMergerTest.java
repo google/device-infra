@@ -24,10 +24,13 @@ import static org.mockito.Mockito.when;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.RetryType;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Attribute;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.BuildInfo;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Reason;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.TestCase;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteTestFilter;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryReportMerger.MergedResult;
 import com.google.devtools.mobileharness.platform.android.xts.suite.subplan.SubPlan;
@@ -112,6 +115,10 @@ public final class RetryReportMergerTest {
           TEST_DATA_DIR + "merged_report_not_executed_tests_fixed.textproto");
 
   private static final Path RESULTS_DIR_PATH = Path.of("/path/to/xts-root/android-cts/results");
+
+  private static final String MODULE_NAME = "CtsFooTestCases";
+  private static final Reason RETRY_REASON =
+      Reason.newBuilder().setMsg("adb: device 'serial' not found").build();
 
   @Rule public final MockitoRule mocks = MockitoJUnit.rule();
   @Rule public final SetFlags flags = new SetFlags();
@@ -663,5 +670,123 @@ public final class RetryReportMergerTest {
     assertThat(merged.getModuleInfoList().stream().map(Module::getName))
         .containsExactly("GtsAssistIntentTestCases", "GtsCalendarTests");
     assertThat(merged.getSummary().getModulesTotal()).isEqualTo(2);
+  }
+
+  @Test
+  public void mergeReports_nonTfModuleDoneBeforePartialRetryInterrupted_keepsModuleDone()
+      throws Exception {
+    Module prevModule = createModule(/* isNonTfModule= */ true, /* done= */ true);
+
+    Result merged =
+        mergeConsoleRetry(
+            createReport(prevModule),
+            createPartialRetrySubPlan(/* isNonTfModule= */ true),
+            createReport(createRetryModule(/* isNonTfModule= */ true)));
+
+    Module mergedModule = merged.getModuleInfo(0);
+    assertThat(mergedModule.getDone()).isTrue();
+    assertThat(mergedModule.hasReason()).isFalse();
+    // Both tests keep their previous results.
+    assertThat(mergedModule.getPassed()).isEqualTo(1);
+    assertThat(mergedModule.getFailedTests()).isEqualTo(1);
+    assertThat(mergedModule.getTotalTests()).isEqualTo(2);
+    assertThat(merged.getSummary().getModulesDone()).isEqualTo(1);
+  }
+
+  @Test
+  public void mergeReports_tfModuleDoneBeforePartialRetryInterrupted_keepsModuleNotDone()
+      throws Exception {
+    Result merged =
+        mergeConsoleRetry(
+            createReport(createModule(/* isNonTfModule= */ false, /* done= */ true)),
+            createPartialRetrySubPlan(/* isNonTfModule= */ false),
+            createReport(createRetryModule(/* isNonTfModule= */ false)));
+
+    Module mergedModule = merged.getModuleInfo(0);
+    assertThat(mergedModule.getDone()).isFalse();
+    assertThat(mergedModule.getReason()).isEqualTo(RETRY_REASON);
+  }
+
+  @Test
+  public void mergeReports_nonTfModuleNotDoneBeforePartialRetryInterrupted_keepsModuleNotDone()
+      throws Exception {
+    Result merged =
+        mergeConsoleRetry(
+            createReport(createModule(/* isNonTfModule= */ true, /* done= */ false)),
+            createPartialRetrySubPlan(/* isNonTfModule= */ true),
+            createReport(createRetryModule(/* isNonTfModule= */ true)));
+
+    Module mergedModule = merged.getModuleInfo(0);
+    assertThat(mergedModule.getDone()).isFalse();
+    assertThat(mergedModule.getReason()).isEqualTo(RETRY_REASON);
+  }
+
+  /** Stubs the previous result and the retry subplan, and merges them with the console retry. */
+  private Result mergeConsoleRetry(Result prevReport, SubPlan subPlan, Result retryReport)
+      throws Exception {
+    when(previousResultLoader.loadPreviousResult(
+            RESULTS_DIR_PATH, 0, /* previousSessionResultDirName= */ null))
+        .thenReturn(prevReport);
+    when(retryGenerator.generateRetrySubPlan(any())).thenReturn(subPlan);
+    return retryReportMerger
+        .mergeReports(
+            RESULTS_DIR_PATH,
+            0,
+            /* previousSessionResultDirName= */ null,
+            /* retryType= */ null,
+            retryReport,
+            /* passedInModules= */ ImmutableList.of())
+        .mergedResult();
+  }
+
+  private static Result createReport(Module module) {
+    return Result.newBuilder()
+        .setBuild(BuildInfo.newBuilder().setBuildFingerprint("fingerprint_1"))
+        .addModuleInfo(module)
+        .build();
+  }
+
+  /** Creates a module whose test case FooTest has a passed test and a failed test. */
+  private static Module createModule(boolean isNonTfModule, boolean done) {
+    return Module.newBuilder()
+        .setAbi("arm64-v8a")
+        .setName(MODULE_NAME)
+        .setIsNonTfModule(isNonTfModule)
+        .setDone(done)
+        .setPassed(1)
+        .setFailedTests(1)
+        .setTotalTests(2)
+        .addTestCase(
+            TestCase.newBuilder()
+                .setName("FooTest")
+                .addTest(ReportProto.Test.newBuilder().setName("testPassed").setResult("pass"))
+                .addTest(ReportProto.Test.newBuilder().setName("testFailed").setResult("fail")))
+        .build();
+  }
+
+  /** Creates a not-done retry module without test, as if the retry was interrupted early. */
+  private static Module createRetryModule(boolean isNonTfModule) {
+    return Module.newBuilder()
+        .setAbi("arm64-v8a")
+        .setName(MODULE_NAME)
+        .setIsNonTfModule(isNonTfModule)
+        .setDone(false)
+        .setReason(RETRY_REASON)
+        .build();
+  }
+
+  /** Creates a subplan which retries only the failed test of the module. */
+  private static SubPlan createPartialRetrySubPlan(boolean isNonTfModule) {
+    SubPlan subPlan = new SubPlan();
+    String moduleFilter = "arm64-v8a " + MODULE_NAME;
+    String testFilter = moduleFilter + " FooTest#testFailed";
+    if (isNonTfModule) {
+      subPlan.addNonTfIncludeFilter(moduleFilter);
+      subPlan.addNonTfIncludeFilter(testFilter);
+    } else {
+      subPlan.addIncludeFilter(moduleFilter);
+      subPlan.addIncludeFilter(testFilter);
+    }
+    return subPlan;
   }
 }
