@@ -116,6 +116,7 @@ message PortControl {
   enum ServiceType {
     SERVICE_TYPE_UNSPECIFIED = 0;
     SERVICE_TYPE_DJAR = 1;
+    SERVICE_TYPE_IOS_CONTROL_BRIDGE = 2;
   }
 
   oneof port {
