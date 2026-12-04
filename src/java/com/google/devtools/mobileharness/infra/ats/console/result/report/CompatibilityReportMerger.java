@@ -21,9 +21,6 @@ import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import static java.util.concurrent.TimeUnit.HOURS;
 import static java.util.stream.Collectors.joining;
 
-import com.android.tradefed.metrics.proto.MetricMeasurement.Metric;
-import com.android.tradefed.result.proto.TestRecordProto.ChildReference;
-import com.android.tradefed.result.proto.TestRecordProto.TestRecord;
 import com.google.auto.value.AutoValue;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Joiner;
@@ -49,6 +46,9 @@ import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportPr
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.TestCase;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.MoblyReportParser.MoblyReportInfo;
 import com.google.devtools.mobileharness.infra.ats.console.result.xml.XmlConstants;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.MetricMeasurement.Metric;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.ChildReference;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.infra.ats.console.util.tradefed.TestRecordProtoUtil;
 import com.google.devtools.mobileharness.platform.android.xts.common.util.AbiUtil;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;

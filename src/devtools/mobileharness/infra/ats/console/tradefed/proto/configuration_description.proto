@@ -18,7 +18,7 @@ syntax = "proto3";
 
 package tradefed.config;
 
-option java_package = "com.android.tradefed.config.proto";
+option java_package = "com.google.devtools.mobileharness.infra.ats.console.tradefed.proto";
 option java_outer_classname = "ConfigurationDescription";
 
 // Representation of the metadata attributes in a similar way as MultiMap in

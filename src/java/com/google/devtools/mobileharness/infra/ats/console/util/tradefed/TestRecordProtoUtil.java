@@ -16,7 +16,7 @@
 
 package com.google.devtools.mobileharness.infra.ats.console.util.tradefed;
 
-import com.android.tradefed.result.proto.TestRecordProto.TestRecord;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.infra.ats.util.tradefed.ByteArrayList;
 import com.google.protobuf.CodedInputStream;
 import java.io.File;

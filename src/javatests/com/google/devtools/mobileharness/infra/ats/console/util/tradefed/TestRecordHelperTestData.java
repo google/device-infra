@@ -16,11 +16,11 @@
 
 package com.google.devtools.mobileharness.infra.ats.console.util.tradefed;
 
-import com.android.tradefed.config.proto.ConfigurationDescription.Metadata;
-import com.android.tradefed.invoker.proto.InvocationContext.Context;
-import com.android.tradefed.result.proto.TestRecordProto.ChildReference;
-import com.android.tradefed.result.proto.TestRecordProto.TestRecord;
-import com.android.tradefed.result.proto.TestRecordProto.TestStatus;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.ConfigurationDescription.Metadata;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.InvocationContext.Context;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.ChildReference;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.TestRecord;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.TestStatus;
 import com.google.protobuf.Any;
 
 /** Test data for TestRecordHelperTest */

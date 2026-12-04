@@ -18,11 +18,11 @@ package com.google.devtools.mobileharness.infra.ats.console.util.tradefed;
 
 import static com.google.common.truth.Truth.assertThat;
 
-import com.android.tradefed.config.proto.ConfigurationDescription.Metadata;
-import com.android.tradefed.invoker.proto.InvocationContext.Context;
-import com.android.tradefed.result.proto.TestRecordProto.TestRecord;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.ConfigurationDescription.Metadata;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.InvocationContext.Context;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.shared.util.inject.CommonModule;
 import com.google.inject.Guice;
 import java.util.Optional;

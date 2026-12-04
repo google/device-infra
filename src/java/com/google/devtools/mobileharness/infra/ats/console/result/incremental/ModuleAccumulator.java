@@ -18,14 +18,6 @@ package com.google.devtools.mobileharness.infra.ats.console.result.incremental;
 
 import static java.util.stream.Collectors.joining;
 
-import com.android.tradefed.config.proto.ConfigurationDescription.Metadata;
-import com.android.tradefed.invoker.proto.InvocationContext.Context;
-import com.android.tradefed.metrics.proto.MetricMeasurement.Measurements;
-import com.android.tradefed.metrics.proto.MetricMeasurement.Measurements.MeasurementCase;
-import com.android.tradefed.metrics.proto.MetricMeasurement.Metric;
-import com.android.tradefed.result.proto.TestRecordProto.ChildReference;
-import com.android.tradefed.result.proto.TestRecordProto.DebugInfo;
-import com.android.tradefed.result.proto.TestRecordProto.TestRecord;
 import com.google.common.collect.Iterables;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.xml.XmlEscapers;
@@ -37,6 +29,14 @@ import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportPr
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.TestCase;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.TestFailure;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportUtil;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.ConfigurationDescription.Metadata;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.InvocationContext.Context;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.MetricMeasurement.Measurements;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.MetricMeasurement.Measurements.MeasurementCase;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.MetricMeasurement.Metric;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.ChildReference;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.DebugInfo;
+import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.infra.ats.console.util.tradefed.TestRecordProtoUtil;
 import com.google.devtools.mobileharness.platform.android.xts.common.TestStatus;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;

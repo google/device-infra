@@ -18,7 +18,7 @@ syntax = "proto3";
 
 package tradefed.metric;
 
-option java_package = "com.android.tradefed.metrics.proto";
+option java_package = "com.google.devtools.mobileharness.infra.ats.console.tradefed.proto";
 option java_outer_classname = "MetricMeasurement";
 
 // Represents what is the expected directionality of the measurements
