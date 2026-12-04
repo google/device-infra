@@ -381,6 +381,8 @@ public final class KeyVocabularyTest {
     assertThat(device.resolve("owners")).isEmpty();
     assertThat(device.resolve("wifi")).isEmpty();
     assertThat(host.resolve("wifi")).containsExactly(AtsHostKeys.WIFI_SSID);
+    assertThat(host.resolve("wifi ssid")).containsExactly(AtsHostKeys.WIFI_SSID);
+    assertThat(host.resolve("configured wi-fi ssid")).containsExactly(AtsHostKeys.WIFI_SSID);
   }
 
   @Test

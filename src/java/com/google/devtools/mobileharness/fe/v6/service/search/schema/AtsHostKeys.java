@@ -31,8 +31,9 @@ public final class AtsHostKeys {
   public static final HostKeyDescriptor WIFI_SSID =
       HostKeyDescriptor.builder()
           .setId(HostKeys.PREFIX_HOST_CONFIG + "wifi_ssid")
-          .setDisplay(KeyDisplay.of("WiFi SSID"))
-          .setAliases("wifi", "wi-fi", "ssid", "wi-fi ssid", "network")
+          .setDisplay(KeyDisplay.of("Configured Wi-Fi SSID"))
+          .setAliases(
+              "wifi", "wi-fi", "ssid", "wifi ssid", "wi-fi ssid", "configured wifi", "network")
           .build();
 
   /** Group 2: Standalone ATS exclusive host keys. */
