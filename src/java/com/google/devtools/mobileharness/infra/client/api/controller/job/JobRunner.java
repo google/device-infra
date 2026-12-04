@@ -1461,7 +1461,7 @@ public class JobRunner implements Runnable {
           jobInfo.resultWithCause(),
           Test.TestResult.FAIL,
           createExceptionWithoutStackTrace(
-              InfraErrorId.CLIENT_JR_JOB_HAS_FAIL_TEST,
+              InfraErrorId.JOB_HAS_FAIL_TEST,
               "Job has >=1 FAIL test(s). You can get the detailed FAIL info in the test"
                   + " level, "),
           /* logStackTrace= */ false);
