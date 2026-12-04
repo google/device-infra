@@ -97,12 +97,14 @@ public class LabFileNotifier {
       isTestStarted = true;
       this.testInfo = testInfo;
       this.allocation = allocation;
+      // Populate inputFiles before handling files so file handlers can inspect all initial job
+      // files regardless of arrival order.
+      // This access should be guarded by 'this.fileCache', which is not currently held
+      fileCache.forEach(this::addJobOrTestFile);
       // This access should be guarded by 'this.fileCache', which is not currently held
       for (JobOrTestFileUnit fileUnit : fileCache) {
         handleJobOrTestFile(fileUnit);
       }
-      // This access should be guarded by 'this.fileCache', which is not currently held
-      fileCache.forEach(this::addJobOrTestFile);
       fileCache.clear();
     }
     logger.atInfo().log(
