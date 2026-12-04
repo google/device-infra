@@ -16,10 +16,12 @@
 
 package com.google.devtools.mobileharness.shared.util.command;
 
+import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 
 import com.google.common.annotations.Beta;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.SettableFuture;
@@ -47,6 +49,25 @@ import javax.annotation.Nullable;
  * @see CommandExecutor#start(Command)
  */
 public class CommandProcess {
+
+  /**
+   * An opaque snapshot of a command's descendant processes captured at a point in time, for passing
+   * to {@link #killForciblyWithDescendants(DescendantSnapshot)}.
+   */
+  public static final class DescendantSnapshot {
+    private static final DescendantSnapshot EMPTY = new DescendantSnapshot(ImmutableList.of());
+
+    private final ImmutableList<ProcessHandle> descendants;
+
+    private DescendantSnapshot(ImmutableList<ProcessHandle> descendants) {
+      this.descendants = descendants;
+    }
+
+    /** Returns an empty snapshot containing no descendant processes. */
+    public static DescendantSnapshot empty() {
+      return EMPTY;
+    }
+  }
 
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
@@ -184,6 +205,57 @@ public class CommandProcess {
   }
 
   /**
+   * Captures a snapshot of the command's current recursive descendant processes.
+   *
+   * <p>Returns an empty snapshot if the command has already exited, has no native process handle,
+   * or if capturing descendants fails. Pass the returned snapshot to {@link
+   * #killForciblyWithDescendants(DescendantSnapshot)} when sending a graceful signal first so
+   * descendants are still terminated if the parent exits before the forcible kill.
+   */
+  public DescendantSnapshot captureDescendants() {
+    return new DescendantSnapshot(snapshotDescendantsBestEffort());
+  }
+
+  /**
+   * Kills the command and all of its descendant processes forcibly, including any descendants in
+   * {@code priorDescendants}.
+   *
+   * <p>Snapshots the command's live recursive descendants before calling {@link #killForcibly()},
+   * then forcibly kills both the newly snapshotted descendants and those in {@code
+   * priorDescendants}. Failures while snapshotting descendants are logged and do not prevent {@link
+   * #killForcibly()} from running.
+   *
+   * <p>Even if the command has already exited, any live processes in {@code priorDescendants} are
+   * still forcibly killed; killing a process that has already exited has no effect.
+   *
+   * <p><b>NOTE</b>: If forcible termination is not supported, it will invoke {@link #kill()} on the
+   * command instead.
+   */
+  public void killForciblyWithDescendants(DescendantSnapshot priorDescendants) {
+    checkNotNull(priorDescendants);
+    ImmutableSet<ProcessHandle> descendants =
+        ImmutableSet.<ProcessHandle>builder()
+            .addAll(priorDescendants.descendants)
+            .addAll(snapshotDescendantsBestEffort())
+            .build();
+    try {
+      killForcibly();
+    } finally {
+      int killedDescendants = 0;
+      for (ProcessHandle descendant : descendants) {
+        if (descendant.destroyForcibly()) {
+          killedDescendants++;
+        }
+      }
+      if (killedDescendants > 0) {
+        logger.atInfo().log(
+            "Requested forcible termination of %d descendant(s) of command process",
+            killedDescendants);
+      }
+    }
+  }
+
+  /**
    * {@linkplain #kill() Kills} the command, {@linkplain #await(Duration) waits} for its completion,
    * and if the command keeps running for {@code timeout} after being killed, {@linkplain
    * #killForcibly() forcibly kills} the command.
@@ -218,16 +290,7 @@ public class CommandProcess {
    */
   public void killWithDescendantsAndThenKillForcibly(
       Duration killDescendantsDelay, Duration killForciblyDelay) throws InterruptedException {
-    // Snapshots all descendants before killing the process since they are re-parented once their
-    // parents exit. Use the startup-bound ProcessHandle and check OS-level aliveness on it rather
-    // than backendProcess.isAlive() (which stays true while stdout/stderr pumps drain after
-    // waitFor() reaps the process) to avoid PID reuse.
-    ImmutableList<ProcessHandle> descendants =
-        backendProcess
-            .processHandle()
-            .filter(ProcessHandle::isAlive)
-            .map(process -> process.descendants().collect(toImmutableList()))
-            .orElse(ImmutableList.of());
+    ImmutableList<ProcessHandle> descendants = snapshotDescendants();
     kill();
     try {
       // Lets the process stop its descendants and exit by itself first.
@@ -342,6 +405,34 @@ public class CommandProcess {
 
   void setSuccessfulStart(boolean successfulStart) {
     successfulStartFuture.set(successfulStart);
+  }
+
+  /**
+   * Returns a snapshot of the process's recursive descendants, or an empty list if the process has
+   * already exited or has no native handle.
+   *
+   * <p>Callers should invoke this before killing the process, since descendants are re-parented
+   * once their parent exits.
+   */
+  private ImmutableList<ProcessHandle> snapshotDescendants() {
+    // Use the startup-bound ProcessHandle and check OS-level aliveness on it rather than
+    // backendProcess.isAlive() (which stays true while stdout/stderr pumps drain after waitFor()
+    // reaps the process) to avoid PID reuse.
+    return backendProcess
+        .processHandle()
+        .filter(ProcessHandle::isAlive)
+        .map(process -> process.descendants().collect(toImmutableList()))
+        .orElse(ImmutableList.of());
+  }
+
+  private ImmutableList<ProcessHandle> snapshotDescendantsBestEffort() {
+    try {
+      return snapshotDescendants();
+    } catch (RuntimeException e) {
+      logger.atWarning().withCause(e).log(
+          "Failed to snapshot descendant processes; returning empty snapshot");
+      return ImmutableList.of();
+    }
   }
 
   /** Waits for the process to exit and returns whether it exits within the timeout. */
