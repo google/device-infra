@@ -222,7 +222,7 @@ public class AndroidLogCatDecorator extends LifecycleDecorator implements Androi
             .alsoTo(logger)
             .log(
                 "Output setting log buffer size = %d KB: %s",
-                bufferSize, adbUtil.setLogCatBufferSize(deviceId, sdkVersion, bufferSize));
+                bufferSize, adbUtil.setLogCatBufferSize(deviceId, bufferSize));
       } catch (MobileHarnessException e) {
         if (isLogBufferSizeSpecified
             && !jobInfo

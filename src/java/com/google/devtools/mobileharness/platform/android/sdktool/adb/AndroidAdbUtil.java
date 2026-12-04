@@ -58,9 +58,6 @@ import javax.annotation.Nullable;
  * Util class for Android commonly used adb commands.
  *
  * <p>Please keep all methods in this class sorted in alphabetical order by name.
- *
- * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
- * separator on SDK>23. It's callers' responsibility to parse it correctly.
  */
 public class AndroidAdbUtil {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
@@ -154,11 +151,7 @@ public class AndroidAdbUtil {
   }
 
   /**
-   * Sends broadcast via am on device. Multi user support requires min api 17. Specify a user ID
-   * also requires min api 17.
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
+   * Sends broadcast via am on device.
    *
    * @param utilArgs arguments wrapper for device serial, sdk version, userId, etc
    * @param intent intent arguments for the broadcast command
@@ -173,11 +166,7 @@ public class AndroidAdbUtil {
   }
 
   /**
-   * Sends broadcast via am on device. Multi user support requires min api 17. Specify a user ID
-   * also requires min api 17.
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
+   * Sends broadcast via am on device.
    *
    * @param utilArgs arguments wrapper for device serial, sdk version, userId, etc
    * @param intent intent arguments for the broadcast command
@@ -193,11 +182,7 @@ public class AndroidAdbUtil {
   }
 
   /**
-   * Sends broadcast via am on device. Multi user support requires min api 17. Specify a user ID
-   * also requires min api 17.
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
+   * Sends broadcast via am on device.
    *
    * @param utilArgs arguments wrapper for device serial, sdk version, userId, etc
    * @param intent intent arguments for the broadcast command
@@ -242,11 +227,8 @@ public class AndroidAdbUtil {
   /**
    * Dumps the bugreport from the device using adb. Will block the current thread when dumping.
    *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
-   *
    * @param serial serial number of the device
-   * @param bugreportFilePath path of the zip file to generate the bugreport (only SDK >= 24)
+   * @param bugreportFilePath path of the zip file to generate the bugreport
    * @return the bugreport command output
    * @throws MobileHarnessException if some error occurs in executing system commands
    * @throws InterruptedException if current thread is interrupted during this method
@@ -274,10 +256,7 @@ public class AndroidAdbUtil {
    * <p>The method attempts to locate the directory by checking common paths (e.g., /bugreports or
    * /data/user_de/0/com.android.shell/files/bugreports) which are often accessible via symlinks on
    * non-rooted devices. If these are not found, it falls back to searching under /data for rooted
-   * devices. Supports SDK>=23.
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
+   * devices.
    *
    * @param serial serial number of the device
    * @return the bugreport files directory on the device, or an empty string if not found.
@@ -313,9 +292,6 @@ public class AndroidAdbUtil {
 
   /**
    * Call system service thru adb shell cmd.
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
    *
    * @param serial serial number of the device
    * @param service service name to run
@@ -368,16 +344,10 @@ public class AndroidAdbUtil {
    *
    * <pre>
    * Note the subcommand support in different SDK version:
-   * 16: insert/update/delete/query - no multi-user support
-   * 17: insert/update/delete/query - start to have multi-user support
-   * 18: insert/update/delete/query/call
    * 21: insert/update/delete/query/call/read
    * 26: insert/update/delete/query/call/read/gettype
    * 28: insert/update/delete/query/call/read/write/gettype
    * </pre>
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
    *
    * @param utilArgs arguments wrapper for device serial, sdk version, userId, etc
    * @param contentArgs arguments for content command
@@ -397,16 +367,10 @@ public class AndroidAdbUtil {
    *
    * <pre>
    * Note the subcommand support in different SDK version:
-   * 16: insert/update/delete/query
-   * 17: insert/update/delete/query - start to have multi-user support
-   * 18: insert/update/delete/query/call
    * 21: insert/update/delete/query/call/read
    * 26: insert/update/delete/query/call/read/gettype
    * 28: insert/update/delete/query/call/read/write/gettype
    * </pre>
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
    *
    * @param utilArgs arguments wrapper for device serial, sdk version, userId, etc
    * @param contentArgs arguments for content command
@@ -417,13 +381,6 @@ public class AndroidAdbUtil {
    */
   public String content(UtilArgs utilArgs, AndroidContent contentArgs, Duration timeout)
       throws MobileHarnessException, InterruptedException {
-    if (utilArgs.sdkVersion().isPresent()
-        && (utilArgs.sdkVersion().getAsInt() < AndroidVersion.JELLY_BEAN.getStartSdkVersion())) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_ADB_UTIL_SDK_NOT_SUPPORT,
-          String.format("Command \"adb shell content\" request minimal API 16"));
-    }
-
     String serial = utilArgs.serial();
     String user =
         utilArgs.userId().isPresent() ? String.format("--user %s", utilArgs.userId().get()) : null;
@@ -460,9 +417,6 @@ public class AndroidAdbUtil {
   /**
    * Dumps device all system information.
    *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
-   *
    * @param serial serial number of the device
    * @return the dumpsys log
    * @throws MobileHarnessException if some error occurs in executing system commands
@@ -477,20 +431,9 @@ public class AndroidAdbUtil {
    *
    * <pre>
    * DumpSysType supported in different API levels:
-   *   SDK 21: ACCOUNT/ACTIVITY/BATTERY/BATTERYSTATS/CONNECTIVITY/CPUINFO/DISPLAY/GFXINFO/MEMINFO
+   *   SDK 21+: ACCOUNT/ACTIVITY/BATTERY/BATTERYSTATS/CONNECTIVITY/CPUINFO/DISPLAY/GFXINFO/MEMINFO
    *           PACKAGE/PROCSTATS/POWER/WIFI/WIFISCANNER/WINDOW/INPUT
-   *   SDK 19: ACCOUNT/ACTIVITY/BATTERY/BATTERYSTATS/CONNECTIVITY/CPUINFO/DISPLAY/GFXINFO/MEMINFO
-   *           PACKAGE/PROCSTATS/POWER/WIFI/WINDOW/INPUT
-   *   SDK 17: ACCOUNT/ACTIVITY/BATTERY/CONNECTIVITY/CPUINFO/DISPLAY/GFXINFO/MEMINFO
-   *           PACKAGE/POWER/WIFI/WINDOW/INPUT
-   *   SDK 16: ACCOUNT/ACTIVITY/BATTERY/CONNECTIVITY/CPUINFO/GFXINFO/MEMINFO
-   *           PACKAGE/POWER/WIFI/WINDOW/INPUT
-   *   SDK 15: ACCOUNT/ACTIVITY/BATTERY/CONNECTIVITY/CPUINFO/GFXINFO/MEMINFO
-   *           PACKAGE/POWER/WIFI/WINDOW
    * </pre>
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
    *
    * @param serial serial number of the device
    * @param dumpSysType what info to dumpsys, DumpSysType variable.
@@ -509,20 +452,9 @@ public class AndroidAdbUtil {
    *
    * <pre>
    * DumpSysType supported in different API levels:
-   *   SDK 21: ACCOUNT/ACTIVITY/BATTERY/BATTERYSTATS/CONNECTIVITY/CPUINFO/DISPLAY/GFXINFO/MEMINFO
+   *   SDK 21+: ACCOUNT/ACTIVITY/BATTERY/BATTERYSTATS/CONNECTIVITY/CPUINFO/DISPLAY/GFXINFO/MEMINFO
    *           PACKAGE/PROCSTATS/POWER/WIFI/WIFISCANNER/WINDOW/INPUT
-   *   SDK 19: ACCOUNT/ACTIVITY/BATTERY/BATTERYSTATS/CONNECTIVITY/CPUINFO/DISPLAY/GFXINFO/MEMINFO
-   *           PACKAGE/PROCSTATS/POWER/WIFI/WINDOW/INPUT
-   *   SDK 17: ACCOUNT/ACTIVITY/BATTERY/CONNECTIVITY/CPUINFO/DISPLAY/GFXINFO/MEMINFO
-   *           PACKAGE/POWER/WIFI/WINDOW/INPUT
-   *   SDK 16: ACCOUNT/ACTIVITY/BATTERY/CONNECTIVITY/CPUINFO/GFXINFO/MEMINFO
-   *           PACKAGE/POWER/WIFI/WINDOW/INPUT
-   *   SDK 15: ACCOUNT/ACTIVITY/BATTERY/CONNECTIVITY/CPUINFO/GFXINFO/MEMINFO
-   *           PACKAGE/POWER/WIFI/WINDOW
    * </pre>
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
    *
    * @param serial serial number of the device
    * @param dumpSysType what info to dumpsys, DumpSysType variable.
@@ -535,17 +467,11 @@ public class AndroidAdbUtil {
   public String dumpSys(
       String serial, DumpSysType dumpSysType, @Nullable Duration timeout, String... extraArgs)
       throws MobileHarnessException, InterruptedException {
-    String[] baseCommand;
-    int sdkVersion = getIntProperty(serial, AndroidProperty.SDK_VERSION);
     timeout = timeout == null ? DEFAULT_COMMAND_TIMEOUT : timeout;
-    if (sdkVersion >= AndroidVersion.NOUGAT.getStartSdkVersion()) {
-      baseCommand =
-          new String[] {
-            "dumpsys", "-t", String.valueOf(timeout.toSeconds()), dumpSysType.getTypeValue()
-          };
-    } else {
-      baseCommand = new String[] {"dumpsys", dumpSysType.getTypeValue()};
-    }
+    String[] baseCommand =
+        new String[] {
+          "dumpsys", "-t", String.valueOf(timeout.toSeconds()), dumpSysType.getTypeValue()
+        };
     ImmutableList<String> fullCommand =
         ImmutableList.<String>builder()
             .addAll(Arrays.asList(baseCommand))
@@ -647,14 +573,10 @@ public class AndroidAdbUtil {
 
   /**
    * Gets device current time which can be used for logcat -T option. Support rooted/non-rooted
-   * devices with SDK>=23.
+   * devices.
    *
    * <p>The returned time format is "YYYY-MM-DD hh:mm:ss.mmm", example: "2019-02-26 17:09:14.000".
-   * It only gets the time with second granularity, millisecond part set to 0 by default. Note:
-   * logcat -T option works on rooted/non-rooted devices with SDK>=23.
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
+   * It only gets the time with second granularity, millisecond part set to 0 by default.
    */
   public String getDeviceCurrentTimeForLogcat(String serial)
       throws MobileHarnessException, InterruptedException {
@@ -761,9 +683,6 @@ public class AndroidAdbUtil {
   /**
    * Dumps the log from the device using logcat. Will block the current thread when dumping.
    *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
-   *
    * @param serial serial number of the device
    * @param options options of the logcat command, for example "-b main -v time". This string will
    *     also be split by unquoted whitespace to separate arguments. For example, passing "-d -T
@@ -805,7 +724,7 @@ public class AndroidAdbUtil {
   }
 
   /**
-   * Removes reverse tcp port setup between host machine and device. Only works on API level >= 21.
+   * Removes reverse tcp port setup between host machine and device.
    *
    * @param serial serial number of the device
    * @param hostPort the port on local machine
@@ -825,8 +744,7 @@ public class AndroidAdbUtil {
   }
 
   /**
-   * Removes all reverse tcp ports setup between host machine and device. Only works on API level >=
-   * 21.
+   * Removes all reverse tcp ports setup between host machine and device.
    *
    * @param serial serial number of the device
    * @throws MobileHarnessException if fails to remove reverse tcp setup
@@ -848,8 +766,6 @@ public class AndroidAdbUtil {
    * <p>For example, use this method with {@code ("abcd", "localabstract:minicap")} to remove all
    * ADB forwardings to the port {@code "localabstract:minicap"} of the device {@code "abcd"} if
    * any.
-   *
-   * <p>Requires API level: 18
    *
    * @return all local ports of the matched ADB forwardings
    */
@@ -880,7 +796,7 @@ public class AndroidAdbUtil {
   }
 
   /**
-   * Removes tcp forwarding on specific port on host. Requires api level >= 18.
+   * Removes tcp forwarding on specific port on host.
    *
    * @param serial serial number of the device
    * @param hostPort the port on local machine
@@ -900,7 +816,7 @@ public class AndroidAdbUtil {
   }
 
   /**
-   * Sets tcp port reversing on an android device. Only works with API level >= 21.
+   * Sets tcp port reversing on an android device.
    *
    * @param serial serial number of the device
    * @param devicePort the port on the android device
@@ -916,7 +832,7 @@ public class AndroidAdbUtil {
   }
 
   /**
-   * Sets tcp port reversing on an android device. Only works with API level >= 21.
+   * Sets tcp port reversing on an android device.
    *
    * @param serial serial number of the device
    * @param devicePort the port on the android device
@@ -1099,23 +1015,15 @@ public class AndroidAdbUtil {
   }
 
   /**
-   * Sets the buffer size of logcat. Requires API>=21. Supports non-rooted devices.
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
+   * Sets the buffer size of logcat. Supports non-rooted devices.
    *
    * @param serial the serial number of the device
-   * @param sdkVersion the SDK version of the device
    * @param sizeKb the size of the buffer in KB
    * @return std/err output
    */
-  public String setLogCatBufferSize(String serial, int sdkVersion, int sizeKb)
+  @CanIgnoreReturnValue
+  public String setLogCatBufferSize(String serial, int sizeKb)
       throws MobileHarnessException, InterruptedException {
-    if (sdkVersion < AndroidVersion.LOLLIPOP.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_ADB_UTIL_SDK_NOT_SUPPORT,
-          "Setting Logcat buffer size requires min api 21.");
-    }
     String[] command = new String[] {ADB_ARG_LOGCAT, "-G", String.format("%dK", sizeKb)};
     try {
       return adb.runWithRetry(serial, command);
@@ -1220,18 +1128,13 @@ public class AndroidAdbUtil {
   }
 
   /**
-   * Settings command on Android device. Requires API >= 17. Supports non-rooted device.
+   * Settings command on Android device. Supports non-rooted device.
    *
    * <pre>
    * Commands for settings in different API level:
-   *   SDK 17: get/put
-   *   SDK 21: get/put/delete
    *   SDK 23: get/put/delete/list
    *   SDK 26: get/put/delete/reset/list
    * </pre>
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
    *
    * @param utilArgs arguments wrapper for device serial, sdk version, etc
    * @param spec settings command spec
@@ -1243,18 +1146,13 @@ public class AndroidAdbUtil {
   }
 
   /**
-   * Settings command on Android device. Requires API >= 17. Supports non-rooted device.
+   * Settings command on Android device. Supports non-rooted device.
    *
    * <pre>
    * Commands for settings in different API level:
-   *   SDK 17: get/put
-   *   SDK 21: get/put/delete
    *   SDK 23: get/put/delete/list
    *   SDK 26: get/put/delete/reset/list
    * </pre>
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
    *
    * @param utilArgs arguments wrapper for device serial, sdk version, etc
    * @param spec settings command spec
@@ -1284,9 +1182,6 @@ public class AndroidAdbUtil {
    * Run SQL command thru sqlite3.
    *
    * <p>Only works with rooted devices with API level >= 18.
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
    *
    * @param serial the serial number of the device
    * @param dbPath database path on device
@@ -1323,15 +1218,9 @@ public class AndroidAdbUtil {
    *
    * <pre>
    * Note the subcommand support in different SDK version:
-   * 15: power/data/wifi
-   * 16 - 23: power/data/wifi/usb
    * 24 - 26: power/data/wifi/usb/nfc
    * 27 - 28: power/data/wifi/usb/nfc/bluetooth
-   * API less than 15 hasn't been tested, use at your own risk.
    * </pre>
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
    *
    * @param serial serial number of device
    * @param svcArgs arguments for svc command
@@ -1350,15 +1239,9 @@ public class AndroidAdbUtil {
    *
    * <pre>
    * Note the subcommand support in different SDK version:
-   * 15: power/data/wifi
-   * 16 - 23: power/data/wifi/usb
    * 24 - 26: power/data/wifi/usb/nfc
    * 27 - 28: power/data/wifi/usb/nfc/bluetooth
-   * API less than 15 hasn't been tested, use at your own risk.
    * </pre>
-   *
-   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
-   * separator on SDK>23. It's callers' responsibility to parse it correctly.
    *
    * @param serial serial number of device
    * @param svcArgs arguments for svc command
