@@ -334,7 +334,7 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
       this.sdkVersion = sdkVersion;
 
       int currentUserId = userUtil.getCurrentUser(deviceId, sdkVersion);
-      for (AndroidUserInfo userInfo : userUtil.listUsersInfo(deviceId, sdkVersion)) {
+      for (AndroidUserInfo userInfo : userUtil.listUsersInfo(deviceId)) {
         usersInfo.put(userInfo.userId(), userInfo);
       }
 
@@ -389,7 +389,7 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
       TestInfo testInfo, String serial, int sdkVersion, boolean reuseTestUser)
       throws MobileHarnessException, InterruptedException {
     if (reuseTestUser) {
-      Optional<Integer> existingTestUser = findExistingTestUser(serial, sdkVersion);
+      Optional<Integer> existingTestUser = findExistingTestUser(serial);
       if (existingTestUser.isPresent()) {
         return existingTestUser.get();
       }
@@ -418,9 +418,9 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
     }
   }
 
-  private Optional<Integer> findExistingTestUser(String serial, int sdkVersion)
+  private Optional<Integer> findExistingTestUser(String serial)
       throws MobileHarnessException, InterruptedException {
-    return userUtil.listUsersInfo(serial, sdkVersion).stream()
+    return userUtil.listUsersInfo(serial).stream()
         .filter(userInfo -> userInfo.userName().equals(OMNILAB_CREATED_USER))
         .findFirst()
         .map(AndroidUserInfo::userId);
@@ -430,7 +430,7 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
       throws MobileHarnessException, InterruptedException {
     ArrayList<Integer> createdTestUsers = new ArrayList<>();
     int existingUsersCount = 0;
-    for (AndroidUserInfo userInfo : userUtil.listUsersInfo(serial, sdkVersion)) {
+    for (AndroidUserInfo userInfo : userUtil.listUsersInfo(serial)) {
       String userName = userInfo.userName();
 
       if (!userInfo.isGuest()) {

@@ -2675,7 +2675,7 @@ public abstract class AndroidRealDeviceDelegate {
   @VisibleForTesting
   void setUpAndroidDesktopUser(String serial, int sdkVersion)
       throws MobileHarnessException, InterruptedException {
-    List<AndroidUserInfo> userInfoList = androidUserUtil.listUsersInfo(serial, sdkVersion);
+    List<AndroidUserInfo> userInfoList = androidUserUtil.listUsersInfo(serial);
     Optional<AndroidUserInfo> desktopUser = findFullAndPreferablyAdminUser(userInfoList);
 
     if (desktopUser.isPresent()) {
