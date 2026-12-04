@@ -1987,15 +1987,12 @@ public class AndroidInstrumentationUtil {
    *
    * @param deviceId device serial number
    * @param packageName package name of the test app to be set as mock location provider
-   * @param sdkVersion SDK version of the device
    */
-  public void setMockLocationEnabled(String deviceId, String packageName, int sdkVersion)
+  public void setMockLocationEnabled(String deviceId, String packageName)
       throws MobileHarnessException, InterruptedException {
     logger.atInfo().log("Enable mock location for device %s and package %s", deviceId, packageName);
     var unused = settingUtil.allowMockLocation(deviceId);
-    if (sdkVersion >= AndroidVersion.MARSHMALLOW.getStartSdkVersion()) {
-      settingUtil.setDefaultMockLocationProvider(deviceId, packageName);
-    }
+    settingUtil.setDefaultMockLocationProvider(deviceId, packageName);
   }
 
   private Optional<String> getCurrentUser(String deviceId, @Nullable Integer deviceSdkVersion)

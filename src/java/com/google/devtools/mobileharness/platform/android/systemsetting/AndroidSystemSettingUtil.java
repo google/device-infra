@@ -42,6 +42,7 @@ import com.google.devtools.mobileharness.platform.android.shared.autovalue.UtilA
 import com.google.devtools.mobileharness.platform.android.shared.constant.Splitters;
 import com.google.devtools.mobileharness.platform.android.systemstate.AndroidSystemStateUtil;
 import com.google.devtools.mobileharness.shared.util.time.Sleeper;
+import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -97,10 +98,6 @@ public class AndroidSystemSettingUtil {
   /** ADB shell command for dismissing keyguard for device with API level >= 23. */
   @VisibleForTesting
   static final String ADB_SHELL_DISMISS_KEYGUARD_API23_AND_ABOVE = "wm dismiss-keyguard";
-
-  /** ADB shell command for dismissing keyguard for device with API level <= 22. */
-  @VisibleForTesting
-  static final String ADB_SHELL_DISMISS_KEYGUARD_API22_AND_BELOW = "input keyevent 82";
 
   /** ADB shell command for skip setup wizard with FOUR_CORNER_EXIT. */
   @VisibleForTesting
@@ -518,7 +515,7 @@ public class AndroidSystemSettingUtil {
                 String.format(
                     ADB_SHELL_LOCKSETTINGS_CLEAR_TEMPLATE,
                     userId == null ? "" : "--user " + userId));
-        dismissLockScreen(serial, sdkVersion);
+        dismissLockScreen(serial);
         return;
       } catch (MobileHarnessException e) {
         logger.atWarning().withCause(e).log("Failed to clear lock setting, fallback to SQLite");
@@ -621,16 +618,13 @@ public class AndroidSystemSettingUtil {
    * @throws MobileHarnessException if fails to execute the command or timeout
    * @throws InterruptedException if the thread executing the command is interrupted
    */
-  public boolean dismissLockScreen(String deviceId, int sdkVersion)
+  @CanIgnoreReturnValue
+  public boolean dismissLockScreen(String deviceId)
       throws MobileHarnessException, InterruptedException {
     logger.atInfo().log("Dismissing Lock screen on device %s", deviceId);
     String cmdOutput;
     try {
-      if (sdkVersion >= AndroidVersion.MARSHMALLOW.getStartSdkVersion()) {
-        cmdOutput = adb.runShell(deviceId, ADB_SHELL_DISMISS_KEYGUARD_API23_AND_ABOVE);
-      } else {
-        cmdOutput = adb.runShell(deviceId, ADB_SHELL_DISMISS_KEYGUARD_API22_AND_BELOW);
-      }
+      cmdOutput = adb.runShell(deviceId, ADB_SHELL_DISMISS_KEYGUARD_API23_AND_ABOVE);
     } catch (MobileHarnessException e) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_SYSTEM_SETTING_DISMISS_KEYGUARD_ERROR, e.getMessage(), e);
