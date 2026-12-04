@@ -33,6 +33,12 @@ public abstract class AddAccountArgs {
   /** Maximal number of attempts to add Google account on device until it succeeds. */
   public abstract Optional<Integer> maxAttempts();
 
+  /**
+   * Whether to force installing the signed version of account helper APKs regardless of device
+   * build keys.
+   */
+  public abstract Optional<Boolean> forceInstallSignedApks();
+
   public static Builder builder() {
     return new AutoValue_AddAccountArgs.Builder();
   }
@@ -46,6 +52,8 @@ public abstract class AddAccountArgs {
     public abstract Builder setIgnoreLoginError(boolean ignoreLoginError);
 
     public abstract Builder setMaxAttempts(int maxAttempts);
+
+    public abstract Builder setForceInstallSignedApks(boolean forceInstallSignedApks);
 
     public abstract AddAccountArgs build();
   }
