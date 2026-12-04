@@ -31,7 +31,9 @@ package(
 java_library(
     name = "annotations",
     srcs = ["Annotations.java"],
-    visibility = ["//visibility:private"],
+    visibility = [
+        "//visibility:private",
+    ],
     deps = ["@maven//:com_google_inject_guice"],
 )
 
