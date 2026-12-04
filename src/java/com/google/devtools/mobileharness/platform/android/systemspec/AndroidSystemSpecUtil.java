@@ -256,10 +256,17 @@ public class AndroidSystemSpecUtil {
   static final String ADB_SHELL_GET_PANEL_NAME_LEGACY =
       "cat /sys/devices/platform/exynos-drm/primary-panel/panel_name";
 
-  /** ADB shell command for getting panel name on new devices. */
+  /**
+   * ADB shell command for getting panel name on new devices. Skips mounting debugfs when already
+   * mounted because remounting debugfs without a mode option on older kernels (e.g. Linux
+   * 4.14/4.19) resets /sys/kernel/debug to 0700 and breaks unprivileged access to
+   * /sys/kernel/debug/tracing/trace_marker.
+   */
   @VisibleForTesting
   static final String ADB_SHELL_GET_PANEL_NAME_NEW =
-      "mount -t debugfs debugfs /sys/kernel/debug; cat /d/dri/0/DSI-1/panel/name";
+      "grep -q ' /sys/kernel/debug debugfs ' /proc/mounts 2>/dev/null"
+          + " || mount -t debugfs debugfs /sys/kernel/debug;"
+          + " cat /d/dri/0/DSI-1/panel/name";
 
   private final Adb adb;
 
