@@ -22,6 +22,7 @@ import static java.util.concurrent.TimeUnit.MINUTES;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.cache.Cache;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.eventbus.EventBus;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.util.concurrent.ListeningExecutorService;
@@ -42,6 +43,7 @@ import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.devtools.mobileharness.shared.util.time.Sleeper;
 import com.google.wireless.qa.mobileharness.shared.api.device.Device;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +68,12 @@ public class LocalDeviceManager extends BaseDeviceStatusProvider
    * the detection result from cache.
    */
   private static final int MAX_DEVICE_DETECTION_CONSECUTIVE_FAILURE_ROUNDS = 20;
+
+  /**
+   * Simple class name of {@code FailedDevice}. Compared by name to avoid depending on the device
+   * implementation; tests check it against the real class.
+   */
+  private static final String FAILED_DEVICE_CLASS_NAME = "FailedDevice";
 
   /** Whether to keep this thread running when runtime exceptions occur. */
   private final boolean keepGoing;
@@ -106,7 +114,8 @@ public class LocalDeviceManager extends BaseDeviceStatusProvider
             threadPool,
             globalInternalEventBus,
             externalDeviceManager,
-            DeviceManagementFilter.getInstance());
+            DeviceManagementFilter.getInstance(),
+            inDrainingMode::get);
     this.keepGoing = keepGoing;
   }
 
@@ -279,6 +288,46 @@ public class LocalDeviceManager extends BaseDeviceStatusProvider
     return getLocalDeviceRunner(deviceControlIdOrUuid);
   }
 
+  /**
+   * Asks the runners of the given devices to re-prepare their devices with the latest config.
+   *
+   * <p>Each runner re-prepares its device in its own thread later, when the device is idle. This
+   * method only records the requests. It skips a device that has no runner, and a {@code
+   * FailedDevice}, whose runner relies on device info that a re-prepare would clear. It skips all
+   * devices if the lab is draining.
+   *
+   * <p>Do not call it on an RPC thread: requesting a runner to prepare acquires the runner's
+   * monitor, which {@link LocalDeviceRunner#reserve(LocalDeviceTestExecutor)} may hold for up to 10
+   * seconds per device.
+   *
+   * @param deviceControlIdsOrUuids control IDs or UUIDs of the devices
+   * @return the given IDs that are skipped
+   */
+  public ImmutableSet<String> requestPrepareDevices(Collection<String> deviceControlIdsOrUuids) {
+    if (inDrainingMode.get()) {
+      // Runners drop prepare requests while draining, so don't wake them up.
+      logger.atInfo().log(
+          "Skipped the prepare request for devices %s: the lab is draining",
+          deviceControlIdsOrUuids);
+      return ImmutableSet.copyOf(deviceControlIdsOrUuids);
+    }
+    ImmutableSet.Builder<String> skippedIds = ImmutableSet.builder();
+    for (String id : deviceControlIdsOrUuids) {
+      LocalDeviceRunner runner = getLocalDeviceRunner(id);
+      if (runner == null) {
+        logger.atInfo().log("Skipped the prepare request for device %s: no device runner", id);
+        skippedIds.add(id);
+      } else if (isFailedDevice(runner.getDevice())) {
+        logger.atInfo().log("Skipped the prepare request for device %s: it is a FailedDevice", id);
+        skippedIds.add(id);
+      } else {
+        runner.requestPrepare();
+        logger.atInfo().log("Requested device %s to prepare", id);
+      }
+    }
+    return skippedIds.build();
+  }
+
   @Override
   public boolean isDirty(String deviceUuid) throws InterruptedException {
     // If in lameduck mode, the device would be viewed as DIRTY instead of IDLE, which will be used
@@ -387,5 +436,20 @@ public class LocalDeviceManager extends BaseDeviceStatusProvider
   /** Flag to notify LocalDeviceManager in draining mode. */
   public void enableDrainingMode() {
     inDrainingMode.set(true);
+  }
+
+  /** Returns whether this LocalDeviceManager is in draining mode. */
+  public boolean isInDrainingMode() {
+    return inDrainingMode.get();
+  }
+
+  /**
+   * Returns whether the device is a {@code FailedDevice}, which waits for a recovery job and must
+   * not be prepared on request.
+   *
+   * <p>Compares the simple class name, so a subclass of {@code FailedDevice} is not recognized.
+   */
+  public static boolean isFailedDevice(Device device) {
+    return device.getClass().getSimpleName().equals(FAILED_DEVICE_CLASS_NAME);
   }
 }
