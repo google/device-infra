@@ -32,10 +32,14 @@ import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceLocator;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceLocatorConfigPair;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.DeleteGlobalConfigRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.GetDeviceConfigsRequest;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.GetGlobalConfigRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.GetLabConfigRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateDeviceConfigsRequest;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateGlobalConfigRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigRequest;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
 import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
@@ -116,6 +120,21 @@ public class ConfigurationProviderImpl implements ConfigurationProvider {
         response ->
             ConfigResult.available(
                 response.hasLabConfig() ? Optional.of(response.getLabConfig()) : Optional.empty()),
+        executor);
+  }
+
+  @Override
+  public ListenableFuture<ConfigResult<GlobalConfig>> getGlobalConfig(UniverseScope universe) {
+    if (!configServiceCapabilityFactory.create(universe).isConfigServiceAvailable()) {
+      return immediateFuture(ConfigResult.unavailable());
+    }
+    return Futures.transform(
+        deviceConfigStub.getGlobalConfigAsync(GetGlobalConfigRequest.getDefaultInstance(), false),
+        response ->
+            ConfigResult.available(
+                response.hasGlobalConfig()
+                    ? Optional.of(response.getGlobalConfig())
+                    : Optional.empty()),
         executor);
   }
 
@@ -228,6 +247,35 @@ public class ConfigurationProviderImpl implements ConfigurationProvider {
         UpdateLabConfigRequest.newBuilder().setLabConfig(labConfig).setClient(CLIENT).build();
     return Futures.transform(
         deviceConfigStub.updateLabConfigAsync(request, useClientRpcAuthority),
+        response -> null,
+        executor);
+  }
+
+  @Override
+  public ListenableFuture<Void> updateGlobalConfig(
+      GlobalConfig globalConfig, UniverseScope universe) {
+    if (!configServiceCapabilityFactory.create(universe).isConfigServiceAvailable()) {
+      return immediateVoidFuture();
+    }
+    UpdateGlobalConfigRequest request =
+        UpdateGlobalConfigRequest.newBuilder()
+            .setGlobalConfig(globalConfig)
+            .setClient(CLIENT)
+            .build();
+    return Futures.transform(
+        deviceConfigStub.updateGlobalConfigAsync(request, useClientRpcAuthority),
+        response -> null,
+        executor);
+  }
+
+  @Override
+  public ListenableFuture<Void> deleteGlobalConfig(UniverseScope universe) {
+    if (!configServiceCapabilityFactory.create(universe).isConfigServiceAvailable()) {
+      return immediateVoidFuture();
+    }
+    return Futures.transform(
+        deviceConfigStub.deleteGlobalConfigAsync(
+            DeleteGlobalConfigRequest.getDefaultInstance(), useClientRpcAuthority),
         response -> null,
         executor);
   }

@@ -30,12 +30,19 @@ import static org.mockito.Mockito.when;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.DeleteGlobalConfigRequest;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.DeleteGlobalConfigResponse;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.GetDeviceConfigsResponse;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.GetGlobalConfigRequest;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.GetGlobalConfigResponse;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.GetLabConfigResponse;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateDeviceConfigsRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateDeviceConfigsResponse;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateGlobalConfigRequest;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateGlobalConfigResponse;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigResponse;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapability;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
@@ -335,5 +342,54 @@ public final class ConfigurationProviderImplTest {
     }
     expectedErrors.put("dev" + (2 * chunkSize + 2), "chunk 3 storage error");
     assertThat(errors).containsExactlyEntriesIn(expectedErrors);
+  }
+
+  @Test
+  public void getGlobalConfig_success() throws Exception {
+    GlobalConfig globalConfig = GlobalConfig.getDefaultInstance();
+    when(deviceConfigStub.getGlobalConfigAsync(GetGlobalConfigRequest.getDefaultInstance(), false))
+        .thenReturn(
+            immediateFuture(
+                GetGlobalConfigResponse.newBuilder().setGlobalConfig(globalConfig).build()));
+
+    ConfigResult<GlobalConfig> result = configurationProvider.getGlobalConfig(UNIVERSE).get();
+
+    assertThat(result.isAvailable()).isTrue();
+    assertThat(result.config()).hasValue(globalConfig);
+  }
+
+  @Test
+  public void getGlobalConfig_absentOrUnavailable() throws Exception {
+    when(deviceConfigStub.getGlobalConfigAsync(GetGlobalConfigRequest.getDefaultInstance(), false))
+        .thenReturn(immediateFuture(GetGlobalConfigResponse.getDefaultInstance()));
+
+    ConfigResult<GlobalConfig> emptyResult = configurationProvider.getGlobalConfig(UNIVERSE).get();
+    assertThat(emptyResult.isAvailable()).isTrue();
+    assertThat(emptyResult.config()).isEmpty();
+
+    when(configServiceCapability.isConfigServiceAvailable()).thenReturn(false);
+    ConfigResult<GlobalConfig> unavailable = configurationProvider.getGlobalConfig(UNIVERSE).get();
+    assertThat(unavailable.isAvailable()).isFalse();
+  }
+
+  @Test
+  public void updateAndDeleteGlobalConfig_success() throws Exception {
+    GlobalConfig globalConfig = GlobalConfig.getDefaultInstance();
+    when(deviceConfigStub.updateGlobalConfigAsync(any(), eq(false)))
+        .thenReturn(immediateFuture(UpdateGlobalConfigResponse.getDefaultInstance()));
+    when(deviceConfigStub.deleteGlobalConfigAsync(
+            DeleteGlobalConfigRequest.getDefaultInstance(), false))
+        .thenReturn(immediateFuture(DeleteGlobalConfigResponse.getDefaultInstance()));
+
+    configurationProvider.updateGlobalConfig(globalConfig, UNIVERSE).get();
+    configurationProvider.deleteGlobalConfig(UNIVERSE).get();
+
+    ArgumentCaptor<UpdateGlobalConfigRequest> captor =
+        ArgumentCaptor.forClass(UpdateGlobalConfigRequest.class);
+    verify(deviceConfigStub).updateGlobalConfigAsync(captor.capture(), eq(false));
+    assertThat(captor.getValue().getGlobalConfig()).isEqualTo(globalConfig);
+    assertThat(captor.getValue().getClient()).isEqualTo("mobileharness-fe");
+    verify(deviceConfigStub)
+        .deleteGlobalConfigAsync(DeleteGlobalConfigRequest.getDefaultInstance(), false);
   }
 }

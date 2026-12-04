@@ -88,7 +88,7 @@ public final class BatchDeviceConfigHelper {
           .addPaths("device_locator.lab_locator.host_name")
           .build();
 
-  static final String REASON_DEVICE_NOT_FOUND = "Device not found";
+  public static final String REASON_DEVICE_NOT_FOUND = "Device not found";
   static final String REASON_INVALID_DEVICE_ID = "Invalid device ID";
   static final String REASON_DEVICE_INFO_LOAD_FAILED = "Failed to load device information";
   static final String REASON_HOST_CONFIG_LOAD_FAILED = "Failed to load host configuration";
