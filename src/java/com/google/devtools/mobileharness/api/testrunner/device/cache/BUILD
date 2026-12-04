@@ -130,7 +130,6 @@ java_library(
     srcs = ["LocalSessionDeviceCache.java"],
     visibility = [
         "//src/java/com/google/devtools/mobileharness/infra/client/api/mode/local:__pkg__",
-        "//src/java/com/google/devtools/mobileharness/infra/client/longrunningservice:__subpackages__",
     ],
     deps = [
         ":device_cache_manager",
