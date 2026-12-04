@@ -107,8 +107,7 @@ public class AndroidLocalEmulator extends AndroidDevice {
         .atInfo()
         .alsoTo(logger)
         .log("AndroidLocalEmulator preRunTest - Dismissing lockscreen...");
-    int sdkVersion = androidSystemSettingUtil.getDeviceSdkVersion(getDeviceId());
-    androidSystemSettingUtil.dismissLockScreen(getDeviceId(), sdkVersion);
+    androidSystemSettingUtil.dismissLockScreen(getDeviceId());
 
     // Gets root permission for Ansible cloud emulator
     androidSystemStateUtil.becomeRoot(getDeviceId());
