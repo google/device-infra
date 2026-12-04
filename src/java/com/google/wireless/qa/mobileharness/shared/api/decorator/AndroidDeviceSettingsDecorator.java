@@ -698,14 +698,8 @@ public class AndroidDeviceSettingsDecorator extends LifecycleDecorator
       setAnimationScale("window_animation_scale", spec.getWindowAnimationScale());
     }
 
-    // bluetooth_on
     if (spec.hasEnableBluetooth()) {
-      if (getDeviceSdkVersion() >= AndroidVersion.MARSHMALLOW.getStartSdkVersion()) {
-        commandsAfterSettings.svc.add(
-            "bluetooth", spec.getEnableBluetooth() ? "enable" : "disable");
-      } else {
-        settings.global.add("bluetooth_on", toInt(spec.getEnableBluetooth()));
-      }
+      commandsAfterSettings.svc.add("bluetooth", spec.getEnableBluetooth() ? "enable" : "disable");
     }
 
     // auto_time
@@ -1389,7 +1383,6 @@ public class AndroidDeviceSettingsDecorator extends LifecycleDecorator
       throws MobileHarnessException, InterruptedException {
     if (spec.hasDisableVerity() && spec.getDisableVerity()) {
       String deviceId = getDevice().getDeviceId();
-      int sdkVersion = getDeviceSdkVersion();
       PostSetDmVerityDeviceOp op;
       try {
         op = androidSystemSettingUtil.setDmVerityChecking(deviceId, /* enabled= */ false);
@@ -1397,17 +1390,9 @@ public class AndroidDeviceSettingsDecorator extends LifecycleDecorator
         throw new MobileHarnessException(
             AndroidErrorId.ANDROID_DEVICE_SETTINGS_DECORATOR_SET_DM_VERITY_ERROR, e.getMessage());
       }
-      if (sdkVersion >= 22 && op == PostSetDmVerityDeviceOp.REBOOT) {
+      if (op == PostSetDmVerityDeviceOp.REBOOT) {
         testInfo.log().atInfo().alsoTo(logger).log("Disabled dm-verity.");
         setNeedRebootForSetting(testInfo, "Changed dm-verity checking");
-      } else if (sdkVersion < 22) {
-        testInfo
-            .log()
-            .atInfo()
-            .alsoTo(logger)
-            .log(
-                "Failed to set dm-verity, SdkVersion too low (required 22 or above, found %d).",
-                sdkVersion);
       } else {
         testInfo.log().atInfo().alsoTo(logger).log("dm-verity already disabled on device.");
       }
@@ -1529,7 +1514,7 @@ public class AndroidDeviceSettingsDecorator extends LifecycleDecorator
     commandsAfterSettings.add(getSetValueForFileCommand(filePath, value));
   }
 
-  /** Changes device settings that is parsed from {@code spec}. Only support device with API 22+. */
+  /** Changes device settings that is parsed from {@code spec}. */
   private void changeSettings(TestInfo testInfo, AndroidDeviceSettingsDecoratorSpec spec)
       throws MobileHarnessException, InterruptedException {
     // enable_airplane_mode. It must be set before any other connectivity settings.
@@ -1561,13 +1546,6 @@ public class AndroidDeviceSettingsDecorator extends LifecycleDecorator
     if (settings.isEmpty()) {
       testInfo.log().atInfo().alsoTo(logger).log("Doesn't need to change settings.");
       return;
-    }
-
-    if (getDeviceSdkVersion() < AndroidVersion.LOLLIPOP.getEndSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_DEVICE_SETTINGS_DECORATOR_SETTING_NOT_SUPPORT_ERROR,
-          String.format(
-              "Changing setting not supported on %s, must be API 22+", getDevice().getDeviceId()));
     }
 
     runCommands(testInfo, settings.system);
