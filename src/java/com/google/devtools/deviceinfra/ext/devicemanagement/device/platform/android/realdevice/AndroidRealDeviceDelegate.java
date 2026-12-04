@@ -1247,9 +1247,7 @@ public abstract class AndroidRealDeviceDelegate {
       if (Flags.enableDeviceSystemSettingsChange.getNonNull()
           && device.getBooleanProperty(AndroidRealDeviceConstants.PROPERTY_NAME_ROOTED)) {
         try {
-          Integer sdkVersion = device.getSdkVersion();
-          connectivityUtil.setNFC(
-              deviceId, sdkVersion == null ? 0 : sdkVersion, /* enabled= */ false);
+          connectivityUtil.setNfc(deviceId, /* enabled= */ false);
         } catch (MobileHarnessException e) {
           // Catches the exception to not disturb the normal running.
           logger.atInfo().log("Failed to disable device %s NFC: %s", deviceId, e.getMessage());

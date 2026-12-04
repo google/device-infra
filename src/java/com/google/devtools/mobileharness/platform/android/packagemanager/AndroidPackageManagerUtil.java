@@ -805,10 +805,6 @@ public class AndroidPackageManagerUtil {
    */
   public ImmutableList<String> getAllInstalledPaths(UtilArgs utilArgs, String apkPackage)
       throws MobileHarnessException, InterruptedException {
-    // Although "pm path" support "--user" starting from API 18 but it does not work correctly.
-    // Starting from API 24, it got fixed.
-    isMultiUserSupported(utilArgs, AndroidVersion.NOUGAT.getStartSdkVersion());
-
     String serial = utilArgs.serial();
     String user = utilArgs.userId().isPresent() ? "--user " + utilArgs.userId().get() : null;
     String command =

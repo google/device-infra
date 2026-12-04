@@ -751,21 +751,15 @@ public class AndroidConnectivityUtil {
 
   /**
    * Enable or disable the NFC of a device. This only works if the device has root access and has
-   * already become root. Requires API >= 24.
+   * already become root.
    *
    * @param serial the serial number of the device
-   * @param sdkVersion SDK version of device
    * @param enabled to enable NFC of the device if true; to disable NFC of the device otherwise
    * @throws MobileHarnessException if some error occurs in executing system commands
    * @throws InterruptedException if current thread is interrupted during this method
    */
-  public void setNFC(String serial, int sdkVersion, boolean enabled)
+  public void setNfc(String serial, boolean enabled)
       throws MobileHarnessException, InterruptedException {
-    if (sdkVersion < AndroidVersion.NOUGAT.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_CONNECTIVITY_SDK_VERSION_NOT_SUPPORT,
-          String.format("setNFC not supported on device %s with API < 24", serial));
-    }
     String operation = enabled ? "enable" : "disable";
     logger.atInfo().log("Device %s: %s NFC.", serial, operation);
     AndroidSvc svcArgs =
@@ -1335,13 +1329,13 @@ public class AndroidConnectivityUtil {
 
   private String dumpWifiScanResults(String serial, int sdkVersion)
       throws MobileHarnessException, InterruptedException {
-    return isSdkVersionAboveNougat(sdkVersion)
+    return isSdkVersionAtLeastOreo(sdkVersion)
         ? adbUtil.dumpSys(serial, DumpSysType.WIFISCANNER)
         : adbUtil.dumpSys(serial, DumpSysType.WIFI);
   }
 
-  private boolean isSdkVersionAboveNougat(int sdkVersion) {
-    return sdkVersion > AndroidVersion.NOUGAT.getEndSdkVersion();
+  private boolean isSdkVersionAtLeastOreo(int sdkVersion) {
+    return sdkVersion >= AndroidVersion.OREO.getStartSdkVersion();
   }
 
   @VisibleForTesting
