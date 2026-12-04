@@ -18,7 +18,7 @@ package com.google.devtools.mobileharness.infra.ats.console.util.tradefed;
 
 import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.TestRecord;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import java.io.Closeable;
 import java.io.FileOutputStream;

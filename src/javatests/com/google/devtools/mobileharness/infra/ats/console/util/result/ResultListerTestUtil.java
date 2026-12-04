@@ -20,11 +20,11 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.BuildInformation.BuildInfo;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.ConfigurationDescription.Metadata;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.InvocationContext.Context;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.TestRecord;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.TestStatus;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.BuildInformation.BuildInfo;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.ConfigurationDescription.Metadata;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.InvocationContext.Context;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.TestRecord;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.TestStatus;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.protobuf.Any;
