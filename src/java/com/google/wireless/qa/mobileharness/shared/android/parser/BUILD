@@ -21,7 +21,7 @@ java_library(
         "AndroidInstrumentationParser.java",
     ],
     visibility = [
-        "//src/java/com/google/wireless/qa/mobileharness/shared/api/driver:__subpackages__",
+        "//src/java/com/google/devtools/mobileharness/platform/android/instrumentation:__pkg__",
     ],
     deps = [
         "//src/devtools/mobileharness/api/model/proto:test_java_proto",
