@@ -49,6 +49,8 @@ public final class HostPropertyConstants {
     TOTAL_MEM,
     /** The CPU architecture of the host. */
     CPU_ARCHITECTURE,
+    /** Whether the host supports USB reverse tethering via Cuttlefish networking. */
+    USB_REVERSE_TETHERING,
   }
 
   private HostPropertyConstants() {}

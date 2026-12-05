@@ -13,7 +13,7 @@
 # limitations under the License.
 #
 
-load("@rules_java//java:defs.bzl", "java_library")
+load("@rules_java//java:defs.bzl", "java_library", "java_test")
 load("//src/javatests/com/google/devtools/mobileharness/builddefs:junit_test_suites.bzl", "junit_test_suites")
 
 package(
@@ -23,7 +23,10 @@ package(
 
 java_library(
     name = "lab",
-    srcs = glob(["*.java"]),
+    srcs = glob(
+        ["*.java"],
+        exclude = ["LabServerTest.java"],
+    ),
     data = [
         ":api_config.textproto",
         "//src/java/com/google/devtools/mobileharness/infra/lab:lab_server_oss_deploy.jar",
@@ -75,4 +78,22 @@ junit_test_suites(
         "medium",
     ],
     deps = [":lab"],
+)
+
+java_test(
+    name = "lab_server_test",
+    size = "small",
+    srcs = ["LabServerTest.java"],
+    test_class = "com.google.devtools.mobileharness.infra.lab.LabServerTest",
+    deps = [
+        "//src/devtools/mobileharness/api/model/proto:lab_java_proto",
+        "//src/java/com/google/devtools/mobileharness/infra/lab:lab_server",
+        "//src/java/com/google/devtools/mobileharness/infra/lab/controller:lab_dimension_manager",
+        "//src/java/com/google/devtools/mobileharness/shared/util/network:usb_reverse_tethering_host_detector",
+        "//src/java/com/google/devtools/mobileharness/shared/util/system",
+        "//src/java/com/google/wireless/qa/mobileharness/shared/constant:dimension",
+        "//src/javatests/com/google/devtools/mobileharness/builddefs:truth",
+        "@maven//:junit_junit",
+        "@maven//:org_mockito_mockito_core",
+    ],
 )
