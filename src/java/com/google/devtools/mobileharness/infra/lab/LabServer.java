@@ -65,8 +65,10 @@ import com.google.devtools.mobileharness.infra.lab.controller.handler.JobManager
 import com.google.devtools.mobileharness.infra.lab.controller.handler.MasterSyncerForDeviceDrainHandler;
 import com.google.devtools.mobileharness.infra.lab.controller.handler.MasterSyncerForJobDrainHandler;
 import com.google.devtools.mobileharness.infra.lab.controller.handler.TestManagerDrainHandler;
+import com.google.devtools.mobileharness.infra.lab.rpc.service.DeviceOpsServiceImpl;
 import com.google.devtools.mobileharness.infra.lab.rpc.service.ExecTestServiceImpl;
 import com.google.devtools.mobileharness.infra.lab.rpc.service.PrepareTestServiceImpl;
+import com.google.devtools.mobileharness.infra.lab.rpc.service.grpc.DeviceOpsGrpcImpl;
 import com.google.devtools.mobileharness.infra.lab.rpc.service.grpc.ExecTestGrpcImpl;
 import com.google.devtools.mobileharness.infra.lab.rpc.service.grpc.PrepareTestGrpcImpl;
 import com.google.devtools.mobileharness.infra.lab.rpc.service.grpc.StatGrpcImpl;
@@ -286,6 +288,11 @@ public class LabServer {
       healthStatusManager.addDrainHandler(new TestManagerDrainHandler(testManager));
       healthStatusManager.addDrainHandler(new ExecTestServiceDrainHandler(execTestService));
 
+      // Shared by the Stubby and gRPC services, so prepare requests from both run on one background
+      // thread.
+      DeviceOpsServiceImpl deviceOpsService =
+          new DeviceOpsServiceImpl(deviceManager, deviceConfigManager);
+
       if (masterSyncerForDevice != null) {
         healthStatusManager.addDrainHandler(
             new MasterSyncerForDeviceDrainHandler(masterSyncerForDevice));
@@ -326,6 +333,7 @@ public class LabServer {
       ImmutableList<BindableService> grpcServices =
           ImmutableList.of(
               new VersionGrpcImpl(versionService),
+              new DeviceOpsGrpcImpl(deviceOpsService),
               new ExecTestGrpcImpl(execTestService),
               new PrepareTestGrpcImpl(prepareTestService),
               new StatGrpcImpl());
