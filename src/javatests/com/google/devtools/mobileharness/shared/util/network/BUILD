@@ -26,6 +26,7 @@ java_library(
     srcs = glob(["*.java"]),
     deps = [
         "//src/java/com/google/devtools/mobileharness/shared/util/network",
+        "//src/java/com/google/devtools/mobileharness/shared/util/network:usb_reverse_tethering_host_detector",
         "//src/javatests/com/google/devtools/mobileharness/builddefs:truth",
         "@maven//:junit_junit",
     ],
