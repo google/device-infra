@@ -95,6 +95,7 @@ import com.google.devtools.mobileharness.shared.util.comm.stub.ChannelFactory;
 import com.google.devtools.mobileharness.shared.util.comm.stub.MasterGrpcStubHelper;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.flags.Flags;
+import com.google.devtools.mobileharness.shared.util.network.UsbReverseTetheringHostDetector;
 import com.google.devtools.mobileharness.shared.util.system.SystemInfoPrinter;
 import com.google.devtools.mobileharness.shared.util.system.SystemInfoPrinter.Mode;
 import com.google.devtools.mobileharness.shared.util.system.SystemUtil;
@@ -113,6 +114,7 @@ import com.google.inject.util.Providers;
 import com.google.wireless.qa.mobileharness.shared.MobileHarnessLogger;
 import com.google.wireless.qa.mobileharness.shared.api.device.BaseDevice;
 import com.google.wireless.qa.mobileharness.shared.constant.Dimension.Name;
+import com.google.wireless.qa.mobileharness.shared.constant.Dimension.Value;
 import com.google.wireless.qa.mobileharness.shared.constant.DirCommon;
 import com.google.wireless.qa.mobileharness.shared.constant.ExitCode;
 import com.google.wireless.qa.mobileharness.shared.util.DeviceUtil;
@@ -531,6 +533,12 @@ public class LabServer {
 
     // Supported dimensions
 
+    initUsbReverseTetheringHostDimensionAndProperty(
+        systemUtil,
+        new UsbReverseTetheringHostDetector(),
+        LabDimensionManager.getInstance(),
+        hostProperties);
+
     LabDimensionManager.getInstance()
         .getSupportedLocalDimensions()
         .add(Ascii.toLowerCase(Name.HOST_NAME.name()), netUtil.getLocalHostName());
@@ -626,6 +634,25 @@ public class LabServer {
         });
 
     return hostProperties.build();
+  }
+
+  @VisibleForTesting
+  static void initUsbReverseTetheringHostDimensionAndProperty(
+      SystemUtil systemUtil,
+      UsbReverseTetheringHostDetector detector,
+      LabDimensionManager labDimensionManager,
+      HostProperties.Builder hostProperties) {
+    if (systemUtil.isOnLinux() && detector.isHostSupported()) {
+      logger.atInfo().log(
+          "Detected Cuttlefish host networking; exposing %s=%s.",
+          Name.USB_REVERSE_TETHERING.lowerCaseName(), Value.TRUE);
+      labDimensionManager.getSupportedLocalDimensions().add(Name.USB_REVERSE_TETHERING, Value.TRUE);
+      hostProperties.addHostProperty(
+          HostProperty.newBuilder()
+              .setKey(Ascii.toLowerCase(HostPropertyKey.USB_REVERSE_TETHERING.name()))
+              .setValue(Value.TRUE)
+              .build());
+    }
   }
 
   private String getInstanceId() throws MobileHarnessException {
