@@ -16,6 +16,7 @@
 
 package com.google.devtools.mobileharness.infra.lab.controller;
 
+import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static com.google.common.collect.ImmutableSet.toImmutableSet;
@@ -45,6 +46,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * The lab/device config manager which loads configs from config server and change local configs.
@@ -63,6 +65,12 @@ public abstract class DeviceConfigManager implements Runnable {
   private final DeviceIdManager deviceIdManager;
   private final Sleeper sleeper;
   private final Clock clock;
+
+  /**
+   * Serializes config refreshes between the polling loop in {@link #run()} and {@link
+   * #refreshNow()}.
+   */
+  private final ReentrantLock refreshLock = new ReentrantLock();
 
   public DeviceConfigManager(
       LocalDeviceManager localDeviceManager,
@@ -84,21 +92,32 @@ public abstract class DeviceConfigManager implements Runnable {
       // Only refresh configs when ApiConfigV5 is enabled.
       if (apiConfig != null) {
         try {
-          refreshLabConfig();
-        } catch (MobileHarnessException e) {
-          logger.atSevere().withCause(e).log("Failed to refresh lab config.");
-        } catch (Throwable e) {
-          logger.atSevere().withCause(e).log("FATAL ERROR");
-        }
-
-        try {
-          refreshDeviceConfigs();
-        } catch (MobileHarnessException e) {
-          logger.atSevere().withCause(e).log("Failed to refresh device configs.");
+          refreshLock.lockInterruptibly();
         } catch (InterruptedException e) {
+          logger.atSevere().log("Interrupted: %s", e.getMessage());
           Thread.currentThread().interrupt();
-        } catch (Throwable e) {
-          logger.atSevere().withCause(e).log("FATAL ERROR");
+          break;
+        }
+        try {
+          try {
+            refreshLabConfig();
+          } catch (MobileHarnessException e) {
+            logger.atSevere().withCause(e).log("Failed to refresh lab config.");
+          } catch (Throwable e) {
+            logger.atSevere().withCause(e).log("FATAL ERROR");
+          }
+
+          try {
+            refreshDeviceConfigs();
+          } catch (MobileHarnessException e) {
+            logger.atSevere().withCause(e).log("Failed to refresh device configs.");
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          } catch (Throwable e) {
+            logger.atSevere().withCause(e).log("FATAL ERROR");
+          }
+        } finally {
+          refreshLock.unlock();
         }
       }
 
@@ -111,6 +130,32 @@ public abstract class DeviceConfigManager implements Runnable {
         logger.atSevere().log("Interrupted: %s", e.getMessage());
         Thread.currentThread().interrupt();
       }
+    }
+  }
+
+  /**
+   * Refreshes the lab config and the device configs from the config storage now, instead of waiting
+   * for the next polling cycle of {@link #run()}.
+   *
+   * <p>Unlike the polling loop, failures are thrown to the caller. If refreshing the lab config
+   * fails, the device configs are not refreshed.
+   *
+   * <p>It shares a lock with the polling loop, so the two never refresh at the same time. Note that
+   * {@link ApiConfig} notifies its listeners synchronously when device configs change, so the lock
+   * is also held while those listeners run, e.g., while {@code MasterSyncerForDevice} signs up the
+   * devices to the master.
+   *
+   * @throws MobileHarnessException if loading or storing the configs fails
+   * @throws InterruptedException if interrupted while waiting for the lock or refreshing
+   */
+  public void refreshNow() throws MobileHarnessException, InterruptedException {
+    checkState(apiConfig != null, "ApiConfig is not available, so configs cannot be refreshed");
+    refreshLock.lockInterruptibly();
+    try {
+      refreshLabConfig();
+      refreshDeviceConfigs();
+    } finally {
+      refreshLock.unlock();
     }
   }
 
