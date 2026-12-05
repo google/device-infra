@@ -1,0 +1,163 @@
+/*
+ * Copyright 2022 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.google.devtools.mobileharness.shared.util.network;
+
+import static com.google.common.truth.Truth.assertThat;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.junit.runner.RunWith;
+import org.junit.runners.JUnit4;
+
+/** Unit tests for {@link UsbReverseTetheringHostDetector}. */
+@RunWith(JUnit4.class)
+public final class UsbReverseTetheringHostDetectorTest {
+
+  private static final String PROC_NET_UDP_WITH_DHCP =
+      "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout"
+          + " inode ref pointer drops\n"
+          + " 123: 00000000:0043 00000000:0000 07 00000000:00000000 00:00000000 00000000     0"
+          + "        0 12345 2 0000000000000000 0\n";
+
+  private static final String PROC_NET_UDP_WITHOUT_DHCP =
+      "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout"
+          + " inode ref pointer drops\n"
+          + " 123: 00000000:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000     0"
+          + "        0 12345 2 0000000000000000 0\n";
+
+  @Rule public final TemporaryFolder tempFolder = new TemporaryFolder();
+
+  private UsbReverseTetheringHostDetector detector;
+  private Path bridgeDir;
+  private Path flagsPath;
+  private Path ipForwardPath;
+  private Path procNetUdpPath;
+
+  @Before
+  public void setUp() throws Exception {
+    detector = new UsbReverseTetheringHostDetector();
+    Path root = tempFolder.getRoot().toPath();
+    bridgeDir = Files.createDirectory(root.resolve("bridge"));
+    flagsPath = Files.writeString(root.resolve("flags"), "0x1003\n");
+    ipForwardPath = Files.writeString(root.resolve("ip_forward"), "1\n");
+    procNetUdpPath = Files.writeString(root.resolve("udp"), PROC_NET_UDP_WITH_DHCP);
+  }
+
+  @Test
+  public void checkHostSupport_allChecksPass_returnsTrue() {
+    assertThat(
+            detector.checkHostSupport(
+                bridgeDir, flagsPath, ipForwardPath, procNetUdpPath, /* hasInterfaceIpv4= */ true))
+        .isTrue();
+  }
+
+  @Test
+  public void checkHostSupport_missingBridgeDir_returnsFalse() {
+    assertThat(
+            detector.checkHostSupport(
+                tempFolder.getRoot().toPath().resolve("missing_bridge"),
+                flagsPath,
+                ipForwardPath,
+                procNetUdpPath,
+                /* hasInterfaceIpv4= */ true))
+        .isFalse();
+  }
+
+  @Test
+  public void checkHostSupport_bridgeNotUp_returnsFalse() throws Exception {
+    Files.writeString(flagsPath, "0x1002\n");
+
+    assertThat(
+            detector.checkHostSupport(
+                bridgeDir, flagsPath, ipForwardPath, procNetUdpPath, /* hasInterfaceIpv4= */ true))
+        .isFalse();
+  }
+
+  @Test
+  public void checkHostSupport_invalidFlagsFormat_returnsFalse() throws Exception {
+    Files.writeString(flagsPath, "not_a_number\n");
+
+    assertThat(
+            detector.checkHostSupport(
+                bridgeDir, flagsPath, ipForwardPath, procNetUdpPath, /* hasInterfaceIpv4= */ true))
+        .isFalse();
+  }
+
+  @Test
+  public void checkHostSupport_missingIpv4Address_returnsFalse() {
+    assertThat(
+            detector.checkHostSupport(
+                bridgeDir, flagsPath, ipForwardPath, procNetUdpPath, /* hasInterfaceIpv4= */ false))
+        .isFalse();
+  }
+
+  @Test
+  public void checkHostSupport_ipForwardDisabled_returnsFalse() throws Exception {
+    Files.writeString(ipForwardPath, "0\n");
+
+    assertThat(
+            detector.checkHostSupport(
+                bridgeDir, flagsPath, ipForwardPath, procNetUdpPath, /* hasInterfaceIpv4= */ true))
+        .isFalse();
+  }
+
+  @Test
+  public void checkHostSupport_missingDhcpListener_returnsFalse() throws Exception {
+    Files.writeString(procNetUdpPath, PROC_NET_UDP_WITHOUT_DHCP);
+
+    assertThat(
+            detector.checkHostSupport(
+                bridgeDir, flagsPath, ipForwardPath, procNetUdpPath, /* hasInterfaceIpv4= */ true))
+        .isFalse();
+  }
+
+  @Test
+  public void checkHostSupport_remotePort0043Only_returnsFalse() throws Exception {
+    Files.writeString(procNetUdpPath, " 123: 0100007F:0035 0162A8C0:0043 07\n");
+
+    assertThat(
+            detector.checkHostSupport(
+                bridgeDir, flagsPath, ipForwardPath, procNetUdpPath, /* hasInterfaceIpv4= */ true))
+        .isFalse();
+  }
+
+  @Test
+  public void checkHostSupport_lowercaseHexDhcpPort_returnsTrue() throws Exception {
+    Files.writeString(procNetUdpPath, " 123: 0100007f:0043 00000000:0000 07\n");
+
+    assertThat(
+            detector.checkHostSupport(
+                bridgeDir, flagsPath, ipForwardPath, procNetUdpPath, /* hasInterfaceIpv4= */ true))
+        .isTrue();
+  }
+
+  @Test
+  public void checkHostSupport_missingFlagsFile_returnsFalse() {
+    assertThat(
+            detector.checkHostSupport(
+                bridgeDir,
+                tempFolder.getRoot().toPath().resolve("missing_flags"),
+                ipForwardPath,
+                procNetUdpPath,
+                /* hasInterfaceIpv4= */ true))
+        .isFalse();
+  }
+}
