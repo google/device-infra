@@ -19,7 +19,7 @@
       </app-permissions>
     </ng-template>
     <ng-template #wifi>
-      <app-wifi [(wifi)]="config.wifi!" [hostName]="data.hostName" workflow="wizard"></app-wifi>
+      <app-wifi [(wifi)]="config.wifi!" [hostName]="data.hostName ?? ''" workflow="wizard"></app-wifi>
     </ng-template>
     <ng-template #dimensions>
       <app-dimensions
@@ -62,7 +62,7 @@
         (click)="submit()"
       >
         @if (verifying()) {
-          <mat-spinner [diameter]="20" class="wizard-button-spinner"></mat-spinner>
+          <mat-spinner [diameter]="20" class="shared-button-spinner"></mat-spinner>
           Verifying...
         } @else {
           Apply Changes

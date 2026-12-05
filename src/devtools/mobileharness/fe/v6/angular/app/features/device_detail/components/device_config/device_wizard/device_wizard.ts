@@ -1,32 +1,20 @@
-import {CommonModule} from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
   computed,
   inject,
-  OnInit,
   signal,
   TemplateRef,
   viewChild,
 } from '@angular/core';
-import {FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {
   MAT_DIALOG_DATA,
   MatDialog,
   MatDialogModule,
   MatDialogRef,
 } from '@angular/material/dialog';
-import {MatIconModule} from '@angular/material/icon';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
-import {MatStepperModule} from '@angular/material/stepper';
-import {MatTableModule} from '@angular/material/table';
 import {finalize} from 'rxjs/operators';
-
-import {ActionErrorContent} from '@deviceinfra/app/shared/components/action_error_content/action_error_content';
-import {
-  formatErrorDetails,
-  getErrorMessage,
-} from '@deviceinfra/app/shared/utils/error_utils';
 
 import {DEFAULT_DEVICE_CONFIG} from '../../../../../core/constants/device_config_constants';
 import {
@@ -37,6 +25,7 @@ import {
 import {CONFIG_SERVICE} from '../../../../../core/services/config/config_service';
 import {Environment} from '../../../../../core/services/environment';
 import {normalizeDeviceConfig} from '../../../../../core/utils/device_config_utils';
+import {ActionErrorContent} from '../../../../../shared/components/action_error_content/action_error_content';
 import {
   ReviewTable,
   type ReviewTableRow,
@@ -47,9 +36,23 @@ import {
 } from '../../../../../shared/components/config_common/wizard_stepper/wizard_stepper';
 import {Dialog} from '../../../../../shared/components/dialog/dialog';
 import {useConfigDialogActions} from '../../../../../shared/composables/config_dialog_actions';
+import {
+  formatErrorDetails,
+  getErrorMessage,
+} from '../../../../../shared/utils/error_utils';
 import {Dimensions} from '../steps/dimensions/dimensions';
 import {Permissions} from '../steps/permissions/permissions';
 import {Wifi} from '../steps/wifi/wifi';
+
+/** Data passed to the {@link DeviceWizard} dialog. */
+export interface DeviceWizardDialogData {
+  source: string;
+  deviceId: string;
+  config?: DeviceConfig | null;
+  hostName?: string;
+  universe?: string;
+  onSuccess?: () => void;
+}
 
 /**
  * Component for displaying the device configuration wizard dialog.
@@ -59,18 +62,11 @@ import {Wifi} from '../steps/wifi/wifi';
  */
 @Component({
   selector: 'app-device-wizard',
-  standalone: true,
   templateUrl: './device_wizard.ng.html',
   styleUrl: './device_wizard.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
-    FormsModule,
-    ReactiveFormsModule,
     MatDialogModule,
-    MatIconModule,
-    MatStepperModule,
-    MatTableModule,
     MatProgressSpinnerModule,
     WizardStepper,
     Dialog,
@@ -78,12 +74,11 @@ import {Wifi} from '../steps/wifi/wifi';
     Wifi,
     Dimensions,
     ReviewTable,
-    ActionErrorContent,
   ],
 })
-export class DeviceWizard implements OnInit {
-  readonly data = inject(MAT_DIALOG_DATA);
-  readonly configService = inject(CONFIG_SERVICE);
+export class DeviceWizard {
+  readonly data = inject<DeviceWizardDialogData>(MAT_DIALOG_DATA);
+  private readonly configService = inject(CONFIG_SERVICE);
   private readonly dialog = inject(MatDialog);
   private readonly dialogRef = inject(MatDialogRef<DeviceWizard>);
   private readonly environment = inject(Environment);
@@ -153,9 +148,12 @@ export class DeviceWizard implements OnInit {
   verifying = signal<boolean>(false);
   applyChangesDisabled = signal<boolean>(true);
 
-  ngOnInit() {
+  constructor() {
+    // A copied configuration goes straight to review, so it is loaded and its
+    // review table is built here. A new configuration builds the table when
+    // the review step is reached.
     if (this.data.source === 'copy') {
-      this.config = normalizeDeviceConfig(this.data.config);
+      this.config = normalizeDeviceConfig(this.data.config ?? null);
       this.covertToReviewTable();
     }
   }
@@ -292,16 +290,17 @@ export class DeviceWizard implements OnInit {
           }
         }),
       )
-      .subscribe(
-        (result) => {
+      .subscribe({
+        next: (result) => {
           if (!result.success) {
             this.dialogActions.error(result.error?.code);
             return;
           }
 
+          this.data.onSuccess?.();
           this.dialogActions.success({showPermissionsHint: true});
         },
-        (err) => {
+        error: (err) => {
           // Use ActionErrorContent to display detailed error messages (e.g., specific section with
           // invalid user IDs) to the user with structured layout.
           this.dialog.open(ActionErrorContent, {
@@ -312,6 +311,6 @@ export class DeviceWizard implements OnInit {
             },
           });
         },
-      );
+      });
   }
 }

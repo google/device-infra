@@ -114,7 +114,8 @@ enum HealthState {
   IDLE_BUT_QUARANTINED = 7 [deprecated = true];
 }
 
-// Presentation intent for the Health & Activity card.
+// Presentation intent of a device's health, for the Health & Activity card of
+// the device page and the Device Breakdown of the host page.
 //
 // This is a pure presentation signal: the frontend maps each value to an
 // icon/color/spin treatment. It intentionally carries no business semantics.

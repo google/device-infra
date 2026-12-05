@@ -32,6 +32,7 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInf
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery;
 import com.google.devtools.mobileharness.fe.v6.service.device.handlers.DeviceActionsBuilder;
 import com.google.devtools.mobileharness.fe.v6.service.device.handlers.HealthAndActivityBuilder;
+import com.google.devtools.mobileharness.fe.v6.service.host.util.DeviceHealthBreakdowns;
 import com.google.devtools.mobileharness.fe.v6.service.proto.common.DeviceDimension;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.DeviceActions;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.DeviceType;
@@ -96,13 +97,17 @@ public final class GetHostDeviceSummariesHandler {
 
   private GetHostDeviceSummariesResponse processLabInfoResponse(
       GetLabInfoResponse response, UniverseScope universe) {
-    ImmutableList<DeviceSummary> deviceSummaries =
+    ImmutableList<DeviceInfo> deviceInfos =
         response.getLabQueryResult().getLabView().getLabDataList().stream()
             .flatMap(labData -> labData.getDeviceList().getDeviceInfoList().stream())
+            .collect(toImmutableList());
+    ImmutableList<DeviceSummary> deviceSummaries =
+        deviceInfos.stream()
             .map(deviceInfo -> createDeviceSummary(deviceInfo, universe))
             .collect(toImmutableList());
     return GetHostDeviceSummariesResponse.newBuilder()
         .addAllDeviceSummaries(deviceSummaries)
+        .setHealthBreakdown(DeviceHealthBreakdowns.create(deviceInfos))
         .build();
   }
 

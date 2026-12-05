@@ -1,6 +1,6 @@
 @use '@angular/material' as mat;
 @use '../../../../shared/styles/bulk_config_menu';
-@use '../../../../shared/styles/overview.scss' as overview;
+@use '../../../../shared/styles/overview';
 
 :host {
   font-family: overview.$labconsole-font;
@@ -80,7 +80,6 @@
     background-color: #e0e0e0;
     color: #3c4043;
     display: inline-block;
-    align-items: center;
     padding: 4px 10px;
     border-radius: 8px;
     font-size: 0.8rem;
@@ -92,6 +91,23 @@
       background-color: #e6f4ea; // Material Soft Green
       color: #137333; // Deep Emerald Font
       border: 1px solid #ceead6;
+    }
+  }
+}
+
+// The Device Breakdown row below the Overview fields. Its dt column lines up
+// with the fields above, and it stacks the label above the bar when the card is
+// too narrow for both on one line.
+.device-breakdown-section {
+  container-type: inline-size;
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid #e0e0e0;
+
+  @container (max-width: 600px) {
+    .grid-tight {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: 0.5rem;
     }
   }
 }
@@ -131,6 +147,12 @@
       track-color: #e8f0fe,
     )
   );
+
+  // While the devices reload, the bar lies over the top padding of the rows
+  // that stay below it, so the rows do not move when it comes and goes.
+  + .info-card-content {
+    margin-top: -4px;
+  }
 }
 
 .missing-daemon-callout {
@@ -301,94 +323,7 @@
   padding: 0 0.25rem;
 }
 
-// Styles for Pass Through Flags inline editing
-.flags-edit-container {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  flex-grow: 1;
-}
-
-.flags-textarea {
-  font-size: 0.875rem;
-  background-color: #fff;
-  padding: 0.75rem 1rem;
-  border-radius: 0.5rem;
-  border: 1px solid #bdc1c6;
-  width: 100%;
-  box-sizing: border-box;
-  transition:
-    border-color 0.2s,
-    box-shadow 0.2s;
-  resize: vertical;
-  min-height: 80px;
-
-  &:focus {
-    outline: none;
-    border-color: #1a73e8;
-    box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.3);
-  }
-}
-
-.flags-edit-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
-  align-items: center;
-}
-
-.flags-edit-button {
-  padding: 6px 16px;
-  border-radius: 16px;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  border: 1px solid transparent;
-  cursor: pointer;
-  transition: background-color 0.2s;
-
-  &:disabled {
-    cursor: not-allowed;
-    opacity: 0.6;
-  }
-
-  &.cancel {
-    background-color: transparent;
-    color: #5f6368;
-    border: 1px solid #e0e0e0;
-    &:hover:not(:disabled) {
-      background-color: #f1f3f4;
-    }
-  }
-  &.save {
-    // background-color: #1a73e8;
-    // color: white;
-    background-color: #e8f0fe;
-    color: #1967d2;
-    border: 1px solid #e0e0e0;
-
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-
-    &:hover:not(:disabled) {
-      background-color: #d2e3fc;
-      box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-    }
-
-    .button-spinner {
-      width: 1rem;
-      height: 1rem;
-      margin-right: 0.375rem;
-    }
-  }
-}
-
 // styles for device table
-.device-list-container {
-  min-height: 5rem;
-}
-
 .device-table-toolbar {
   height: 3rem;
   margin-bottom: 1rem;
@@ -420,12 +355,6 @@
         font-weight: 500;
         font-size: 0.875rem;
         line-height: 1.25rem;
-      }
-
-      .actions-container {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.5rem;
       }
 
       .separator {
@@ -470,7 +399,7 @@
         span {
           font-weight: 500;
           font-size: 0.8125rem;
-          font-family: Arial;
+          font-family: Arial, sans-serif;
           color: #1967d2;
           line-height: 1rem;
           letter-spacing: normal;
@@ -511,7 +440,6 @@
 .device-table-container {
   width: 100%;
   max-height: overview.$entity-table-max-height;
-  // min-height: 300px;
   overflow-x: auto;
   border: 1px solid #e5e7eb;
   border-radius: 0.5rem;
@@ -528,7 +456,7 @@
   }
 
   .sticky-header {
-    background-color: rgb(243, 244, 246);
+    background-color: #f3f4f6;
   }
 
   .sticky-start-header,
@@ -551,14 +479,6 @@
     color: #5f6368;
     cursor: help;
   }
-
-  // .sticky-start {
-  //   box-shadow: inset -1px 0 #e5e7eb;
-  // }
-
-  // .sticky-end {
-  //   box-shadow: inset 1px 0 #e5e7eb;
-  // }
 
   .mat-column-select {
     padding: 0 12px;
@@ -596,40 +516,6 @@
 
   .device-error-button {
     @include overview.device-error-button;
-  }
-
-  // styles for type/status column
-  .type-chip-wrapper {
-    display: flex;
-    align-items: center;
-  }
-
-  .type-count {
-    font-size: 0.75rem;
-    line-height: 1rem;
-    margin-left: 0.25rem;
-    color: #6b7280;
-  }
-
-  ::ng-deep .type-chip-more {
-    display: inline-flex;
-    align-items: center;
-    padding: 4px 10px;
-    border-radius: 6px;
-    font-size: 0.8rem;
-    font-weight: 500;
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    border: 1px solid #e0e0e0;
-    color: #3c4043;
-    font-family: inherit;
-    margin-left: 4px;
-    background-color: transparent;
-
-    &:hover {
-      background-color: #e9ecef;
-    }
   }
 
   .mat-column-actions {
@@ -711,38 +597,6 @@
     width: 100%;
     background-color: transparent;
 
-    th.mat-header-cell {
-      padding: 0.75rem;
-      text-align: left;
-      font-size: 0.8rem;
-      font-weight: 600;
-      color: #475569;
-      text-transform: none;
-      letter-spacing: normal;
-      background-color: transparent;
-      border-bottom: 1px solid #e2e8f0;
-    }
-
-    td.mat-cell {
-      padding: 0.75rem;
-      vertical-align: top;
-      border-bottom: 1px solid #f1f5f9;
-      font-size: 0.875rem;
-      color: #334155;
-    }
-
-    tr:last-child td.mat-cell {
-      border-bottom: 0;
-    }
-
-    tr.mat-row {
-      transition: background-color 0.15s ease-in-out;
-
-      &:hover {
-        background-color: #eef4ff;
-      }
-    }
-
     .sub-device-id {
       font-family: 'Roboto Mono', monospace;
       font-size: 0.8rem;
@@ -769,38 +623,9 @@
     }
   }
 
-  .sub-device-dims {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-
   .hide-action-column {
     max-width: 0;
     padding: 0;
-  }
-
-  ::ng-deep .sub-device-dim-chip {
-    display: inline-block;
-    background-color: #e8f0fe;
-    color: #1967d2;
-    padding: 2px 8px;
-    border-radius: 6px;
-    font-size: 0.75rem;
-    line-height: 1.4;
-    font-family: 'Roboto Mono', monospace;
-    border: none;
-
-    &.more {
-      background-color: #bfdbfe;
-      color: #1e40af;
-      font-weight: 500;
-      cursor: pointer;
-
-      &:hover {
-        background-color: #93c5fd;
-      }
-    }
   }
 }
 
@@ -864,22 +689,9 @@
   }
 }
 
-.hidden-button {
-  display: none;
-}
-
-.tooltip-wrapper {
-  display: inline-flex;
-}
-
-.tooltip-wrapper-menu {
-  display: block;
-  width: 100%;
-}
-
 @include bulk_config_menu.configure-dropdown-menu();
 
-#lab-server .operation-button {
+.lab-server-card .operation-button {
   flex-wrap: wrap;
   justify-content: flex-end;
 }
@@ -890,12 +702,12 @@
     gap: 0.75rem 1rem;
   }
 
-  #lab-server ::ng-deep .panel-header {
+  .lab-server-card ::ng-deep .panel-header {
     flex-wrap: wrap;
     gap: 0.5rem 0.75rem;
   }
 
-  #lab-server .operation-button {
+  .lab-server-card .operation-button {
     gap: 0.375rem;
   }
 

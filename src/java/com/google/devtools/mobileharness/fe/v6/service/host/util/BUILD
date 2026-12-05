@@ -69,6 +69,19 @@ java_library(
 )
 
 java_library(
+    name = "device_health_breakdowns",
+    srcs = ["DeviceHealthBreakdowns.java"],
+    deps = [
+        "//src/devtools/mobileharness/api/model/proto:device_java_proto",
+        "//src/devtools/mobileharness/api/query/proto:lab_query_java_proto",
+        "//src/devtools/mobileharness/fe/v6/service/proto/device:device_resources_java_proto",
+        "//src/devtools/mobileharness/fe/v6/service/proto/host:host_resources_java_proto",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/device/util:device_health",
+        "@maven//:com_google_guava_guava",
+    ],
+)
+
+java_library(
     name = "host_version_util",
     srcs = ["HostVersionUtil.java"],
     deps = [
