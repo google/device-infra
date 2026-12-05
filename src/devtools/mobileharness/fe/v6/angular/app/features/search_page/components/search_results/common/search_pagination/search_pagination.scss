@@ -1,5 +1,9 @@
 @use '@angular/material' as mat;
 
+// Width of the page size field: fits a four-digit size (5000), so the field
+// keeps its width when the page size changes. Its menu is never narrower.
+$page-size-field-min-width: 64px;
+
 :host {
   display: block;
   width: 100%;
@@ -30,15 +34,16 @@
     }
 
     .rt-page-size {
-      height: 28px;
-      min-width: 56px;
-      padding: 0 6px;
-
       @include mat.select-overrides(
         (
           trigger-text-size: 0.75rem,
         )
       );
+
+      ::ng-deep .mat-mdc-select-trigger {
+        min-width: 56px;
+        padding: 0 6px;
+      }
     }
 
     .rt-btn-text {
@@ -64,49 +69,40 @@
   font-size: 0.8125rem;
 }
 
+// The page size field. Outside a form field, MatSelect anchors its menu to
+// `.mat-mdc-select-trigger`, so the outline, padding and height go on the
+// trigger rather than on the host: that keeps the menu's left edge on the
+// field's left edge.
 .rt-page-size {
   width: auto;
-  min-width: 56px;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid #c4c7c5;
-  border-radius: 6px;
-  background-color: #fff;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  box-sizing: border-box;
 
   @include mat.select-overrides(
     (
       trigger-text-size: 0.8125rem,
       enabled-trigger-text-color: #1f1f1f,
+      enabled-arrow-color: #444746,
     )
   );
 
-  ::ng-deep {
-    .mat-select-trigger {
-      display: flex;
-      align-items: center;
-      height: 100%;
-      width: 100%;
-    }
-
-    .mat-select-arrow-wrapper {
-      transform: none;
-      margin-left: 4px;
-    }
-
-    .mat-select-arrow {
-      color: #444746;
-    }
+  ::ng-deep .mat-mdc-select-trigger {
+    min-width: $page-size-field-min-width;
+    height: 28px;
+    gap: 4px;
+    padding: 0 8px;
+    border: 1px solid #c4c7c5;
+    border-radius: 6px;
+    background-color: #fff;
   }
 
-  &:hover {
+  &:hover ::ng-deep .mat-mdc-select-trigger {
     border-color: #747775;
     background-color: rgba(0, 0, 0, 0.02);
   }
 
-  &:focus-within {
+  &:focus-within ::ng-deep .mat-mdc-select-trigger {
     border-color: #0b57d0;
   }
 }
@@ -214,10 +210,14 @@
   }
 }
 
+// The page size menu. The template sets `panelWidth` to null, so the menu is as
+// wide as its longest option (scrollbar included) instead of copying the
+// field's width, and never narrower than the field.
 ::ng-deep .rt-page-size-panel {
   @include mat.select-overrides(
     (
       panel-background-color: #fff,
+      container-elevation-shadow: 0 4px 12px rgba(0, 0, 0, 0.15),
     )
   );
 
@@ -231,24 +231,19 @@
   );
 
   border: 1px solid #c4c7c5;
-  border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  padding: 4px 0;
-  min-width: 80px;
+  min-width: $page-size-field-min-width;
 
-  .mat-option {
+  // Matches Material's `div.mat-mdc-select-panel` specificity. The taller
+  // max-height shows every page size (8 rows of 36px) without scrolling.
+  &.mat-mdc-select-panel {
+    max-height: 320px;
+    padding: 4px 0;
+  }
+
+  .mat-mdc-option {
     min-height: 36px;
-    height: 36px;
     padding: 0 12px;
     border-radius: 4px;
     margin: 0 4px;
-
-    &.mat-selected {
-      font-weight: 600;
-    }
-
-    .mat-pseudo-checkbox {
-      display: none;
-    }
   }
 }
