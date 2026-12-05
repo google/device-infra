@@ -48,3 +48,30 @@ java_library(
         "@maven//:javax_inject_jsr330_api",
     ],
 )
+
+java_library(
+    name = "oss_device_ops_stub_provider",
+    srcs = ["OssDeviceOpsStubProvider.java"],
+    visibility = [
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/shared:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/fe/v6/service/device/provider:__pkg__",
+    ],
+    deps = [
+        ":provider",
+        "//src/devtools/mobileharness/api/model/proto:lab_java_proto",
+        "//src/devtools/mobileharness/api/query/proto:filter_java_proto",
+        "//src/devtools/mobileharness/api/query/proto:lab_query_java_proto",
+        "//src/devtools/mobileharness/shared/labinfo/proto:lab_info_service_java_proto",
+        "//src/java/com/google/devtools/common/metrics/stability/rpc:exception",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/shared/providers:lab_info_provider",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/util",
+        "//src/java/com/google/devtools/mobileharness/infra/client/api/util/stub:stub_utils",
+        "//src/java/com/google/devtools/mobileharness/infra/lab/rpc/stub:device_ops",
+        "//src/java/com/google/devtools/mobileharness/infra/lab/rpc/stub/grpc:device_ops_grpc_stub",
+        "//src/java/com/google/devtools/mobileharness/shared/util/comm/stub:channel_factory",
+        "//src/java/com/google/devtools/mobileharness/shared/util/comm/stub:channel_manager",
+        "//src/java/com/google/wireless/qa/mobileharness/lab/proto:device_ops_serv_java_proto",
+        "@maven//:com_google_guava_guava",
+        "@maven//:javax_inject_jsr330_api",
+    ],
+)

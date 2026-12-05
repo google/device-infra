@@ -1,0 +1,566 @@
+/*
+ * Copyright 2022 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.google.devtools.mobileharness.infra.lab.rpc.service;
+
+import static com.google.common.base.Strings.isNullOrEmpty;
+import static com.google.devtools.mobileharness.shared.util.command.LineCallback.does;
+
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
+import com.google.common.flogger.FluentLogger;
+import com.google.common.util.concurrent.MoreExecutors;
+import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
+import com.google.devtools.deviceinfra.platform.android.sdk.fastboot.Fastboot;
+import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
+import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
+import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.infra.controller.device.LocalDeviceManager;
+import com.google.devtools.mobileharness.infra.controller.device.LocalDeviceRunner;
+import com.google.devtools.mobileharness.infra.lab.controller.DeviceConfigManager;
+import com.google.devtools.mobileharness.shared.util.command.Command;
+import com.google.devtools.mobileharness.shared.util.command.CommandExecutor;
+import com.google.devtools.mobileharness.shared.util.command.CommandResult;
+import com.google.devtools.mobileharness.shared.util.concurrent.ThreadPools;
+import com.google.devtools.mobileharness.shared.util.system.SystemUtil;
+import com.google.devtools.mobileharness.shared.util.time.Sleeper;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.CommandExecutionResult;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.DevicePrepareResult;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoRequest.GetDeviceDebugInfoCommand;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoResponse;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceLogRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceLogResponse;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesResponse;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.RunTroubleshootScriptRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.RunTroubleshootScriptResponse;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.TakeScreenshotRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.TakeScreenshotResponse;
+import com.google.wireless.qa.mobileharness.shared.api.device.Device;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Executor;
+import javax.annotation.Nullable;
+
+/**
+ * The service logic class for MobileHarness FE to take screenshot on device. It is used to create
+ * RPC service for Stubby and gRPC.
+ */
+public class DeviceOpsServiceImpl {
+  /** Logger for this service. */
+  private static final FluentLogger logger = FluentLogger.forEnclosingClass();
+
+  /** For taking screen shot service, the response shouldn't take too long. */
+  private static final Duration DEFAULT_COMMAND_TIMEOUT = Duration.ofSeconds(20);
+
+  /** Default image file type for the screen shot result. */
+  private static final String DEFAULT_IMAGE_TYPE = "png";
+
+  /**
+   * Supported images types for Google Chrome. Reference:
+   * https://en.wikipedia.org/wiki/Comparison_of_web_browsers#Image_format_support.
+   */
+  private static final ImmutableSet<String> CHROME_SUPPORTED_IMAGE_FILE_TYPES =
+      ImmutableSet.of(
+          "image/png",
+          "image/jpeg",
+          "image/webp",
+          "image/gif",
+          "image/pdf",
+          "image/2d canvas",
+          "image/xbm",
+          "image/bmp",
+          "image/ico");
+
+  private static final ImmutableMap<GetDeviceDebugInfoCommand, List<String>>
+      COMMAND_ENUM_TO_STRING_ARRAY =
+          ImmutableMap.<GetDeviceDebugInfoCommand, List<String>>builder()
+              .put(GetDeviceDebugInfoCommand.WHICH_ADB, ImmutableList.of("which", "adb"))
+              .put(GetDeviceDebugInfoCommand.ADB, ImmutableList.of("adb", "devices", "-l"))
+              .put(GetDeviceDebugInfoCommand.FASTBOOT, ImmutableList.of("fastboot", "devices"))
+              .put(GetDeviceDebugInfoCommand.LSUSB, ImmutableList.of("lsusb"))
+              .put(GetDeviceDebugInfoCommand.NDM, ImmutableList.of("ndm", "devices"))
+              .put(GetDeviceDebugInfoCommand.NDM_VERSION, ImmutableList.of("ndm", "-v"))
+              .put(
+                  GetDeviceDebugInfoCommand.USB_DEVICE_DETECTOR,
+                  ImmutableList.of("usb_device_detector", "--gid=", "--uid=", "--minloglevel=2"))
+              .put(GetDeviceDebugInfoCommand.IP_LINK_SHOW, ImmutableList.of("ip", "link", "show"))
+              .put(
+                  GetDeviceDebugInfoCommand.PS,
+                  ImmutableList.of(
+                      "/bin/sh",
+                      "-c",
+                      "ps xao pid,ppid,pgid,command | grep -E 'mobileharness|udcluster'"))
+              .put(GetDeviceDebugInfoCommand.ARP_SHOW, ImmutableList.of("arp", "-a"))
+              .put(GetDeviceDebugInfoCommand.IFCONFIG, ImmutableList.of("ifconfig"))
+              .put(
+                  GetDeviceDebugInfoCommand.IDEVICEMODECTL_LIST,
+                  ImmutableList.of("idevicedevmodectl", "list"))
+              .buildOrThrow();
+
+  /** Attempts to refresh configs for a prepare request before giving up the request. */
+  private static final int MAX_REFRESH_CONFIG_ATTEMPTS = 3;
+
+  /** Wait time before the first retry of refreshing configs; doubled for each later retry. */
+  private static final Duration INITIAL_REFRESH_CONFIG_BACKOFF = Duration.ofSeconds(2);
+
+  /** Device manager for managing and controlling all devices. */
+  private final LocalDeviceManager deviceManager;
+
+  /** Pulls configs before preparing devices on request, or null if it is not enabled. */
+  @Nullable private final DeviceConfigManager deviceConfigManager;
+
+  /** Runs the background task of each prepare request. */
+  private final Executor prepareRequestExecutor;
+
+  private final Sleeper sleeper;
+
+  private final CommandExecutor commandExecutor;
+
+  /** Maps binary name to the absolute path. */
+  ImmutableMap<String, String> binaryPathMap;
+
+  /** Do initialization only once before the first instance is created. */
+  private static class LazyInitializer {
+    private static final String ADB_PATH;
+    private static final String FASTBOOT_PATH;
+    private static final String NDM_PATH;
+    private static final String USB_DEVICE_DETECTOR_PATH;
+    private static final String IDEVICEBIN_PATH;
+
+    static ImmutableMap<String, String> getBinaryPathMap() {
+      return ImmutableMap.of(
+          "adb",
+          ADB_PATH,
+          "fastboot",
+          FASTBOOT_PATH,
+          "ndm",
+          NDM_PATH,
+          "usb_device_detector",
+          USB_DEVICE_DETECTOR_PATH,
+          "idevicedevmodectl",
+          // Keeps it empty if the idevice binary directory is unknown, so getBinaryPath() fails.
+          IDEVICEBIN_PATH.isEmpty() ? "" : IDEVICEBIN_PATH + "/idevicedevmodectl");
+    }
+
+    static {
+      ADB_PATH = new Adb().getAdbPath();
+      FASTBOOT_PATH = new Fastboot().getFastbootPath();
+      NDM_PATH = "";
+      USB_DEVICE_DETECTOR_PATH = "";
+      IDEVICEBIN_PATH = "";
+    }
+  }
+
+  public DeviceOpsServiceImpl(LocalDeviceManager deviceManager) {
+    this(deviceManager, (DeviceConfigManager) null);
+  }
+
+  /**
+   * @param deviceConfigManager pulls configs before preparing devices on request; null if it is not
+   *     enabled, in which case {@link #prepareDevices} fails
+   */
+  public DeviceOpsServiceImpl(
+      LocalDeviceManager deviceManager, @Nullable DeviceConfigManager deviceConfigManager) {
+    this(
+        deviceManager,
+        deviceConfigManager,
+        new CommandExecutor(),
+        ThreadPools.createStandardThreadPoolWithMaxSize(
+            "prepare-devices-request", /* maximumPoolSize= */ 1),
+        Sleeper.defaultSleeper());
+  }
+
+  @VisibleForTesting
+  DeviceOpsServiceImpl(LocalDeviceManager deviceManager, CommandExecutor commandExecutor) {
+    this(
+        deviceManager,
+        /* deviceConfigManager= */ null,
+        commandExecutor,
+        MoreExecutors.directExecutor(),
+        Sleeper.noOpSleeper());
+  }
+
+  @VisibleForTesting
+  DeviceOpsServiceImpl(
+      LocalDeviceManager deviceManager,
+      @Nullable DeviceConfigManager deviceConfigManager,
+      CommandExecutor commandExecutor,
+      Executor prepareRequestExecutor,
+      Sleeper sleeper) {
+    this.deviceManager = deviceManager;
+    this.deviceConfigManager = deviceConfigManager;
+    this.commandExecutor = commandExecutor;
+    this.prepareRequestExecutor = prepareRequestExecutor;
+    this.sleeper = sleeper;
+  }
+
+  @VisibleForTesting
+  String getBinaryPath(String alias) throws MobileHarnessException {
+    ImmutableMap<String, String> binaryPathMap = LazyInitializer.getBinaryPathMap();
+    if (!binaryPathMap.containsKey(alias)) {
+      return alias;
+    }
+    String binaryPath = binaryPathMap.get(alias);
+    if (isNullOrEmpty(binaryPath)) {
+      throw new MobileHarnessException(
+          BasicErrorId.COMMAND_EXEC_FAIL, "Failed to get binary path of " + alias);
+    }
+    return binaryPath;
+  }
+
+  public GetDeviceDebugInfoResponse getDeviceDebugInfo(GetDeviceDebugInfoRequest req)
+      throws MobileHarnessException {
+    GetDeviceDebugInfoResponse.Builder responseBuilder = GetDeviceDebugInfoResponse.newBuilder();
+
+    Set<GetDeviceDebugInfoCommand> commandSet;
+    if (req.getCommandList().contains(GetDeviceDebugInfoCommand.ALL)) {
+      commandSet = EnumSet.allOf(GetDeviceDebugInfoCommand.class);
+      commandSet.remove(GetDeviceDebugInfoCommand.ALL);
+      commandSet.remove(GetDeviceDebugInfoCommand.UNKNOWN);
+    } else {
+      commandSet = ImmutableSet.copyOf(req.getCommandList());
+    }
+    for (GetDeviceDebugInfoCommand commandEnum : commandSet) {
+      CommandExecutionResult.Builder resultBuilder = CommandExecutionResult.newBuilder();
+      if (!COMMAND_ENUM_TO_STRING_ARRAY.containsKey(commandEnum)) {
+        resultBuilder.setStderr("Unimplemented Command: " + commandEnum);
+        responseBuilder.addDeviceDebugInfo(resultBuilder);
+        continue;
+      }
+      List<String> commandAndArgs = COMMAND_ENUM_TO_STRING_ARRAY.get(commandEnum);
+      resultBuilder.setCommand(String.join(" ", commandAndArgs));
+      try {
+        String command = getBinaryPath(commandAndArgs.get(0));
+        List<String> args =
+            commandAndArgs.size() > 1
+                ? commandAndArgs.subList(1, commandAndArgs.size())
+                : ImmutableList.of();
+        CommandResult result =
+            this.commandExecutor.exec(Command.of(command, args).timeout(DEFAULT_COMMAND_TIMEOUT));
+        resultBuilder.setStdout(result.stdout()).setStderr(result.stderr());
+      } catch (MobileHarnessException e) {
+        resultBuilder.setStderr(e.toString());
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new MobileHarnessException(
+            BasicErrorId.COMMAND_EXEC_FAIL, "Failed to execute command ", e);
+      }
+      responseBuilder.addDeviceDebugInfo(resultBuilder);
+    }
+    return responseBuilder.build();
+  }
+
+  public TakeScreenshotResponse takeScreenshot(TakeScreenshotRequest req)
+      throws MobileHarnessException {
+    // Makes sure the device exists.
+    String deviceId = req.getDeviceId();
+    LocalDeviceRunner deviceRunner = deviceManager.getLocalDeviceRunner(deviceId);
+    if (deviceRunner == null) {
+      String errMsg = String.format("Local device runner for device %s does not exist", deviceId);
+      logger.atWarning().log("%s", errMsg);
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_DEVICE_OPS_TAKE_SCREENSHOT_DEVICE_NOT_FOUND, errMsg);
+    }
+    Device device = deviceRunner.getDevice();
+
+    // Takes screenshot on the given device.
+    String screenShotFilePath;
+    try {
+      screenShotFilePath = device.takeScreenshot();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_DEVICE_OPS_TAKE_SCREENSHOT_INTERRUPTED,
+          "Interrupted when taking screenshot");
+    } catch (MobileHarnessException e) {
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_DEVICE_OPS_TAKE_SCREENSHOT_ERROR,
+          "Failed to take screenshot of device",
+          e);
+    }
+
+    try {
+      screenShotFilePath = convertImage(screenShotFilePath);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_DEVICE_OPS_TAKE_SCREENSHOT_INTERRUPTED,
+          "Interrupted when converting image");
+    }
+
+    // Return the absolute file path directly. Callers can use CloudFileTransfer to fetch
+    // the file by its local path on this lab server.
+    logger.atInfo().log("Takes screen shot on %s, file path: %s", deviceId, screenShotFilePath);
+    return TakeScreenshotResponse.newBuilder().addScreenshotUrl(screenShotFilePath).build();
+  }
+
+  public GetDeviceLogResponse getDeviceLog(GetDeviceLogRequest getDeviceLogRequest)
+      throws MobileHarnessException {
+    String deviceId = getDeviceLogRequest.getDeviceId();
+    LocalDeviceRunner deviceRunner = deviceManager.getLocalDeviceRunner(deviceId);
+    if (deviceRunner == null) {
+      String errMsg = String.format("Local device runner for device %s does not exist", deviceId);
+      logger.atWarning().log("%s", errMsg);
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_DEVICE_OPS_GET_DEVICE_LOG_DEVICE_NOT_FOUND, errMsg);
+    }
+    try {
+      String deviceLogUrl =
+          deviceRunner.getDevice().getDeviceLog(getDeviceLogRequest.getDeviceLogType());
+      return GetDeviceLogResponse.newBuilder().setDeviceLogUrl(deviceLogUrl).build();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_DEVICE_OPS_TAKE_SCREENSHOT_INTERRUPTED,
+          "Interrupted when getting device log");
+    } catch (MobileHarnessException e) {
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_DEVICE_OPS_GET_DEVICE_LOG_ERROR, "Failed to get device log", e);
+    }
+  }
+
+  /**
+   * Checks the file type for the given image file, if it's not the chrome supported type, will
+   * change it to default image type by shell commands in different OS.
+   *
+   * @throws MobileHarnessException if failed to detect the file type for the given image or execute
+   *     the convert command for the file
+   * @return the file path of converted image, if there's no need to convert the image, will return
+   *     the original one
+   */
+  private String convertImage(String originalImagePath)
+      throws MobileHarnessException, InterruptedException {
+    String fileType;
+    try {
+      fileType = Files.probeContentType(Path.of(originalImagePath));
+    } catch (IOException e) {
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_DEVICE_OPS_TAKE_SCREENSHOT_UNKNOWN_FORMAT,
+          String.format("Failed to get type for file %s", originalImagePath),
+          e);
+    }
+
+    // If it fails to probe the content type of a .png suffixed file in some corner cases, assumes
+    // it's a png file and returns directly.
+    if (fileType == null && originalImagePath.endsWith("." + DEFAULT_IMAGE_TYPE)) {
+      return originalImagePath;
+    }
+
+    if (CHROME_SUPPORTED_IMAGE_FILE_TYPES.contains(fileType)) {
+      return originalImagePath;
+    }
+
+    // If the type of the screen shot file isn't supported in FE server, tries to use command line
+    // tool to convert the file to the supported type {@code DEFAULT_IMAGE_TYPE}.
+    String convertFilePath =
+        originalImagePath.substring(0, originalImagePath.lastIndexOf("."))
+            + "."
+            + DEFAULT_IMAGE_TYPE;
+    List<String> commandParts = new ArrayList<>();
+    if (new SystemUtil().isOnMac()) {
+      commandParts.add("sips");
+      commandParts.add("-s");
+      commandParts.add("format");
+      commandParts.add(DEFAULT_IMAGE_TYPE);
+      commandParts.add(originalImagePath);
+      commandParts.add("--out");
+      commandParts.add(convertFilePath);
+    } else if (new SystemUtil().isOnLinux()) {
+      commandParts.add("mogrify");
+      commandParts.add("-format");
+      commandParts.add(DEFAULT_IMAGE_TYPE);
+      commandParts.add(originalImagePath);
+    } else {
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_DEVICE_OPS_TAKE_SCREENSHOT_UNSUPPORTED_FORMAT,
+          String.format(
+              "File type %s for the image file isn't supported by MH FE, failed to "
+                  + "convert the file because the unknown os system %s",
+              fileType, new SystemUtil().getOsName()));
+    }
+    try {
+      commandExecutor.exec(Command.of(commandParts).timeout(DEFAULT_COMMAND_TIMEOUT));
+    } catch (MobileHarnessException e) {
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_DEVICE_OPS_TAKE_SCREENSHOT_CONVERTING_ERROR,
+          String.format(
+              "Failed to convert file %s's type from %s to %s",
+              originalImagePath, fileType, DEFAULT_IMAGE_TYPE),
+          e);
+    }
+    return convertFilePath;
+  }
+
+  public RunTroubleshootScriptResponse runTroubleshootScript(RunTroubleshootScriptRequest req)
+      throws MobileHarnessException, InterruptedException {
+    String scriptPath =
+        switch (req.getScript()) {
+          case RESET_USB_HUB -> getResetUsbHubScriptPath();
+          default ->
+              throw new MobileHarnessException(
+                  BasicErrorId.COMMAND_EXEC_FAIL,
+                  "Unsupported troubleshoot script: " + req.getScript());
+        };
+
+    // Make sure the script is executable
+    Path path = Path.of(scriptPath);
+    if (!Files.isExecutable(path)) {
+      try {
+        commandExecutor.exec(Command.of("chmod", "+x", scriptPath));
+      } catch (MobileHarnessException e) {
+        logger.atWarning().withCause(e).log("Failed to chmod +x on script: %s", scriptPath);
+      }
+    }
+
+    // Prefix each line so the two logical streams stay separable, and so an operator scanning
+    // the lab server log for a specific script can find every line with one grep.
+    String tag = "[troubleshoot-script:" + req.getScript().name() + "]";
+    try {
+      CommandResult result =
+          commandExecutor.exec(
+              Command.of(scriptPath)
+                  .timeout(Duration.ofMinutes(3))
+                  .onStdout(does(line -> logger.atInfo().log("%s %s", tag, line)))
+                  .onStderr(does(line -> logger.atWarning().log("%s %s", tag, line))));
+      return RunTroubleshootScriptResponse.newBuilder()
+          .setExitCode(result.exitCode())
+          .setStdout(result.stdout())
+          .setStderr(result.stderr())
+          .build();
+    } catch (MobileHarnessException e) {
+      throw new MobileHarnessException(
+          BasicErrorId.COMMAND_EXEC_FAIL,
+          "Failed to execute troubleshoot script: " + req.getScript(),
+          e);
+    }
+  }
+
+  /** Returns the path of the RESET_USB_HUB script after checking that it can run now. */
+  private String getResetUsbHubScriptPath() throws MobileHarnessException, InterruptedException {
+    throw new MobileHarnessException(
+        BasicErrorId.COMMAND_EXEC_FAIL,
+        "Troubleshoot script RESET_USB_HUB is not supported in this lab server");
+  }
+
+  /**
+   * Accepts a request to prepare the given devices again with the latest config.
+   *
+   * <p>It returns right after looking up the devices. The accepted devices are prepared later by a
+   * background task of this request, which first pulls the latest config and then asks their
+   * runners to prepare. Requests are not merged here: each request pulls the config itself, and
+   * {@link LocalDeviceRunner#requestPrepare()} merges repeated requests for the same device.
+   *
+   * @throws MobileHarnessException if the request has no device ID, or the device config manager is
+   *     not enabled on this lab server
+   */
+  public PrepareDevicesResponse prepareDevices(PrepareDevicesRequest req)
+      throws MobileHarnessException {
+    if (req.getDeviceIdsList().isEmpty()) {
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_DEVICE_OPS_PREPARE_DEVICES_INVALID_ARGUMENT,
+          "device_ids must not be empty");
+    }
+    if (deviceConfigManager == null) {
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_DEVICE_OPS_PREPARE_DEVICES_PRECONDITION_FAILED,
+          "Cannot prepare devices on request: the device config manager is not enabled on this lab"
+              + " server");
+    }
+
+    boolean draining = deviceManager.isInDrainingMode();
+    PrepareDevicesResponse.Builder response = PrepareDevicesResponse.newBuilder();
+    List<String> acceptedIds = new ArrayList<>();
+    for (String deviceId : ImmutableSet.copyOf(req.getDeviceIdsList())) {
+      DevicePrepareResult.Builder result = DevicePrepareResult.newBuilder().setDeviceId(deviceId);
+      LocalDeviceRunner runner = deviceManager.getLocalDeviceRunner(deviceId);
+      if (runner == null) {
+        result
+            .setStatus(DevicePrepareResult.Status.NOT_FOUND)
+            .setMessage("Device not found on this lab");
+      } else if (LocalDeviceManager.isFailedDevice(runner.getDevice())) {
+        result
+            .setStatus(DevicePrepareResult.Status.SKIPPED)
+            .setMessage("A FailedDevice cannot be prepared on request");
+      } else if (draining) {
+        result
+            .setStatus(DevicePrepareResult.Status.SKIPPED)
+            .setMessage("The lab server is draining");
+      } else {
+        result.setStatus(DevicePrepareResult.Status.ACCEPTED);
+        acceptedIds.add(deviceId);
+      }
+      response.addResults(result);
+    }
+    logger.atInfo().log(
+        "Accepted the prepare request for devices %s; results: %s",
+        acceptedIds, response.getResultsList());
+    if (!acceptedIds.isEmpty()) {
+      ImmutableSet<String> deviceIds = ImmutableSet.copyOf(acceptedIds);
+      prepareRequestExecutor.execute(() -> prepareDevicesInBackground(deviceIds));
+    }
+    return response.build();
+  }
+
+  /** Pulls the latest config, then asks the runners of the given devices to prepare. */
+  private void prepareDevicesInBackground(ImmutableSet<String> deviceIds) {
+    try {
+      refreshConfigsWithRetry();
+    } catch (MobileHarnessException | RuntimeException e) {
+      logger.atSevere().withCause(e).log(
+          "Failed to refresh configs; devices %s are not prepared on request", deviceIds);
+      return;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      logger.atWarning().log(
+          "Interrupted when refreshing configs; devices %s are not prepared on request", deviceIds);
+      return;
+    }
+    ImmutableSet<String> skippedIds = deviceManager.requestPrepareDevices(deviceIds);
+    logger.atInfo().log(
+        "Requested devices %s to prepare with the latest config; skipped: %s",
+        deviceIds, skippedIds);
+  }
+
+  private void refreshConfigsWithRetry() throws MobileHarnessException, InterruptedException {
+    DeviceConfigManager configManager = deviceConfigManager;
+    Duration backoff = INITIAL_REFRESH_CONFIG_BACKOFF;
+    for (int attempt = 1; ; attempt++) {
+      try {
+        configManager.refreshNow();
+        return;
+      } catch (MobileHarnessException e) {
+        if (attempt >= MAX_REFRESH_CONFIG_ATTEMPTS) {
+          throw e;
+        }
+        logger.atWarning().withCause(e).log(
+            "Failed to refresh configs (attempt %d of %d), retrying in %s",
+            attempt, MAX_REFRESH_CONFIG_ATTEMPTS, backoff);
+        sleeper.sleep(backoff);
+        backoff = backoff.multipliedBy(2);
+      }
+    }
+  }
+}
