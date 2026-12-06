@@ -65,6 +65,7 @@ public final class GetHostDeviceSummariesHandler {
   private final SubDeviceInfoListFactory subDeviceInfoListFactory;
   private final RemoteControlEligibilityChecker remoteControlEligibilityChecker;
   private final DeviceActionsBuilder deviceActionsBuilder;
+  private final DeviceHealthBreakdownBuilder deviceHealthBreakdownBuilder;
   private final ListeningExecutorService executor;
 
   @Inject
@@ -74,12 +75,14 @@ public final class GetHostDeviceSummariesHandler {
       SubDeviceInfoListFactory subDeviceInfoListFactory,
       RemoteControlEligibilityChecker remoteControlEligibilityChecker,
       DeviceActionsBuilder deviceActionsBuilder,
+      DeviceHealthBreakdownBuilder deviceHealthBreakdownBuilder,
       ListeningExecutorService executor) {
     this.labInfoProvider = labInfoProvider;
     this.healthAndActivityBuilder = healthAndActivityBuilder;
     this.subDeviceInfoListFactory = subDeviceInfoListFactory;
     this.remoteControlEligibilityChecker = remoteControlEligibilityChecker;
     this.deviceActionsBuilder = deviceActionsBuilder;
+    this.deviceHealthBreakdownBuilder = deviceHealthBreakdownBuilder;
     this.executor = executor;
   }
 
@@ -96,13 +99,17 @@ public final class GetHostDeviceSummariesHandler {
 
   private GetHostDeviceSummariesResponse processLabInfoResponse(
       GetLabInfoResponse response, UniverseScope universe) {
-    ImmutableList<DeviceSummary> deviceSummaries =
+    ImmutableList<DeviceInfo> deviceInfos =
         response.getLabQueryResult().getLabView().getLabDataList().stream()
             .flatMap(labData -> labData.getDeviceList().getDeviceInfoList().stream())
+            .collect(toImmutableList());
+    ImmutableList<DeviceSummary> deviceSummaries =
+        deviceInfos.stream()
             .map(deviceInfo -> createDeviceSummary(deviceInfo, universe))
             .collect(toImmutableList());
     return GetHostDeviceSummariesResponse.newBuilder()
         .addAllDeviceSummaries(deviceSummaries)
+        .setHealthBreakdown(deviceHealthBreakdownBuilder.build(deviceInfos))
         .build();
   }
 

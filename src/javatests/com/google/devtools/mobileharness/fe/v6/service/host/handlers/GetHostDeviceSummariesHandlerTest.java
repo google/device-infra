@@ -23,6 +23,7 @@ import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorS
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCompositeDimension;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCondition;
@@ -218,6 +219,9 @@ public final class GetHostDeviceSummariesHandlerTest {
         getHostDeviceSummariesHandler.getHostDeviceSummaries(REQUEST, UNIVERSE).get();
 
     assertThat(response.getDeviceSummariesList()).isEmpty();
+    // An empty breakdown is still present, so the page shows that the host has no devices.
+    assertThat(response.hasHealthBreakdown()).isTrue();
+    assertThat(response.getHealthBreakdown()).isEqualToDefaultInstance();
   }
 
   @Test
@@ -266,6 +270,10 @@ public final class GetHostDeviceSummariesHandlerTest {
     assertThat(response.getDeviceSummaries(1).getRequiredDims()).isEmpty();
     assertThat(response.getDeviceSummaries(1).getModel()).isEqualTo("iphone10");
     assertThat(response.getDeviceSummaries(1).getVersion()).isEqualTo("15");
+    assertThat(response.getHealthBreakdown())
+        .isEqualTo(
+            new DeviceHealthBreakdownBuilder()
+                .build(ImmutableList.of(DEVICE_INFO, deviceInfoBusy)));
   }
 
   @Test

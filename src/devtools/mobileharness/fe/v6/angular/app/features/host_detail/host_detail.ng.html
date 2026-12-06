@@ -1,13 +1,9 @@
 <div class="host-detail-container">
-  @if (hostPageData$ | async; as data) {
+  @if (hostPageData(); as data) {
     @if (data.error) {
-      <div class="error-message">
-        <mat-icon class="error-icon">error_outline</mat-icon>
+      <div>
+        <mat-icon>error_outline</mat-icon>
         <p>{{ data.error }}</p>
-        <!-- TODO: Re-design the error page, including below error link. -->
-        <!--
-        <a routerLink="/dev/device-harness" class="m3-button">Back to Harness</a>
-        -->
       </div>
     } @else if (data.hostOverviewPageData; as pageData) {
       @let host = pageData.overviewContent;
@@ -56,14 +52,11 @@
               </div>
             </div>
           </div>
-          <div class="host-overview-content">
-            <app-host-overview-page [host]="host" [actions]="pageData.headerInfo.actions" (refresh)="triggerRefresh()"></app-host-overview-page>
-          </div>
+          <app-host-overview-page
+            [host]="host"
+            (refresh)="triggerRefresh()">
+          </app-host-overview-page>
         </div>
-      </div>
-    } @else {
-      <div class="loading-message">
-        <p>Loading host details...</p>
       </div>
     }
   }

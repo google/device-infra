@@ -1,19 +1,23 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {Title} from '@angular/platform-browser';
-import {NoopAnimationsModule} from '@angular/platform-browser/animations';
+import {provideNoopAnimations} from '@angular/platform-browser/animations';
 import {
   ActivatedRoute,
   convertToParamMap,
   ParamMap,
   provideRouter,
 } from '@angular/router';
-import {BehaviorSubject, of} from 'rxjs';
+import {BehaviorSubject, Observable, of, Subject, throwError} from 'rxjs';
 import {APP_DATA} from '../../core/models/app_data';
-import {HostOverviewPageData} from '../../core/models/host_overview';
+import {
+  GetHostDeviceSummariesResponse,
+  HostOverviewPageData,
+} from '../../core/models/host_overview';
 import {FakeHostService} from '../../core/services/host/fake_host_service';
 import {HOST_SERVICE} from '../../core/services/host/host_service';
 import {ClipboardService} from '../../shared/services/clipboard_service';
 import {DeviceActionService} from '../../shared/services/device_action_service';
+import {LoadingService} from '../../shared/services/loading_service';
 import {SnackBarService} from '../../shared/services/snackbar_service';
 
 import {HostDetail} from './host_detail';
@@ -65,15 +69,33 @@ function createMockPageData(isAte: boolean): HostOverviewPageData {
   };
 }
 
+/**
+ * Triggers change detection, flushes microtasks so `rxResource` settles on
+ * both Angular 20 (async Promise resolution) and Angular 22 (sync fast-path),
+ * and re-runs change detection without waiting on macrotask timers.
+ */
+async function detectChangesAndFlush(
+  fixture: ComponentFixture<HostDetail>,
+): Promise<void> {
+  fixture.detectChanges();
+  await Promise.resolve();
+  await Promise.resolve();
+  fixture.detectChanges();
+}
+
 describe('HostDetail Component', () => {
   let fixture: ComponentFixture<HostDetail>;
   let component: HostDetail;
   let mockSnackBarService: jasmine.SpyObj<SnackBarService>;
   let mockClipboardService: jasmine.SpyObj<ClipboardService>;
   let hostService: FakeHostService;
+  let paramMapSubject: BehaviorSubject<ParamMap>;
   let queryParamMapSubject: BehaviorSubject<ParamMap>;
 
   beforeEach(async () => {
+    paramMapSubject = new BehaviorSubject<ParamMap>(
+      convertToParamMap({'hostName': 'host-a-1.example.com'}),
+    );
     queryParamMapSubject = new BehaviorSubject<ParamMap>(convertToParamMap({}));
     mockSnackBarService = jasmine.createSpyObj('SnackBarService', [
       'showSuccess',
@@ -84,18 +106,14 @@ describe('HostDetail Component', () => {
       'copyToClipboard',
     ]);
     await TestBed.configureTestingModule({
-      imports: [
-        HostDetail,
-        NoopAnimationsModule, // This makes test faster and more stable.
-      ],
+      imports: [HostDetail],
       providers: [
+        provideNoopAnimations(),
         provideRouter([]),
         {
           provide: ActivatedRoute,
           useValue: {
-            paramMap: of(
-              convertToParamMap({'hostName': 'host-a-1.example.com'}),
-            ),
+            paramMap: paramMapSubject.asObservable(),
             queryParamMap: queryParamMapSubject.asObservable(),
             queryParams: of({}),
           },
@@ -117,8 +135,14 @@ describe('HostDetail Component', () => {
     }).compileComponents();
 
     hostService = TestBed.inject(HOST_SERVICE) as FakeHostService;
+    // HostDetail throttles its loads from the moment it is created.
+    jasmine.clock().install();
     fixture = TestBed.createComponent(HostDetail);
     component = fixture.componentInstance;
+  });
+
+  afterEach(() => {
+    jasmine.clock().uninstall();
   });
 
   it('should be created', () => {
@@ -126,16 +150,16 @@ describe('HostDetail Component', () => {
     expect(component).toBeTruthy();
   });
 
-  it('should not render an ATE badge in the header for an ATE host', () => {
+  it('should not render an ATE badge in the header for an ATE host', async () => {
     spyOn(hostService, 'getHostOverview').and.returnValue(
       of(createMockPageData(true)),
     );
 
-    fixture.detectChanges();
+    await detectChangesAndFlush(fixture);
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(
-      compiled.querySelector('.host-title-group')?.textContent,
-    ).not.toContain('ATE');
+    const titleGroup = compiled.querySelector('.host-title-group');
+    expect(titleGroup).not.toBeNull();
+    expect(titleGroup?.textContent).not.toContain('ATE');
   });
 
   it('names the host in the browser page title', () => {
@@ -159,12 +183,12 @@ describe('HostDetail Component', () => {
     expect(title.getTitle()).toBe('OmniLab Console');
   });
 
-  it('renders a Hosts breadcrumb without IP in the top bar and keeps hero copy action', () => {
+  it('renders a Hosts breadcrumb without IP in the top bar and keeps hero copy action', async () => {
     spyOn(hostService, 'getHostOverview').and.returnValue(
       of(createMockPageData(false)),
     );
 
-    fixture.detectChanges();
+    await detectChangesAndFlush(fixture);
     const compiled = fixture.nativeElement as HTMLElement;
     const header = compiled.querySelector('.card-header') as HTMLElement;
     const hostsLink = header.querySelector<HTMLAnchorElement>('.hosts-link');
@@ -187,5 +211,168 @@ describe('HostDetail Component', () => {
     expect(mockClipboardService.copyToClipboard).toHaveBeenCalledWith(
       'host-a-1.example.com',
     );
+  });
+
+  it('cancels the previous host overview request when navigating to another host', () => {
+    let firstOverviewUnsubscribed = false;
+    spyOn(hostService, 'getHostOverview').and.callFake((hostName) => {
+      if (hostName === 'host-a-1.example.com') {
+        return new Observable<HostOverviewPageData>(() => () => {
+          firstOverviewUnsubscribed = true;
+        });
+      }
+      return new Subject<HostOverviewPageData>();
+    });
+
+    fixture.detectChanges();
+    expect(firstOverviewUnsubscribed).toBeFalse();
+
+    // Advance past HostDetail's 1000ms throttleTime window.
+    jasmine.clock().tick(1000);
+    paramMapSubject.next(
+      convertToParamMap({'hostName': 'host-b-2.example.com'}),
+    );
+    fixture.detectChanges();
+
+    expect(firstOverviewUnsubscribed).toBeTrue();
+  });
+
+  it('renders an error state when no host name is provided in the route', async () => {
+    const loadingService = TestBed.inject(LoadingService);
+    const title = TestBed.inject(Title);
+    paramMapSubject.next(convertToParamMap({}));
+    // Advance past HostDetail's 1000ms throttleTime window.
+    jasmine.clock().tick(1000);
+
+    await detectChangesAndFlush(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.textContent).toContain(
+      'No host name provided in the route.',
+    );
+    expect(loadingService.isLoading()).toBeFalse();
+    expect(title.getTitle()).toBe('OmniLab Console');
+  });
+
+  it('shows refresh progress and success snackbars and reloads overview and devices on triggerRefresh()', async () => {
+    const snackBarRef = jasmine.createSpyObj<
+      ReturnType<SnackBarService['showInProgress']>
+    >('MatSnackBarRef', ['dismiss']);
+    mockSnackBarService.showInProgress.and.returnValue(snackBarRef);
+
+    const overviewSpy = spyOn(hostService, 'getHostOverview').and.callFake(() =>
+      of(createMockPageData(false)),
+    );
+    const devicesSpy = spyOn(
+      hostService,
+      'getHostDeviceSummaries',
+    ).and.returnValue(of({deviceSummaries: []}));
+
+    await detectChangesAndFlush(fixture);
+    expect(overviewSpy).toHaveBeenCalledTimes(1);
+    expect(devicesSpy).toHaveBeenCalledTimes(1);
+
+    jasmine.clock().tick(1000);
+    component.triggerRefresh();
+    await detectChangesAndFlush(fixture);
+
+    expect(mockSnackBarService.showInProgress).toHaveBeenCalledOnceWith(
+      'Refreshing host data...',
+    );
+    expect(snackBarRef.dismiss).toHaveBeenCalledTimes(1);
+    expect(mockSnackBarService.showSuccess).toHaveBeenCalledOnceWith(
+      'Host data refreshed.',
+    );
+    expect(overviewSpy).toHaveBeenCalledTimes(2);
+    expect(devicesSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps previously loaded host data visible and shows an error snackbar when refreshing the same host fails', async () => {
+    const snackBarRef = jasmine.createSpyObj<
+      ReturnType<SnackBarService['showInProgress']>
+    >('MatSnackBarRef', ['dismiss']);
+    mockSnackBarService.showInProgress.and.returnValue(snackBarRef);
+
+    let callCount = 0;
+    spyOn(hostService, 'getHostOverview').and.callFake(() => {
+      callCount++;
+      return callCount === 1
+        ? of(createMockPageData(false))
+        : throwError(() => new Error('temporary failure'));
+    });
+    spyOn(hostService, 'getHostDeviceSummaries').and.returnValue(
+      of({deviceSummaries: []}),
+    );
+
+    await detectChangesAndFlush(fixture);
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('.main-card')).not.toBeNull();
+    expect(compiled.querySelector('.host-title')?.textContent).toContain(
+      'host-a-1.example.com',
+    );
+
+    jasmine.clock().tick(1000);
+    component.triggerRefresh();
+    await detectChangesAndFlush(fixture);
+
+    expect(mockSnackBarService.showInProgress).toHaveBeenCalledOnceWith(
+      'Refreshing host data...',
+    );
+    expect(snackBarRef.dismiss).toHaveBeenCalledTimes(1);
+    expect(mockSnackBarService.showError).toHaveBeenCalledOnceWith(
+      'Failed to refresh host data for host: host-a-1.example.com.',
+    );
+    expect(compiled.querySelector('.main-card')).not.toBeNull();
+    expect(compiled.textContent).not.toContain('Failed to load host data');
+  });
+
+  it('reports clipboard success and failure via useCopyToClipboard', () => {
+    mockClipboardService.copyToClipboard.and.returnValue(true);
+    component.copyToClipboard('host-a-1.example.com');
+    expect(mockSnackBarService.showSuccess).toHaveBeenCalledOnceWith(
+      'Copied to clipboard!',
+    );
+
+    mockClipboardService.copyToClipboard.and.returnValue(false);
+    component.copyToClipboard('host-a-1.example.com');
+    expect(mockSnackBarService.showError).toHaveBeenCalledOnceWith(
+      'Failed to copy text.',
+    );
+  });
+
+  it('cleans up loading overlay, refresh snackbar, and page title on destroy', () => {
+    const loadingService = TestBed.inject(LoadingService);
+    const title = TestBed.inject(Title);
+    const snackBarRef = jasmine.createSpyObj<
+      ReturnType<SnackBarService['showInProgress']>
+    >('MatSnackBarRef', ['dismiss']);
+    mockSnackBarService.showInProgress.and.returnValue(snackBarRef);
+
+    let callCount = 0;
+    spyOn(hostService, 'getHostOverview').and.callFake(() => {
+      callCount++;
+      return callCount === 1
+        ? of(createMockPageData(false))
+        : new Subject<HostOverviewPageData>();
+    });
+    spyOn(hostService, 'getHostDeviceSummaries').and.returnValue(
+      new Subject<GetHostDeviceSummariesResponse>(),
+    );
+
+    fixture.detectChanges();
+    expect(title.getTitle()).toBe(
+      'Host host-a-1.example.com - OmniLab Console',
+    );
+
+    jasmine.clock().tick(1000);
+    component.triggerRefresh();
+    fixture.detectChanges();
+    expect(loadingService.isLoading()).toBeTrue();
+
+    fixture.destroy();
+
+    expect(snackBarRef.dismiss).toHaveBeenCalledTimes(1);
+    expect(loadingService.isLoading()).toBeFalse();
+    expect(title.getTitle()).toBe('OmniLab Console');
   });
 });

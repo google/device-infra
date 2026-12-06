@@ -1,11 +1,5 @@
 import {SelectionModel} from '@angular/cdk/collections';
 import {
-  CdkOverlayOrigin,
-  ConnectedPosition,
-  OverlayModule,
-} from '@angular/cdk/overlay';
-import {CommonModule} from '@angular/common';
-import {
   ChangeDetectionStrategy,
   Component,
   computed,
@@ -22,7 +16,7 @@ import {takeUntilDestroyed, toSignal} from '@angular/core/rxjs-interop';
 import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {MatCheckboxModule} from '@angular/material/checkbox';
-import {MatDialog, MatDialogModule} from '@angular/material/dialog';
+import {MatDialog} from '@angular/material/dialog';
 import {MatDividerModule} from '@angular/material/divider';
 import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
@@ -34,8 +28,8 @@ import {MatTableDataSource, MatTableModule} from '@angular/material/table';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {ActivatedRoute} from '@angular/router';
 
-import {of} from 'rxjs';
-import {map, tap} from 'rxjs/operators';
+import {EMPTY, of, Subject, throwError} from 'rxjs';
+import {catchError, map, switchMap, tap} from 'rxjs/operators';
 import {ActionButton} from '../../../../shared/components/action_button/action_button';
 import {NavLink} from '../../../../shared/components/nav_link/nav_link';
 
@@ -51,16 +45,13 @@ import {DeviceActions} from '../../../../core/models/device_action';
 import {DimensionList} from '../../../../core/models/device_config_models';
 import {
   HealthState,
-  type DeviceDimension,
   type SubDeviceInfo,
 } from '../../../../core/models/device_overview';
-import type {
-  HostActions,
-  LabServerActions,
-} from '../../../../core/models/host_action';
+import type {LabServerActions} from '../../../../core/models/host_action';
 
 import {
   DaemonServerStatus,
+  DeviceHealthBreakdown,
   DeviceSummary,
   DiagnosticLink,
   HostConnectivityStatus,
@@ -80,18 +71,16 @@ import {
   NavItem,
 } from '../../../../shared/components/master_detail_layout/master_detail_layout';
 import {OverflowChipListComponent} from '../../../../shared/components/overflow_chip_list/overflow_chip_list';
-import {
-  SearchableListOverlayComponent,
-  SearchableListOverlayData,
-} from '../../../../shared/components/searchable_list_overlay/searchable_list_overlay';
 import {useDeviceActions} from '../../../../shared/composables/device_actions';
 import {KeyDescriptionTooltipDirective} from '../../../../shared/directives/key_description_tooltip/key_description_tooltip';
 import {TooltipIfTruncatedDirective} from '../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
 import {ComingSoonService} from '../../../../shared/services/coming_soon_service';
 import {SnackBarService} from '../../../../shared/services/snackbar_service';
 import {dateUtils} from '../../../../shared/utils/date_utils';
+import {getErrorMessage} from '../../../../shared/utils/error_utils';
 import {objectUtils} from '../../../../shared/utils/object_utils';
 import {useBulkConfigActions} from '../../../search_page/components/bulk_config/bulk_config_actions';
+import {DeviceBreakdown} from './device_breakdown/device_breakdown';
 import {FlagsDialog} from './flags_dialog/flags_dialog';
 import {LabServerActionService} from './lab_server_action_service';
 import {
@@ -99,41 +88,33 @@ import {
   type ParsedPassThroughFlag,
 } from './pass_through_flags_utils';
 
-const HEALTH_SEMANTIC_MAP: Record<
-  string,
-  {icon: string; colorClass: string; text: string}
-> = {
-  'IN_SERVICE_IDLE': {
-    icon: 'check_circle',
-    colorClass: 'text-green-600',
-    text: 'In Service (Idle)',
-  },
-  'IN_SERVICE_BUSY': {
-    icon: 'sync',
-    colorClass: 'text-blue-600',
-    text: 'In Service (Busy)',
-  },
-  'OUT_OF_SERVICE_RECOVERING': {
-    icon: 'autorenew',
-    colorClass: 'text-amber-600',
-    text: 'Out of Service (Recovering)',
-  },
-  'OUT_OF_SERVICE_TEMP_MAINT': {
-    icon: 'warning',
-    colorClass: 'text-amber-600',
-    text: 'Out of Service (Temp Maint)',
-  },
-  'OUT_OF_SERVICE_NEEDS_FIXING': {
-    icon: 'error',
-    colorClass: 'text-red-600',
-    text: 'Out of Service (Needs Fixing)',
-  },
-};
+const HEALTH_SEMANTIC_MAP: Record<string, {icon: string; colorClass: string}> =
+  {
+    'IN_SERVICE_IDLE': {
+      icon: 'check_circle',
+      colorClass: 'text-green-600',
+    },
+    'IN_SERVICE_BUSY': {
+      icon: 'sync',
+      colorClass: 'text-blue-600',
+    },
+    'OUT_OF_SERVICE_RECOVERING': {
+      icon: 'autorenew',
+      colorClass: 'text-amber-600',
+    },
+    'OUT_OF_SERVICE_TEMP_MAINT': {
+      icon: 'warning',
+      colorClass: 'text-amber-600',
+    },
+    'OUT_OF_SERVICE_NEEDS_FIXING': {
+      icon: 'error',
+      colorClass: 'text-red-600',
+    },
+  };
 
 const DEFAULT_HEALTH_SEMANTIC = {
   icon: 'help_outline',
   colorClass: 'text-gray-700',
-  text: 'Unknown',
 };
 
 const LAB_RELEASE_STATUS_SEMANTIC_MAP: Record<
@@ -187,16 +168,13 @@ const MAX_VISIBLE_PASS_THROUGH_FLAGS = 4;
  */
 @Component({
   selector: 'app-host-overview-page',
-  standalone: true,
   templateUrl: './host_overview.ng.html',
   styleUrl: './host_overview.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    CommonModule,
     FormsModule,
     MatButtonModule,
     MatCheckboxModule,
-    MatDialogModule,
     MatDividerModule,
     MatFormFieldModule,
     MatIconModule,
@@ -206,13 +184,12 @@ const MAX_VISIBLE_PASS_THROUGH_FLAGS = 4;
     MatProgressSpinnerModule,
     MatTableModule,
     MatTooltipModule,
-    OverlayModule,
     MasterDetailLayout,
     InfoCard,
     NavLink,
-    SearchableListOverlayComponent,
     OverflowChipListComponent,
     ActionButton,
+    DeviceBreakdown,
     KeyDescriptionTooltipDirective,
     TooltipIfTruncatedDirective,
   ],
@@ -241,7 +218,6 @@ export class HostOverviewPage {
   readonly isGoogleInternal = this.envUniverseService.isGoogleInternal();
   readonly isGoogle1p = this.envUniverseService.isGoogle1P();
 
-  readonly ActionBarAction = ActionBarAction;
   /**
    * Configurations driving the UI for Device Actions and Lab Server Actions.
    *
@@ -272,7 +248,6 @@ export class HostOverviewPage {
   > = ['release', 'restart', 'start', 'stop'];
 
   readonly host = input.required<HostOverview>();
-  readonly actions = input<HostActions>();
   readonly refresh = output<void>();
 
   protected readonly localHost = linkedSignal(() => this.host());
@@ -281,11 +256,36 @@ export class HostOverviewPage {
     effect(() => {
       const host = this.host();
       untracked(() => {
-        this.selection.clear();
         this.passThroughFlags.set(host.labServer.passThroughFlags);
         this.loadDevices();
       });
     });
+
+    // A new request cancels the load in flight, so a late response for an
+    // earlier load (for example of the previous host) cannot replace it.
+    this.deviceListRequest$
+      .pipe(
+        switchMap((hostName) =>
+          this.hostService.getHostDeviceSummaries(hostName).pipe(
+            catchError((err: unknown) => {
+              this.snackBar.showError(
+                `Failed to load devices: ${getErrorMessage(err)}`,
+              );
+              this.isDeviceLoading.set(false);
+              return EMPTY;
+            }),
+          ),
+        ),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((response) => {
+        this.deviceDataSource.data = response.deviceSummaries ?? [];
+        // A row selected while the load was in flight belongs to the list
+        // that this response replaces, and its device may be gone.
+        this.selection.clear();
+        this.deviceHealthBreakdown.set(response.healthBreakdown);
+        this.isDeviceLoading.set(false);
+      });
   }
 
   readonly passThroughFlags = this.actionService.passThroughFlags;
@@ -355,87 +355,23 @@ export class HostOverviewPage {
   deviceFilterInput = '';
   deviceFilterValue = '';
   isDeviceLoading = signal(false);
+  /**
+   * The host's devices counted by health category, from the same response as
+   * the rows of the Devices table, so the two always agree. It is undefined
+   * until the first device list of the host arrives.
+   */
+  readonly deviceHealthBreakdown = signal<DeviceHealthBreakdown | undefined>(
+    undefined,
+  );
+  /** The hosts whose device lists to load, in the order of the requests. */
+  private readonly deviceListRequest$ = new Subject<string>();
+  /** The host whose devices the table shows or is loading. */
+  private deviceListHostName?: string;
   expandedElement = signal<DeviceSummary | null>(null);
 
   readonly isOpeningReleaseDialog = this.actionService.isOpeningReleaseDialog;
   readonly isOpeningUpgrade = this.actionService.isOpeningUpgrade;
   readonly isOpeningRelease = this.actionService.isOpeningRelease;
-
-  // --- Dimensions Overlay State ---
-  activeOverlay = signal<{
-    origin: CdkOverlayOrigin;
-    data: SearchableListOverlayData;
-  } | null>(null);
-
-  // Timer to delay hiding the overlay, allowing user to move mouse into it
-  private overlayHideTimer: ReturnType<typeof setTimeout> | null = null;
-
-  readonly overlayPositions: ConnectedPosition[] = [
-    // Priority 1: Right-aligned below
-    {
-      originX: 'end',
-      originY: 'bottom',
-      overlayX: 'end',
-      overlayY: 'top',
-      offsetY: 8,
-    },
-    // Priority 1: Right-aligned above
-    {
-      originX: 'end',
-      originY: 'top',
-      overlayX: 'end',
-      overlayY: 'bottom',
-      offsetY: -8,
-    },
-    // Priority 2: Left-aligned below
-    {
-      originX: 'start',
-      originY: 'bottom',
-      overlayX: 'start',
-      overlayY: 'top',
-      offsetY: 8,
-    },
-    // Priority 2: Left-aligned above
-    {
-      originX: 'start',
-      originY: 'top',
-      overlayX: 'start',
-      overlayY: 'bottom',
-      offsetY: -8,
-    },
-    // Fallback: Centered below
-    {
-      originX: 'center',
-      originY: 'bottom',
-      overlayX: 'center',
-      overlayY: 'top',
-      offsetY: 8,
-    },
-    // Fallback: Centered above
-    {
-      originX: 'center',
-      originY: 'top',
-      overlayX: 'center',
-      overlayY: 'bottom',
-      offsetY: -8,
-    },
-    // Fallback: Open to the left of the origin (button on the right of overlay)
-    {
-      originX: 'start',
-      originY: 'bottom',
-      overlayX: 'end',
-      overlayY: 'top',
-      offsetY: 8,
-    },
-    // Fallback: Open to the right of the origin (button on the left of overlay)
-    {
-      originX: 'end',
-      originY: 'bottom',
-      overlayX: 'start',
-      overlayY: 'top',
-      offsetY: 8,
-    },
-  ];
 
   displayedColumns: string[] = [
     ...(this.isGoogleInternal ||
@@ -613,6 +549,7 @@ export class HostOverviewPage {
               passThroughFlags: result,
             },
           }));
+          this.loadDevices();
           this.showReleaseConfirmDialog();
         }
       });
@@ -670,21 +607,18 @@ export class HostOverviewPage {
 
   // --- Devices Card ---
   loadDevices() {
+    const hostName = this.localHost().hostName;
+    // The rows and the Device Breakdown stay on screen while the same host
+    // reloads. Another host starts from an empty card, so it never shows the
+    // previous host's devices.
+    if (hostName !== this.deviceListHostName) {
+      this.deviceListHostName = hostName;
+      this.deviceDataSource.data = [];
+      this.deviceHealthBreakdown.set(undefined);
+    }
     this.isDeviceLoading.set(true);
     this.selection.clear();
-    this.hostService
-      .getHostDeviceSummaries(this.localHost().hostName)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (response) => {
-          this.deviceDataSource.data = response.deviceSummaries ?? [];
-          this.isDeviceLoading.set(false);
-        },
-        error: (err) => {
-          this.snackBar.showError(`Failed to load devices: ${err.message}`);
-          this.isDeviceLoading.set(false);
-        },
-      });
+    this.deviceListRequest$.next(hostName);
   }
 
   applyDeviceFilter() {
@@ -725,10 +659,7 @@ export class HostOverviewPage {
     }
   }
 
-  checkboxLabel(row?: DeviceSummary): string {
-    if (!row) {
-      return `${this.isAllSelected() ? 'deselect' : 'select'} all`;
-    }
+  checkboxLabel(row: DeviceSummary): string {
     return `${this.selection.isSelected(row) ? 'deselect' : 'select'} row ${
       row.id
     }`;
@@ -770,6 +701,7 @@ export class HostOverviewPage {
   }
 
   private executeDecommission(devices: DeviceSummary[]) {
+    const deviceLabel = devices.length === 1 ? 'device' : 'devices';
     return this.hostService
       .decommissionMissingDevices(
         this.localHost().hostName,
@@ -777,15 +709,18 @@ export class HostOverviewPage {
       )
       .pipe(
         tap(() => {
-          const decommissionedIds = new Set(devices.map((d) => d.id));
-          this.deviceDataSource.data = this.deviceDataSource.data.filter(
-            (d) => !decommissionedIds.has(d.id),
-          );
-          this.selection.clear();
-          const deviceLabel = devices.length === 1 ? 'device' : 'devices';
           this.snackBar.showSuccess(
             `${devices.length} ${deviceLabel} removed successfully.\nIt may take a few minutes to take effect on the UI side.`,
           );
+          // Reload so that the table and the Device Breakdown show the devices
+          // that the backend still lists.
+          this.loadDevices();
+        }),
+        catchError((err: unknown) => {
+          this.snackBar.showError(
+            `Failed to remove ${devices.length} ${deviceLabel}: ${getErrorMessage(err)}`,
+          );
+          return throwError(() => err);
         }),
       );
   }
@@ -812,17 +747,10 @@ export class HostOverviewPage {
         ]?.feature;
     } else {
       const legacyMap: Record<string, ActionBarAction> = {
-        'Configure': ActionBarAction.DEVICE_CONFIGURATION,
         'Remote Control': ActionBarAction.DEVICE_REMOTE_CONTROL,
         'Decommission': ActionBarAction.DEVICE_DECOMMISSION,
-        'Screenshot': ActionBarAction.DEVICE_SCREENSHOT,
-        'Flash': ActionBarAction.DEVICE_FLASH,
-        'Logcat': ActionBarAction.DEVICE_LOGCAT,
-        'Quarantine': ActionBarAction.DEVICE_QUARANTINE,
         'Release': ActionBarAction.HOST_RELEASE,
-        'Start': ActionBarAction.HOST_START,
-        'Restart': ActionBarAction.HOST_RESTART,
-        'Stop': ActionBarAction.HOST_STOP,
+        'Pass Through Flags': ActionBarAction.HOST_RELEASE,
       };
       feature = legacyMap[actionId];
     }
@@ -860,7 +788,11 @@ export class HostOverviewPage {
 
   // device table actions -  Multi-device remote control
   startRemoteControl(devices: DeviceSummary[]) {
-    this.deviceActions.startRemoteControl(this.localHost().hostName, devices);
+    this.deviceActions.startRemoteControl(this.localHost().hostName, devices, {
+      onSuccess: () => {
+        this.loadDevices();
+      },
+    });
   }
 
   startSubDeviceRemoteControl(
@@ -873,6 +805,9 @@ export class HostOverviewPage {
       {
         isSubDevice: true,
         subDeviceOnly: subDevice,
+        onSuccess: () => {
+          this.loadDevices();
+        },
       },
     );
   }
@@ -910,109 +845,6 @@ export class HostOverviewPage {
     if (rssi >= -75) return 'Good';
     if (rssi >= -85) return 'Okay';
     return 'Weak';
-  }
-
-  // Type Column
-  isTypeAbnormal(
-    types: Array<{type: string; isAbnormal: boolean}> | undefined,
-  ): boolean {
-    return types?.some((t) => t.isAbnormal) ?? false;
-  }
-
-  getFirstType(
-    types: Array<{type: string; isAbnormal: boolean}> | undefined,
-  ): string {
-    if (!types || types.length === 0) return '';
-    const abnormalTypes = types.filter((t) => t.isAbnormal);
-    return abnormalTypes.length > 0 ? abnormalTypes[0].type : types[0].type;
-  }
-
-  // Dimensions and types hovers
-  onDimHover(
-    trigger: CdkOverlayOrigin,
-    subDeviceId: string,
-    dimensions: DeviceDimension[],
-  ) {
-    this.clearHideTimer();
-    // Only update if it's a different overlay
-    if (
-      this.activeOverlay()?.data.subtitle !== subDeviceId ||
-      this.activeOverlay()?.data.title !== 'Dimensions'
-    ) {
-      this.activeOverlay.set({
-        origin: trigger,
-        data: {
-          subtitle: subDeviceId,
-          type: 'key-value',
-          items: dimensions.map((d) => ({
-            name: d.name ?? '',
-            value: d.value ?? '',
-          })),
-          title: 'Dimensions',
-        },
-      });
-    }
-  }
-
-  onTypeHover(
-    trigger: CdkOverlayOrigin,
-    subDeviceId: string,
-    types: Array<{type: string; isAbnormal: boolean}> | undefined,
-  ) {
-    this.clearHideTimer();
-    const chipItems = (types ?? []).map((t) => ({
-      label: t.type,
-      cssClass: t.isAbnormal ? 'type-chip-abnormal' : 'type-chip-normal',
-    }));
-    // Only update if it's a different overlay
-    if (
-      this.activeOverlay()?.data.subtitle !== subDeviceId ||
-      this.activeOverlay()?.data.title !== 'Device Types'
-    ) {
-      this.activeOverlay.set({
-        origin: trigger,
-        data: {
-          subtitle: subDeviceId,
-          type: 'chip',
-          items: chipItems,
-          title: 'Device Types',
-        },
-      });
-    }
-  }
-
-  handleMouseLeave(event?: MouseEvent) {
-    this.scheduleHideOverlay(event?.target as Element);
-  }
-
-  onOverlayEnter() {
-    this.clearHideTimer();
-  }
-
-  closeOverlay() {
-    this.clearHideTimer();
-    this.activeOverlay.set(null);
-  }
-
-  private scheduleHideOverlay(container?: Element | null) {
-    this.clearHideTimer();
-    this.overlayHideTimer = setTimeout(() => {
-      if (
-        container?.contains &&
-        document.activeElement &&
-        container.contains(document.activeElement)
-      ) {
-        return;
-      }
-      this.closeOverlay();
-    }, 200);
-  }
-
-  private clearHideTimer() {
-    if (this.overlayHideTimer) {
-      clearTimeout(this.overlayHideTimer);
-      this.overlayHideTimer = null;
-    }
   }
 
   getVisibleDeviceActions(
@@ -1115,6 +947,12 @@ export class HostOverviewPage {
       element.id,
       this.localHost().hostName,
       this.localHost().ip,
+      undefined,
+      {
+        onSuccess: () => {
+          this.loadDevices();
+        },
+      },
     );
   }
 
@@ -1125,6 +963,10 @@ export class HostOverviewPage {
    * @param element The summary of the device to prepare.
    */
   prepareDevice(element: DeviceSummary): void {
-    this.deviceActions.prepareDevice(element.id, this.localHost().hostName);
+    this.deviceActions.prepareDevice(element.id, this.localHost().hostName, {
+      onSuccess: () => {
+        this.loadDevices();
+      },
+    });
   }
 }
