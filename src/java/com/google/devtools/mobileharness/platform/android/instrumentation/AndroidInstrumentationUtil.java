@@ -1187,29 +1187,44 @@ public class AndroidInstrumentationUtil {
     }
 
     String tmpHostDir = PathUtil.join(testInfo.getTmpFileDir(), "pull_" + UUID.randomUUID());
-    boolean hasFile;
+    boolean hasFile = false;
     try {
+      String devicePath =
+          PathUtil.join(
+              externalStoragePath,
+              isCoverageFile
+                  ? ANDROID_TEST_DEVICE_PATH_INTERNAL_USE
+                  : ANDROID_TEST_DEVICE_PATH_TEST_OUTPUT);
       if (deviceSdkVersion > AndroidVersion.PI.getEndSdkVersion()) {
-        // Use content read for Android Q and above.
-        hasFile =
-            contentReadFolder(
-                deviceId,
-                String.format(
-                    "content://%s",
-                    isCoverageFile
-                        ? TestStorageConstants.INTERNAL_USE_PROVIDER_AUTHORITY
-                        : TestStorageConstants.TEST_OUTPUT_PROVIDER_AUTHORITY),
-                tmpHostDir,
-                getCurrentUser(deviceId, deviceSdkVersion).orElse(null));
+        Optional<String> currentUser = getCurrentUser(deviceId, deviceSdkVersion);
+        if (currentUser.isEmpty() || currentUser.get().equals("0")) {
+          // On Android Q+, AndroidX Test Storage writes directly to external storage for the
+          // primary user, so attempt a single bulk pull before falling back to content read.
+          hasFile =
+              pullInstrumentFiles(
+                  testInfo,
+                  deviceId,
+                  devicePath,
+                  tmpHostDir,
+                  /* shouldCreateFolder= */ false,
+                  /* warnOnFailure= */ false);
+        }
+        if (!hasFile) {
+          // Use content read when bulk pull is unavailable or for secondary users.
+          hasFile =
+              contentReadFolder(
+                  deviceId,
+                  String.format(
+                      "content://%s",
+                      isCoverageFile
+                          ? TestStorageConstants.INTERNAL_USE_PROVIDER_AUTHORITY
+                          : TestStorageConstants.TEST_OUTPUT_PROVIDER_AUTHORITY),
+                  tmpHostDir,
+                  currentUser.orElse(null));
+        }
       } else {
         // Use adb pull for Android Q-.
         // For Android P-, there is no isolated-storage feature, so no need to check sandbox folder.
-        String devicePath =
-            PathUtil.join(
-                externalStoragePath,
-                isCoverageFile
-                    ? ANDROID_TEST_DEVICE_PATH_INTERNAL_USE
-                    : ANDROID_TEST_DEVICE_PATH_TEST_OUTPUT);
         // Do not create the host folder before pull files.
         // Pulls the device output folder /sdcard/googletest/test_outputfiles/, to new TMP_FILE host
         // folder which doesn't exist, to make sure it doesn't create the sub-directory
@@ -2037,6 +2052,23 @@ public class AndroidInstrumentationUtil {
       String filePathOnHost,
       boolean shouldCreateFolder)
       throws InterruptedException {
+    return pullInstrumentFiles(
+        testInfo,
+        deviceId,
+        filePathOnDevice,
+        filePathOnHost,
+        shouldCreateFolder,
+        /* warnOnFailure= */ true);
+  }
+
+  private boolean pullInstrumentFiles(
+      TestInfo testInfo,
+      String deviceId,
+      String filePathOnDevice,
+      String filePathOnHost,
+      boolean shouldCreateFolder,
+      boolean warnOnFailure)
+      throws InterruptedException {
     try {
       if (!androidFileUtil.isFileOrDirExisted(deviceId, filePathOnDevice)) {
         testInfo
@@ -2063,14 +2095,25 @@ public class AndroidInstrumentationUtil {
       }
       return true;
     } catch (MobileHarnessException e) {
-      testInfo
-          .warnings()
-          .addAndLog(
-              new MobileHarnessException(
-                  AndroidErrorId.ANDROID_INSTRUMENTATION_PULL_FILE_ERROR,
-                  "Failed to pull instrument files from device: " + e.getMessage(),
-                  e),
-              logger);
+      if (warnOnFailure) {
+        testInfo
+            .warnings()
+            .addAndLog(
+                new MobileHarnessException(
+                    AndroidErrorId.ANDROID_INSTRUMENTATION_PULL_FILE_ERROR,
+                    "Failed to pull instrument files from device: " + e.getMessage(),
+                    e),
+                logger);
+      } else {
+        testInfo
+            .log()
+            .atInfo()
+            .alsoTo(logger)
+            .log(
+                "Failed to bulk pull files from '%s' on device %s (%s); falling back to content"
+                    + " read",
+                filePathOnDevice, deviceId, e.getMessage());
+      }
     }
     return false;
   }
