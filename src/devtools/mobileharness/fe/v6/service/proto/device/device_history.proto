@@ -18,7 +18,9 @@ syntax = "proto3";
 
 package devtools.mobileharness.fe.v6.service.proto.device;
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
+import "google/type/date.proto";
 import "src/devtools/mobileharness/fe/v6/service/proto/search/search_common.proto";
 
 option java_package = "com.google.devtools.mobileharness.fe.v6.service.proto.device";
@@ -78,6 +80,13 @@ message DeviceHistoryHealthSegment {
   // ("In service", "Initializing or preparing", "Out of service", "Auto
   // recovery", "No data", or "Not recorded") without idle or busy status.
   string label = 4;
+
+  // On a day's health lane: the key of the out of service period the stretch
+  // belongs to (DeviceHistoryItem.item_key, or the individual period's entry in
+  // DeviceHistoryItem.member_keys when folded into a short-outages row),
+  // matching DeviceHistoryPeriodFrame.item_key so selecting the item lights
+  // every frame and health stretch of its periods. Empty otherwise.
+  string item_key = 5;
 }
 
 // One entry of a health legend: a colour and what it stands for.
@@ -461,4 +470,699 @@ message DeviceStateAsOfLastKnown {
   DeviceHistoryTimeOf time = 1;
 
   repeated DeviceStateAsOfSection sections = 2;
+}
+
+// =============================================================================
+// GetDeviceHistory: the overview card and the list of days.
+//
+// The overview card heads the History tab: the device's state now, its share
+// of time in service over the last 90 days, tiles that count what happened,
+// one health bar per day, and What changed, one row per field. Under it comes
+// one row per day, newest first. A day opens in place to its lanes (host,
+// events, health and tests), What happened and its tests.
+// =============================================================================
+
+// Request for GetDeviceHistory.
+message GetDeviceHistoryRequest {
+  // The device ID.
+  string id = 1;
+
+  // The universe the device belongs to.
+  string universe = 2;
+
+  // Optional host name. Physical moves across hosts with non-overlapping live
+  // intervals are stitched chronologically even when set. When the same device
+  // id is live on multiple hosts concurrently, setting host_name scopes the
+  // lookup to that host, and leaving host_name empty fails with
+  // FAILED_PRECONDITION so callers can retry with host_name. When only stale
+  // ghosts exist without concurrent live overlap, setting host_name scopes to
+  // that host while leaving host_name empty returns all hosts' history.
+  string host_name = 3;
+
+  // IANA time zone that sets the day boundaries and the times written into
+  // text, for example "America/Los_Angeles". Empty means UTC.
+  string time_zone = 4;
+
+  // Days per page. Zero means 30; values above 90 are capped at 90 per AIP-158.
+  // Negative values fail with INVALID_ARGUMENT.
+  int32 page_size = 5;
+
+  // Opaque cursor from GetDeviceHistoryResponse.next_page_token. Empty on the
+  // first page. Pins the first page's time window; on follow-up requests, all
+  // request fields other than page_size and page_token must match, or the call
+  // fails with INVALID_ARGUMENT per AIP-158.
+  string page_token = 6;
+
+  // Optional target anchor date in time_zone to jump directly to days ending at
+  // end_date (newest first) from an already-loaded overview without fetching
+  // intermediate pages, for example when opening an overview record from an
+  // unloaded day. Setting end_date omits overview, health_legend, and
+  // test_legend from the response (and follow-up page_token calls continue
+  // paging backward from end_date; returning to skipped newer days starts a
+  // fresh query from today or a newer end_date without page_token). Unset
+  // starts from today. Must match the first page when page_token is set.
+  // Fails with INVALID_ARGUMENT if later than today in time_zone or older than
+  // the 90-day history window; if an open tab crosses local midnight in
+  // time_zone so an overview day_bars[0].date ages out, the frontend handles
+  // INVALID_ARGUMENT on an end_date jump by reloading the initial overview
+  // with page_token and end_date unset instead of pinning the window.
+  google.type.Date end_date = 7;
+}
+
+// Response for GetDeviceHistory. The overview (always anchored at today's
+// days[0].now) and the legends are populated only on the initial load when
+// both page_token and end_date are empty; continuation pages (page_token) and
+// target jumps (end_date) omit them and carry only the requested slice of
+// days.
+message GetDeviceHistoryResponse {
+  // The overview card. Populated only when both page_token and end_date are
+  // empty.
+  DeviceHistoryOverview overview = 1;
+
+  // Days, newest first.
+  repeated DeviceHistoryDay days = 2;
+
+  // The legend of the days' health lanes. Populated only when both page_token
+  // and end_date are empty.
+  repeated DeviceHistoryHealthLegendEntry health_legend = 3;
+
+  // The legend of the days' tests lanes, shown in its own row. Populated only
+  // when both page_token and end_date are empty.
+  repeated DeviceHistoryTestLegendEntry test_legend = 4;
+
+  // The number of days in the 90-day history window older than the last
+  // returned day, for "Show N earlier days" (0 when the oldest day in the
+  // window is reached).
+  int32 earlier_day_count = 5;
+
+  // Cursor for the next page of earlier days. Empty on the last page.
+  string next_page_token = 6;
+}
+
+// The overview card.
+message DeviceHistoryOverview {
+  // The device's state now, the first part of the headline.
+  DeviceHistoryNow now = 1;
+
+  // The share of the last 90 days the device was in service, counted over the
+  // time with data: "In service 97% of the last 90 days".
+  DeviceHistoryInServiceShare in_service = 2;
+
+  // Tiles in display order. A tile with a zero count is drawn disabled.
+  repeated DeviceHistoryTile tiles = 3;
+
+  // One health bar per day of the last 90 days, oldest first.
+  repeated DeviceHistoryDayBar day_bars = 4;
+
+  // The legend of the day bars.
+  repeated DeviceHistoryHealthLegendEntry day_bar_legend = 5;
+
+  // One row per field under the day bars.
+  DeviceHistoryWhatChanged what_changed = 6;
+}
+
+// The device's state now.
+message DeviceHistoryNow {
+  // Icon and colour.
+  DeviceHistoryHealthTone tone = 1;
+
+  // For example "In service now", "Out of service for 2h 13m" or "In auto
+  // recovery, out of service for 40m".
+  string label = 2;
+}
+
+// The share of a stretch of time the device was in service, or no share.
+message DeviceHistoryInServiceShare {
+  oneof share {
+    DeviceHistoryInServiceShareShown shown = 1;
+
+    DeviceHistoryInServiceShareNotShown not_shown = 2;
+  }
+}
+
+// A share of time in service to show.
+message DeviceHistoryInServiceShareShown {
+  // Whole percent.
+  int32 percent = 1;
+
+  // True when the share is low enough to draw in the error colour.
+  bool low = 2;
+}
+
+// No share to show, because nothing was recorded for the device in the
+// stretch. Shown as "No data".
+message DeviceHistoryInServiceShareNotShown {}
+
+// A number on the overview card that opens the list of its records.
+message DeviceHistoryTile {
+  // Identifies the tile. DeviceHistoryDayBar.tile_keys names the tiles with a
+  // record on that day, so an open tile marks its days on the chart.
+  string key = 1;
+
+  int32 count = 2;
+
+  // For example "Outages of 30 min or more" or "Repairs".
+  string label = 3;
+
+  // A line under the label, for example "Longest 5h 12m" or "12 recovery jobs
+  // ran". Empty for none.
+  string detail = 4;
+
+  // The records behind the count, newest first.
+  repeated DeviceHistoryTileRecord records = 5;
+}
+
+// One record behind a tile.
+message DeviceHistoryTileRecord {
+  google.protobuf.Timestamp time = 1;
+
+  // What happened, for example "In fastboot, 2h 13m, 1 repair".
+  string text = 2;
+
+  // Who, for example the author of a repair. Empty when nobody is named.
+  string actor = 3;
+
+  // Where the record opens in the list of days. Outage tiles use the later of
+  // the outage start date and day_bars[0].date (the first day inside the
+  // 90-day window where a pre-window continued outage appears with the same
+  // item_key); recovery tiles use the return-to-service date; repair and
+  // inventory-note tiles use the date the event occurred. If the tab stays
+  // open past local midnight in time_zone so ref.date ages out of the 90-day
+  // window, jumping with end_date fails with INVALID_ARGUMENT and the frontend
+  // reloads the initial overview (page_token and end_date unset).
+  DeviceHistoryItemRef ref = 4;
+}
+
+// A place in the list of days: a day, and an item on it.
+message DeviceHistoryItemRef {
+  google.type.Date date = 1;
+
+  // The key of an item on that day: DeviceHistoryItem.item_key, an entry in
+  // DeviceHistoryItem.member_keys (for an individual short outage in a folded
+  // row), DeviceHistoryStep.item_key (for a repair or note inside an out of
+  // service period), or DeviceHistoryTest.item_key. Values are deterministic
+  // and stable across separate GetDeviceHistory calls (page_token pages and
+  // fresh end_date jumps) even as now advances, derived from outage start,
+  // event kind, time, and a record-unique discriminator (such as changed field
+  // key or change/record ID, so same-timestamp diffs or repairs in one pull
+  // cannot collide), or test ID rather than end or now; if an ongoing or
+  // unfolded short outage later folds into a grouped row on a single day, its
+  // key still matches inside that row's member_keys. Each outage period's
+  // DeviceHistoryPeriodFrame.item_key and its
+  // DeviceHistoryHealthSegment.item_key on the day's health lane both share
+  // that period's key (DeviceHistoryItem.item_key or member_keys entry), so
+  // selecting a row highlights every matching frame and health stretch. Empty
+  // to open the day only.
+  string item_key = 2;
+}
+
+// One day's bar in the overview chart.
+message DeviceHistoryDayBar {
+  google.type.Date date = 1;
+
+  // Stacked bottom to top, as shares of the part of the day that has passed.
+  repeated DeviceHistoryToneShare shares = 2;
+
+  // Tooltip lines, for example "Sat, Dec 5", "In service 96%", "Out of
+  // service 1h 2m" and "14 tests, 2 failed".
+  repeated string tooltip = 3;
+
+  // Keys of the tiles with a record on this day.
+  repeated string tile_keys = 4;
+
+  // Start of the day in the request's time_zone.
+  google.protobuf.Timestamp start = 5;
+
+  // End of the day in the request's time_zone (the next day's start, matching
+  // DeviceHistoryDay.end, so today's partial column shares the same full-day
+  // axis width while shares cover elapsed time up to DeviceHistoryDay.now).
+  google.protobuf.Timestamp end = 6;
+}
+
+// A share of a day drawn in one health tone.
+message DeviceHistoryToneShare {
+  DeviceHistoryHealthTone tone = 1;
+
+  // From 0 to 1.
+  float share = 2;
+}
+
+// What changed: one row per field, the fields most worth reading open and the
+// rest in closed sections.
+message DeviceHistoryWhatChanged {
+  // Rows shown open: fields with a change that a person or the lab made, or
+  // that no test explains.
+  repeated DeviceHistoryFieldRow rows = 1;
+
+  // The legend of the open rows' tick colours. Empty when no open row has a
+  // tick.
+  repeated DeviceHistoryChangeLegendEntry legend = 2;
+
+  // Closed sections in display order, for example "Readings", then "Other
+  // changed fields".
+  repeated DeviceHistoryFieldSection sections = 3;
+
+  // Fields that did not change in the 90 days, shown as a section only while a
+  // search finds them ("No change in 90 days").
+  DeviceHistoryFieldSection unchanged = 4;
+}
+
+// A closed section of field rows.
+message DeviceHistoryFieldSection {
+  // For example "Readings".
+  string title = 1;
+
+  // For example "Measured over time".
+  string subtitle = 2;
+
+  // For example "Measured values, drawn as a line over the 90 days."
+  string tooltip = 3;
+
+  repeated DeviceHistoryFieldRow rows = 4;
+}
+
+// One field in What changed. Opening it calls GetDeviceFieldHistory.
+message DeviceHistoryFieldRow {
+  // The field's key, for example "dimension::incremental_build"; opening the
+  // row passes it to GetDeviceFieldHistory as field_key.
+  string key = 1;
+
+  // For example "Build".
+  string display_name = 2;
+
+  // The line under the name, for example "73 outside a test", "3 releases" or
+  // "819 readings".
+  string summary = 3;
+
+  // Tooltip lines, for example "Dimension incremental_build" and "Outside a
+  // test: 73".
+  repeated string tooltip = 4;
+
+  // Lowercase words the search box matches besides display_name and summary:
+  // the field's key and every value the field held.
+  string search_text = 5;
+
+  // The row's lane, in the same 90 day columns as the day bars.
+  oneof lane {
+    // A tick at each change.
+    DeviceHistoryChangeTicks ticks = 6;
+
+    // A reading such as battery level, as a small line.
+    DeviceHistoryReadingSparkline sparkline = 7;
+  }
+}
+
+// The changes of a field over the 90 days, as ticks anchored to the request
+// time_zone's 90 [DeviceHistoryDayBar.start, DeviceHistoryDayBar.end) day
+// columns (handling 23-hour and 25-hour DST days and non-whole-hour zones
+// without crossing into 91 calendar dates). When multiple changes fall on one
+// day column, the server emits at most one representative tick per day (capped
+// at 90 ticks total), using the day's latest change time and
+// highest-precedence tone (WARNING > ACCENT > STRONG > MUTED).
+message DeviceHistoryChangeTicks {
+  repeated DeviceHistoryChangeTick ticks = 1;
+}
+
+// One change tick.
+message DeviceHistoryChangeTick {
+  google.protobuf.Timestamp time = 1;
+
+  DeviceHistoryChangeTone tone = 2;
+}
+
+// The colour of a change tick. A presentation signal only: the legend says
+// what each colour stands for.
+enum DeviceHistoryChangeTone {
+  DEVICE_HISTORY_CHANGE_TONE_UNSPECIFIED = 0;
+  // Purple, for example a configured change.
+  DEVICE_HISTORY_CHANGE_TONE_ACCENT = 1;
+  // Dark grey, for example a change by the lab or the host.
+  DEVICE_HISTORY_CHANGE_TONE_STRONG = 2;
+  // Orange, for example a change outside any test.
+  DEVICE_HISTORY_CHANGE_TONE_WARNING = 3;
+  // Light grey: a change in a closed section, whose header says why fields
+  // there changed.
+  DEVICE_HISTORY_CHANGE_TONE_MUTED = 4;
+}
+
+// One entry of the change tick legend.
+message DeviceHistoryChangeLegendEntry {
+  DeviceHistoryChangeTone tone = 1;
+
+  // For example "Configured", "Lab or host" or "Outside a test".
+  string label = 2;
+}
+
+// A reading's values over the 90 days, as a small line anchored to the request
+// time_zone's 90 [DeviceHistoryDayBar.start, DeviceHistoryDayBar.end) day
+// columns (never crossing into 91 calendar dates). Segments are contiguous,
+// non-overlapping, time-ordered [start, end) stretches covering the 90 day bars
+// up to days[0].now (with value unset across unreported gaps, ending today's
+// in-progress bucket at now and omitting today's future quarter-day buckets
+// past now, matching DeviceHistoryDayBar.shares and DeviceHistoryDay.health),
+// bounded on the wire by merging into 4 equal quarter-day buckets per day bar
+// (handling 23-hour and 25-hour DST days and non-whole-hour zones; at most 4
+// segments per day and 360 total, using each bucket's last recorded reading
+// rather than emitting synthetic min/max points).
+message DeviceHistoryReadingSparkline {
+  repeated DeviceFieldHistoryReadingSegment segments = 1;
+}
+
+// One day of the device's history, in the request's time zone.
+message DeviceHistoryDay {
+  google.type.Date date = 1;
+
+  // Start of the day.
+  google.protobuf.Timestamp start = 2;
+
+  // End of the day: the next day's start.
+  google.protobuf.Timestamp end = 3;
+
+  // Set on today's row: how far the history reaches. The lanes after it are
+  // drawn as the future.
+  google.protobuf.Timestamp now = 4;
+
+  // "96% in service", or "No data".
+  DeviceHistoryInServiceShare in_service = 5;
+
+  // What the day's tests came to, for example "14 tests", "2 failed", "1
+  // error" and "3 recovery jobs", each part in the colour of its bars. Counts
+  // tests whose start falls in [day.start, day.end), so tests spanning
+  // midnight are counted only on their start day rather than twice.
+  repeated DeviceHistoryTestSummaryPart test_summary = 6;
+
+  // The host lane's chips, for example lab server releases. The host lane is
+  // drawn only when it has a chip or a gap.
+  repeated DeviceHistoryMoment host_moments = 7;
+
+  // Stretches the host was not reporting, hatched on the host lane.
+  repeated DeviceHistoryHostGap host_gaps = 8;
+
+  // The events lane's chips: the device's own moments, such as repairs,
+  // configuration changes and warnings.
+  repeated DeviceHistoryMoment moments = 9;
+
+  // The health lane, covering the day up to now.
+  repeated DeviceHistoryHealthSegment health = 10;
+
+  // Out of service periods touching the day, outlined on the health lane when
+  // selected.
+  repeated DeviceHistoryPeriodFrame period_frames = 11;
+
+  // Tests overlapping the day (start < day.end and end > day.start, or unset
+  // end while ongoing), newest first: bars on the tests lane and rows in the
+  // Tests section. A test spanning midnight appears on each day it overlaps
+  // with the same item_key and unclamped start and end timestamps so each day
+  // draws its lane bar; carry-over rows set DeviceHistoryTest.continued = true
+  // and are counted in test_summary only on their start day.
+  repeated DeviceHistoryTest tests = 12;
+
+  // What happened, newest first. Empty on a day with nothing but tests.
+  repeated DeviceHistoryItem items = 13;
+}
+
+// One part of a day's test summary.
+message DeviceHistoryTestSummaryPart {
+  // For example "14 tests", "2 failed" or "3 recovery jobs".
+  string text = 1;
+
+  // The colour of the part. Unspecified for plain text.
+  DeviceHistoryTestTone tone = 2;
+
+  // True for a part shown only on an open day, such as the recovery job count
+  // on a day that also had other tests (their bars sit right beside it).
+  bool open_only = 3;
+}
+
+// What a mark stands for, for its icon and colour: a chip on a day's lanes, a
+// row in What happened, or an event inside an out of service period. The
+// frontend maps each value to an icon and a colour; text says what happened.
+enum DeviceHistoryMarkKind {
+  DEVICE_HISTORY_MARK_KIND_UNSPECIFIED = 0;
+  DEVICE_HISTORY_MARK_KIND_OUT_OF_SERVICE = 1;
+  DEVICE_HISTORY_MARK_KIND_SHORT_OUTAGE = 2;
+  DEVICE_HISTORY_MARK_KIND_INITIALIZING = 3;
+  DEVICE_HISTORY_MARK_KIND_RELEASE = 4;
+  DEVICE_HISTORY_MARK_KIND_HOST_NOT_REPORTING = 5;
+  DEVICE_HISTORY_MARK_KIND_REPAIR = 6;
+  DEVICE_HISTORY_MARK_KIND_INVENTORY_NOTE = 7;
+  DEVICE_HISTORY_MARK_KIND_OWNER = 8;
+  DEVICE_HISTORY_MARK_KIND_POOL = 9;
+  DEVICE_HISTORY_MARK_KIND_LABEL = 10;
+  DEVICE_HISTORY_MARK_KIND_TEAM = 11;
+  DEVICE_HISTORY_MARK_KIND_HOST_MOVE = 12;
+  // Several configuration changes, or one of another configured field.
+  DEVICE_HISTORY_MARK_KIND_CONFIGURATION = 13;
+  DEVICE_HISTORY_MARK_KIND_BUILD = 14;
+  DEVICE_HISTORY_MARK_KIND_NO_INTERNET = 15;
+  DEVICE_HISTORY_MARK_KIND_BATTERY_LOW = 16;
+  DEVICE_HISTORY_MARK_KIND_HOT = 17;
+  DEVICE_HISTORY_MARK_KIND_STORAGE_LOW = 18;
+  DEVICE_HISTORY_MARK_KIND_RAMDUMP = 19;
+  DEVICE_HISTORY_MARK_KIND_NO_DATA = 20;
+  // A chip for marks of different kinds at one moment.
+  DEVICE_HISTORY_MARK_KIND_SEVERAL = 21;
+}
+
+// A chip at one moment of a day's events or host lane. Marks within a few
+// minutes of each other share a chip.
+message DeviceHistoryMoment {
+  // The time of the chip's first mark.
+  google.protobuf.Timestamp time = 1;
+
+  // Icon and colour.
+  DeviceHistoryMarkKind kind = 2;
+
+  // For example "Repair", "Owner", "New build", "2 repairs" or "Owner, Pool".
+  string label = 3;
+
+  // One line per mark, for example "14:32 Repair by johndoe: Reflash
+  // (bootloop)".
+  repeated string tooltip = 4;
+
+  // The chip's marks. Each is an item in What happened, and an open day draws
+  // a tick at each mark's exact time.
+  repeated DeviceHistoryMomentMark marks = 5;
+}
+
+// One mark behind a chip.
+message DeviceHistoryMomentMark {
+  // Unique key of its item (DeviceHistoryItem.item_key, or a step's item_key
+  // inside an out of service period), deterministic across calls and
+  // disambiguated by record (such as field key or change/record ID) when
+  // events share a timestamp.
+  string item_key = 1;
+
+  google.protobuf.Timestamp time = 2;
+}
+
+// A stretch the host was not reporting.
+message DeviceHistoryHostGap {
+  google.protobuf.Timestamp start = 1;
+
+  google.protobuf.Timestamp end = 2;
+
+  // For example "03:10 to 04:20 lab-host-01: host not reporting".
+  string tooltip = 3;
+
+  // The key of its item in What happened.
+  string item_key = 4;
+}
+
+// An out of service period on a day's health lane.
+message DeviceHistoryPeriodFrame {
+  // The key of the period (DeviceHistoryItem.item_key, or that period's
+  // entry in DeviceHistoryItem.member_keys when folded), matching its
+  // DeviceHistoryHealthSegment.item_key.
+  string item_key = 1;
+
+  // The period's start, which can fall on an earlier day.
+  google.protobuf.Timestamp start = 2;
+
+  // The period's end, which can fall on a later day. Unset while it is still
+  // going on (drawn up to DeviceHistoryDay.now on today's row, and up to
+  // day.end on earlier rows).
+  google.protobuf.Timestamp end = 3;
+}
+
+// How a test bar or test result is drawn. A presentation signal only: the
+// legend says what each colour stands for.
+enum DeviceHistoryTestTone {
+  DEVICE_HISTORY_TEST_TONE_UNSPECIFIED = 0;
+  // Light blue, for example a passed test.
+  DEVICE_HISTORY_TEST_TONE_SUCCESS = 1;
+  // Pink, for example a failed test.
+  DEVICE_HISTORY_TEST_TONE_FAILURE = 2;
+  // Dark red, for example a test that ended in error.
+  DEVICE_HISTORY_TEST_TONE_ERROR = 3;
+  // Grey, for example a test that timed out.
+  DEVICE_HISTORY_TEST_TONE_NEUTRAL = 4;
+  // Dark violet: a recovery job that passed.
+  DEVICE_HISTORY_TEST_TONE_RECOVERY_SUCCESS = 5;
+  // Light violet: any other recovery job.
+  DEVICE_HISTORY_TEST_TONE_RECOVERY = 6;
+}
+
+// One entry of the tests lane legend.
+message DeviceHistoryTestLegendEntry {
+  DeviceHistoryTestTone tone = 1;
+
+  // For example "Passed", "Failed", "Error" or "Recovery job".
+  string label = 2;
+}
+
+// One test on a day: a bar on the tests lane and a row in the Tests section.
+message DeviceHistoryTest {
+  // Selects the test on the lanes and in the table.
+  string item_key = 1;
+
+  // The test name, linked to the test.
+  string name = 2;
+
+  // Where the test name links.
+  search.NavTarget target = 3;
+
+  // When the test started (unclamped; may fall on an earlier day when a test
+  // spans midnight, matching DeviceHistoryPeriodFrame and DeviceHistoryItem).
+  google.protobuf.Timestamp start = 4;
+
+  // When the test ended (unclamped; may fall on a later day when a test spans
+  // midnight). Unset while the test is still running (drawn up to
+  // DeviceHistoryDay.now on today's row, and up to day.end on earlier rows).
+  google.protobuf.Timestamp end = 5;
+
+  // The colour of its bar and result.
+  DeviceHistoryTestTone tone = 6;
+
+  // For example "Passed", "Failed", "Error" or "Timed out".
+  string result_label = 7;
+
+  // Mobile Harness's error type for a test that did not pass, for example
+  // "Infra issue". Empty otherwise.
+  string error_type_label = 8;
+
+  // True for a recovery job, which the summary counts apart from tests.
+  bool recovery_job = 9;
+
+  // Who a recovery job ran as, shown as "Recovery job, <run_as>". Empty
+  // otherwise.
+  string run_as = 10;
+
+  // The build the test left on the device when it changed it, for example
+  // "12345678". Empty when the build did not change.
+  string build = 11;
+
+  // True when that build is the first time the device ran it, shown as "New
+  // build".
+  bool new_build = 12;
+
+  // The start of the test's error message, cut at a word near 140
+  // characters. Empty when it has none.
+  string error_summary = 13;
+
+  // True when the test started on an earlier day and continues into this one
+  // (counted in DeviceHistoryDay.test_summary only on its start day).
+  bool continued = 14;
+}
+
+// One row of a day's What happened.
+message DeviceHistoryItem {
+  // Identifies the item on the day's lanes: a period's frame and health
+  // stretches, or a chip's mark.
+  string item_key = 1;
+
+  // For a row that folds several items, such as "3 short outages", the keys
+  // of the individual items it stands for (matched by each folded period's
+  // DeviceHistoryPeriodFrame.item_key and DeviceHistoryHealthSegment.item_key).
+  repeated string member_keys = 2;
+
+  // Icon and colour.
+  DeviceHistoryMarkKind kind = 3;
+
+  google.protobuf.Timestamp start = 4;
+
+  // Unset for a moment, and while a period is still going on (drawn up to
+  // DeviceHistoryDay.now on today's row, and up to day.end on earlier rows).
+  google.protobuf.Timestamp end = 5;
+
+  // True while a period is still going on.
+  bool ongoing = 6;
+
+  // True when the item began on an earlier day and continues into this one. A
+  // continued multi-day out of service period repeats in
+  // DeviceHistoryDay.items on every day it overlaps (start < day.end and
+  // end > day.start, or unset end while ongoing), reusing the same item_key,
+  // while steps carries only the steps overlapping that day ([day.start,
+  // day.end)) and DeviceHistoryTileRecord.ref.date anchors repairs, notes, and
+  // recoveries to their occurrence dates.
+  bool continued = 7;
+
+  // For example "Out of service", "3 short outages", "Repair: Reflash" or
+  // "Owner changed".
+  string title = 8;
+
+  // A tag after the title, for example "In fastboot", "Host" or "New build".
+  // Empty for none.
+  string tag = 9;
+
+  // For example "Brought back by a recovery job. On build 12345678." Empty
+  // for none.
+  string description = 10;
+
+  // A repair's note, in full. The frontend shows up to 240 characters and
+  // offers the rest. Empty for none.
+  string note = 11;
+
+  // The row's duration, for example the length of an outage or the total of
+  // the short outages it folds. Unset for a moment.
+  google.protobuf.Duration duration = 12;
+
+  // The story of an out of service period on this day, newest first (carrying
+  // only steps overlapping [day.start, day.end)), opened in place. When a
+  // period spans multiple days, "Back in service" (ends_period = true) appears
+  // only on the last day the period overlaps (even when the period ends at
+  // local midnight so time == day.end), and "Still out of service"
+  // (ends_period = true) appears only on today's row (where
+  // DeviceHistoryDay.now is set) for an ongoing outage (earlier days omit
+  // ends_period steps and draw to day.end). Empty for a row that does not open.
+  repeated DeviceHistoryStep steps = 13;
+}
+
+// One line of an out of service period's story.
+message DeviceHistoryStep {
+  google.protobuf.Timestamp time = 1;
+
+  // How long the step lasted. Unset for a moment.
+  google.protobuf.Duration duration = 2;
+
+  // For example "In fastboot", "Repair by johndoe: Reflash (bootloop)" or
+  // "Back in service, idle, after recovery job device_recovery passed".
+  string text = 3;
+
+  // A plain line under the text, for example "oem_unlock yes, secure_boot
+  // none" or "USB port 1-1.4.2". Empty for none.
+  string sub_label = 4;
+
+  // The colour of the step's dot.
+  oneof dot {
+    // A stretch of health, or how the period ended.
+    DeviceHistoryHealthTone health_tone = 5;
+
+    // An event inside the period, such as a repair or a release.
+    DeviceHistoryMarkKind event_kind = 6;
+  }
+
+  // A repair's note, in full. Empty for none.
+  string note = 7;
+
+  // For an event, the key of its mark on the lanes. Empty for a stretch of
+  // health.
+  string item_key = 8;
+
+  // True for the line that ends the story: "Back in service" (attached to the
+  // last day the period overlaps, including when time == day.end at local
+  // midnight) or "Still out of service" (only on today's row when
+  // DeviceHistoryDay.now is set for an ongoing period; omitted on earlier
+  // days).
+  bool ends_period = 9;
 }
