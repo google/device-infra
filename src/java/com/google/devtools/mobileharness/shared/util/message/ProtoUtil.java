@@ -16,6 +16,8 @@
 
 package com.google.devtools.mobileharness.shared.util.message;
 
+import static com.google.common.base.Preconditions.checkArgument;
+import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static java.util.Comparator.comparing;
 import static java.util.stream.Collectors.toCollection;
@@ -44,6 +46,14 @@ import javax.annotation.Nullable;
 
 /** The proto util. */
 public final class ProtoUtil {
+
+  /**
+   * Maximum nesting depth (number of {@code '.'} separators per field selector) supported by {@link
+   * #filterMessageFields}. This is a loose safety backstop; RPC callers accepting untrusted
+   * selectors should enforce tighter request-layer limits.
+   */
+  private static final int MAX_FILTER_DEPTH = 64;
+
   private ProtoUtil() {}
 
   /**
@@ -363,13 +373,23 @@ public final class ProtoUtil {
    * <p>Note that all map fields and their sub fields can not be filtered out individually, though a
    * parent message whose fields are all removed by the rules is still removed as a whole.
    *
+   * <p>Each entry in {@code selectedFields} and {@code ignoredFields} may contain at most 64 {@code
+   * '.'} separators to bound recursion depth on recursive protobuf schemas. If any entry exceeds
+   * this limit, this method fails fast without mutating {@code message}. This limit is a loose
+   * safety backstop; RPC callers accepting untrusted field selectors should enforce tighter
+   * request-layer limits (such as count, length, and depth) and return {@code INVALID_ARGUMENT}.
+   *
    * @param message the target message
    * @param selectedFields the fields to be kept
    * @param ignoredFields the fields to be removed
    * @param <T> concrete protobuf message builder.
+   * @throws IllegalArgumentException if any entry in {@code selectedFields} or {@code
+   *     ignoredFields} exceeds the maximum nesting depth limit.
    */
   public static <T extends Message.Builder> void filterMessageFields(
       T message, List<String> selectedFields, List<String> ignoredFields) {
+    validateFieldFilterDepth(selectedFields, "selectedFields");
+    validateFieldFilterDepth(ignoredFields, "ignoredFields");
     Set<FieldNameAndShouldSelect> fieldFilterRuleSet = new HashSet<>();
     selectedFields.forEach(
         field -> fieldFilterRuleSet.add(FieldNameAndShouldSelect.of(field, true)));
@@ -398,6 +418,7 @@ public final class ProtoUtil {
         0,
         1,
         "",
+        /* depth= */ 0,
         sortedFieldsByDescriptor);
   }
 
@@ -413,6 +434,7 @@ public final class ProtoUtil {
    * @param iteratedFilterRuleIndex the iterated filter rule index
    * @param fieldFullName the full name of this message. The first level is the sub fields of given
    *     message in method {@link #filterMessageFields}.
+   * @param depth current sub-message nesting depth (0 for the root message).
    * @param sortedFieldsByDescriptor per-call cache of alphabetically sorted fields per descriptor.
    * @return a pair whose first value is the next iterated filter rule index and second value is
    *     whether this field should be removed from its parent.
@@ -425,6 +447,7 @@ public final class ProtoUtil {
       int thisMessageMatchedFilterRuleIndex,
       int iteratedFilterRuleIndex,
       String fieldFullName,
+      int depth,
       Map<Descriptor, ImmutableList<FieldDescriptor>> sortedFieldsByDescriptor) {
     FieldNameAndShouldSelect thisMessageMatchedFilterRule =
         fieldFilterRules.get(thisMessageMatchedFilterRuleIndex);
@@ -444,6 +467,13 @@ public final class ProtoUtil {
       // this message as a whole.
       needRemove = !thisMessageMatchedFilterRule.shouldSelect();
     } else {
+      // Defense-in-depth invariant guard (upfront dot-count validation already bounds rules to
+      // MAX_FILTER_DEPTH dots, so calls at depth MAX_FILTER_DEPTH + 1 always take the base-case
+      // branch above).
+      checkState(
+          depth <= MAX_FILTER_DEPTH,
+          "Field filter recursion depth exceeded maximum allowed depth of %s.",
+          MAX_FILTER_DEPTH);
       needRemove = true;
       ImmutableList<FieldDescriptor> sortedFields =
           sortedFieldsByDescriptor.computeIfAbsent(
@@ -521,6 +551,7 @@ public final class ProtoUtil {
                         childMessageMatchFilterRuleIndex,
                         nextIteratedFilterRuleIndex,
                         childFieldFullName,
+                        depth + 1,
                         sortedFieldsByDescriptor);
                 iteratedFilterRuleIndex = result.nextRuleIndex();
                 fieldRemoved = result.shouldRemove();
@@ -538,6 +569,7 @@ public final class ProtoUtil {
                           childMessageMatchFilterRuleIndex,
                           nextIteratedFilterRuleIndex,
                           childFieldFullName,
+                          depth + 1,
                           sortedFieldsByDescriptor);
                   iteratedFilterRuleIndex = result.nextRuleIndex();
                   if (result.shouldRemove()) {
@@ -582,6 +614,7 @@ public final class ProtoUtil {
                     childMessageMatchFilterRuleIndex,
                     nextIteratedFilterRuleIndex,
                     childFieldFullName,
+                    depth + 1,
                     sortedFieldsByDescriptor);
             iteratedFilterRuleIndex = result.nextRuleIndex();
             if (result.shouldRemove()) {
@@ -600,6 +633,29 @@ public final class ProtoUtil {
     }
 
     return NextRuleIndexAndShouldRemove.of(iteratedFilterRuleIndex, needRemove);
+  }
+
+  private static void validateFieldFilterDepth(List<String> fields, String parameterName) {
+    int index = 0;
+    for (String field : fields) {
+      checkArgument(
+          !exceedsMaxFilterDepth(field),
+          "%s entry at index %s exceeds maximum depth of %s '.' separators.",
+          parameterName,
+          index,
+          MAX_FILTER_DEPTH);
+      index++;
+    }
+  }
+
+  private static boolean exceedsMaxFilterDepth(String field) {
+    int dotCount = 0;
+    for (int i = 0; i < field.length(); i++) {
+      if (field.charAt(i) == '.' && ++dotCount > MAX_FILTER_DEPTH) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @AutoValue
