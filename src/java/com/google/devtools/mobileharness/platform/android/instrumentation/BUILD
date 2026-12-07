@@ -77,6 +77,18 @@ java_library(
 )
 
 java_library(
+    name = "android_instrumentation_options_processor",
+    srcs = ["AndroidInstrumentationOptionsProcessor.java"],
+    deps = [
+        "//src/java/com/google/devtools/mobileharness/shared/util/base",
+        "//src/java/com/google/wireless/qa/mobileharness/shared/api/spec:android_instrumentation_driver_spec",
+        "//src/java/com/google/wireless/qa/mobileharness/shared/model/job",
+        "@maven//:com_google_code_findbugs_jsr305",
+        "@maven//:com_google_guava_guava",
+    ],
+)
+
+java_library(
     name = "storage_constants",
     srcs = ["TestStorageConstants.java"],
 )
