@@ -18,10 +18,10 @@ syntax = "proto3";
 
 package tradefed.invoker;
 
-import public "src/devtools/mobileharness/infra/ats/console/tradefed/proto/build_info.proto";
-import public "src/devtools/mobileharness/infra/ats/console/tradefed/proto/configuration_description.proto";
+import public "src/devtools/mobileharness/infra/ats/tradefed/proto/build_info.proto";
+import public "src/devtools/mobileharness/infra/ats/tradefed/proto/configuration_description.proto";
 
-option java_package = "com.google.devtools.mobileharness.infra.ats.console.tradefed.proto";
+option java_package = "com.google.devtools.mobileharness.infra.ats.tradefed.proto";
 option java_outer_classname = "InvocationContext";
 
 // Representation of a Tradefed Invocation Context in proto.

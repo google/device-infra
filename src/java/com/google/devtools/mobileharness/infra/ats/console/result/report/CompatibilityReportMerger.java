@@ -46,10 +46,10 @@ import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportPr
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.TestCase;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.MoblyReportParser.MoblyReportInfo;
 import com.google.devtools.mobileharness.infra.ats.console.result.xml.XmlConstants;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.MetricMeasurement.Metric;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.ChildReference;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.infra.ats.console.util.tradefed.TestRecordProtoUtil;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.MetricMeasurement.Metric;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.ChildReference;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.platform.android.xts.common.util.AbiUtil;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import java.io.File;

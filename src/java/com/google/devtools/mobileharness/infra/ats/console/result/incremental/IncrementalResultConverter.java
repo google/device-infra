@@ -38,12 +38,12 @@ import com.google.devtools.mobileharness.infra.ats.console.result.report.Certifi
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CertificationSuiteInfoFactory;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.xml.XmlConstants;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.BuildInformation;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.ConfigurationDescription.Metadata;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.InvocationContext.Context;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.ChildReference;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.infra.ats.console.util.tradefed.TestRecordProtoUtil;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.BuildInformation;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.ConfigurationDescription.Metadata;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.InvocationContext.Context;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.ChildReference;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteCommon;
 import com.google.protobuf.Any;

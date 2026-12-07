@@ -26,7 +26,7 @@ java_library(
     ],
     deps = [
         ":test_record_proto_util",
-        "//src/devtools/mobileharness/infra/ats/console/tradefed/proto:record_java_proto",
+        "//src/devtools/mobileharness/infra/ats/tradefed/proto:record_java_proto",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
         "//src/java/com/google/devtools/mobileharness/shared/util/file/local",
         "//src/java/com/google/devtools/mobileharness/shared/util/logging:google_logger",
@@ -45,7 +45,7 @@ java_library(
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/result/report:__subpackages__",
     ],
     deps = [
-        "//src/devtools/mobileharness/infra/ats/console/tradefed/proto:record_java_proto",
+        "//src/devtools/mobileharness/infra/ats/tradefed/proto:record_java_proto",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
         "//src/java/com/google/devtools/mobileharness/shared/util/file/local",
         "@maven//:javax_inject_jsr330_api",
@@ -60,7 +60,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/report:__subpackages__",
     ],
     deps = [
-        "//src/devtools/mobileharness/infra/ats/console/tradefed/proto:record_java_proto",
+        "//src/devtools/mobileharness/infra/ats/tradefed/proto:record_java_proto",
         "//src/java/com/google/devtools/mobileharness/infra/ats/util/tradefed:byte_array_list",
         "@protobuf//:protobuf_java",
     ],

@@ -24,7 +24,7 @@ java_library(
     name = "result_lister_test_util",
     srcs = ["ResultListerTestUtil.java"],
     deps = [
-        "//src/devtools/mobileharness/infra/ats/console/tradefed/proto:record_java_proto",
+        "//src/devtools/mobileharness/infra/ats/tradefed/proto:record_java_proto",
         "//src/java/com/google/devtools/mobileharness/platform/android/xts/constant:xts_constants",
         "@maven//:com_google_errorprone_error_prone_annotations",
         "@maven//:com_google_guava_guava",
@@ -39,7 +39,7 @@ java_test(
     deps = [
         ":result_lister_test_util",
         "//src/devtools/mobileharness/infra/ats/console/result/proto:report_java_proto",
-        "//src/devtools/mobileharness/infra/ats/console/tradefed/proto:record_java_proto",
+        "//src/devtools/mobileharness/infra/ats/tradefed/proto:record_java_proto",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/incremental:incremental_result_converter",
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/report:compatibility_report_module",
@@ -61,7 +61,7 @@ java_test(
     srcs = ["ResultListerTest.java"],
     deps = [
         ":result_lister_test_util",
-        "//src/devtools/mobileharness/infra/ats/console/tradefed/proto:record_java_proto",
+        "//src/devtools/mobileharness/infra/ats/tradefed/proto:record_java_proto",
         "//src/java/com/google/devtools/mobileharness/infra/ats/console:console_info",
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/report:compatibility_report_module",
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/util/result:result_lister",
