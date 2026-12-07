@@ -100,6 +100,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.logging.Level;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.annotation.Nullable;
@@ -233,6 +234,22 @@ public class AndroidInstrumentationUtil {
 
   /** Suffix out the output lines of the "adb shell pm list instrumentation" command. */
   private static final String OUTPUT_INSTRUMENTATION_SUFFIX = " (target=";
+
+  /**
+   * Property on TestInfo to skip reading test_args from jobInfo and use test-specific args (and
+   * {@link #PROPERTY_JOB_TEST_ARGS_OVERRIDE} if set) instead. When true, duplicate keys are
+   * resolved last-wins (test-specific args override job args, and the gen-file-dir arg takes final
+   * precedence) instead of failing.
+   */
+  public static final String PROPERTY_TEST_ARGS_OVERRIDE =
+      "android_instrumentation_test_args_override";
+
+  /**
+   * Raw comma-delimited job test_args string for a sub-test, read instead of jobInfo {@code
+   * test_args} when {@link #PROPERTY_TEST_ARGS_OVERRIDE} is true.
+   */
+  public static final String PROPERTY_JOB_TEST_ARGS_OVERRIDE =
+      "android_instrumentation_job_test_args_override";
 
   /** The name of the test arg which contains the relative path of the test gen file dir. */
   private static final String TEST_ARG_GEN_FILE_DIR_RELATIVE_PATH =
@@ -635,17 +652,75 @@ public class AndroidInstrumentationUtil {
 
   /** Gets test args for Android instrumentation. */
   public ImmutableMap<String, String> getTestArgs(TestInfo testInfo) throws MobileHarnessException {
-    return ImmutableMap.<String, String>builder()
-        .putAll(
-            StrUtil.toMap(
-                testInfo.jobInfo().params().get(AndroidInstrumentationDriverSpec.PARAM_TEST_ARGS),
-                /* allowDelimiterInValue= */ true))
-        .putAll(getTestSpecificTestArgs(testInfo))
-        .put(
-            TEST_ARG_GEN_FILE_DIR_RELATIVE_PATH,
-            PathUtil.makeRelative(
-                testInfo.jobInfo().setting().getGenFileDir(), testInfo.getGenFileDir()))
-        .buildOrThrow();
+    boolean testArgsOverride =
+        testInfo.properties().getBoolean(PROPERTY_TEST_ARGS_OVERRIDE).orElse(false);
+    String rawJobTestArgs =
+        testArgsOverride
+            ? testInfo.properties().get(PROPERTY_JOB_TEST_ARGS_OVERRIDE)
+            : testInfo.jobInfo().params().get(AndroidInstrumentationDriverSpec.PARAM_TEST_ARGS);
+    Map<String, String> jobTestArgs =
+        StrUtil.toMap(rawJobTestArgs, /* allowDelimiterInValue= */ true);
+    Map<String, String> testSpecificArgs = getTestSpecificTestArgs(testInfo);
+    String genFileDirVal =
+        PathUtil.makeRelative(
+            testInfo.jobInfo().setting().getGenFileDir(), testInfo.getGenFileDir());
+    ImmutableMap.Builder<String, String> builder =
+        ImmutableMap.<String, String>builder()
+            .putAll(jobTestArgs)
+            .putAll(testSpecificArgs)
+            .put(TEST_ARG_GEN_FILE_DIR_RELATIVE_PATH, genFileDirVal);
+    // When PROPERTY_TEST_ARGS_OVERRIDE is set, later entries (test-specific args, then the
+    // gen-file-dir arg) replace earlier ones; otherwise duplicate keys fail fast.
+    if (!testArgsOverride) {
+      return builder.buildOrThrow();
+    }
+    logTestArgOverrides(testInfo, jobTestArgs, testSpecificArgs, genFileDirVal);
+    return builder.buildKeepingLast();
+  }
+
+  private static void logTestArgOverrides(
+      TestInfo testInfo,
+      Map<String, String> jobTestArgs,
+      Map<String, String> testSpecificArgs,
+      String genFileDirVal) {
+    Map<String, String> seenValues = new HashMap<>(jobTestArgs);
+    Map<String, String> seenSources = new HashMap<>();
+    for (String key : jobTestArgs.keySet()) {
+      seenSources.put(key, "job test_args");
+    }
+    putAndLogOverrides(
+        testInfo, seenValues, seenSources, testSpecificArgs, "test-specific args", Level.INFO);
+    putAndLogOverrides(
+        testInfo,
+        seenValues,
+        seenSources,
+        ImmutableMap.of(TEST_ARG_GEN_FILE_DIR_RELATIVE_PATH, genFileDirVal),
+        "gen-file-dir",
+        Level.WARNING);
+  }
+
+  private static void putAndLogOverrides(
+      TestInfo testInfo,
+      Map<String, String> seenValues,
+      Map<String, String> seenSources,
+      Map<String, String> entries,
+      String newSource,
+      Level level) {
+    for (Map.Entry<String, String> entry : entries.entrySet()) {
+      String key = entry.getKey();
+      String newValue = entry.getValue();
+      if (seenValues.containsKey(key) && !seenValues.get(key).equals(newValue)) {
+        testInfo
+            .log()
+            .at(level)
+            .alsoTo(logger)
+            .log(
+                "Overriding test_arg '%s': old value='%s' (from %s), new value='%s' (from %s).",
+                key, seenValues.get(key), seenSources.get(key), newValue, newSource);
+      }
+      seenValues.put(key, newValue);
+      seenSources.put(key, newSource);
+    }
   }
 
   /**
