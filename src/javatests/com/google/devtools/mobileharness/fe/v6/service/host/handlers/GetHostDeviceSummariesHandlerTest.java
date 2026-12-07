@@ -21,6 +21,7 @@ import static com.google.common.truth.extensions.proto.ProtoTruth.assertThat;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorService;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.common.util.concurrent.ListeningExecutorService;
@@ -63,7 +64,6 @@ import com.google.wireless.qa.mobileharness.shared.proto.Device.SubDeviceDimensi
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.Base64;
-import java.util.Optional;
 import javax.inject.Inject;
 import org.junit.Before;
 import org.junit.Rule;
@@ -139,8 +139,6 @@ public final class GetHostDeviceSummariesHandlerTest {
   @Before
   public void setUp() {
     Guice.createInjector(BoundFieldModule.of(this)).injectMembers(this);
-    when(runningTestInfoProvider.getRunningTest(any()))
-        .thenReturn(immediateFuture(Optional.empty()));
     when(remoteControlEligibilityChecker.checkTechnicalEligibility(any()))
         .thenReturn(RemoteControlEligibilityResult.builder().setIsEligible(true).build());
     when(deviceActionsBuilder.buildDeviceActions(any(), any())).thenReturn(MOCKED_ACTIONS);
@@ -266,6 +264,52 @@ public final class GetHostDeviceSummariesHandlerTest {
     assertThat(response.getDeviceSummaries(1).getRequiredDims()).isEmpty();
     assertThat(response.getDeviceSummaries(1).getModel()).isEqualTo("iphone10");
     assertThat(response.getDeviceSummaries(1).getVersion()).isEqualTo("15");
+    verifyNoInteractions(runningTestInfoProvider);
+  }
+
+  @Test
+  public void getHostDeviceSummaries_busyDevices_skipsRunningTestLookup() throws Exception {
+    DeviceInfo busyHealthyDevice =
+        DeviceInfo.newBuilder()
+            .setDeviceLocator(DeviceLocator.newBuilder().setId("busy_healthy"))
+            .setDeviceStatus(DeviceStatus.BUSY)
+            .setDeviceFeature(DeviceFeature.newBuilder().addType("AndroidRealDevice"))
+            .build();
+    DeviceInfo busyRecoveringDevice =
+        DeviceInfo.newBuilder()
+            .setDeviceLocator(DeviceLocator.newBuilder().setId("busy_recovering"))
+            .setDeviceStatus(DeviceStatus.BUSY)
+            .setDeviceFeature(DeviceFeature.newBuilder().addType("FailedDevice"))
+            .build();
+    when(labInfoProvider.getLabInfoAsync(any(), any(UniverseScope.class)))
+        .thenReturn(
+            immediateFuture(
+                GetLabInfoResponse.newBuilder()
+                    .setLabQueryResult(
+                        LabQueryResult.newBuilder()
+                            .setLabView(
+                                LabView.newBuilder()
+                                    .addLabData(
+                                        LabData.newBuilder()
+                                            .setDeviceList(
+                                                DeviceList.newBuilder()
+                                                    .addDeviceInfo(busyHealthyDevice)
+                                                    .addDeviceInfo(busyRecoveringDevice)))))
+                    .build()));
+
+    GetHostDeviceSummariesResponse response =
+        getHostDeviceSummariesHandler.getHostDeviceSummaries(REQUEST, UNIVERSE).get();
+
+    assertThat(response.getDeviceSummariesList()).hasSize(2);
+    assertThat(response.getDeviceSummaries(0).getHealthState().getHealth())
+        .isEqualTo(HealthState.IN_SERVICE_BUSY);
+    assertThat(response.getDeviceSummaries(0).getHealthState().getTitle())
+        .isEqualTo("In Service (Busy)");
+    assertThat(response.getDeviceSummaries(1).getHealthState().getHealth())
+        .isEqualTo(HealthState.OUT_OF_SERVICE_RECOVERING);
+    assertThat(response.getDeviceSummaries(1).getHealthState().getTitle())
+        .isEqualTo("In Auto Recovery");
+    verifyNoInteractions(runningTestInfoProvider);
   }
 
   @Test

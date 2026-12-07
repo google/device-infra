@@ -73,9 +73,25 @@ public final class HealthAndActivityBuilder {
     this.runningTestInfoProvider = runningTestInfoProvider;
   }
 
+  /**
+   * Builds {@link HealthAndActivityInfo}, querying {@link RunningTestInfoProvider} for {@code BUSY}
+   * devices to populate {@code current_task}.
+   */
+  public HealthAndActivityInfo buildHealthAndActivityInfo(DeviceInfo deviceInfo) {
+    return build(deviceInfo, /* includeRunningTest= */ true);
+  }
+
+  /**
+   * Builds {@link HealthAndActivityInfo} using only {@code deviceInfo}, skipping the {@link
+   * RunningTestInfoProvider} lookup and omitting {@code current_task}.
+   */
+  public HealthAndActivityInfo buildHealthAndActivityInfoWithoutRunningTest(DeviceInfo deviceInfo) {
+    return build(deviceInfo, /* includeRunningTest= */ false);
+  }
+
   @SuppressWarnings("deprecation") // Intentional dual-write of the deprecated state field during
   // the frontend/backend release transition. Removed by the follow-up cleanup CL.
-  public HealthAndActivityInfo buildHealthAndActivityInfo(DeviceInfo deviceInfo) {
+  private HealthAndActivityInfo build(DeviceInfo deviceInfo, boolean includeRunningTest) {
     HealthAndActivityInfo.Builder builder = HealthAndActivityInfo.newBuilder();
 
     String status = deviceInfo.getDeviceStatus().toString();
@@ -96,7 +112,7 @@ public final class HealthAndActivityBuilder {
 
     // Look up the running test for BUSY devices (populates current_task with test/job id).
     Optional<RunningTestInfo> runningTest = Optional.empty();
-    if (status.equals(DeviceStatus.BUSY.name())) {
+    if (includeRunningTest && status.equals(DeviceStatus.BUSY.name())) {
       runningTest = lookUpRunningTest(deviceInfo);
     }
 
@@ -177,7 +193,7 @@ public final class HealthAndActivityBuilder {
       builder.setLastInServiceTime(lastInServiceTime);
     }
 
-    if (status.equals(DeviceStatus.BUSY.name())) {
+    if (includeRunningTest && status.equals(DeviceStatus.BUSY.name())) {
       boolean isRecovering = health.category() == HealthCategory.HEALTH_CATEGORY_IN_AUTO_RECOVERY;
       CurrentTask.Builder currentTask =
           CurrentTask.newBuilder().setType(isRecovering ? "Recovery Task" : "Test");

@@ -108,7 +108,7 @@ public final class GetHostDeviceSummariesHandler {
 
   private DeviceSummary createDeviceSummary(DeviceInfo deviceInfo, UniverseScope universe) {
     HealthAndActivityInfo healthAndActivityInfo =
-        healthAndActivityBuilder.buildHealthAndActivityInfo(deviceInfo);
+        healthAndActivityBuilder.buildHealthAndActivityInfoWithoutRunningTest(deviceInfo);
 
     ImmutableMap<String, String> dimensions = DeviceInfoUtil.getDimensions(deviceInfo);
 

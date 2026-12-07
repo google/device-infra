@@ -20,6 +20,7 @@ import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableList;
@@ -134,6 +135,28 @@ public final class HealthAndActivityBuilderTest {
         builder.buildHealthAndActivityInfo(device(DeviceStatus.BUSY, "AndroidRealDevice"));
 
     assertThat(info.getCurrentTask().getType()).isEqualTo("Test");
+  }
+
+  @Test
+  public void buildHealthAndActivityInfoWithoutRunningTest_busyDevices_skipsRunningTestLookup() {
+    HealthAndActivityInfo busyHealthy =
+        builder.buildHealthAndActivityInfoWithoutRunningTest(
+            device(DeviceStatus.BUSY, "AndroidRealDevice"));
+    HealthAndActivityInfo busyRecovering =
+        builder.buildHealthAndActivityInfoWithoutRunningTest(
+            device(DeviceStatus.BUSY, "FailedDevice"));
+
+    assertThat(busyHealthy.getTitle()).isEqualTo("In Service (Busy)");
+    assertThat(busyHealthy.getUiState()).isEqualTo(UiState.BUSY);
+    assertThat(busyHealthy.getDeviceStatus().getStatus()).isEqualTo("BUSY");
+    assertThat(busyHealthy.hasCurrentTask()).isFalse();
+
+    assertThat(busyRecovering.getTitle()).isEqualTo("In Auto Recovery");
+    assertThat(busyRecovering.getUiState()).isEqualTo(UiState.RECOVERING);
+    assertThat(busyRecovering.getDeviceStatus().getStatus()).isEqualTo("BUSY");
+    assertThat(busyRecovering.hasCurrentTask()).isFalse();
+
+    verifyNoInteractions(runningTestInfoProvider);
   }
 
   private static DeviceInfo device(DeviceStatus status, String... types) {
