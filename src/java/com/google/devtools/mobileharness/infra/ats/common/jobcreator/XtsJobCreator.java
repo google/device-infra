@@ -30,6 +30,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableMultimap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ListMultimap;
+import com.google.common.collect.Sets;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.ErrorId;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
@@ -465,7 +466,11 @@ public abstract class XtsJobCreator {
   }
 
   private String filterTradefedModulesBySubPlan(ImmutableList<String> tfModules, SubPlan subPlan) {
-    Set<String> includeFilters = subPlan.getIncludeFiltersMultimap().keySet();
+    // Strict include filters replace other include filters in TF, but their modules still run.
+    Set<String> includeFilters =
+        Sets.union(
+            subPlan.getIncludeFiltersMultimap().keySet(),
+            subPlan.getStrictIncludeFiltersMultimap().keySet());
     Set<String> excludeFilters = subPlan.getExcludeFiltersMultimap().keySet();
     return tfModules.stream()
         .filter(module ->
@@ -529,7 +534,7 @@ public abstract class XtsJobCreator {
       ResolvedSubPlan resolvedSubPlan, Path xtsRootDir, String xtsType, String subPlanName)
       throws MobileHarnessException, InterruptedException {
     SubPlan subPlan = resolvedSubPlan.subPlan();
-    if (!subPlan.hasAnyTfIncludeFilters() && !subPlan.hasAnyTfExcludeFilters()) {
+    if (!subPlan.hasAnyTfFilters()) {
       throw MobileHarnessExceptionFactory.createUserFacingException(
           InfraErrorId.OLCS_NO_CORRESPONDING_FILTER_FOUND_IN_SUBPLAN,
           "No include or exclude filters found for TF modules and tests",
@@ -699,8 +704,7 @@ public abstract class XtsJobCreator {
               sessionRequestInfo, /* dynamicMctsModules= */ ImmutableSet.of());
       Optional<ResolvedSubPlan> subPlan = resolveSubPlan(sessionRequestInfo);
       if (subPlan.isPresent()) {
-        if (!subPlan.get().subPlan().hasAnyTfIncludeFilters()
-            && !subPlan.get().subPlan().hasAnyTfExcludeFilters()) {
+        if (!subPlan.get().subPlan().hasAnyTfFilters()) {
           return false;
         }
         String filteredTradefedModules =
