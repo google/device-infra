@@ -125,4 +125,20 @@ public interface InstallApkStepConstants {
               + " Play Store apk installed by this step. Each package is disabled before the first"
               + " apk is installed and enabled again after the last one.")
   String PARAM_PACKAGES_TO_DISABLE_BEFORE_INSTALL = "packages_to_disable_before_install";
+
+  /**
+   * Property on TestInfo that skips spec/job {@code extra_apk}, spec/job {@code dex_metadata}, and
+   * JobInfo files for each extra file tag; spec/job-level {@code build_apk} and spec-level {@code
+   * install_apk_extra_file_tags} are still read. Also skips JobInfo {@code test_data} (honored by
+   * the {@code AndroidInstrumentation} driver and its hybrid-UTP {@code
+   * AndroidInstrumentationProcessor}).
+   */
+  String PROPERTY_SKIP_JOB_INPUT_FILES = "android_install_apk_skip_job_input_files";
+
+  /** Property on TestInfo to override the list of extra file tags to install. */
+  String PROPERTY_INSTALL_APK_EXTRA_FILE_TAGS_OVERRIDE =
+      "android_install_apk_extra_file_tags_override";
+
+  /** Property on TestInfo to force reinstalling APKs even if already cached on device. */
+  String PROPERTY_FORCE_INSTALL_APKS_OVERRIDE = "android_install_apk_force_install_apks_override";
 }
