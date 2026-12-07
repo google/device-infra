@@ -176,7 +176,7 @@ public final class GetDeviceOverviewHandlerTest {
     // Default mock behaviors
     when(labInfoProvider.getLabInfoAsync(any(GetLabInfoRequest.class), any(UniverseScope.class)))
         .thenReturn(immediateFuture(DEFAULT_LAB_INFO_RESPONSE));
-    when(runningTestInfoProvider.getRunningTest(anyString()))
+    when(runningTestInfoProvider.getRunningTest(anyString(), anyString()))
         .thenReturn(immediateFuture(Optional.empty()));
     when(configurationProvider.getDeviceConfig(anyString(), any(UniverseScope.class)))
         .thenReturn(immediateFuture(ConfigResult.available(Optional.empty())));

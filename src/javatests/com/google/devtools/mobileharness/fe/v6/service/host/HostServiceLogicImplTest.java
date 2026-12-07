@@ -126,7 +126,7 @@ public final class HostServiceLogicImplTest {
     when(hostAuxiliaryInfoProvider.getHostReleaseInfo(anyString(), any()))
         .thenReturn(immediateFuture(Optional.empty()));
     when(deviceOpsStubProvider.createStub(anyString(), any())).thenReturn(deviceOpsStub);
-    when(runningTestInfoProvider.getRunningTest(anyString()))
+    when(runningTestInfoProvider.getRunningTest(anyString(), anyString()))
         .thenReturn(immediateFuture(Optional.empty()));
     when(environment.isAts()).thenReturn(false);
     hostServiceLogicImpl =

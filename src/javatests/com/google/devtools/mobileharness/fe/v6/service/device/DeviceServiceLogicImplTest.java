@@ -102,7 +102,7 @@ public final class DeviceServiceLogicImplTest {
   @Before
   public void setUp() {
     when(universeFactory.create(anyString())).thenReturn(new UniverseScope.SelfUniverse());
-    when(runningTestInfoProvider.getRunningTest(anyString()))
+    when(runningTestInfoProvider.getRunningTest(anyString(), anyString()))
         .thenReturn(immediateFuture(Optional.empty()));
     deviceServiceLogicImpl =
         Guice.createInjector(BoundFieldModule.of(this)).getInstance(DeviceServiceLogicImpl.class);

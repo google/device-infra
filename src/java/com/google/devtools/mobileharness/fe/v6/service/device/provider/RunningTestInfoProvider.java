@@ -23,8 +23,8 @@ import java.util.Optional;
  * Provides the running test/job information for a BUSY device.
  *
  * <p>The canonical device→running-test mapping lives in MOSS (test result store). The internal
- * implementation queries MOSS {@code getTestDetails} by device serial + RUNNING status. The OSS
- * implementation is a no-op (returns empty).
+ * implementation queries MOSS {@code getTestDetails} by device serial, lab host name and RUNNING
+ * status. The OSS implementation is a no-op (returns empty).
  *
  * <p>This interface lives in third_party (OSS-exportable) so {@link
  * com.google.devtools.mobileharness.fe.v6.service.device.handlers.HealthAndActivityBuilder} can
@@ -39,7 +39,9 @@ public interface RunningTestInfoProvider {
    * Looks up the currently running test on the given device.
    *
    * @param deviceSerial the device UUID/serial
+   * @param hostName the lab host the device is on, so that a serial reported by several hosts at
+   *     once resolves to this host's test; empty to match the serial on any host
    * @return a future resolving to the running test info, or empty if none found or unavailable
    */
-  ListenableFuture<Optional<RunningTestInfo>> getRunningTest(String deviceSerial);
+  ListenableFuture<Optional<RunningTestInfo>> getRunningTest(String deviceSerial, String hostName);
 }

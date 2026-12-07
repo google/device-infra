@@ -282,9 +282,10 @@ public final class HealthAndActivityBuilder {
 
   private Optional<RunningTestInfo> lookUpRunningTest(DeviceInfo deviceInfo) {
     String deviceId = deviceInfo.getDeviceLocator().getId();
+    String hostName = deviceInfo.getDeviceLocator().getLabLocator().getHostName();
     try {
       return runningTestInfoProvider
-          .getRunningTest(deviceId)
+          .getRunningTest(deviceId, hostName)
           .get(MOSS_LOOKUP_TIMEOUT.toMillis(), MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
