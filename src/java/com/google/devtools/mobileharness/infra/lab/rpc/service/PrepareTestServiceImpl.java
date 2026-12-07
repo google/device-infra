@@ -26,6 +26,7 @@ import static com.google.devtools.mobileharness.shared.util.time.TimeUtils.toPro
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 
+import com.google.common.base.CharMatcher;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -123,6 +124,13 @@ public class PrepareTestServiceImpl {
   private static final String SATELLITE_LAB_TEST_ENGINE_RESOURCE_PATH =
       "/com/google/devtools/mobileharness/infra/container/testengine/SatelliteLabTestEngine_deploy.jar";
 
+  /**
+   * Characters which are not allowed in a job ID or a test ID: path separators and ISO control
+   * characters (including NUL, CR and LF).
+   */
+  private static final CharMatcher ILLEGAL_ID_CHARS =
+      CharMatcher.anyOf("/\\").or(CharMatcher.javaIsoControl());
+
   private final JobManager jobManager;
   private final ProxyTestManager testManager;
   private final ServiceSideVersionChecker versionChecker =
@@ -185,6 +193,10 @@ public class PrepareTestServiceImpl {
     // Checks the client version.
     VersionCheckResponse versionCheckResponse =
         versionChecker.checkStub(req.getVersionCheckRequest());
+
+    // Job ID and test ID are used as path segments of job/test directories and in logs.
+    checkIdIsLegal(req.getJob().getJobId(), "job_id");
+    checkIdIsLegal(req.getTest().getTestId(), "test_id");
 
     // Creates JobExecutionUnit if absent.
     JobExecutionUnit jobExecutionUnit = createAndAddJobIfAbsent(req.getJob());
@@ -413,6 +425,22 @@ public class PrepareTestServiceImpl {
     Timing testTiming = new Timing(Instant.ofEpochMilli(test.getTestCreateTimeMs()));
     testTiming.start(Instant.ofEpochMilli(test.getTestStartTimeMs()));
     return new TestExecutionUnit(testLocator, testTiming, job);
+  }
+
+  /**
+   * Checks that {@code id} is a single path segment without control characters, i.e., it is not
+   * empty, is not "." or "..", and does not contain a path separator or an ISO control character.
+   */
+  private static void checkIdIsLegal(String id, String fieldName) throws MobileHarnessException {
+    if (id.isEmpty() || id.equals(".") || id.equals("..") || ILLEGAL_ID_CHARS.matchesAnyOf(id)) {
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_RPC_PREPARE_TEST_ILLEGAL_JOB_OR_TEST_ID,
+          String.format(
+              "Illegal %s [%s], which must be a single path segment without control characters",
+              fieldName,
+              // Prevents the rejected ID from forging log lines.
+              CharMatcher.javaIsoControl().replaceFrom(id, '?')));
+    }
   }
 
   private ProxyTestRunner createTestRunner(
