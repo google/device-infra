@@ -29,12 +29,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateD
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceWifiConfigsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceConfigPermissionRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceConfigPermissionResponse;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceWritePermissionRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceWritePermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionResponse;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostWritePermissionRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostWritePermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
@@ -61,13 +57,6 @@ import java.util.Optional;
 public interface ConfigServiceLogic {
   ListenableFuture<GetDeviceConfigResponse> getDeviceConfig(GetDeviceConfigRequest request);
 
-  /**
-   * @deprecated Use {@link #checkDeviceConfigPermission} instead.
-   */
-  @Deprecated
-  ListenableFuture<CheckDeviceWritePermissionResponse> checkDeviceWritePermission(
-      CheckDeviceWritePermissionRequest request, Optional<String> username);
-
   ListenableFuture<CheckDeviceConfigPermissionResponse> checkDeviceConfigPermission(
       CheckDeviceConfigPermissionRequest request, Optional<String> username);
 
@@ -81,13 +70,6 @@ public interface ConfigServiceLogic {
       GetHostDefaultDeviceConfigRequest request);
 
   ListenableFuture<GetHostConfigResponse> getHostConfig(GetHostConfigRequest request);
-
-  /**
-   * @deprecated Use {@link #checkHostConfigPermission} instead.
-   */
-  @Deprecated
-  ListenableFuture<CheckHostWritePermissionResponse> checkHostWritePermission(
-      CheckHostWritePermissionRequest request, Optional<String> username);
 
   ListenableFuture<CheckHostConfigPermissionResponse> checkHostConfigPermission(
       CheckHostConfigPermissionRequest request, Optional<String> username);

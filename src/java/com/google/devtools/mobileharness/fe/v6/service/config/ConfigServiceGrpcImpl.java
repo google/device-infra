@@ -32,12 +32,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateD
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceWifiConfigsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceConfigPermissionRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceConfigPermissionResponse;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceWritePermissionRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceWritePermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionResponse;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostWritePermissionRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostWritePermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigServiceGrpc;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsResponse;
@@ -85,21 +81,6 @@ public final class ConfigServiceGrpcImpl extends ConfigServiceGrpc.ConfigService
         executor,
         ConfigServiceGrpc.getServiceDescriptor(),
         ConfigServiceGrpc.getGetDeviceConfigMethod());
-  }
-
-  @Override
-  public void checkDeviceWritePermission(
-      CheckDeviceWritePermissionRequest request,
-      StreamObserver<CheckDeviceWritePermissionResponse> responseObserver) {
-    FeGrpcInvoker.invokeAsync(
-        request,
-        responseObserver,
-        req ->
-            immediateFuture(
-                CheckDeviceWritePermissionResponse.newBuilder().setHasPermission(true).build()),
-        executor,
-        ConfigServiceGrpc.getServiceDescriptor(),
-        ConfigServiceGrpc.getCheckDeviceWritePermissionMethod());
   }
 
   @Override
@@ -169,21 +150,6 @@ public final class ConfigServiceGrpcImpl extends ConfigServiceGrpc.ConfigService
   }
 
   @Override
-  public void checkHostWritePermission(
-      CheckHostWritePermissionRequest request,
-      StreamObserver<CheckHostWritePermissionResponse> responseObserver) {
-    FeGrpcInvoker.invokeAsync(
-        request,
-        responseObserver,
-        req ->
-            immediateFuture(
-                CheckHostWritePermissionResponse.newBuilder().setHasPermission(true).build()),
-        executor,
-        ConfigServiceGrpc.getServiceDescriptor(),
-        ConfigServiceGrpc.getCheckHostWritePermissionMethod());
-  }
-
-  @Override
   public void checkHostConfigPermission(
       CheckHostConfigPermissionRequest request,
       StreamObserver<CheckHostConfigPermissionResponse> responseObserver) {
@@ -217,7 +183,7 @@ public final class ConfigServiceGrpcImpl extends ConfigServiceGrpc.ConfigService
     FeGrpcInvoker.invokeAsync(
         request,
         responseObserver,
-        req -> logic.unlockHostProperties(req),
+        logic::unlockHostProperties,
         executor,
         ConfigServiceGrpc.getServiceDescriptor(),
         ConfigServiceGrpc.getUnlockHostPropertiesMethod());

@@ -25,9 +25,7 @@ import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchGetD
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchUpdateDeviceDimensionConfigsHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchUpdateDeviceWifiConfigsHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.CheckDeviceConfigPermissionHandler;
-import com.google.devtools.mobileharness.fe.v6.service.config.handlers.CheckDeviceWritePermissionHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.CheckHostConfigPermissionHandler;
-import com.google.devtools.mobileharness.fe.v6.service.config.handlers.CheckHostWritePermissionHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetConfigurableDimensionsHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetDeviceConfigHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetDimensionValueSuggestionsHandler;
@@ -50,12 +48,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateD
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceWifiConfigsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceConfigPermissionRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceConfigPermissionResponse;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceWritePermissionRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceWritePermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionResponse;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostWritePermissionRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostWritePermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
@@ -87,19 +81,11 @@ import javax.inject.Singleton;
 public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
 
   private final GetDeviceConfigHandler getDeviceConfigHandler;
-
-  @SuppressWarnings("deprecation") // Legacy CheckDeviceWritePermission RPC remains supported.
-  private final CheckDeviceWritePermissionHandler checkDeviceWritePermissionHandler;
-
   private final CheckDeviceConfigPermissionHandler checkDeviceConfigPermissionHandler;
   private final UpdateDeviceConfigHandler updateDeviceConfigHandler;
   private final GetRecommendedWifiHandler getRecommendedWifiHandler;
   private final GetHostDefaultDeviceConfigHandler getHostDefaultDeviceConfigHandler;
   private final GetHostConfigHandler getHostConfigHandler;
-
-  @SuppressWarnings("deprecation") // Legacy CheckHostWritePermission RPC remains supported.
-  private final CheckHostWritePermissionHandler checkHostWritePermissionHandler;
-
   private final CheckHostConfigPermissionHandler checkHostConfigPermissionHandler;
   private final UpdateHostConfigHandler updateHostConfigHandler;
   private final UnlockHostPropertiesHandler unlockHostPropertiesHandler;
@@ -114,16 +100,13 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
   private final UniverseFactory universeFactory;
 
   @Inject
-  @SuppressWarnings("deprecation") // Legacy Check*WritePermission RPCs remain supported.
   ConfigServiceLogicImpl(
       GetDeviceConfigHandler getDeviceConfigHandler,
-      CheckDeviceWritePermissionHandler checkDeviceWritePermissionHandler,
       CheckDeviceConfigPermissionHandler checkDeviceConfigPermissionHandler,
       UpdateDeviceConfigHandler updateDeviceConfigHandler,
       GetRecommendedWifiHandler getRecommendedWifiHandler,
       GetHostDefaultDeviceConfigHandler getHostDefaultDeviceConfigHandler,
       GetHostConfigHandler getHostConfigHandler,
-      CheckHostWritePermissionHandler checkHostWritePermissionHandler,
       CheckHostConfigPermissionHandler checkHostConfigPermissionHandler,
       UpdateHostConfigHandler updateHostConfigHandler,
       UnlockHostPropertiesHandler unlockHostPropertiesHandler,
@@ -137,13 +120,11 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
       BatchUpdateDeviceWifiConfigsHandler batchUpdateDeviceWifiConfigsHandler,
       UniverseFactory universeFactory) {
     this.getDeviceConfigHandler = getDeviceConfigHandler;
-    this.checkDeviceWritePermissionHandler = checkDeviceWritePermissionHandler;
     this.checkDeviceConfigPermissionHandler = checkDeviceConfigPermissionHandler;
     this.updateDeviceConfigHandler = updateDeviceConfigHandler;
     this.getRecommendedWifiHandler = getRecommendedWifiHandler;
     this.getHostDefaultDeviceConfigHandler = getHostDefaultDeviceConfigHandler;
     this.getHostConfigHandler = getHostConfigHandler;
-    this.checkHostWritePermissionHandler = checkHostWritePermissionHandler;
     this.checkHostConfigPermissionHandler = checkHostConfigPermissionHandler;
     this.updateHostConfigHandler = updateHostConfigHandler;
     this.unlockHostPropertiesHandler = unlockHostPropertiesHandler;
@@ -167,20 +148,6 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
       return immediateFailedFuture(e);
     }
     return getDeviceConfigHandler.getDeviceConfig(request, universe);
-  }
-
-  @Override
-  @SuppressWarnings("deprecation") // Legacy CheckDeviceWritePermission RPC remains supported.
-  public ListenableFuture<CheckDeviceWritePermissionResponse> checkDeviceWritePermission(
-      CheckDeviceWritePermissionRequest request, Optional<String> username) {
-    UniverseScope universe;
-    try {
-      universe = universeFactory.create(request.getUniverse());
-    } catch (IllegalArgumentException e) {
-      return immediateFailedFuture(e);
-    }
-    return checkDeviceWritePermissionHandler.checkDeviceWritePermission(
-        request.getId(), universe, username);
   }
 
   @Override
@@ -241,20 +208,6 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
       return immediateFailedFuture(e);
     }
     return getHostConfigHandler.getHostConfig(request, universe);
-  }
-
-  @Override
-  @SuppressWarnings("deprecation") // Legacy CheckHostWritePermission RPC remains supported.
-  public ListenableFuture<CheckHostWritePermissionResponse> checkHostWritePermission(
-      CheckHostWritePermissionRequest request, Optional<String> username) {
-    UniverseScope universe;
-    try {
-      universe = universeFactory.create(request.getUniverse());
-    } catch (IllegalArgumentException e) {
-      return immediateFailedFuture(e);
-    }
-    return checkHostWritePermissionHandler.checkHostWritePermission(
-        request.getHostName(), universe, username);
   }
 
   @Override
