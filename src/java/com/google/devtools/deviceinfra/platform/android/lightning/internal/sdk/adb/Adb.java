@@ -236,16 +236,22 @@ public class Adb {
    */
   public String run(String[] args, @Nullable Duration timeout, @Nullable LineCallback lineCallback)
       throws MobileHarnessException, InterruptedException {
-    Command command = getAdbCommand().args(args);
-    if (timeout != null) {
-      command = command.timeout(timeout);
-    }
+    return runInternal(args, timeout, lineCallback, /* redirectStderr= */ null);
+  }
 
-    if (lineCallback != null) {
-      command = command.onStdout(lineCallback);
-    }
-
-    return syncCommand(command).stdoutWithoutTrailingLineTerminator();
+  /**
+   * Runs ADB command with a given timeout and stderr redirection setting.
+   *
+   * @param args adb command line arguments
+   * @param timeout time to wait for the command to complete, or null for default timeout
+   * @param redirectStderr whether to redirect stderr into stdout
+   * @return command adb command std output
+   * @throws MobileHarnessException if fails to execute the command or timeout
+   * @throws InterruptedException if the thread executing the command is interrupted
+   */
+  public String run(String[] args, @Nullable Duration timeout, boolean redirectStderr)
+      throws MobileHarnessException, InterruptedException {
+    return runInternal(args, timeout, /* lineCallback= */ null, redirectStderr);
   }
 
   /**
@@ -868,6 +874,28 @@ public class Adb {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_ADB_ASYNC_CMD_START_ERROR, e.getMessage(), e);
     }
+  }
+
+  private String runInternal(
+      String[] args,
+      @Nullable Duration timeout,
+      @Nullable LineCallback lineCallback,
+      @Nullable Boolean redirectStderr)
+      throws MobileHarnessException, InterruptedException {
+    Command command = getAdbCommand().args(args);
+    if (timeout != null) {
+      command = command.timeout(timeout);
+    }
+
+    if (lineCallback != null) {
+      command = command.onStdout(lineCallback);
+    }
+
+    if (redirectStderr != null) {
+      command = command.redirectStderr(redirectStderr);
+    }
+
+    return syncCommand(command).stdoutWithoutTrailingLineTerminator();
   }
 
   /**
