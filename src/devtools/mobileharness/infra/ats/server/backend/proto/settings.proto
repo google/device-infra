@@ -1,0 +1,102 @@
+/*
+ * Copyright 2022 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+syntax = "proto3";
+
+package mobileharness.infra.ats.server.backend;
+
+import "google/protobuf/duration.proto";
+
+option java_package = "com.google.devtools.mobileharness.infra.ats.server.backend.proto";
+option java_multiple_files = true;
+option java_outer_classname = "SettingsProto";
+
+// Strongly typed file cleaner operation applied to matched targets.
+message FileCleanerOperation {
+  // Archives matching files or directories into a zip archive next to the
+  // target.
+  message ArchiveOperation {
+    // Whether to delete the original target after archiving. Defaults to true
+    // when unset.
+    optional bool remove_file = 1;
+  }
+
+  // Deletes matching files or directories.
+  message DeleteOperation {}
+
+  oneof operation {
+    ArchiveOperation archive_operation = 1;
+    DeleteOperation delete_operation = 2;
+  }
+}
+
+// Strongly typed file cleaner criterion evaluated against candidate targets.
+message FileCleanerCriterion {
+  // Matches targets not accessed for at least ttl.
+  message LastAccessTimeCriterion {
+    google.protobuf.Duration ttl = 1;
+  }
+
+  // Matches targets not modified for at least ttl.
+  message LastModifiedTimeCriterion {
+    google.protobuf.Duration ttl = 1;
+  }
+
+  // Matches targets whose path matches regex pattern.
+  message NameMatchCriterion {
+    string pattern = 1;
+  }
+
+  // Matches targets when free disk space drops below threshold_bytes.
+  message SystemAvailableSpaceCriterion {
+    int64 threshold_bytes = 1;
+  }
+
+  oneof criterion {
+    LastAccessTimeCriterion last_access_time = 1;
+    LastModifiedTimeCriterion last_modified_time = 2;
+    NameMatchCriterion name_match = 3;
+    SystemAvailableSpaceCriterion system_available_space = 4;
+  }
+}
+
+// File cleaner policy combining one operation with all-match criteria.
+message FileCleanerPolicy {
+  enum Target {
+    TARGET_UNSPECIFIED = 0;
+    FILE = 1;
+    DIRECTORY = 2;
+  }
+
+  string name = 1;
+  Target target = 2;
+  FileCleanerOperation operation = 3;
+  repeated FileCleanerCriterion criteria = 4;
+}
+
+// File cleaner config applying named policies to directories.
+message FileCleanerConfig {
+  string name = 1;
+  string description = 2;
+  repeated string directories = 3;
+  repeated string policy_names = 4;
+}
+
+// Complete file cleaner settings document.
+message FileCleanerSettings {
+  repeated FileCleanerPolicy policies = 1;
+  repeated FileCleanerConfig configs = 2;
+}
