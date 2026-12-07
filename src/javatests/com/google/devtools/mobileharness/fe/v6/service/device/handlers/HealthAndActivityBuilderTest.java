@@ -20,6 +20,7 @@ import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -31,8 +32,10 @@ import com.google.devtools.mobileharness.api.model.proto.Device.DeviceLocator;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceStatus;
 import com.google.devtools.mobileharness.api.model.proto.Device.HealthCategory;
 import com.google.devtools.mobileharness.api.model.proto.Device.TempDimension;
+import com.google.devtools.mobileharness.api.model.proto.Lab.LabLocator;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
 import com.google.devtools.mobileharness.fe.v6.service.device.provider.RunningTestInfoProvider;
+import com.google.devtools.mobileharness.fe.v6.service.device.provider.RunningTestInfoProvider.RunningTestInfo;
 import com.google.devtools.mobileharness.fe.v6.service.device.util.DeviceHealth;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.HealthAndActivityInfo;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.UiState;
@@ -57,7 +60,7 @@ public final class HealthAndActivityBuilderTest {
 
   @Before
   public void setUp() {
-    when(runningTestInfoProvider.getRunningTest(anyString()))
+    when(runningTestInfoProvider.getRunningTest(anyString(), anyString()))
         .thenReturn(immediateFuture(Optional.empty()));
     builder = new HealthAndActivityBuilder(runningTestInfoProvider);
   }
@@ -135,6 +138,25 @@ public final class HealthAndActivityBuilderTest {
         builder.buildHealthAndActivityInfo(device(DeviceStatus.BUSY, "AndroidRealDevice"));
 
     assertThat(info.getCurrentTask().getType()).isEqualTo("Test");
+  }
+
+  @Test
+  public void busyDevice_looksUpTheRunningTestOnItsOwnHost() {
+    when(runningTestInfoProvider.getRunningTest("device-1", "lab-host-1"))
+        .thenReturn(immediateFuture(Optional.of(new RunningTestInfo("test-1", "job-1"))));
+    DeviceInfo device = device(DeviceStatus.BUSY, "AndroidRealDevice");
+    DeviceInfo deviceOnHost =
+        device.toBuilder()
+            .setDeviceLocator(
+                device.getDeviceLocator().toBuilder()
+                    .setLabLocator(LabLocator.newBuilder().setHostName("lab-host-1")))
+            .build();
+
+    HealthAndActivityInfo info = builder.buildHealthAndActivityInfo(deviceOnHost);
+
+    verify(runningTestInfoProvider).getRunningTest("device-1", "lab-host-1");
+    assertThat(info.getCurrentTask().getTaskId()).isEqualTo("test-1");
+    assertThat(info.getCurrentTask().getJobId()).isEqualTo("job-1");
   }
 
   @Test

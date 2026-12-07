@@ -25,7 +25,8 @@ import java.util.Optional;
 public final class NoOpRunningTestInfoProvider implements RunningTestInfoProvider {
 
   @Override
-  public ListenableFuture<Optional<RunningTestInfo>> getRunningTest(String deviceSerial) {
+  public ListenableFuture<Optional<RunningTestInfo>> getRunningTest(
+      String deviceSerial, String hostName) {
     return immediateFuture(Optional.empty());
   }
 }
