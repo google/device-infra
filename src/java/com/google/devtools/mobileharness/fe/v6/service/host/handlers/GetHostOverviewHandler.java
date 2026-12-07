@@ -57,6 +57,7 @@ import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoRequest;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoResponse;
 import com.google.devtools.mobileharness.shared.version.Version;
+import com.google.protobuf.FieldMask;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
@@ -219,6 +220,11 @@ public final class GetHostOverviewHandler {
                                                         .setInclude(
                                                             Include.newBuilder()
                                                                 .addExpected(hostName)))))))
+                .setMask(
+                    LabQuery.Mask.newBuilder()
+                        .setDeviceInfoMask(
+                            LabQuery.Mask.DeviceInfoMask.newBuilder()
+                                .setFieldMask(FieldMask.getDefaultInstance())))
                 .setLabViewRequest(LabViewRequest.getDefaultInstance()))
         .build();
   }

@@ -21,6 +21,8 @@ import static com.google.common.truth.extensions.proto.ProtoTruth.assertThat;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorService;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -35,6 +37,7 @@ import com.google.devtools.mobileharness.api.model.proto.Device.HealthCategory;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceList;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabData;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult.LabView;
 import com.google.devtools.mobileharness.fe.v6.service.device.handlers.DeviceActionsBuilder;
@@ -54,6 +57,7 @@ import com.google.devtools.mobileharness.fe.v6.service.shared.providers.LabInfoP
 import com.google.devtools.mobileharness.fe.v6.service.shared.remotecontrol.RemoteControlEligibilityChecker;
 import com.google.devtools.mobileharness.fe.v6.service.shared.remotecontrol.RemoteControlEligibilityResult;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
+import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoRequest;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoResponse;
 import com.google.inject.Guice;
 import com.google.inject.testing.fieldbinder.Bind;
@@ -70,6 +74,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
@@ -418,5 +423,24 @@ public final class GetHostDeviceSummariesHandlerTest {
                 .setName("dim1")
                 .setValue("val1")
                 .build());
+  }
+
+  @Test
+  public void getHostDeviceSummaries_masksOutLabInfoInLabQuery() throws Exception {
+    when(labInfoProvider.getLabInfoAsync(any(), any(UniverseScope.class)))
+        .thenReturn(immediateFuture(LAB_INFO_RESPONSE));
+
+    getHostDeviceSummariesHandler.getHostDeviceSummaries(REQUEST, UNIVERSE).get();
+
+    ArgumentCaptor<GetLabInfoRequest> requestCaptor =
+        ArgumentCaptor.forClass(GetLabInfoRequest.class);
+    verify(labInfoProvider).getLabInfoAsync(requestCaptor.capture(), eq(UNIVERSE));
+
+    LabQuery labQuery = requestCaptor.getValue().getLabQuery();
+    assertThat(labQuery.hasMask()).isTrue();
+    assertThat(labQuery.getMask().hasLabInfoMask()).isTrue();
+    assertThat(labQuery.getMask().getLabInfoMask().hasFieldMask()).isTrue();
+    assertThat(labQuery.getMask().getLabInfoMask().getFieldMask().getPathsList()).isEmpty();
+    assertThat(labQuery.getMask().hasDeviceInfoMask()).isFalse();
   }
 }

@@ -50,6 +50,7 @@ import com.google.devtools.mobileharness.fe.v6.service.shared.remotecontrol.Remo
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoRequest;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoResponse;
+import com.google.protobuf.FieldMask;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
@@ -184,7 +185,14 @@ public final class GetHostDeviceSummariesHandler {
   /** Creates a {@link GetLabInfoRequest} to filter labs by host name. */
   private static GetLabInfoRequest createGetLabInfoRequest(String hostName) {
     return GetLabInfoRequest.newBuilder()
-        .setLabQuery(LabQuery.newBuilder().setFilter(createLabQueryFilter(hostName)))
+        .setLabQuery(
+            LabQuery.newBuilder()
+                .setFilter(createLabQueryFilter(hostName))
+                .setMask(
+                    LabQuery.Mask.newBuilder()
+                        .setLabInfoMask(
+                            LabQuery.Mask.LabInfoMask.newBuilder()
+                                .setFieldMask(FieldMask.getDefaultInstance()))))
         .build();
   }
 

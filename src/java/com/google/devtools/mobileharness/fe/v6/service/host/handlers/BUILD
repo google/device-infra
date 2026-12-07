@@ -57,6 +57,7 @@ java_library(
         "//src/java/com/google/wireless/qa/mobileharness/lab/proto:device_ops_serv_java_proto",
         "@grpc-java//core",
         "@maven//:com_google_guava_guava",
+        "@maven//:com_google_protobuf_protobuf_java",
         "@maven//:javax_inject_jsr330_api",
         "@protobuf//:protobuf_java_util",
     ],

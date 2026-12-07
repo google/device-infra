@@ -38,6 +38,7 @@ import com.google.devtools.mobileharness.api.model.proto.Lab.LabServerFeature;
 import com.google.devtools.mobileharness.api.model.proto.Lab.LabStatus;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabData;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabInfo;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult.LabView;
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
@@ -58,6 +59,7 @@ import com.google.devtools.mobileharness.fe.v6.service.util.FeatureManager;
 import com.google.devtools.mobileharness.fe.v6.service.util.FeatureManagerFactory;
 import com.google.devtools.mobileharness.fe.v6.service.util.FeatureReadiness;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
+import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoRequest;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoResponse;
 import com.google.inject.Guice;
 import com.google.inject.testing.fieldbinder.Bind;
@@ -71,6 +73,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
@@ -660,6 +663,22 @@ public final class GetHostOverviewHandlerTest {
 
     assertThat(overview.getCanUpgrade()).isFalse();
     verify(hostLatestVersionProvider, never()).getLatestVersion(any(), any());
+  }
+
+  @Test
+  public void getHostOverview_masksOutDeviceInfoInLabQuery() throws Exception {
+    Futures.getDone(getHostOverviewHandler.getHostOverview(REQUEST, UNIVERSE));
+
+    ArgumentCaptor<GetLabInfoRequest> requestCaptor =
+        ArgumentCaptor.forClass(GetLabInfoRequest.class);
+    verify(labInfoProvider).getLabInfoAsync(requestCaptor.capture(), eq(UNIVERSE));
+
+    LabQuery labQuery = requestCaptor.getValue().getLabQuery();
+    assertThat(labQuery.hasMask()).isTrue();
+    assertThat(labQuery.getMask().hasLabInfoMask()).isFalse();
+    assertThat(labQuery.getMask().hasDeviceInfoMask()).isTrue();
+    assertThat(labQuery.getMask().getDeviceInfoMask().hasFieldMask()).isTrue();
+    assertThat(labQuery.getMask().getDeviceInfoMask().getFieldMask().getPathsList()).isEmpty();
   }
 
   private static GetLabInfoResponse labInfoResponseWithHost() {
