@@ -516,9 +516,9 @@ func TestReverseConduit_EntryPortInUseClosesConduit(t *testing.T) {
 	}
 }
 
-// goroutinesIn returns how many goroutines of the process have function in
-// their stack.
-func goroutinesIn(function string) int {
+// goroutinesIn returns how many goroutines of the process have any of
+// functions in their stack.
+func goroutinesIn(functions ...string) int {
 	buf := make([]byte, 1<<20)
 	for {
 		n := runtime.Stack(buf, true)
@@ -530,8 +530,11 @@ func goroutinesIn(function string) int {
 	}
 	count := 0
 	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(g, function) {
-			count++
+		for _, fn := range functions {
+			if strings.Contains(g, fn) {
+				count++
+				break
+			}
 		}
 	}
 	return count
@@ -542,14 +545,13 @@ func goroutinesIn(function string) int {
 // nothing behind on the acceptor.
 //
 // In version 0.2.0 and older each refused SETUP left one goroutine for good:
-// the scavenger (purgePeriodically) of a pool that rsocket-go creates for a
-// connection before it asks the acceptor.
+// the scavenger (purgePeriodically / purgeStaleWorkers) of a pool that
+// rsocket-go creates for a connection before it asks the acceptor.
 func TestRefusedSetups_LeaveNoGoroutine(t *testing.T) {
-	const (
-		refusals = 20
-		// scavenger is the goroutine of each pool of rsocket-go.
-		scavenger = "purgePeriodically"
-	)
+	const refusals = 20
+	// scavengers matches the pool scavenger goroutine across ants versions
+	// (purgePeriodically in older v2, purgeStaleWorkers in v2.12+).
+	scavengers := []string{"purgePeriodically", "purgeStaleWorkers"}
 	_, addr := startTestAcceptor(t)
 	// A SETUP without metadata is refused. The client shares one scheduler,
 	// so that only what the acceptor leaves behind is counted.
@@ -570,23 +572,27 @@ func TestRefusedSetups_LeaveNoGoroutine(t *testing.T) {
 		waitClosed(t, closed, "the refusal of a SETUP without metadata")
 	}
 	settled := func(want int) int {
-		got := goroutinesIn(scavenger)
+		got := goroutinesIn(scavengers...)
 		for deadline := time.Now().Add(2 * time.Second); got > want && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-			got = goroutinesIn(scavenger)
+			got = goroutinesIn(scavengers...)
 		}
 		return got
 	}
 
-	// The first refusal starts what the process keeps for good.
+	// The first refusal starts what the process keeps for good (ants' default
+	// pool and reactor-go's elastic scheduler pool, spawned asynchronously).
+	// Wait for both scavengers to enter their loops before sampling before.
 	refuse()
-	before := settled(0)
+	for deadline := time.Now().Add(2 * time.Second); goroutinesIn(scavengers...) < 2 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	}
+	before := goroutinesIn(scavengers...)
 
 	for range refusals {
 		refuse()
 	}
 
 	if after := settled(before); after > before {
-		t.Errorf("%d refused SETUPs left %d more %s goroutines (%d before, %d after), want none", refusals, after-before, scavenger, before, after)
+		t.Errorf("%d refused SETUPs left %d more ants scavenger goroutines (%d before, %d after), want none", refusals, after-before, before, after)
 	}
 }
 

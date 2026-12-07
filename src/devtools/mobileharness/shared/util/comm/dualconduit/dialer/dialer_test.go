@@ -165,9 +165,9 @@ func TestNew_KeepAliveInterval(t *testing.T) {
 	}
 }
 
-// goroutinesIn returns how many goroutines of the process have function in
-// their stack.
-func goroutinesIn(function string) int {
+// goroutinesIn returns how many goroutines of the process have any of
+// functions in their stack.
+func goroutinesIn(functions ...string) int {
 	buf := make([]byte, 1<<20)
 	for {
 		n := runtime.Stack(buf, true)
@@ -179,8 +179,11 @@ func goroutinesIn(function string) int {
 	}
 	count := 0
 	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(g, function) {
-			count++
+		for _, fn := range functions {
+			if strings.Contains(g, fn) {
+				count++
+				break
+			}
 		}
 	}
 	return count
@@ -191,15 +194,14 @@ func goroutinesIn(function string) int {
 // behind, for a conduit as for the pre-flight and health check.
 //
 // In version 0.2.0 and older each failed dial left one goroutine for good:
-// the scavenger (purgePeriodically) of a pool that rsocket-go creates before
-// it dials. A worker that had lost its acceptor for a few hours had hundreds
-// of them.
+// the scavenger (purgePeriodically / purgeStaleWorkers) of a pool that
+// rsocket-go creates before it dials. A worker that had lost its acceptor for
+// a few hours had hundreds of them.
 func TestFailedDials_LeaveNoGoroutine(t *testing.T) {
-	const (
-		dials = 20
-		// scavenger is the goroutine of each pool of rsocket-go.
-		scavenger = "purgePeriodically"
-	)
+	const dials = 20
+	// scavengers matches the pool scavenger goroutine across ants versions
+	// (purgePeriodically in older v2, purgeStaleWorkers in v2.12+).
+	scavengers := []string{"purgePeriodically", "purgeStaleWorkers"}
 	refusedDial := func(context.Context) (*rsockettransport.Transport, error) {
 		return nil, errors.New("connection refused")
 	}
@@ -221,9 +223,13 @@ func TestFailedDials_LeaveNoGoroutine(t *testing.T) {
 		}
 	}
 
-	// The first dial starts what the process keeps for good.
+	// The first dial starts what the process keeps for good (ants' default
+	// pool and reactor-go's elastic scheduler pool, spawned asynchronously).
+	// Wait for both scavengers to enter their loops before sampling before.
 	establish()
-	before := goroutinesIn(scavenger)
+	for deadline := time.Now().Add(2 * time.Second); goroutinesIn(scavengers...) < 2 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	}
+	before := goroutinesIn(scavengers...)
 
 	for range dials {
 		establish()
@@ -233,8 +239,8 @@ func TestFailedDials_LeaveNoGoroutine(t *testing.T) {
 		t.Fatalf("CheckConnection() succeeded although every dial is refused")
 	}
 
-	if after := goroutinesIn(scavenger); after > before {
-		t.Errorf("%d failed dials left %d more %s goroutines (%d before, %d after), want none", dials+3, after-before, scavenger, before, after)
+	if after := goroutinesIn(scavengers...); after > before {
+		t.Errorf("%d failed dials left %d more ants scavenger goroutines (%d before, %d after), want none", dials+3, after-before, before, after)
 	}
 }
 
