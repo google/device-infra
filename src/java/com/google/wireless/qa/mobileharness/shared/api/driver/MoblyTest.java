@@ -552,15 +552,18 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
     // Run! :)
     String[] cmd = generateTestCommand(testInfo, configFile);
     CommandProcess moblyProcess = null;
+    boolean passed;
+    boolean interruptedDuringRun = false;
+    InterruptedException signalInterruptedException = null;
     try {
       moblyProcess = runCommand(testInfo, envVars, cmd);
-      return moblyProcess.await().exitCode() == 0;
+      passed = moblyProcess.await().exitCode() == 0;
     } catch (CommandFailureException e) {
       // This will be thrown when Mobly returns a non-zero exit code which will happen when there
       // are any failed tests. Instead of propagating this as an exception (which will be considered
       // device/driver errors by MH instead of test failures), transform this into a boolean
       // indicating that there were test failures.
-      return false;
+      passed = false;
     } catch (CommandTimeoutException e) {
       testInfo
           .resultWithCause()
@@ -568,7 +571,7 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
               TestResult.TIMEOUT,
               new MobileHarnessException(
                   ExtErrorId.MOBLY_TEST_TIMEOUT, "Mobly test timed out.", e));
-      return false;
+      passed = false;
     } catch (InterruptedException e) {
       testInfo
           .log()
@@ -576,18 +579,17 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
           .alsoTo(logger)
           .withCause(e)
           .log("Mobly was interrupted by Mobile Harness");
+      interruptedDuringRun = true;
       throw e;
     } finally {
       if (moblyProcess != null && moblyProcess.isAlive()) {
-        logger.atInfo().log("Sending SIGINT to Mobly process");
-        moblyProcess.killWithSignal(SystemUtil.KillSignal.SIGINT.value());
-        try {
-          CommandResult unusedResult = moblyProcess.await(getCleanupTimeout(testInfo));
-        } catch (TimeoutException | InterruptedException | CommandExecutionException e) {
-          if (moblyProcess != null && moblyProcess.isAlive()) {
-            logger.atInfo().log("Forcibly killing Mobly process");
-            moblyProcess.killForcibly();
-          }
+        signalInterruptedException =
+            terminateRunningMoblyProcess(moblyProcess, getCleanupTimeout(testInfo)).orElse(null);
+        if (signalInterruptedException != null && !interruptedDuringRun) {
+          // Restore the interrupt status in case the try block is exiting with another throwable
+          // (so the post-finally throw does not execute). When the try block already threw
+          // InterruptedException, leave the flag cleared so that exception propagates cleanly.
+          Thread.currentThread().interrupt();
         }
       }
       try {
@@ -596,6 +598,12 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
         logger.atWarning().withCause(e).log("Failed to clean up temp directory alias: %s", tempDir);
       }
     }
+    if (signalInterruptedException != null) {
+      // Clear the interrupt status restored above for abnormal-exit paths before rethrowing.
+      boolean unusedInterrupted = Thread.interrupted();
+      throw signalInterruptedException;
+    }
+    return passed;
   }
 
   @VisibleForTesting
@@ -626,6 +634,47 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
     localFileUtil.prepareDir(dir.getPath());
     localFileUtil.grantFileOrDirFullAccess(dir.getPath());
     return dir;
+  }
+
+  /**
+   * Stops a running Mobly process by sending SIGINT, waiting up to {@code cleanupTimeout}, and
+   * falling back to forcibly killing the process and its descendants.
+   *
+   * @return the {@link InterruptedException} if sending SIGINT was interrupted, or empty otherwise
+   */
+  private static Optional<InterruptedException> terminateRunningMoblyProcess(
+      CommandProcess moblyProcess, Duration cleanupTimeout) {
+    // Capture descendants before SIGINT so they are still known if Mobly exits and they are
+    // re-parented (for example while one of them keeps Mobly's output open).
+    CommandProcess.DescendantSnapshot preSignalDescendants = moblyProcess.captureDescendants();
+    try {
+      logger.atInfo().log("Sending SIGINT to Mobly process");
+      moblyProcess.killWithSignal(SystemUtil.KillSignal.SIGINT.value());
+    } catch (InterruptedException e) {
+      forciblyKillIfAlive(moblyProcess, preSignalDescendants);
+      return Optional.of(e);
+    } catch (UnsupportedOperationException e) {
+      logger.atWarning().withCause(e).log(
+          "Failed to send SIGINT to Mobly process; falling back to forcible kill");
+      forciblyKillIfAlive(moblyProcess, preSignalDescendants);
+      return Optional.empty();
+    }
+    try {
+      CommandResult unusedResult = moblyProcess.await(cleanupTimeout);
+    } catch (TimeoutException | InterruptedException | CommandExecutionException e) {
+      // Pre-existing behavior: an InterruptedException during the cleanup wait only triggers
+      // forcible termination and is intentionally left unchanged here rather than propagated.
+      forciblyKillIfAlive(moblyProcess, preSignalDescendants);
+    }
+    return Optional.empty();
+  }
+
+  private static void forciblyKillIfAlive(
+      CommandProcess moblyProcess, CommandProcess.DescendantSnapshot preSignalDescendants) {
+    if (moblyProcess.isAlive()) {
+      logger.atInfo().log("Forcibly killing Mobly process");
+      moblyProcess.killForciblyWithDescendants(preSignalDescendants);
+    }
   }
 
   /** Generates the test execution command. */
