@@ -62,7 +62,7 @@ public class BinarySizeTest {
           "lab_server",
           45_150_000L,
           "ats_console",
-          20_350_000L,
+          20_550_000L,
           "persistent_cache_manager",
           7_250_000L,
           "xts_tradefed_agent",

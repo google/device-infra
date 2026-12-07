@@ -24,6 +24,9 @@ package(
 filegroup(
     name = "testdata",
     srcs = glob(["testdata/**/*"]),
+    visibility = [
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/command:__pkg__",
+    ],
 )
 
 java_library(
