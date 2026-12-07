@@ -54,6 +54,20 @@ java_proto_library(
 )
 
 proto_library(
+    name = "device_history_proto",
+    srcs = ["device_history.proto"],
+    deps = [
+        "//src/devtools/mobileharness/fe/v6/service/proto/search:search_common_proto",
+        "@protobuf//:timestamp_proto",
+    ],
+)
+
+java_proto_library(
+    name = "device_history_java_proto",
+    deps = [":device_history_proto"],
+)
+
+proto_library(
     name = "device_service_proto",
     srcs = ["device_service.proto"],
     deps = [

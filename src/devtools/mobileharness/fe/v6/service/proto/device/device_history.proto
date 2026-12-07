@@ -1,0 +1,464 @@
+/*
+ * Copyright 2022 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+syntax = "proto3";
+
+package devtools.mobileharness.fe.v6.service.proto.device;
+
+import "google/protobuf/timestamp.proto";
+import "src/devtools/mobileharness/fe/v6/service/proto/search/search_common.proto";
+
+option java_package = "com.google.devtools.mobileharness.fe.v6.service.proto.device";
+option java_multiple_files = true;
+option java_outer_classname = "DeviceHistoryProto";
+
+// =============================================================================
+// Device History.
+//
+// Messages for the History tab on Device Detail, read from the history the
+// server records by diffing its periodic Master pulls. Every message name
+// starts with DeviceHistory, DeviceFieldHistory or DeviceStateAsOf, because
+// OnePlatform API discovery puts all messages in one namespace.
+// =============================================================================
+
+// A recorded time with its error margin. The server sees a change at the first
+// pull after it happens, so `at` is the latest time it can have happened and
+// `not_before` the earliest. Times known exactly leave `not_before` unset.
+message DeviceHistoryTimeOf {
+  google.protobuf.Timestamp at = 1;
+
+  google.protobuf.Timestamp not_before = 2;
+}
+
+// How a stretch of health is drawn. A presentation signal only: the frontend
+// maps each value to a colour, and what a stretch means reaches the user
+// through text (a legend entry, a tooltip or a label).
+enum DeviceHistoryHealthTone {
+  DEVICE_HISTORY_HEALTH_TONE_UNSPECIFIED = 0;
+  // In service, idle or busy.
+  DEVICE_HISTORY_HEALTH_TONE_HEALTHY = 1;
+  // Expected to come back on its own: initializing, preparing or shutting
+  // down.
+  DEVICE_HISTORY_HEALTH_TONE_TRANSITIONING = 2;
+  // A recovery job holds the device.
+  DEVICE_HISTORY_HEALTH_TONE_RECOVERING = 3;
+  // Out of service, for example in fastboot, disconnected, failed setup or
+  // missing.
+  DEVICE_HISTORY_HEALTH_TONE_ERROR = 4;
+  // The recorder ran, but Master did not list the device.
+  DEVICE_HISTORY_HEALTH_TONE_NO_DATA = 5;
+  // The recorder itself did not run for more than 10 minutes, so nothing is
+  // known about the device.
+  DEVICE_HISTORY_HEALTH_TONE_NOT_RECORDED = 6;
+}
+
+// One stretch of the device's health.
+message DeviceHistoryHealthSegment {
+  google.protobuf.Timestamp start = 1;
+
+  google.protobuf.Timestamp end = 2;
+
+  DeviceHistoryHealthTone tone = 3;
+
+  // Tooltip text, for example "Idle", "In fastboot", "Auto recovery", "No
+  // data", or "Not recorded". Past 30 days, reflects only the coarse state
+  // ("In service", "Initializing or preparing", "Out of service", "Auto
+  // recovery", "No data", or "Not recorded") without idle or busy status.
+  string label = 4;
+}
+
+// One entry of a health legend: a colour and what it stands for.
+message DeviceHistoryHealthLegendEntry {
+  DeviceHistoryHealthTone tone = 1;
+
+  // For example "In service", "Initializing or preparing", "Out of service",
+  // "Auto recovery" or "No data".
+  string label = 2;
+}
+
+// =============================================================================
+// GetDeviceFieldHistory: one field opened in place under What changed.
+//
+// The card shows each fact once. Two labelled lanes share one time axis: the
+// Value lane carries the field's values, and the Health lane carries the
+// device's health over the same time, drawn only when it explains a stretch of
+// the Value lane. Each lane has its own legend right under it, so a value is
+// never keyed next to a health state. The list under the lanes carries the
+// changes, one row per real change.
+// =============================================================================
+
+// The time range of a field card.
+enum DeviceFieldHistoryRange {
+  DEVICE_FIELD_HISTORY_RANGE_UNSPECIFIED = 0;
+  DEVICE_FIELD_HISTORY_RANGE_NINETY_DAYS = 1;
+  DEVICE_FIELD_HISTORY_RANGE_SEVEN_DAYS = 2;
+  DEVICE_FIELD_HISTORY_RANGE_TWENTY_FOUR_HOURS = 3;
+}
+
+// Request for GetDeviceFieldHistory.
+message GetDeviceFieldHistoryRequest {
+  // The device ID.
+  string id = 1;
+
+  // The universe the device belongs to.
+  string universe = 2;
+
+  // Optional host name. Physical moves across hosts with non-overlapping live
+  // intervals are stitched chronologically even when set. When the same device
+  // id is live on multiple hosts concurrently, setting host_name scopes the
+  // lookup to that host, and leaving host_name empty fails with
+  // FAILED_PRECONDITION so callers can retry with host_name. When only stale
+  // ghosts exist without concurrent live overlap, setting host_name scopes to
+  // that host while leaving host_name empty returns all hosts' history.
+  string host_name = 3;
+
+  // The field's key, as FE v6 search names it: for example
+  // "dimension::incremental_build", "device_field::owner" or, for a field of
+  // the device's host, "host_field::lab_server_version". A field search has no
+  // key for has a History key under "history::", for example
+  // "history::required_dimension::pool". Named field_key rather than key,
+  // because key is the API key system parameter of a GET request.
+  string field_key = 4;
+
+  // The time range. Unspecified means the last 90 days.
+  DeviceFieldHistoryRange range = 5;
+
+  // IANA time zone for the times written into change notes, for example
+  // "America/Los_Angeles". Empty means UTC.
+  string time_zone = 6;
+
+  // Changes per page. Zero means 50.
+  int32 page_size = 7;
+
+  // Opaque cursor from GetDeviceFieldHistoryResponse.next_page_token. Empty on
+  // the first page. Pins the first page's window_start and window_end (which
+  // total_change_count refers to); on follow-up requests, all request fields
+  // other than page_size and page_token must match, or the call fails with
+  // INVALID_ARGUMENT per AIP-158.
+  string page_token = 8;
+}
+
+// Response for GetDeviceFieldHistory. The lanes and the legend come with the
+// first page only; later pages carry only older changes.
+message GetDeviceFieldHistoryResponse {
+  // The field's key, as requested.
+  string key = 1;
+
+  // The field's name, for example "Build".
+  string display_name = 2;
+
+  // The Master dimension name shown in monospace after display_name, for
+  // example "incremental_build". Empty for built-in fields such as Owners.
+  string dimension_name = 3;
+
+  // Start of the range the lanes cover.
+  google.protobuf.Timestamp window_start = 4;
+
+  // End of the range the lanes cover.
+  google.protobuf.Timestamp window_end = 5;
+
+  // The Value lane.
+  oneof value_lane {
+    // For values that are text: one coloured stretch per value.
+    DeviceFieldHistoryValueBar value_bar = 6;
+
+    // For readings such as battery level: a line.
+    DeviceFieldHistoryReadingLine reading_line = 7;
+  }
+
+  // The Health lane, oldest first, covering the range. Empty when the lane
+  // explains nothing in the Value lane, and the card then draws no Health
+  // lane: the device had no ERROR, RECOVERING, or TRANSITIONING stretch in the
+  // range, or no stretch without the value (and no value reported only while
+  // out of service) overlaps one. NO_DATA and NOT_RECORDED alone do not force
+  // the Health lane to be shown.
+  repeated DeviceHistoryHealthSegment health = 8;
+
+  // The Health lane's legend, one entry per tone in the lane.
+  repeated DeviceHistoryHealthLegendEntry health_legend = 9;
+
+  // The field's changes in the range, newest first.
+  repeated DeviceFieldHistoryChange changes = 10;
+
+  // The number of changes in the whole range, for "Show N older changes".
+  int32 total_change_count = 11;
+
+  // Cursor for the next page of older changes. Empty on the last page.
+  string next_page_token = 12;
+}
+
+// The Value lane of a field whose values are text.
+message DeviceFieldHistoryValueBar {
+  // Stretches with one value each, oldest first, covering the range.
+  repeated DeviceFieldHistoryValueSegment segments = 1;
+
+  // The values with a colour of their own, longest held first: the first takes
+  // the first colour of the value palette, and so on. The palette never uses a
+  // health colour. Empty when the range holds more than six values; the bar
+  // then alternates two tints and relies on the labels inside it and on
+  // tooltips.
+  repeated string palette_values = 2;
+}
+
+// One stretch of a value bar.
+message DeviceFieldHistoryValueSegment {
+  google.protobuf.Timestamp start = 1;
+
+  google.protobuf.Timestamp end = 2;
+
+  // The value as shown, for example "12345678" or "256 gb". Unset while the
+  // device did not report the field, including stretches before the device was
+  // first seen or while the recorder was not running (distinguished by the
+  // Health lane's NO_DATA and NOT_RECORDED tones when the Health lane is
+  // shown): drawn hatched and keyed "Not reported".
+  optional string value = 3;
+}
+
+// The Value lane of a reading such as battery level or temperature.
+message DeviceFieldHistoryReadingLine {
+  // Stretches with one reading each, oldest first, covering the range.
+  repeated DeviceFieldHistoryReadingSegment segments = 1;
+
+  // The unit written after the axis labels, for example "%" or "°C". Empty for
+  // a reading without a unit.
+  string unit = 2;
+}
+
+// One stretch of a reading line.
+message DeviceFieldHistoryReadingSegment {
+  google.protobuf.Timestamp start = 1;
+
+  google.protobuf.Timestamp end = 2;
+
+  // The reading. Unset while the device did not report it, which leaves a gap
+  // in the line.
+  optional double value = 3;
+}
+
+// One real change of the field: a value giving way to a different one, or to
+// or from not reported while the device was in service (a value reported only
+// in fastboot, for example). A stretch without the value inside an outage
+// belongs to the change it led to, and gets no row when the same value came
+// back, because the Value lane already shows the stretch.
+message DeviceFieldHistoryChange {
+  // When the new value was first recorded. The row's history button opens
+  // Device as of T at time.at.
+  DeviceHistoryTimeOf time = 1;
+
+  // The value before the change. Unset means not reported.
+  optional string from_value = 2;
+
+  // The value after the change. Unset means not reported.
+  optional string to_value = 3;
+
+  // Colour of the dot before the note, when the change happened while the
+  // device was not in service. Unspecified draws no dot.
+  DeviceHistoryHealthTone note_tone = 4;
+
+  // How the field came to change, for example "Changed during out of service
+  // 09:57 to 10:32, after device_recovery passed", "Reported during out
+  // of service (in fastboot)", "Back in service" or "Left by
+  // example_test_runner", with the test or recovery job as a link. Empty when
+  // nothing is known.
+  repeated DeviceFieldHistoryNoteSegment note = 5;
+}
+
+// A piece of a change note: plain text, or text linked to a test.
+message DeviceFieldHistoryNoteSegment {
+  string text = 1;
+
+  // Where the text links. Unset for plain text.
+  search.NavTarget target = 2;
+}
+
+// =============================================================================
+// GetDeviceStateAsOf: the Device as of T side sheet.
+//
+// Every recorded field of the device at one timestamp, its health and activity
+// at that timestamp, what changed in the hour before, and the times of the
+// nearest changes before and after it for Previous change and Next change.
+// All recorded fields remain available across the full 90-day history window;
+// past 30 days DeviceStateAsOfHealth.label (and
+// DeviceHistoryHealthSegment.label on the field-history Health lane) reflects
+// only the coarse state ("In service", "Initializing or preparing", "Out of
+// service", "Auto recovery", "No data", or "Not recorded", without idle or busy
+// status) and detail may be empty.
+// =============================================================================
+
+// Request for GetDeviceStateAsOf.
+message GetDeviceStateAsOfRequest {
+  // The device ID.
+  string id = 1;
+
+  // The universe the device belongs to.
+  string universe = 2;
+
+  // Optional host name. Physical moves across hosts with non-overlapping live
+  // intervals are stitched chronologically even when set. When the same device
+  // id is live on multiple hosts concurrently, setting host_name scopes the
+  // lookup to that host, and leaving host_name empty fails with
+  // FAILED_PRECONDITION so callers can retry with host_name. When only stale
+  // ghosts exist without concurrent live overlap, setting host_name scopes to
+  // that host while leaving host_name empty returns all hosts' history.
+  string host_name = 3;
+
+  // The timestamp to show. Preserves full timestamp precision so opening a
+  // change at time.at shows the state effective at as_of, with
+  // previous_change_time strictly before as_of and next_change_time strictly
+  // after as_of.
+  google.protobuf.Timestamp as_of = 4;
+}
+
+// Response for GetDeviceStateAsOf.
+message GetDeviceStateAsOfResponse {
+  // The timestamp shown.
+  google.protobuf.Timestamp as_of = 1;
+
+  // The device's health at as_of.
+  DeviceStateAsOfHealth health = 2;
+
+  // The outage the device was in at as_of. Unset when it was not in one.
+  DeviceStateAsOfOutage outage = 3;
+
+  // The test running on the device at as_of. Unset reads "No test running".
+  DeviceStateAsOfTest test = 4;
+
+  // Fields that changed in the hour before as_of, newest first. Readings are
+  // left out, because they move every few minutes.
+  repeated DeviceStateAsOfRecentChange recent_changes = 5;
+
+  // The fields the device reported at as_of, by section in display order.
+  repeated DeviceStateAsOfSection sections = 6;
+
+  // Set when the device was out of service at as_of: the fields it stopped
+  // reporting in the outage, with the values it reported right before the
+  // outage began. Those fields are not repeated in sections.
+  DeviceStateAsOfLastKnown last_known = 7;
+
+  // The nearest recorded change of a software, connectivity, host or
+  // ownership field before as_of, for Previous change. Unset disables the
+  // button.
+  google.protobuf.Timestamp previous_change_time = 8;
+
+  // The nearest such change after as_of, for Next change. Unset disables the
+  // button.
+  google.protobuf.Timestamp next_change_time = 9;
+}
+
+// The health line of Device as of T, for example "Idle, in service since
+// 14:02".
+message DeviceStateAsOfHealth {
+  // Colour of the dot.
+  DeviceHistoryHealthTone tone = 1;
+
+  // For example "Idle, in service", "In fastboot, out of service", "Auto
+  // recovery", "No data", or "Not recorded". Past 30 days, reflects only the
+  // coarse state ("In service", "Initializing or preparing", "Out of
+  // service", "Auto recovery", "No data", or "Not recorded") without idle or
+  // busy status.
+  string label = 2;
+
+  // The Mobile Harness terms behind label when they differ from it, for
+  // example "Idle with abnormal type AndroidFastbootDevice". Empty otherwise
+  // and may be empty past 30 days.
+  string detail = 3;
+
+  // When the device entered this state. Unset when unknown.
+  DeviceHistoryTimeOf since = 4;
+}
+
+// An outage the device was in at as_of.
+message DeviceStateAsOfOutage {
+  DeviceHistoryTimeOf start = 1;
+
+  // Unset while the outage is still going on.
+  DeviceHistoryTimeOf end = 2;
+}
+
+// The test running on the device at as_of.
+message DeviceStateAsOfTest {
+  // The test name, linked to the test.
+  string name = 1;
+
+  // Where the test name links.
+  search.NavTarget target = 2;
+
+  // When the test started.
+  google.protobuf.Timestamp start = 3;
+
+  // True when the test is a recovery job.
+  bool recovery_job = 4;
+}
+
+// A field that changed in the hour before as_of.
+message DeviceStateAsOfRecentChange {
+  // The field's key, for example "dimension::incremental_build".
+  string key = 1;
+
+  // The field's name, for example "Build".
+  string display_name = 2;
+
+  // The value before the change. Unset means not reported.
+  optional string from_value = 3;
+
+  // The value after the change. Unset means not reported.
+  optional string to_value = 4;
+
+  // When the change was recorded.
+  DeviceHistoryTimeOf time = 5;
+}
+
+// A titled group of fields in Device as of T.
+message DeviceStateAsOfSection {
+  // For example "Software", "Connectivity", "Readings", "Host", "Ownership",
+  // "Hardware" or "Other dimensions".
+  string title = 1;
+
+  // True for a section that starts closed, such as "Other dimensions".
+  bool collapsed = 2;
+
+  repeated DeviceStateAsOfField fields = 3;
+}
+
+// One field of the device at as_of.
+message DeviceStateAsOfField {
+  // The field's key, for example "dimension::incremental_build".
+  string key = 1;
+
+  // The field's name, for example "Build".
+  string display_name = 2;
+
+  // The value as shown, for example "12345678", "Yes" or "41°C". Unset means
+  // not reported.
+  optional string value = 3;
+
+  // When the field took this value, shown as "Since 14:32".
+  DeviceHistoryTimeOf since = 4;
+
+  // True when the field already held this value where the recorded history
+  // begins, so since is that start and the value may be older, shown as
+  // "Since Dec 4 or earlier".
+  bool since_history_start = 5;
+}
+
+// What the device reported right before an outage, for the fields it stopped
+// reporting in it.
+message DeviceStateAsOfLastKnown {
+  // When the outage began, shown as "Last known before outage (05:07)".
+  DeviceHistoryTimeOf time = 1;
+
+  repeated DeviceStateAsOfSection sections = 2;
+}
