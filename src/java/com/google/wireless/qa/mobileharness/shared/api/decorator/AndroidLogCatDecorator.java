@@ -155,12 +155,11 @@ public class AndroidLogCatDecorator extends LifecycleDecorator implements Androi
               .alsoTo(logger)
               .log("Finish cleaning logcat on device %s", deviceId);
         } catch (MobileHarnessException e) {
-          int sdkVersion = getDeviceSdkVersion(deviceId);
           Matcher matcher = FAILED_TO_CLEAR_LOG_PATTERN.matcher(e.getMessage());
           boolean temp = matcher.find();
           logger.atInfo().log(
               "Finding pattern %s in %s: %b", FAILED_TO_CLEAR_LOG_PATTERN, e.getMessage(), temp);
-          if (temp && sdkVersion >= AndroidVersion.MARSHMALLOW.getEndSdkVersion()) {
+          if (temp) {
             // Based on b/66166385 and b/287468614, sometimes it fails clearing logs due to race
             // condition in shared
             // resource. In this case, we add logcat -T option to capture logcat since specified

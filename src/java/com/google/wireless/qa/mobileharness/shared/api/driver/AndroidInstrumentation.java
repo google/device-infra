@@ -973,8 +973,7 @@ public class AndroidInstrumentation extends BaseDriver
     }
 
     if (testInfo.jobInfo().params().isTrue(AndroidInstrumentationDriverSpec.PARAM_MOCK_LOCATION)) {
-      androidInstrumentationUtil.setMockLocationEnabled(
-          getDevice().getDeviceId(), testPackageName, deviceSdkVersion);
+      androidInstrumentationUtil.setMockLocationEnabled(getDevice().getDeviceId(), testPackageName);
     }
 
     return testPackageName;

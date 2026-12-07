@@ -239,8 +239,7 @@ public class AndroidInstrumentationTest {
     driver.run(testInfo);
 
     assertThat(testInfo.resultWithCause().get().type()).isEqualTo(TestResult.PASS);
-    verify(androidInstrumentationUtil)
-        .setMockLocationEnabled(DEVICE_ID, TEST_PACKAGE, DEFAULT_SDK_VERSION);
+    verify(androidInstrumentationUtil).setMockLocationEnabled(DEVICE_ID, TEST_PACKAGE);
   }
 
   @Test

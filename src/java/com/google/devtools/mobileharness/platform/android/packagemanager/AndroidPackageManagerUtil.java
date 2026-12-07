@@ -904,8 +904,6 @@ public class AndroidPackageManagerUtil {
    */
   public void grantPermission(UtilArgs utilArgs, String packageName, String permission)
       throws MobileHarnessException, InterruptedException {
-    isMultiUserSupported(utilArgs, AndroidVersion.MARSHMALLOW.getEndSdkVersion());
-
     String output = "";
     Exception exception = null;
     String serial = utilArgs.serial();
