@@ -50,7 +50,11 @@ go_library(
 
 go_test(
     name = "acceptor_test",
-    srcs = ["acceptor_test.go"],
+    srcs = [
+        "acceptor_test.go",
+        "race_disabled_test.go",
+        "race_enabled_test.go",
+    ],
     embed = [":acceptor"],
     deps = [
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/conduit",

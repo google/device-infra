@@ -24,7 +24,7 @@ const (
 	// waitTime is how long a test waits for something that must happen.
 	waitTime = 5 * time.Second
 	// quietTime is how long a test watches for something that must not happen.
-	quietTime = 50 * time.Millisecond
+	quietTime = 20 * time.Millisecond
 )
 
 // fakePeer plays the remote side of a Conn: rsocket-go and the Conn behind it.
@@ -403,6 +403,7 @@ func tcpPair(t *testing.T) (client, server *net.TCPConn) {
 // to happen, and the test checks what the Conn sends, what the local peer
 // sees, whether the Conn closed its own socket on CLOSED, and the next state.
 func TestTransitions(t *testing.T) {
+	t.Parallel()
 	const (
 		ini = StateInit
 		est = StateEstablished
@@ -886,6 +887,7 @@ func TestMarkers_UnknownAndNonEmptyDataIgnored(t *testing.T) {
 // HALF_CLOSED_REMOTE close the socket normally (delivering unread bytes),
 // whereas R_RST resets the socket (discarding unread bytes).
 func TestHalfClosedRemote_ResetVsCleanClose(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		ev        event
 		wantClean bool

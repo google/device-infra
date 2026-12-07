@@ -54,6 +54,8 @@ go_test(
         "localsocket_test.go",
         "outbox_test.go",
         "protocol0_test.go",
+        "race_disabled_test.go",
+        "race_enabled_test.go",
         "rxconn_rsocket_test.go",
         "rxconn_test.go",
         "rxshield_test.go",

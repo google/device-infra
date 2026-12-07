@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/version"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -62,7 +63,9 @@ func TestInitTelemetry(t *testing.T) {
 		t.Fatal("expected non-nil shutdown function")
 	}
 
-	if err := shutdown(ctx); err != nil {
+	shutdownCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if err := shutdown(shutdownCtx); err != nil {
 		// Ignore connection refused/unavailable/deadline errors which are expected
 		// in sandboxed tests where no local OTLP collector is running.
 		errStr := err.Error()

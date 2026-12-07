@@ -670,10 +670,12 @@ func hangingDial(ctx context.Context, _, _ string) (net.Conn, error) {
 // hanging dial waits for its time limit. In both cases the timed-out stream is
 // refused with the RST marker.
 func TestAcceptStream_DestinationDialHasTimeLimit(t *testing.T) {
+	t.Parallel()
 	const limit = 200 * time.Millisecond
 
 	// Protocol 1 support.
 	t.Run("protocol_1", func(t *testing.T) {
+		t.Parallel()
 		mc, l := newMockCloseable(rsocket.NewAbstractSocket())
 		c := New(t.Context(), "test", nil, mc, func() {}, nil, trace.SpanContext{}, nil, nil, WithProtocol(1), WithLink(l, nil))
 		c.dial = hangingDial
@@ -716,6 +718,7 @@ func TestAcceptStream_DestinationDialHasTimeLimit(t *testing.T) {
 	})
 
 	t.Run("protocol_2", func(t *testing.T) {
+		t.Parallel()
 		// A long limit: the second stream must be done well inside it, also
 		// on a loaded machine.
 		const limit = 2 * time.Second

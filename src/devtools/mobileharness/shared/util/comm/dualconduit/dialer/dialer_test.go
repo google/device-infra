@@ -59,6 +59,7 @@ func TestConnectTimeoutFor(t *testing.T) {
 // up after the connect timeout instead of waiting for the transport's own,
 // much longer, handshake timeout.
 func TestCheckConnection_DialNeverCompletes(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
@@ -246,6 +247,7 @@ func TestFailedDials_LeaveNoGoroutine(t *testing.T) {
 // and the conduit stayed until the operating system gave up on the
 // connection, after about 15 minutes.
 func TestEstablishConduit_AcceptorSilentAfterSetup(t *testing.T) {
+	t.Parallel()
 	const (
 		lifetime = 600 * time.Millisecond
 		limit    = 5 * time.Second
@@ -537,6 +539,7 @@ func forwardSessionRequest(entryPort int) *dconpb.EstablishSessionRequest {
 // nobody was told, the session kept the ID of a conduit that no longer
 // existed, and its port stayed dead until the dialer was restarted.
 func TestSessionReconnect_ConnectionThatDiesAtOnceIsReplaced(t *testing.T) {
+	t.Parallel()
 	const dying = 500
 	acc := startTestAcceptor(t)
 	s, err := New(t.Context(), "test-host", "127.0.0.1", func() (rsockettransport.ClientTransporter, error) {
@@ -811,6 +814,7 @@ func TestTeardownSession_EndsConnectionAttemptInFlight(t *testing.T) {
 // fails, and it must leave neither the session nor the conduit that was
 // established, and must not start to reconnect.
 func TestEstablishSession_FailureLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
 	acc := startTestAcceptor(t)
 	acc.pushLocator.Store(true)
 	var dials atomic.Int32
@@ -1200,6 +1204,7 @@ func TestEstablishSession_KeptReplyListsOnlyRunningConduits(t *testing.T) {
 // before the new ones come up. The old conduits are not reconnected, and the
 // old session ID no longer names a session.
 func TestEstablishSession_OtherValueReplacesSession(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		change   func(*dconpb.EstablishSessionRequest)
@@ -1217,6 +1222,7 @@ func TestEstablishSession_OtherValueReplacesSession(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			d := newSessionTestDialer(t, true)
 			first, err := d.EstablishSession(t.Context(), reverseSessionRequest(2))
 			if err != nil {
@@ -1300,6 +1306,7 @@ func TestEstablishSession_KeepsSessionsOfOtherReverseServers(t *testing.T) {
 // key, which is its entry port: the port must lead to the new destination,
 // and the earlier conduit must be closed and not reconnected.
 func TestEstablishSession_ReplacesEarlierForwardSessionOfSamePort(t *testing.T) {
+	t.Parallel()
 	d := newSessionTestDialer(t, false)
 	entryPort := freeTCPPort(t)
 	first, err := d.EstablishSession(t.Context(), forwardSessionRequest(entryPort))
@@ -1837,7 +1844,7 @@ func TestWatchHealth_ReportsForwardPortWithoutConduit(t *testing.T) {
 // its keep-alive lifetime has run out, so that its session can replace it.
 func TestConduit_SilentConnectionClosedWhileClientDoesNotRead(t *testing.T) {
 	const (
-		lifetime = 3 * time.Second
+		lifetime = 1200 * time.Millisecond
 		limit    = 30 * time.Second
 	)
 	logs := captureLogs(t)
@@ -1880,7 +1887,7 @@ func TestConduit_SilentConnectionClosedWhileClientDoesNotRead(t *testing.T) {
 	}
 	// Let what is on its way arrive: the dialer's writer is then blocked in
 	// its write to the client while the inbox holds the remaining data.
-	time.Sleep(time.Second)
+	time.Sleep(300 * time.Millisecond)
 	open := func() bool {
 		_, err := s.Manager.Conduit(resp.ConduitId)
 		return err == nil

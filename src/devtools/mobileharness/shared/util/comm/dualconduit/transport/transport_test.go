@@ -62,10 +62,11 @@ func startWebSocketServer(ctx context.Context, t *testing.T, port int) {
 // when the connection opens and is written at the same time as the SETUP frame.
 // The client must survive that. A failure here is a panic in the test binary.
 func TestClientTransport_SlowDialLongerThanKeepAlive(t *testing.T) {
+	t.Parallel()
 	const (
 		keepAlive = 20 * time.Millisecond
 		dialDelay = 3 * keepAlive
-		budget    = 20 * time.Second
+		budget    = 3 * time.Second
 	)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -154,10 +155,11 @@ func startLifetimeServer(ctx context.Context, t *testing.T, typ Transport, port 
 // server keeps the first connection for 90 s from the last frame, and the
 // second one for good.
 func TestServerTransport_ClientLifetime(t *testing.T) {
+	t.Parallel()
 	const (
 		// The lifetime is long enough for a loaded machine to deliver the
 		// keep-alive frames in time while the connection works.
-		lifetime = 3 * time.Second
+		lifetime = 1200 * time.Millisecond
 		// limit is far below the 90 s that rsocket-go applies by itself.
 		limit = 20 * time.Second
 	)
@@ -175,6 +177,7 @@ func TestServerTransport_ClientLifetime(t *testing.T) {
 		}
 
 		t.Run(string(typ)+"/frames stop", func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			port := freePort(t)
@@ -208,6 +211,7 @@ func TestServerTransport_ClientLifetime(t *testing.T) {
 		})
 
 		t.Run(string(typ)+"/nothing after SETUP", func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			port := freePort(t)
@@ -244,12 +248,14 @@ func TestServerTransport_ClientLifetime(t *testing.T) {
 // up after its keep-alive lifetime. Without WithLifetimeFromOpen it never
 // does: rsocket-go counts the lifetime only from the first frame it handles.
 func TestClientTransport_LifetimeFromOpen(t *testing.T) {
+	t.Parallel()
 	const (
 		lifetime = 600 * time.Millisecond
 		limit    = 10 * time.Second
 	)
 	for _, typ := range []Transport{TCP, WebSocket} {
 		t.Run(string(typ), func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			// A server that applies no lifetime, and that sends nothing as
@@ -387,6 +393,7 @@ func keepaliveFrame(t *testing.T) *framing.KeepaliveFrame {
 }
 
 func TestIdleWatch_FiresOnceAfterLifetime(t *testing.T) {
+	t.Parallel()
 	const lifetime = 100 * time.Millisecond
 	var fired atomic.Int32
 	timedOut := make(chan time.Duration, 4)
@@ -421,6 +428,7 @@ func TestIdleWatch_FiresOnceAfterLifetime(t *testing.T) {
 }
 
 func TestIdleWatch_TouchExtendsDeadline(t *testing.T) {
+	t.Parallel()
 	const (
 		lifetime = 800 * time.Millisecond
 		// touchAfter leaves a wide margin before the first deadline, for a
@@ -447,6 +455,7 @@ func TestIdleWatch_TouchExtendsDeadline(t *testing.T) {
 }
 
 func TestIdleWatch_StopPreventsTimeout(t *testing.T) {
+	t.Parallel()
 	const lifetime = 50 * time.Millisecond
 	var fired atomic.Int32
 	w := newIdleWatch(func(time.Duration) { fired.Add(1) })
@@ -465,6 +474,7 @@ func TestIdleWatch_StopPreventsTimeout(t *testing.T) {
 }
 
 func TestIdleWatch_StopBeforeStartPreventsStart(t *testing.T) {
+	t.Parallel()
 	const lifetime = 50 * time.Millisecond
 	var fired atomic.Int32
 	w := newIdleWatch(func(time.Duration) { fired.Add(1) })
@@ -497,6 +507,7 @@ func TestIdleWatch_NonPositiveLifetimeDoesNotStart(t *testing.T) {
 // Stop returns true and onTimeout is never called, or no Stop returns true
 // and onTimeout is called once.
 func TestIdleWatch_ConcurrentTouchStopAndTimeout(t *testing.T) {
+	t.Parallel()
 	const rounds = 300
 	fired := make([]atomic.Int32, rounds)
 	stopped := make([]atomic.Int32, rounds)
@@ -559,6 +570,7 @@ func TestIdleWatch_ConcurrentTouchStopAndTimeout(t *testing.T) {
 }
 
 func TestWatchedConn_CloseDisarmsWatch(t *testing.T) {
+	t.Parallel()
 	const lifetime = 50 * time.Millisecond
 	conn := newFakeConn()
 	var dead atomic.Int32
@@ -578,6 +590,7 @@ func TestWatchedConn_CloseDisarmsWatch(t *testing.T) {
 }
 
 func TestWatchedConn_IdleTimeoutClosesConnAndCallsOnDeadOnce(t *testing.T) {
+	t.Parallel()
 	const lifetime = 50 * time.Millisecond
 	conn := newFakeConn()
 	var dead atomic.Int32

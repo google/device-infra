@@ -726,6 +726,7 @@ func TestFlow_ProtocolError(t *testing.T) {
 // TestFlow_ProtocolErrorInEachState covers the cell of R_PROTO_ERR in every
 // state in which the stream is open on the remote side.
 func TestFlow_ProtocolErrorInEachState(t *testing.T) {
+	t.Parallel()
 	roles := []struct {
 		name string
 		new  func(*testing.T, flowOpts) *flowHarness
@@ -783,6 +784,7 @@ func TestFlow_ProtocolErrorInEachState(t *testing.T) {
 // TestFlow_WNDChangesNoState covers rule 8. A WND for a direction that has
 // ended is ignored.
 func TestFlow_WNDChangesNoState(t *testing.T) {
+	t.Parallel()
 	roles := []struct {
 		name string
 		new  func(*testing.T, flowOpts) *flowHarness
@@ -1333,6 +1335,7 @@ func TestFlow_ResponderConnect(t *testing.T) {
 // socket is closed and the stream ends: the check of the state and the
 // install of the socket are one step.
 func TestFlow_ResetAtTheMomentOfTheInstall(t *testing.T) {
+	t.Parallel()
 	const rounds = 1000
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
