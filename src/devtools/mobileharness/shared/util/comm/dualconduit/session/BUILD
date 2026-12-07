@@ -29,6 +29,7 @@ go_library(
     importpath = "github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/session",
     deps = [
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/proto:dual_conduit_go_proto",
+        "@org_golang_google_protobuf//proto",
     ],
 )
 

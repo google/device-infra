@@ -216,6 +216,12 @@ type conduitOwner struct {
 	// reports false if the owner does not take the conduit, as an owner
 	// does that is gone. The conduit is then closed.
 	claim func(conduitID string) bool
+	// closing, if not nil, is called when a conduit that the owner has
+	// taken begins to close: in the step of closing that closes its entry
+	// point, before closing waits for its streams and its connection. An
+	// owner that does not replace a conduit learns here that it has lost
+	// one for good, and does not have to wait until the conduit is removed.
+	closing func()
 }
 
 // sendCloseSignal tells the acceptor of a reverse conduit that the dialer is
@@ -400,6 +406,11 @@ func (s *Service) establishConduit(ctx context.Context, req *dconpb.EstablishCon
 	if !active || !claimed {
 		con.Close()
 		return nil, status.Error(codes.Unavailable, "conduit closed while it was being established")
+	}
+	if owner.closing != nil {
+		// If the conduit has begun to close since its owner took it,
+		// owner.closing is called here at once.
+		con.AtEntryClose(owner.closing)
 	}
 
 	// 7. Return response
@@ -705,24 +716,69 @@ func (s *Service) EstablishSession(ctx context.Context, req *dconpb.EstablishSes
 	if req.GetEstablishConduitRequest() == nil {
 		return nil, status.Errorf(codes.InvalidArgument, "establish_conduit_request must be set")
 	}
+	// The type decides the key of the session. A request without a type
+	// could not get a session before either: this dialer handles it as
+	// reverse and the acceptor as forward, so the locator that the dialer
+	// waits for never comes.
+	switch t := req.EstablishConduitRequest.GetType(); t {
+	case dconpb.EstablishConduitRequest_CONDUIT_TYPE_FORWARD, dconpb.EstablishConduitRequest_CONDUIT_TYPE_REVERSE:
+	default:
+		return nil, status.Errorf(codes.InvalidArgument, "establish_conduit_request.type must be CONDUIT_TYPE_FORWARD or CONDUIT_TYPE_REVERSE, got %v", t)
+	}
 
-	// 1. Create and track the Session, before its conduits: a conduit is
-	// recorded in its session before it can be removed, and the session has
-	// to be found then.
+	// 1. Claim the key of the session. A key is the entry point of a
+	// session, and has at most one session; see session.Key. The session is
+	// tracked before its conduits exist: a conduit is recorded in its
+	// session before it can be removed, and the session has to be found
+	// then.
 	sessionID := uuid.NewString()
 	sess := session.New(s.ServiceCtx, sessionID, req, nil)
-	if err := s.Sessions.Add(sess); err != nil {
+	key := sess.Key().String()
+	// One line is logged for the outcome of the request: created, kept,
+	// replaced, rejected or failed. In each, sessionID is the session that
+	// the caller gets, or would have got.
+	created := "Session created"
+	outcomeAttrs := []any{"key", key, "sessionID", sessionID}
+	outcome, other := s.Sessions.Claim(sess)
+	switch outcome {
+	case session.Rejected:
+		// Another request is establishing the session of the key. This one
+		// has lost the race, whatever it asks for.
 		sess.Close()
-		return nil, status.Errorf(codes.Internal, "failed to add session to manager: %v", err)
+		slog.InfoContext(ctx, "Session rejected: another request is establishing the session of its key", "key", key, "heldBySessionID", other.ID)
+		return nil, status.Errorf(codes.Aborted, "another request is establishing the session of %q", key)
+	case session.Kept:
+		// The key has a session that is alive and has the same value. The
+		// caller gets that session, and nothing changes.
+		sess.Close()
+		slog.InfoContext(ctx, "Session kept: its key has a session with the same value", "key", key, "sessionID", other.ID)
+		return &dconpb.EstablishSessionResponse{
+			SessionId:                 other.ID,
+			EstablishConduitResponses: s.runningConduits(other),
+		}, nil
+	case session.Replaced:
+		// The session of the key is dead or has another value. It is closed
+		// before the new one is established: only one listener can hold a
+		// forward port, and the old conduits of a reverse session lead to
+		// the old destination. If the new session then fails, the key has
+		// no session.
+		created = "Session replaced: the earlier session of its key was dead or had another value"
+		outcomeAttrs = append(outcomeAttrs, "replacedSessionID", other.ID)
+		s.closeSession(ctx, other)
 	}
 	// The conduits of a session live under the context of the session.
 	owner := conduitOwner{ctx: sess.Context(), claim: sess.AddConduit}
+	if !req.GetAutoReconnect() {
+		// Nothing brings a conduit of this session back, so the session is
+		// dead as soon as one of its conduits begins to close. It is marked
+		// then, and not when the conduit has finished closing, which can
+		// take seconds: a request for the key in between must not get this
+		// session.
+		owner.closing = sess.MarkLost
+	}
 
 	// 2. Establish initial conduits
-	count := 1
-	if req.EstablishConduitRequest.Type == dconpb.EstablishConduitRequest_CONDUIT_TYPE_REVERSE && req.ReverseConduitCount > 0 {
-		count = int(req.ReverseConduitCount)
-	}
+	count := session.ConduitCount(req)
 
 	conduitResponses := make([]*dconpb.EstablishConduitResponse, count)
 
@@ -753,16 +809,49 @@ func (s *Service) EstablishSession(ctx context.Context, req *dconpb.EstablishSes
 	}
 	wg.Wait()
 
-	if firstErr != nil {
-		// Give the session up, with the conduits that were established.
+	// fail gives the session up, with the conduits that were established.
+	// Its key is free again, also after a replacement: the session that
+	// was replaced is gone as well.
+	fail := func(err error) (*dconpb.EstablishSessionResponse, error) {
 		s.teardownSession(ctx, sess)
-		return nil, status.Errorf(codes.Unavailable, "failed to establish initial conduits: %v", firstErr)
+		slog.WarnContext(ctx, "Session failed: its key has no session now", append(outcomeAttrs, "error", err)...)
+		return nil, err
 	}
+	if firstErr != nil {
+		return fail(status.Errorf(codes.Unavailable, "failed to establish initial conduits: %v", firstErr))
+	}
+
+	// 3. The session is established: its request gives up its hold on the
+	// key. Until here every other request for the key was rejected; from
+	// here on a request with the same value gets this session, and one with
+	// another value replaces it.
+	if !s.Sessions.Commit(sess.ID) {
+		// The session is dead before it is established: a first conduit
+		// was lost for good while the others came up, or the dialer shuts
+		// down. The caller gets no session that lacks a conduit from the
+		// start.
+		return fail(status.Errorf(codes.Unavailable, "the session was lost while it was being established: a conduit is gone for good, or the dialer is shutting down"))
+	}
+	slog.InfoContext(ctx, created, append(outcomeAttrs, "conduits", count)...)
 
 	return &dconpb.EstablishSessionResponse{
 		SessionId:                 sessionID,
 		EstablishConduitResponses: conduitResponses,
 	}, nil
+}
+
+// runningConduits returns the conduits of sess that are ACTIVE, by their
+// IDs. It is the reply for a session that is kept: such a reply has no
+// locators, and has fewer conduits than the session while one is being
+// reconnected.
+func (s *Service) runningConduits(sess *session.Session) []*dconpb.EstablishConduitResponse {
+	var running []*dconpb.EstablishConduitResponse
+	for _, cid := range sess.Conduits() {
+		if c, err := s.Manager.Conduit(cid); err == nil && c.State() == conduit.StateActive {
+			running = append(running, &dconpb.EstablishConduitResponse{ConduitId: cid})
+		}
+	}
+	return running
 }
 
 // TeardownSession handles the gRPC request to tear down a session.
@@ -784,18 +873,23 @@ func (s *Service) TeardownSession(ctx context.Context, req *dconpb.TeardownSessi
 
 // teardownSession gives a session up and closes its conduits.
 func (s *Service) teardownSession(ctx context.Context, sess *session.Session) {
-	// 1. Remove from SessionManager first so handleConduitRemoved won't find it
+	// Remove from SessionManager first so handleConduitRemoved won't find it
 	// and try to reconnect when the conduits close.
 	if err := s.Sessions.Remove(sess.ID); err != nil {
 		slog.WarnContext(ctx, "Session was already removed", "sessionID", sess.ID, "error", err)
 	}
+	s.closeSession(ctx, sess)
+}
 
-	// 2. Close the session. That ends its context, and with it an attempt to
+// closeSession closes a session that the SessionManager no longer has, and
+// its conduits.
+func (s *Service) closeSession(ctx context.Context, sess *session.Session) {
+	// 1. Close the session. That ends its context, and with it an attempt to
 	// reconnect that is in flight. From here on the session takes no
 	// conduit: one that becomes ready only now is refused and closed.
 	sess.Close()
 
-	// 3. Close the conduits of the session, each through the steps of
+	// 2. Close the conduits of the session, each through the steps of
 	// Conduit.Close.
 	for _, cid := range sess.Conduits() {
 		slog.InfoContext(ctx, "Tearing down conduit as part of session teardown", "conduitID", cid, "sessionID", sess.ID)
@@ -812,14 +906,17 @@ func (s *Service) handleConduitRemoved(id string, meta *dconpb.EstablishConduitR
 	default:
 	}
 
-	// If the session was explicitly torn down, it will have been removed from
-	// the SessionManager, so ok will be false and we skip reconnection.
+	// If the session was torn down or replaced, it will have been removed
+	// from the SessionManager, so ok will be false and we skip reconnection.
 	sess, ok := s.Sessions.FindByConduitID(id)
 	if !ok {
 		slog.WarnContext(s.ServiceCtx, "Conduit not found in session manager", "conduitID", id)
 		return // Not a persistent session conduit
 	}
 	if !sess.Meta.AutoReconnect {
+		// Nothing brings the conduit back, so the session is dead: a later
+		// request for its key replaces it. The session was marked dead
+		// when the conduit began to close; see EstablishSession.
 		slog.InfoContext(sess.Context(), "Conduit removed from persistent session, auto-reconnect is disabled", "conduitID", id, "sessionID", sess.ID)
 		return
 	}
@@ -844,9 +941,11 @@ func (s *Service) reconnect(sess *session.Session, brokenConduitID string, meta 
 	resp, err := s.establishConduitWithRetry(reconCtx, meta, s.DefaultRetryPolicy, owner)
 	if err != nil {
 		slog.ErrorContext(reconCtx, "Failed to reconnect conduit after retry policy exhausted", "brokenConduitID", brokenConduitID, "sessionID", sess.ID, "error", err)
-		// What to do if reconnect fails?
-		// If MaxAttempts was reached, we might want to mark the session as degraded or close it.
-		// For now, with infinite retries, we shouldn't get here unless context is canceled.
+		// The session keeps running with the conduits it has left, and
+		// stays in the SessionManager until it is torn down. It is dead: a
+		// later request for its key replaces it. With infinite retries we
+		// get here only when the context of the session has ended.
+		sess.MarkLost()
 		return
 	}
 

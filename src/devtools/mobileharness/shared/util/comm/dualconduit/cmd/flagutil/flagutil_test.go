@@ -2,6 +2,7 @@ package flagutil
 
 import (
 	"flag"
+	"slices"
 	"testing"
 
 	dconpb "github.com/google/device-infra/src/devtools/mobileharness/shared/util/comm/dualconduit/proto/dconpb"
@@ -72,6 +73,39 @@ func TestParseForwardConduitFlag(t *testing.T) {
 				gotReq.EntryPort != tt.wantReq.EntryPort ||
 				gotReq.DestinationEndpoint != tt.wantReq.DestinationEndpoint {
 				t.Errorf("ParseForwardConduitFlag() = %+v, want %+v", gotReq, tt.wantReq)
+			}
+		})
+	}
+}
+
+// TestParseForwardConduitFlags covers the -L flags of one dialer. Two flags
+// with the same entry port are refused, whatever their destinations: the
+// dialer keeps one session for an entry port, so the second flag would
+// otherwise replace the first, or be dropped, without an error.
+func TestParseForwardConduitFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		values    []string
+		wantPorts []int32
+		wantErr   bool
+	}{
+		{name: "no_flag"},
+		{name: "different_ports", values: []string{"8000:mtt:8000", "8006:mtt:8006"}, wantPorts: []int32{8000, 8006}},
+		{name: "same_port_same_destination", values: []string{"8000:mtt:8000", "8006:mtt:8006", "8000:mtt:8000"}, wantErr: true},
+		{name: "same_port_other_destination", values: []string{"8000:mtt:8000", "8000:mtt:8006"}, wantErr: true},
+		{name: "invalid_value", values: []string{"8000:mtt:8000", "8006"}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reqs, err := ParseForwardConduitFlags(tc.values)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ParseForwardConduitFlags(%q) error = %v, want an error: %t", tc.values, err, tc.wantErr)
+			}
+			var gotPorts []int32
+			for _, req := range reqs {
+				gotPorts = append(gotPorts, req.EntryPort)
+			}
+			if !slices.Equal(gotPorts, tc.wantPorts) {
+				t.Errorf("ParseForwardConduitFlags(%q) returned the entry ports %v, want %v", tc.values, gotPorts, tc.wantPorts)
 			}
 		})
 	}

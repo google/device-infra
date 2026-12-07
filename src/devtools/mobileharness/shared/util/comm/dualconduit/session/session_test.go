@@ -114,3 +114,40 @@ func TestSession_ConduitsOfClosedSession(t *testing.T) {
 		t.Errorf("Conduits() = %v, want %v", got, want)
 	}
 }
+
+// sessionKills are the ways in which a session dies: it loses a conduit for
+// good, it is closed, or the context that it was created under ends, as when
+// the dialer shuts down. kill gets the session and the function that ends
+// that context.
+var sessionKills = []struct {
+	name string
+	kill func(s *Session, cancelParent context.CancelFunc)
+}{
+	{name: "lost_a_conduit", kill: func(s *Session, _ context.CancelFunc) { s.MarkLost() }},
+	{name: "closed", kill: func(s *Session, _ context.CancelFunc) { s.Close() }},
+	{name: "parent_context_ended", kill: func(_ *Session, cancelParent context.CancelFunc) { cancelParent() }},
+}
+
+// TestSession_Alive covers the liveness of a session. A session is alive
+// from the start, and dead once it has lost a conduit for good, once it is
+// closed, or once the context that it was created under has ended. Whether a
+// session is still being established is not a state of the session; the
+// Manager keeps that for its key.
+func TestSession_Alive(t *testing.T) {
+	for _, tc := range sessionKills {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			s := New(ctx, "session-1", &dconpb.EstablishSessionRequest{}, nil)
+			if !s.Alive() {
+				t.Fatalf("new session: Alive() = false, want true")
+			}
+
+			tc.kill(s, cancel)
+
+			if s.Alive() {
+				t.Errorf("Alive() of a session that is dead (%s) = true, want false", tc.name)
+			}
+		})
+	}
+}

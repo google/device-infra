@@ -91,6 +91,14 @@ func main() {
 		slog.ErrorContext(context.Background(), "Invalid stream window", "error", err)
 		os.Exit(1)
 	}
+	// The -L flags are checked before anything is connected. Two flags with
+	// one entry port are a mistake: the dialer keeps one session for an
+	// entry port.
+	forwardRequests, err := flagutil.ParseForwardConduitFlags(forwardConduits)
+	if err != nil {
+		slog.ErrorContext(context.Background(), "Invalid -L flags", "error", err)
+		os.Exit(1)
+	}
 
 	slog.InfoContext(context.Background(), "Starting dualconduit-dialer", "version", version.Version, "stream_window_mib", streamWindow>>20)
 
@@ -161,12 +169,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	for _, fc := range forwardConduits {
-		req, err := flagutil.ParseForwardConduitFlag(fc)
-		if err != nil {
-			slog.ErrorContext(dialerCtx, "Failed to parse -L flag", "flag", fc, "error", err)
-			os.Exit(1)
-		}
+	for _, req := range forwardRequests {
 		req.InstanceId = cfg.Hostname
 		if req.InstanceId == "" {
 			hostname, err := os.Hostname()
@@ -184,7 +187,7 @@ func main() {
 		}
 		resp, err := dialerSvc.EstablishSession(context.Background(), sessionReq)
 		if err != nil {
-			slog.ErrorContext(dialerCtx, "Failed to establish forward session", "flag", fc, "error", err)
+			slog.ErrorContext(dialerCtx, "Failed to establish forward session", "entry_port", req.EntryPort, "destination", req.DestinationEndpoint, "error", err)
 			os.Exit(1)
 		}
 		if len(resp.EstablishConduitResponses) > 0 {

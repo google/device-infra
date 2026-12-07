@@ -90,6 +90,26 @@ func (s *MultiString) Set(value string) error {
 	return nil
 }
 
+// ParseForwardConduitFlags parses the values of the -L flag, each as
+// ParseForwardConduitFlag does. Two values with the same entry port are an
+// error: an entry port leads to one destination.
+func ParseForwardConduitFlags(flagValues []string) ([]*dconpb.EstablishConduitRequest, error) {
+	reqs := make([]*dconpb.EstablishConduitRequest, 0, len(flagValues))
+	seen := make(map[int32]string)
+	for _, v := range flagValues {
+		req, err := ParseForwardConduitFlag(v)
+		if err != nil {
+			return nil, fmt.Errorf("-L %s: %w", v, err)
+		}
+		if first, ok := seen[req.EntryPort]; ok {
+			return nil, fmt.Errorf("entry port %d is in two -L flags: %s and %s", req.EntryPort, first, v)
+		}
+		seen[req.EntryPort] = v
+		reqs = append(reqs, req)
+	}
+	return reqs, nil
+}
+
 // ParseForwardConduitFlag parses a forward conduit flag value in the format "port:endpoint".
 func ParseForwardConduitFlag(flagValue string) (*dconpb.EstablishConduitRequest, error) {
 	parts := strings.SplitN(flagValue, ":", 2)

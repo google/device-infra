@@ -88,9 +88,17 @@ message EstablishSessionRequest {
 
 message EstablishSessionResponse {
   string session_id = 1;
-  // The responses for the initial conduits. The number of responses will be
-  // equal to reverse_conduit_count in the request if the request is REVERSE
-  // type, otherwise it will be 1.
+  // The responses for the conduits of the session.
+  //
+  // For a session that this request created: the responses for the initial
+  // conduits. The number of responses will be equal to reverse_conduit_count
+  // in the request if the request is REVERSE type, otherwise it will be 1.
+  //
+  // For a session that already existed with the same request, and is
+  // returned again with the same session_id: one response for each conduit
+  // that is running at that moment, with only its conduit_id set. There can
+  // be fewer than the session has conduits, while a conduit reconnects, and
+  // there is no service_locator.
   repeated EstablishConduitResponse establish_conduit_responses = 2;
 }
 

@@ -39,6 +39,16 @@ service DualConduitService {
   // Establishes a session of conduits.
   // A conduit session is a higher level concept that provide persistence and
   // automatic conduit repair.
+  //
+  // An entry point has at most one session. The entry point of a REVERSE
+  // session is its server_name and instance_id; that of a FORWARD session is
+  // its instance_id and entry_port.
+  // - If the entry point has a session that was made with the same request,
+  //   that session is returned, with the same session_id.
+  // - If it has a session that was made with another request, or one that
+  //   has lost a conduit for good, that session is torn down first.
+  // - If another request for the entry point is still being established, the
+  //   call fails with ABORTED.
   rpc EstablishSession(EstablishSessionRequest)
       returns (EstablishSessionResponse) {}
 

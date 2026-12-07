@@ -122,7 +122,9 @@ dialer using the `-L` flag.
 docker run -d --name dialer --network dualconduit-net dualconduit/dialer:latest --acceptor_target=acceptor:7878 --forward_address=0.0.0.0 -L entry_port:destination_endpoint
 ```
 
-*   `entry_port`: The port on the Dialer side to listen for incoming connections.
+*   `entry_port`: The port on the Dialer side to listen for incoming
+    connections. Each `-L` flag needs its own `entry_port`: the Dialer does
+    not start with two flags for one port.
 *   `destination_endpoint`: The target endpoint reachable from the Acceptor side.
 
 > [!TIP] When running in a shared Docker network, specify
@@ -177,6 +179,23 @@ When you successfully establish a reverse conduit via gRPC, the
 the address or routing information needed to connect to the service through the
 control plane.
 
+A server has one reverse session, named by the `server_name` and `instance_id`
+of its request. A server can ask for its session again each time it starts,
+even if an earlier process of it ended without calling `TeardownSession`:
+
+*   With the same request, it gets the session that is there, with the same
+    `session_id`. No conduit is touched. The reply lists the conduits that are
+    running, without a `ServiceLocator`.
+*   With another request, for example another destination, the Dialer tears
+    the earlier session down and then establishes the new one. It does the
+    same when the earlier session is dead: it has lost a conduit that nothing
+    brings back.
+*   While another request for the same server is being established, the
+    request fails with `ABORTED`.
+
+Servers that must be reached separately need different names or instance IDs.
+Forward sessions follow the same rule by their `instance_id` and entry port.
+
 ### gRPC
 
 For gRPC servers, the `ServiceLocator` will contain an `xds_address`. You can
@@ -220,7 +239,8 @@ The Dialer and the Acceptor of a conduit should speak the same protocol version
 
 *   Versions `0.1.2` and older speak protocol version `0`.
 *   Versions `0.2.0` and `0.2.1` speak protocol version `1`.
-*   Version `0.3.0` speaks protocol version `2` (per-stream flow control).
+*   Versions `0.3.0` and `0.3.1` speak protocol version `2` (per-stream flow
+    control).
 
 The Dialer sends its protocol version when it sets up a conduit, and the
 Acceptor compares it with its own:
