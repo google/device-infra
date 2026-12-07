@@ -38,6 +38,7 @@ CtsAdServicesPermissionsValidEndToEndTests
 CtsAdServicesTopicsAppUpdateTests
 CtsAdServicesTopicsConnectionTests
 CtsAlarmManagerTestCases
+CtsAnomalyDetectorTests
 CtsAppCloningHostTest
 CtsAppCloningMediaProviderHostTest
 CtsAppSearchHostTestCases
@@ -78,6 +79,7 @@ CtsNetTestCasesLocalNetNoPermissions
 CtsNetTestCasesMaxTargetSdk30
 CtsNetTestCasesMaxTargetSdk31
 CtsNetTestCasesMaxTargetSdk33
+CtsNetTestCasesMaxTargetSdk37
 CtsNfcTestCases
 CtsNNAPIBenchmarkTestCases
 CtsNNAPIStatsdAtomHostTestCases
@@ -92,6 +94,7 @@ CtsPermissionUiTestCases
 CtsPhotoPickerTest
 CtsPowerManagerPccTestCases
 CtsProfilingModuleTests
+CtsRangingTestCases
 CtsRebootReadinessTestCases
 CtsRoleMultiUserTestCases
 CtsRoleTestCases
