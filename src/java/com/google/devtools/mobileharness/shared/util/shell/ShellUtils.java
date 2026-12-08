@@ -55,36 +55,74 @@ public abstract class ShellUtils {
 
   /**
    * Quotes a word so that it can be used, without further quoting, as an argument (or part of an
-   * argument) in a shell command, ONLY if it is not already quoted.
+   * argument) in a shell command, unquoting it first if it is already quoted.
+   *
+   * <p>Equivalent to {@code shellEscape(unquoteIfQuoted(word))}, e.g. {@code 'foo bar'} stays
+   * {@code 'foo bar'}, {@code 'a'\''b'} stays {@code 'a'\''b'} and {@code "$(id)"} becomes {@code
+   * '$(id)'}. The shell therefore never expands the value, and escaping an already escaped value
+   * again does not change it.
    */
-  public static String shellEscapeIfNotQuoted(String word) {
-    // This method relies on `tokenize` to determine if a string is a single token. Note that if
-    // the input is double-quoted (e.g., `"$VAR"`), it will be considered 'quoted' and returned
-    // as-is by `shellEscapeIfNotQuoted`, which means the shell will still perform expansion on it.
-    // This is consistent with letting the user control the quoting, but it's a slight departure
-    // from the strictly literal behavior of `shellEscape`. The current implementation is correct
-    // for its intended purpose.
-    if (isQuoted(word)) {
-      return word;
-    }
-    return shellEscape(word);
+  public static String shellEscapeUnquoted(String word) {
+    return shellEscape(unquoteIfQuoted(word));
   }
 
-  private static boolean isQuoted(String word) {
+  /**
+   * Returns the value that a POSIX shell reads from a quoted word, or the word itself if it is not
+   * a quoted word.
+   *
+   * <p>A word is unquoted only if it starts and ends with the same quote character ({@code '} or
+   * {@code "}), has no unquoted space or tab, and has no unterminated quote. Quoted parts follow
+   * POSIX quoting rules: characters inside single quotes are literal, and inside double quotes a
+   * backslash only escapes {@code $}, {@code `}, {@code "}, {@code \} and newline. Outside quotes a
+   * backslash escapes the next character. No expansion is done, e.g. {@code "$(id)"} becomes {@code
+   * $(id)} and {@code "com.Foo\$Inner"} becomes {@code com.Foo$Inner}.
+   */
+  public static String unquoteIfQuoted(String word) {
     if (word.length() < 2) {
-      return false;
+      return word;
     }
     char first = word.charAt(0);
-    char last = word.charAt(word.length() - 1);
-    if ((first == '\'' || first == '"') && first == last) {
-      try {
-        ImmutableList<String> tokens = tokenize(word);
-        return tokens.size() == 1;
-      } catch (TokenizationException e) {
-        return false;
+    if ((first != '\'' && first != '"') || word.charAt(word.length() - 1) != first) {
+      return word;
+    }
+    StringBuilder result = new StringBuilder();
+    char quotation = '\0'; // NUL, '\'' or '"'
+    for (int i = 0, len = word.length(); i < len; i++) {
+      char c = word.charAt(i);
+      if (quotation == '\'') {
+        if (c == '\'') {
+          quotation = '\0';
+        } else {
+          result.append(c);
+        }
+      } else if (quotation == '"') {
+        if (c == '"') {
+          quotation = '\0';
+        } else if (c == '\\' && i + 1 < len && "$`\"\\\n".indexOf(word.charAt(i + 1)) != -1) {
+          char next = word.charAt(++i);
+          if (next != '\n') {
+            result.append(next);
+          }
+        } else {
+          result.append(c);
+        }
+      } else if (c == '\'' || c == '"') {
+        quotation = c;
+      } else if (c == ' ' || c == '\t') {
+        return word;
+      } else if (c == '\\') {
+        if (++i == len) {
+          return word;
+        }
+        char next = word.charAt(i);
+        if (next != '\n') {
+          result.append(next);
+        }
+      } else {
+        result.append(c);
       }
     }
-    return false;
+    return quotation == '\0' ? result.toString() : word;
   }
 
   /**

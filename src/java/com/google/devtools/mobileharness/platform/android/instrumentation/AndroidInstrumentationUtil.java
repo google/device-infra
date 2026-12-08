@@ -148,11 +148,11 @@ public class AndroidInstrumentationUtil {
   /** ADB shell command for listing all the instrumentation info of device. */
   @VisibleForTesting static final String ADB_SHELL_LIST_INSTRUMENTATION = "pm list instrumentation";
 
-  /** ADB shell command argument for nohup run. Should be followed with actual command. */
-  static final String ADB_SHELL_NOHUP_START = "nohup >/dev/null 2>&1 sh -c \"";
-
-  /** ADB shell command argument for nohup run. Should be followed with actual command. */
-  static final String ADB_SHELL_NOHUP_END = "\"";
+  /**
+   * ADB shell command prefix for nohup run. Should be followed with the shell-escaped actual
+   * command.
+   */
+  static final String ADB_SHELL_NOHUP_PREFIX = "nohup >/dev/null 2>&1 sh -c ";
 
   /** Internal use device path for AndroidX test library. */
   @VisibleForTesting
@@ -407,7 +407,10 @@ public class AndroidInstrumentationUtil {
     StringBuilder command = new StringBuilder();
     String packageName = instrumentationSetting.packageName();
     String runnerName = instrumentationSetting.runnerName();
-    String className = instrumentationSetting.className();
+    // Unquotes the class name once so that "-e class" and the coverage file name use the same
+    // value.
+    String rawClassName = instrumentationSetting.className();
+    String className = rawClassName == null ? null : ShellUtils.unquoteIfQuoted(rawClassName);
     Map<String, String> otherOptions = instrumentationSetting.otherOptions();
     boolean async = instrumentationSetting.async();
     boolean showRawResults = instrumentationSetting.showRawResults();
@@ -422,10 +425,6 @@ public class AndroidInstrumentationUtil {
             && deviceSdkVersion >= AndroidVersion.ANDROID_17.getStartSdkVersion();
     LineCallback instrumentationResultCallback =
         (lineCallbackFactory != null) ? lineCallbackFactory.get() : null;
-
-    if (async) {
-      command.append(ADB_SHELL_NOHUP_START);
-    }
 
     if (prefixAndroidTest || useOrchestrator) {
       /*
@@ -456,15 +455,15 @@ public class AndroidInstrumentationUtil {
     }
     if (!StrUtil.isEmptyOrWhitespace(className)) {
       command.append(" -e class ");
-      command.append(ShellUtils.shellEscapeIfNotQuoted(className));
+      command.append(ShellUtils.shellEscape(className));
     }
 
     if (otherOptions != null && !otherOptions.isEmpty()) {
       for (Entry<String, String> entry : otherOptions.entrySet()) {
         command.append(" -e ");
-        command.append(ShellUtils.shellEscapeIfNotQuoted(entry.getKey()));
+        command.append(ShellUtils.shellEscapeUnquoted(entry.getKey()));
         command.append(' ');
-        command.append(ShellUtils.shellEscapeIfNotQuoted(entry.getValue()));
+        command.append(ShellUtils.shellEscapeUnquoted(entry.getValue()));
       }
     }
 
@@ -474,7 +473,9 @@ public class AndroidInstrumentationUtil {
 
     if (enableCoverage) {
       command.append(" -e coverage true");
-      command.append(" -e coverageFile ").append(convertClassNameToCoverageFileName(className));
+      command
+          .append(" -e coverageFile ")
+          .append(ShellUtils.shellEscape(convertClassNameToCoverageFileName(className)));
     }
 
     final String testRunner;
@@ -484,20 +485,22 @@ public class AndroidInstrumentationUtil {
       }
       command
           .append(" -e targetInstrumentation ")
-          .append(packageName)
-          .append("/")
-          .append(runnerName);
+          .append(ShellUtils.shellEscape(packageName + "/" + runnerName));
       testRunner = "androidx.test.orchestrator/androidx.test.orchestrator.AndroidTestOrchestrator";
     } else {
       if (instrumentInPrivateComputeCore) {
         command.append(" --instrument-in-pcc");
       }
-      testRunner = packageName + "/" + runnerName;
+      testRunner = ShellUtils.shellEscape(packageName + "/" + runnerName);
     }
     command.append(" ").append(testRunner);
 
     if (async) {
-      command.append(ADB_SHELL_NOHUP_END);
+      // Escapes the whole command as one argument of "sh -c" so that the outer shell does not
+      // expand or split the already escaped arguments.
+      String innerCommand = command.toString();
+      command.setLength(0);
+      command.append(ADB_SHELL_NOHUP_PREFIX).append(ShellUtils.shellEscape(innerCommand));
     }
 
     logger.atInfo().log("Running adb instrumentation: %s", command);
