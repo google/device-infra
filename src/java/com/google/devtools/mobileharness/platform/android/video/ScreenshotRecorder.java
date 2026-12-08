@@ -67,9 +67,10 @@ import javax.inject.Inject;
  * <p>Screenshots are streamed with {@code adb exec-out screencap -p}, so nothing is stored on the
  * device. Each screenshot starts as soon as the previous one finishes, but no sooner than {@link
  * #MIN_CAPTURE_INTERVAL} after the previous one started. Consecutive identical screenshots are
- * dropped, and the remaining ones are downscaled and JPEG-encoded on the host. Each frame is
- * appended to {@link #FFCONCAT_FILE_NAME} with its real display duration, so the stitched video
- * follows the real timeline no matter how long each screenshot takes.
+ * dropped, and the remaining ones are downscaled and JPEG-encoded on the host onto a canvas locked
+ * to the first frame's even dimensions (letterboxing subsequent frames whose dimensions differ).
+ * Each frame is appended to {@link #FFCONCAT_FILE_NAME} with its real display duration, so the
+ * stitched video follows the real timeline no matter how long each screenshot takes.
  */
 public class ScreenshotRecorder implements AndroidVideoRecorder {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
@@ -124,6 +125,10 @@ public class ScreenshotRecorder implements AndroidVideoRecorder {
 
   @GuardedBy("lock")
   private final List<String> frameFileNames = new ArrayList<>();
+
+  /** Even canvas dimensions locked to the first recorded frame, or null before the first frame. */
+  @GuardedBy("lock")
+  private Dimensions canvasSize;
 
   /** Ticker reading when the last recorded frame was captured. */
   @GuardedBy("lock")
@@ -193,6 +198,7 @@ public class ScreenshotRecorder implements AndroidVideoRecorder {
       stopped = false;
       previousFrameBytes = null;
       frameFileNames.clear();
+      canvasSize = null;
       lastFrameDurationPending = false;
       captureCount = 0;
       duplicateCount = 0;
@@ -270,6 +276,7 @@ public class ScreenshotRecorder implements AndroidVideoRecorder {
       byte[] pngBytes =
           extractPng(Files.exists(rawOutputPath) ? Files.readAllBytes(rawOutputPath) : new byte[0]);
       String fileName;
+      Dimensions lockedCanvas;
       synchronized (lock) {
         captureCount++;
         totalCaptureMillis += captureMillis;
@@ -278,10 +285,16 @@ public class ScreenshotRecorder implements AndroidVideoRecorder {
           return;
         }
         fileName = String.format("screenshot_%08d.jpg", frameFileNames.size() + 1);
+        lockedCanvas = canvasSize;
       }
 
+      BufferedImage image = decodePng(pngBytes);
+      Dimensions targetCanvas =
+          lockedCanvas != null
+              ? lockedCanvas
+              : computeCanvasDimensions(image.getWidth(), image.getHeight());
       Path framePath = hostFolder.resolve(fileName);
-      writeScaledJpeg(decodePng(pngBytes), framePath);
+      writeScaledJpeg(image, framePath, targetCanvas);
 
       synchronized (lock) {
         if (stopped) {
@@ -291,6 +304,7 @@ public class ScreenshotRecorder implements AndroidVideoRecorder {
         }
         if (frameFileNames.isEmpty()) {
           writeFfconcat("ffconcat version 1.0\n" + fileLine(fileName), /* append= */ false);
+          canvasSize = targetCanvas;
         } else {
           writeFfconcat(
               durationLine(Duration.ofNanos(captureNanos - lastFrameNanos)) + fileLine(fileName),
@@ -332,24 +346,51 @@ public class ScreenshotRecorder implements AndroidVideoRecorder {
     return image;
   }
 
-  private static void writeScaledJpeg(BufferedImage image, Path outputPath) throws IOException {
-    int width = image.getWidth();
-    int height = image.getHeight();
+  private record Dimensions(int width, int height) {}
+
+  private static Dimensions computeCanvasDimensions(int sourceWidth, int sourceHeight) {
+    int width = sourceWidth;
+    int height = sourceHeight;
     if (Math.max(width, height) > MAX_DIMENSION) {
       double scale = (double) MAX_DIMENSION / Math.max(width, height);
       width = (int) Math.round(width * scale);
       height = (int) Math.round(height * scale);
     }
     // Ensure even dimensions for H.264 / yuv420p encoding (minimum 2x2).
-    width = Math.max(2, width & ~1);
-    height = Math.max(2, height & ~1);
+    return new Dimensions(Math.max(2, width & ~1), Math.max(2, height & ~1));
+  }
 
-    BufferedImage rgbImage = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+  private static void writeScaledJpeg(BufferedImage image, Path outputPath, Dimensions canvasSize)
+      throws IOException {
+    int canvasWidth = canvasSize.width();
+    int canvasHeight = canvasSize.height();
+    int drawWidth = canvasWidth;
+    int drawHeight = canvasHeight;
+    int offsetX = 0;
+    int offsetY = 0;
+    // Fill the canvas directly when the frame's own even-rounded dimensions match canvasSize.
+    // Even-rounding in computeCanvasDimensions slightly shifts the aspect ratio (e.g., 1080x2340 ->
+    // 590x1280 yields drawHeight = 1278 and offsetY = 1 under scale-to-fit), which would otherwise
+    // add 1px black bars to unrotated frames.
+    if (!computeCanvasDimensions(image.getWidth(), image.getHeight()).equals(canvasSize)) {
+      double scale =
+          Math.min(
+              (double) canvasWidth / image.getWidth(), (double) canvasHeight / image.getHeight());
+      drawWidth = Math.max(1, (int) Math.round(image.getWidth() * scale));
+      drawHeight = Math.max(1, (int) Math.round(image.getHeight() * scale));
+      offsetX = (canvasWidth - drawWidth) / 2;
+      offsetY = (canvasHeight - drawHeight) / 2;
+    }
+
+    // TYPE_INT_RGB initializes pixels to black, providing black letterboxing when drawn smaller
+    // than the canvas.
+    BufferedImage rgbImage =
+        new BufferedImage(canvasWidth, canvasHeight, BufferedImage.TYPE_INT_RGB);
     Graphics2D g2d = rgbImage.createGraphics();
     try {
       g2d.setRenderingHint(
           RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-      g2d.drawImage(image, 0, 0, width, height, null);
+      g2d.drawImage(image, offsetX, offsetY, drawWidth, drawHeight, null);
     } finally {
       g2d.dispose();
     }

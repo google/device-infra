@@ -444,6 +444,242 @@ public final class ScreenshotRecorderTest {
   }
 
   @Test
+  public void captureAndStop_portraitThenLandscapeThenPortrait_letterboxesLandscapeFrame()
+      throws Exception {
+    recorder.start("device_id", "test_id", genDir, SPEC);
+
+    stubAdbScreencapBytes(createPngBytes(200, 400, Color.RED));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    stubAdbScreencapBytes(createPngBytes(400, 200, Color.WHITE));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    stubAdbScreencapBytes(createPngBytes(200, 400, Color.GREEN));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    assertThat(recorder.stop()).hasSize(4);
+
+    BufferedImage frame1 = ImageIO.read(screenshotsDir.resolve("screenshot_00000001.jpg").toFile());
+    BufferedImage frame2 = ImageIO.read(screenshotsDir.resolve("screenshot_00000002.jpg").toFile());
+    BufferedImage frame3 = ImageIO.read(screenshotsDir.resolve("screenshot_00000003.jpg").toFile());
+    assertThat(frame1.getWidth()).isEqualTo(200);
+    assertThat(frame1.getHeight()).isEqualTo(400);
+    assertThat(frame2.getWidth()).isEqualTo(200);
+    assertThat(frame2.getHeight()).isEqualTo(400);
+    assertThat(frame3.getWidth()).isEqualTo(200);
+    assertThat(frame3.getHeight()).isEqualTo(400);
+
+    // 400x200 scaled into 200x400 fills y in [150, 250) with centered top/bottom black bars.
+    assertNearBlack(frame2, 100, 75);
+    assertNearBlack(frame2, 100, 140);
+    assertNearWhite(frame2, 100, 160);
+    assertNearWhite(frame2, 100, 200);
+    assertNearWhite(frame2, 100, 240);
+    assertNearBlack(frame2, 100, 260);
+    assertNearBlack(frame2, 100, 325);
+
+    // Rotating back to portrait fills the canvas with zero black bars.
+    assertNearGreen(frame3, 0, 0);
+    assertNearGreen(frame3, 100, 200);
+    assertNearGreen(frame3, 199, 399);
+  }
+
+  @Test
+  public void captureAndStop_largeSingleAxisPortraitThenLandscape_downscalesAndLetterboxes()
+      throws Exception {
+    recorder.start("device_id", "test_id", genDir, SPEC);
+
+    // 1080x2400 exceeds MAX_DIMENSION (1280) on height only -> locked canvas is 576x1280.
+    stubAdbScreencapBytes(createPngBytes(1080, 2400, Color.RED));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    // 2400x1080 rotated -> scaled to 576x259 centered at y in [510, 769).
+    stubAdbScreencapBytes(createPngBytes(2400, 1080, Color.WHITE));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    assertThat(recorder.stop()).hasSize(3);
+
+    BufferedImage frame1 = ImageIO.read(screenshotsDir.resolve("screenshot_00000001.jpg").toFile());
+    BufferedImage frame2 = ImageIO.read(screenshotsDir.resolve("screenshot_00000002.jpg").toFile());
+    assertThat(frame1.getWidth()).isEqualTo(576);
+    assertThat(frame1.getHeight()).isEqualTo(1280);
+    assertThat(frame2.getWidth()).isEqualTo(576);
+    assertThat(frame2.getHeight()).isEqualTo(1280);
+    assertNearBlack(frame2, 288, 500);
+    assertNearWhite(frame2, 288, 520);
+    assertNearWhite(frame2, 288, 760);
+    assertNearBlack(frame2, 288, 780);
+  }
+
+  @Test
+  public void captureAndStop_landscapeThenPortrait_pillarboxesPortraitFrame() throws Exception {
+    recorder.start("device_id", "test_id", genDir, SPEC);
+
+    stubAdbScreencapBytes(createPngBytes(400, 200, Color.RED));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    stubAdbScreencapBytes(createPngBytes(200, 400, Color.WHITE));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    assertThat(recorder.stop()).hasSize(3);
+
+    BufferedImage frame2 = ImageIO.read(screenshotsDir.resolve("screenshot_00000002.jpg").toFile());
+    assertThat(frame2.getWidth()).isEqualTo(400);
+    assertThat(frame2.getHeight()).isEqualTo(200);
+
+    // 200x400 scaled into 400x200 fills x in [150, 250) with centered left/right black bars.
+    assertNearBlack(frame2, 75, 100);
+    assertNearBlack(frame2, 140, 100);
+    assertNearWhite(frame2, 160, 100);
+    assertNearWhite(frame2, 200, 10);
+    assertNearWhite(frame2, 200, 190);
+    assertNearWhite(frame2, 240, 100);
+    assertNearBlack(frame2, 260, 100);
+    assertNearBlack(frame2, 325, 100);
+  }
+
+  @Test
+  public void captureAndStop_foldableResize_letterboxesWiderFrameOnLockedCanvas() throws Exception {
+    recorder.start("device_id", "test_id", genDir, SPEC);
+
+    stubAdbScreencapBytes(createPngBytes(200, 400, Color.RED));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    // Same height (400), wider width (400) -> scaled to 200x200 centered at y in [100, 300).
+    stubAdbScreencapBytes(createPngBytes(400, 400, Color.WHITE));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    assertThat(recorder.stop()).hasSize(3);
+
+    BufferedImage frame2 = ImageIO.read(screenshotsDir.resolve("screenshot_00000002.jpg").toFile());
+    assertThat(frame2.getWidth()).isEqualTo(200);
+    assertThat(frame2.getHeight()).isEqualTo(400);
+    assertNearBlack(frame2, 100, 90);
+    assertNearWhite(frame2, 100, 110);
+    assertNearWhite(frame2, 100, 290);
+    assertNearBlack(frame2, 100, 310);
+  }
+
+  @Test
+  public void captureAndStop_sameOddDimensions_fillsCanvasWithoutBlackBars() throws Exception {
+    recorder.start("device_id", "test_id", genDir, SPEC);
+
+    // 5x101 rounds both odd axes down to 4x100; filling avoids black bars from 4/5 scaling.
+    stubAdbScreencapBytes(createPngBytes(5, 101, Color.WHITE));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    stubAdbScreencapBytes(createPngBytes(5, 101, Color.GREEN));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    assertThat(recorder.stop()).hasSize(3);
+
+    BufferedImage frame1 = ImageIO.read(screenshotsDir.resolve("screenshot_00000001.jpg").toFile());
+    BufferedImage frame2 = ImageIO.read(screenshotsDir.resolve("screenshot_00000002.jpg").toFile());
+    assertThat(frame1.getWidth()).isEqualTo(4);
+    assertThat(frame1.getHeight()).isEqualTo(100);
+    assertNearWhite(frame1, 0, 0);
+    assertNearWhite(frame1, 3, 99);
+    assertThat(frame2.getWidth()).isEqualTo(4);
+    assertThat(frame2.getHeight()).isEqualTo(100);
+    assertNearGreen(frame2, 0, 0);
+    assertNearGreen(frame2, 3, 99);
+  }
+
+  @Test
+  public void captureAndStop_minOddDimensions_clampsCanvasToTwoByTwo() throws Exception {
+    recorder.start("device_id", "test_id", genDir, SPEC);
+
+    stubAdbScreencapBytes(createPngBytes(1, 1, Color.WHITE));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    assertThat(recorder.stop()).hasSize(2);
+
+    BufferedImage frame1 = ImageIO.read(screenshotsDir.resolve("screenshot_00000001.jpg").toFile());
+    assertThat(frame1.getWidth()).isEqualTo(2);
+    assertThat(frame1.getHeight()).isEqualTo(2);
+  }
+
+  @Test
+  public void captureAndStop_extremeAspectRatioAfterFirstFrame_clampsDrawnDimensionsToAtLeastOne()
+      throws Exception {
+    recorder.start("device_id", "test_id", genDir, SPEC);
+
+    stubAdbScreencapBytes(createPngBytes(200, 200, Color.BLUE));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    // Scaled height rounds to 0 (2 * 200/2000 = 0.2) and must clamp to 1px at y = 99.
+    stubAdbScreencapBytes(createPngBytes(2000, 2, Color.WHITE));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    // Scaled width rounds to 0 (2 * 200/2000 = 0.2) and must clamp to 1px at x = 99.
+    stubAdbScreencapBytes(createPngBytes(2, 2000, Color.WHITE));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    assertThat(recorder.stop()).hasSize(4);
+
+    BufferedImage frame2 = ImageIO.read(screenshotsDir.resolve("screenshot_00000002.jpg").toFile());
+    BufferedImage frame3 = ImageIO.read(screenshotsDir.resolve("screenshot_00000003.jpg").toFile());
+    assertThat(frame2.getWidth()).isEqualTo(200);
+    assertThat(frame2.getHeight()).isEqualTo(200);
+    assertNearBlack(frame2, 100, 10);
+    assertThat(new Color(frame2.getRGB(100, 99)).getRed()).isGreaterThan(20);
+    assertThat(frame3.getWidth()).isEqualTo(200);
+    assertThat(frame3.getHeight()).isEqualTo(200);
+    assertNearBlack(frame3, 10, 100);
+    assertThat(new Color(frame3.getRGB(99, 100)).getRed()).isGreaterThan(20);
+  }
+
+  @Test
+  public void start_afterStop_resetsLockedCanvasDimensions() throws Exception {
+    recorder.start("device_id", "test_id_1", genDir, SPEC);
+    stubAdbScreencapBytes(createPngBytes(200, 400, Color.RED));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    assertThat(recorder.stop()).hasSize(2);
+
+    Path secondGenDir = tempFolder.newFolder("second_run").toPath();
+    recorder.start("device_id", "test_id_2", secondGenDir, SPEC);
+    stubAdbScreencapBytes(createPngBytes(400, 200, Color.BLUE));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    assertThat(recorder.stop()).hasSize(2);
+
+    BufferedImage secondRunFrame =
+        ImageIO.read(secondGenDir.resolve("screenshots/screenshot_00000001.jpg").toFile());
+    assertThat(secondRunFrame.getWidth()).isEqualTo(400);
+    assertThat(secondRunFrame.getHeight()).isEqualTo(200);
+  }
+
+  @Test
+  public void captureAndStop_firstFrameWriteFfconcatFails_secondFrameLocksCanvas()
+      throws Exception {
+    recorder.start("device_id", "test_id", genDir, SPEC);
+
+    // Block ffconcat.txt creation so Frame 1 fails during commit after JPEG encoding succeeds.
+    Path ffconcatPath = screenshotsDir.resolve("ffconcat.txt");
+    Files.createDirectory(ffconcatPath);
+    stubAdbScreencapBytes(createPngBytes(200, 400, Color.RED));
+    runScheduledCapture();
+    Files.delete(ffconcatPath);
+
+    fakeTicker.advance(Duration.ofSeconds(1));
+    stubAdbScreencapBytes(createPngBytes(400, 200, Color.RED));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    stubAdbScreencapBytes(createPngBytes(200, 400, Color.WHITE));
+    runScheduledCapture();
+    fakeTicker.advance(Duration.ofSeconds(1));
+    assertThat(recorder.stop()).hasSize(3);
+
+    BufferedImage frame1 = ImageIO.read(screenshotsDir.resolve("screenshot_00000001.jpg").toFile());
+    BufferedImage frame2 = ImageIO.read(screenshotsDir.resolve("screenshot_00000002.jpg").toFile());
+    assertThat(frame1.getWidth()).isEqualTo(400);
+    assertThat(frame1.getHeight()).isEqualTo(200);
+    assertThat(frame2.getWidth()).isEqualTo(400);
+    assertThat(frame2.getHeight()).isEqualTo(200);
+  }
+
+  @Test
   public void stop_whenCaptureFails_returnsEmptyList() throws Exception {
     doThrow(mock(MobileHarnessException.class)).when(adb).run(any(Command.class));
     recorder.start("device_id", "test_id", genDir, SPEC);
@@ -458,5 +694,26 @@ public final class ScreenshotRecorderTest {
   @Test
   public void stop_whenNotStarted_returnsEmptyList() throws Exception {
     assertThat(recorder.stop()).isEmpty();
+  }
+
+  private static void assertNearBlack(BufferedImage image, int x, int y) {
+    Color pixel = new Color(image.getRGB(x, y));
+    assertThat(pixel.getRed()).isLessThan(20);
+    assertThat(pixel.getGreen()).isLessThan(20);
+    assertThat(pixel.getBlue()).isLessThan(20);
+  }
+
+  private static void assertNearWhite(BufferedImage image, int x, int y) {
+    Color pixel = new Color(image.getRGB(x, y));
+    assertThat(pixel.getRed()).isGreaterThan(200);
+    assertThat(pixel.getGreen()).isGreaterThan(200);
+    assertThat(pixel.getBlue()).isGreaterThan(200);
+  }
+
+  private static void assertNearGreen(BufferedImage image, int x, int y) {
+    Color pixel = new Color(image.getRGB(x, y));
+    assertThat(pixel.getRed()).isLessThan(40);
+    assertThat(pixel.getGreen()).isGreaterThan(200);
+    assertThat(pixel.getBlue()).isLessThan(40);
   }
 }
