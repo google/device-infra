@@ -58,6 +58,8 @@ proto_library(
     srcs = ["device_history.proto"],
     deps = [
         "//src/devtools/mobileharness/fe/v6/service/proto/search:search_common_proto",
+        "@googleapis//google/type:date_proto",
+        "@protobuf//:duration_proto",
         "@protobuf//:timestamp_proto",
     ],
 )
