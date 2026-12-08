@@ -74,6 +74,7 @@ func (zu *ZipUploader) DoUpload() (digest.Digest, error) {
 	err = unarchiver.extractAll(extractOptions{
 		// For in-zip chunking, the entire zip file needs to be decompressed.
 		skipIfDigestExists: zu.CommonConfig.chunk == false,
+		excludeFilters:     zu.CommonConfig.excludeFilters,
 	})
 	if err != nil {
 		return digest.Digest{}, fmt.Errorf("failed to extract %s to %s: %v", zu.zipPath, targetDir, err)
@@ -124,25 +125,37 @@ func (zu *zipUnarchiver) Close() error {
 // is true, for files with SHA256 value stored in the zip file header, this extractor will only
 // create an empty file, and set the digest to xattr values.
 func (zu *zipUnarchiver) extractAll(o extractOptions) error {
+	excludePatterns, err := compileExcludePatterns(zu.dstRoot, o.excludeFilters)
+	if err != nil {
+		return err
+	}
+	var excludedEntries int
 	for _, f := range zu.zr.File {
+		filePath, err := secureJoin(zu.dstRoot, f.Name)
+		if err != nil {
+			return fmt.Errorf("failed to extract %s: %v", f.Name, err)
+		}
+		if isExcluded(filePath, excludePatterns) {
+			excludedEntries++
+			continue
+		}
 		if f.FileHeader.Mode().IsDir() {
-			if err := zu.extractDir(f); err != nil {
+			if err := zu.extractDir(f, filePath); err != nil {
 				return fmt.Errorf("failed to extract directory %s: %v", f.Name, err)
 			}
 			continue
 		}
-		if err := zu.extractFile(f, o); err != nil {
+		if err := zu.extractFileTo(f, filePath, o); err != nil {
 			return fmt.Errorf("failed to extract file %s: %v", f.Name, err)
 		}
+	}
+	if excludedEntries > 0 {
+		log.Infof("Skipped extracting %d zip entries matching exclude-filters", excludedEntries)
 	}
 	return nil
 }
 
-func (zu *zipUnarchiver) extractDir(zf *zip.File) error {
-	filePath, err := secureJoin(zu.dstRoot, zf.Name)
-	if err != nil {
-		return err
-	}
+func (zu *zipUnarchiver) extractDir(zf *zip.File, filePath string) error {
 	if err := os.MkdirAll(filePath, zf.Mode()); err != nil {
 		return fmt.Errorf("failed to extract directory %s: %v", filePath, err)
 	}
@@ -154,6 +167,8 @@ type extractOptions struct {
 	skipIfDigestExists bool
 	// If true, follow sym links and write file contents into the file. A symlink is created otherwise.
 	followSymLinks bool
+	// Regular expressions (prefixed with dstRoot + "/") for zip entries to skip extracting.
+	excludeFilters []string
 }
 
 func (zu *zipUnarchiver) extractFile(zf *zip.File, o extractOptions) error {
@@ -161,6 +176,10 @@ func (zu *zipUnarchiver) extractFile(zf *zip.File, o extractOptions) error {
 	if err != nil {
 		return err
 	}
+	return zu.extractFileTo(zf, filePath, o)
+}
+
+func (zu *zipUnarchiver) extractFileTo(zf *zip.File, filePath string, o extractOptions) error {
 	if err := os.MkdirAll(filepath.Dir(filePath), os.ModePerm); err != nil {
 		return fmt.Errorf("failed to create directory %s: %v", filepath.Dir(filePath), err)
 	}

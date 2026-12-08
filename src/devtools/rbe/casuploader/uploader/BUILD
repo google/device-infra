@@ -51,3 +51,18 @@ go_test(
     data = ["test_data/partial_zip.zip"],
     embed = [":uploader"],
 )
+
+# Kept separate from uploader_test and disabled in Kokoro because it stands up
+# a fake RBE server via remote_apis_sdks/go/pkg/fakes.
+go_test(
+    name = "dir_test",
+    srcs = ["dir_test.go"],
+    embed = [":uploader"],
+    tags = ["deviceinfra_disable_in_kokoro"],
+    deps = [
+        "//src/devtools/rbe/casuploader/metrics",
+        "//src/devtools/rbe/common/chunkerutil",
+        "@com_github_bazelbuild_remote_apis_sdks//go/pkg/fakes",
+        "@com_github_bazelbuild_remote_apis_sdks//go/pkg/filemetadata",
+    ],
+)

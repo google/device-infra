@@ -281,12 +281,66 @@ func TestZipSlip(t *testing.T) {
 			if (err != nil) != tc.wantError {
 				t.Errorf("extractAll() got error: %v, want error: %v", err, tc.wantError)
 			}
+			if tc.wantError && (err == nil || !strings.Contains(err.Error(), "attempts to write outside of")) {
+				t.Errorf("extractAll() error = %v, want error containing %q", err, "attempts to write outside of")
+			}
 
 			if _, err := os.Stat(outsidePath); !os.IsNotExist(err) {
 				t.Errorf("extractAll() wrote to outside file %q, but should not have", outsidePath)
 			}
 		})
 	}
+}
+
+func TestExtractAllExcludeFilters(t *testing.T) {
+	zipPath := filepath.Join(t.TempDir(), "images.zip")
+	createZipWithFiles(t, zipPath, []string{
+		"system.img",
+		"android-info.txt",
+		"optional_partition.img",
+		"debug/ramdisk-debug.img",
+		"debug/notes.txt",
+	})
+
+	t.Run("excludes matching entries", func(t *testing.T) {
+		targetDir := t.TempDir()
+		unarchiver, err := newZipUnarchiver(zipPath, targetDir)
+		if err != nil {
+			t.Fatalf("newZipUnarchiver() failed: %v", err)
+		}
+		defer unarchiver.Close()
+
+		err = unarchiver.extractAll(extractOptions{
+			excludeFilters: []string{`optional_partition\.img$`, `debug/.*`},
+		})
+		if err != nil {
+			t.Fatalf("extractAll() failed: %v", err)
+		}
+
+		for _, kept := range []string{"system.img", "android-info.txt"} {
+			if _, err := os.Stat(filepath.Join(targetDir, kept)); err != nil {
+				t.Errorf("expected %q to be extracted, got err: %v", kept, err)
+			}
+		}
+		for _, excluded := range []string{"optional_partition.img", "debug/ramdisk-debug.img", "debug/notes.txt"} {
+			if _, err := os.Stat(filepath.Join(targetDir, excluded)); !os.IsNotExist(err) {
+				t.Errorf("expected %q to be excluded, stat err: %v", excluded, err)
+			}
+		}
+	})
+
+	t.Run("invalid regex returns error", func(t *testing.T) {
+		targetDir := t.TempDir()
+		unarchiver, err := newZipUnarchiver(zipPath, targetDir)
+		if err != nil {
+			t.Fatalf("newZipUnarchiver() failed: %v", err)
+		}
+		defer unarchiver.Close()
+
+		if err := unarchiver.extractAll(extractOptions{excludeFilters: []string{"[unclosed"}}); err == nil {
+			t.Fatal("extractAll() with invalid regex succeeded, want error")
+		}
+	})
 }
 
 func createZipWithFiles(t *testing.T, zipPath string, fileNames []string) {

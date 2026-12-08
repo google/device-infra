@@ -121,21 +121,39 @@ func (du *DirUploader) chunkAndUpload() (digest.Digest, error) {
 		return digest.Digest{}, fmt.Errorf("failed to create chunks dir: %w", err)
 	}
 
+	excludePatterns, err := compileExcludePatterns(du.dirPath, du.excludeFilters)
+	if err != nil {
+		return digest.Digest{}, err
+	}
+
 	// Compile the list of files to chunk and upload.
 	var paths []string
+	var excludedFiles int
 	err = fs.WalkDir(os.DirFS(du.dirPath), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		// TODO: apply excludeFilter
+		if path == "." {
+			return nil
+		}
+		filePath := filepath.Join(du.dirPath, path)
+		if isExcluded(filePath, excludePatterns) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			excludedFiles++
+			return nil
+		}
 		if !d.IsDir() {
-			filePath := filepath.Join(du.dirPath, path)
 			paths = append(paths, filePath)
 		}
 		return nil
 	})
 	if err != nil {
 		return digest.Digest{}, fmt.Errorf("error walking the directory %q: %w", du.dirPath, err)
+	}
+	if excludedFiles > 0 {
+		log.Infof("Excluded %d files matching exclude-filters before chunking", excludedFiles)
 	}
 
 	chunksIndexEntries, err := du.chunkFiles(chunksDir, paths)
@@ -147,7 +165,11 @@ func (du *DirUploader) chunkAndUpload() (digest.Digest, error) {
 		return digest.Digest{}, err
 	}
 
-	newDu := NewDirUploader(&du.CommonConfig, targetDir, nil)
+	// excludeFilters have already been applied to source files; clear them before
+	// uploading the chunked directory so they cannot match _chunks/* or _chunks_index.json.
+	uploadConfig := du.CommonConfig
+	uploadConfig.excludeFilters = nil
+	newDu := NewDirUploader(&uploadConfig, targetDir, nil)
 	rootDigest, err := newDu.DoUpload()
 	if err != nil {
 		return rootDigest, fmt.Errorf("failed to upload chunked directory %q for source %q: %w", targetDir, du.dirPath, err)

@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	version = "1.10"
+	version = "1.11"
 	// RBECASConcurrency is the default maximum number of concurrent upload and download operations for RBE clients.
 	RBECASConcurrency = 500
 )
