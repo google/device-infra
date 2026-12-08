@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -357,6 +358,11 @@ public final class ConsoleJobCreatorTest {
         .isEqualTo(XtsConstants.STATIC_XTS_JOB_NAME);
     assertThat(jobInfos.get(1).properties().get(XtsConstants.XTS_JOB_NAME))
         .isEqualTo(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+    for (JobInfo jobInfo : jobInfos) {
+      assertThat(
+              jobInfo.properties().get(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY))
+          .isEqualTo("mcts_module");
+    }
   }
 
   @Test
@@ -375,6 +381,12 @@ public final class ConsoleJobCreatorTest {
     assertThat(jobInfos).hasSize(1);
     assertThat(jobInfos.get(0).properties().get(XtsConstants.XTS_JOB_NAME)).isNull();
     assertThat(jobInfos.get(0).properties().get(XtsConstants.IS_XTS_DYNAMIC_DOWNLOAD_ENABLED))
+        .isNull();
+    assertThat(
+            jobInfos
+                .get(0)
+                .properties()
+                .get(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY))
         .isNull();
   }
 
@@ -481,6 +493,142 @@ public final class ConsoleJobCreatorTest {
     assertThat(jobInfos).hasSize(1);
     assertThat(jobInfos.get(0).properties().get(XtsConstants.XTS_JOB_NAME))
         .isEqualTo(XtsConstants.STATIC_XTS_JOB_NAME);
+  }
+
+  @Test
+  public void
+      createXtsTradefedTestJob_withDownloadedMctsModules_propagatesFilteredModulesToAllJobs()
+          throws Exception {
+    SessionRequestInfo sessionRequestInfo = dynamicDownloadSessionRequestInfo();
+    stubDynamicDownloadTradefedJob(sessionRequestInfo);
+
+    ImmutableList<JobInfo> jobInfos =
+        jobCreator.createXtsTradefedTestJob(
+            sessionRequestInfo,
+            ImmutableSet.of("mcts_module", "lib", "lib64"),
+            /* skipDynamicMctsJob= */ false);
+
+    // Shared library dirs (lib/lib64) are stripped before filtering and before propagating the
+    // downloaded MCTS module list onto both jobs.
+    verify(sessionRequestHandlerUtil)
+        .getFilteredTradefedModules(sessionRequestInfo, ImmutableSet.of("mcts_module"));
+    assertThat(jobInfos).hasSize(2);
+    assertThat(jobInfos.get(0).properties().get(XtsConstants.XTS_JOB_NAME))
+        .isEqualTo(XtsConstants.STATIC_XTS_JOB_NAME);
+    assertThat(jobInfos.get(1).properties().get(XtsConstants.XTS_JOB_NAME))
+        .isEqualTo(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+    for (JobInfo jobInfo : jobInfos) {
+      assertThat(
+              jobInfo.properties().get(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY))
+          .isEqualTo("mcts_module");
+    }
+  }
+
+  @Test
+  public void createXtsTradefedTestJob_withoutDownloadedMctsModules_doesNotSetDynamicMctsProperty()
+      throws Exception {
+    SessionRequestInfo sessionRequestInfo = dynamicDownloadSessionRequestInfo();
+    stubDynamicDownloadTradefedJob(sessionRequestInfo);
+    when(sessionRequestHandlerUtil.getStaticMctsModules())
+        .thenReturn(ImmutableSet.of("mcts_module"));
+
+    ImmutableList<JobInfo> jobInfos =
+        jobCreator.createXtsTradefedTestJob(
+            sessionRequestInfo, ImmutableSet.of(), /* skipDynamicMctsJob= */ false);
+
+    // Without a downloaded MCTS test list (e.g. Mainline initial release), leave the property
+    // unset so XtsRunStrategy keeps its existing fallbacks.
+    assertThat(jobInfos).hasSize(2);
+    for (JobInfo jobInfo : jobInfos) {
+      assertThat(
+              jobInfo.properties().get(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY))
+          .isNull();
+    }
+  }
+
+  @Test
+  public void createXtsTradefedTestJob_onlyNonModuleDownloadedDirs_fallsBackToStaticMctsModules()
+      throws Exception {
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            SessionRequestInfo.newBuilder()
+                .setTestPlan("cts")
+                .setCommandLineArgs("cts -m CtsAppSearchHostTestCases")
+                .setXtsType("cts")
+                .setXtsRootDir(XTS_ROOT_DIR_PATH)
+                .addModuleNames("CtsAppSearchHostTestCases")
+                .setIsXtsDynamicDownloadEnabled(true));
+    when(sessionRequestHandlerUtil.getFilteredTradefedModules(eq(sessionRequestInfo), any()))
+        .thenReturn(ImmutableList.of("CtsAppSearchHostTestCases"));
+    when(sessionRequestHandlerUtil.getStaticMctsModules())
+        .thenReturn(ImmutableSet.of("CtsAppSearchHostTestCases"));
+    stubCreateXtsTradefedTestJob(sessionRequestInfo);
+
+    ImmutableList<JobInfo> jobInfos =
+        jobCreator.createXtsTradefedTestJob(
+            sessionRequestInfo, ImmutableSet.of("lib", "lib64"), /* skipDynamicMctsJob= */ false);
+
+    verify(sessionRequestHandlerUtil)
+        .getFilteredTradefedModules(sessionRequestInfo, ImmutableSet.of());
+    assertThat(jobInfos).hasSize(1);
+    assertThat(jobInfos.get(0).properties().get(XtsConstants.XTS_JOB_NAME))
+        .isEqualTo(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+    assertThat(
+            jobInfos
+                .get(0)
+                .properties()
+                .get(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY))
+        .isNull();
+  }
+
+  @Test
+  public void
+      createXtsTradefedTestJob_runnerShardingWithDownloadedMctsModules_propagatesModulesPerJob()
+          throws Exception {
+    // Regression test for b/592395411: modules routed by the downloaded MCTS list must carry that
+    // same list onto both jobs so XtsRunStrategy splits test cases identically.
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            SessionRequestInfo.newBuilder()
+                .setTestPlan("cts")
+                .setCommandLineArgs("cts -m CtsAppSearchHostTestCases -m CtsRangingTestCases")
+                .setXtsType("cts")
+                .setXtsRootDir(XTS_ROOT_DIR_PATH)
+                .addAllModuleNames(
+                    ImmutableList.of("CtsAppSearchHostTestCases", "CtsRangingTestCases"))
+                .setIsXtsDynamicDownloadEnabled(true));
+    when(sessionRequestHandlerUtil.getFilteredTradefedModules(eq(sessionRequestInfo), any()))
+        .thenReturn(ImmutableList.of("CtsAppSearchHostTestCases", "CtsRangingTestCases"));
+    when(sessionRequestHandlerUtil.getStaticMctsModules())
+        .thenReturn(ImmutableSet.of("CtsAppSearchHostTestCases"));
+    stubCreateXtsTradefedTestJob(sessionRequestInfo);
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<Map<String, String>> driverParamsCaptor = ArgumentCaptor.forClass(Map.class);
+
+    ImmutableList<JobInfo> jobInfos =
+        jobCreator.createXtsTradefedTestJob(
+            sessionRequestInfo,
+            ImmutableSet.of("CtsRangingTestCases", "lib", "lib64"),
+            /* skipDynamicMctsJob= */ false);
+
+    assertThat(jobInfos).hasSize(2);
+    assertThat(jobInfos.get(0).properties().get(XtsConstants.XTS_JOB_NAME))
+        .isEqualTo(XtsConstants.STATIC_XTS_JOB_NAME);
+    assertThat(jobInfos.get(1).properties().get(XtsConstants.XTS_JOB_NAME))
+        .isEqualTo(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+    for (JobInfo jobInfo : jobInfos) {
+      assertThat(
+              jobInfo.properties().get(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY))
+          .isEqualTo("CtsRangingTestCases");
+    }
+    verify(sessionRequestHandlerUtil, times(2))
+        .initializeJobConfig(eq(sessionRequestInfo), driverParamsCaptor.capture(), any(), any());
+    String staticJobArgs = driverParamsCaptor.getAllValues().get(0).get("run_command_args");
+    String dynamicJobArgs = driverParamsCaptor.getAllValues().get(1).get("run_command_args");
+    assertThat(staticJobArgs).contains("-m CtsAppSearchHostTestCases");
+    assertThat(staticJobArgs).doesNotContain("CtsRangingTestCases");
+    assertThat(dynamicJobArgs).contains("-m CtsRangingTestCases");
+    assertThat(dynamicJobArgs).doesNotContain("CtsAppSearchHostTestCases");
   }
 
   private static SessionRequestInfo dynamicDownloadSessionRequestInfo() throws Exception {

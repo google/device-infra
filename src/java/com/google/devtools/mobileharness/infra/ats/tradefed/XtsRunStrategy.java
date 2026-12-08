@@ -94,13 +94,21 @@ public final class XtsRunStrategy implements TradefedRunStrategy {
   private static final ImmutableSet<String> DYNAMIC_JOB_TEST_DEPENDENCIES =
       ImmutableSet.of("CtsPreconditions", "CtsDeviceInfo", "ReportIntegrityInfo");
 
-  // Will remove these cases from MCTS.
+  // Shared host library dirs under testcases. Published MCTS test lists include them starting with
+  // 2026-08, but they are not test modules, so XtsJobCreator strips them from the job property.
+  private static final ImmutableSet<String> TEST_CASES_LIB_DIRS = ImmutableSet.of("lib", "lib64");
+
+  // Will remove these cases from MCTS. Also keep testcases/lib and lib64 in the static xTS job
+  // even if a downloaded MCTS test list includes them, as published lists do starting with
+  // 2026-08.
   private static final ImmutableSet<String> STATIC_JOB_TEST_DEPENDENCIES =
       ImmutableSet.of(
           "cts-dalvik-host-test-runner",
           "net-tests-utils-host-common",
           "CtsBackupHostTestCases",
-          "compatibility-host-provider-preconditions");
+          "compatibility-host-provider-preconditions",
+          "lib",
+          "lib64");
 
   private static final String TF_PATH_KEY = "TF_PATH";
   private static final String TF_JVM_OPTIONS_KEY = "TF_JVM_OPTIONS";
@@ -438,9 +446,20 @@ public final class XtsRunStrategy implements TradefedRunStrategy {
     if (isXtsDynamicDownloaderEnabled(testInfo)) {
       Set<String> xtsDynamicDownloadTestList = new HashSet<>();
       Set<String> missingTestList = new HashSet<>(DYNAMIC_JOB_TEST_DEPENDENCIES);
+      // Prefer the downloaded MCTS modules propagated onto the job by XtsJobCreator so both the
+      // static xTS job and the dynamic MCTS job split test cases with the same list used for
+      // routing. Fall back to the test property (if MctsDynamicDownloadPlugin ran on this test) and
+      // then the bundled static MCTS list.
       String testModulesProperty =
-          testInfo.properties().get(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY);
-      if (testModulesProperty != null) {
+          testInfo
+              .jobInfo()
+              .properties()
+              .get(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY);
+      if (Strings.isNullOrEmpty(testModulesProperty)) {
+        testModulesProperty =
+            testInfo.properties().get(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY);
+      }
+      if (!Strings.isNullOrEmpty(testModulesProperty)) {
         xtsDynamicDownloadTestList.addAll(
             Splitter.on(',').trimResults().omitEmptyStrings().splitToList(testModulesProperty));
       } else {
@@ -449,6 +468,9 @@ public final class XtsRunStrategy implements TradefedRunStrategy {
       }
 
       if (isDynamicMctsJob) {
+        // Link the downloaded shared host libraries that downloaded MCTS host tests use (for
+        // example, the UWB multi-device tests), and fall back to the bundled ones.
+        xtsDynamicDownloadTestList.addAll(TEST_CASES_LIB_DIRS);
         // Integrates the dynamic downloaded test cases with the temp XTS workspace.
         Path dynamicDownloadTestcasesDir = XtsDirUtil.getXtsDynamicDownloadTestCasesDir(sessionId);
         missingTestList.addAll(

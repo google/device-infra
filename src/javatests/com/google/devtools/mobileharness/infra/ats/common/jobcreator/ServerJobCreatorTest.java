@@ -204,7 +204,6 @@ public final class ServerJobCreatorTest {
     assertThat(tradefedJobInfoList).hasSize(3);
   }
 
-  @SuppressWarnings("unchecked")
   @Test
   public void createXtsTradefedTestJob() throws Exception {
     String xtsRootDir = publicDir + "/session_session_id/file";
@@ -226,7 +225,6 @@ public final class ServerJobCreatorTest {
                     .setSupportedAbiList("arm64-v8a,armeabi-v7a")
                     .build());
     SessionRequestInfo sessionRequestInfo = SessionRequestInfoUtil.buildAndValidate(builder);
-    ArgumentCaptor<Map<String, String>> driverParamsCaptor = ArgumentCaptor.forClass(Map.class);
 
     when(sessionRequestHandlerUtil.initializeJobConfig(eq(sessionRequestInfo), any(), any(), any()))
         .thenReturn(JobConfig.getDefaultInstance());
@@ -271,7 +269,6 @@ public final class ServerJobCreatorTest {
     assertThat(countOccurrences(commandXmlContent, "TF_DEVICE_")).isEqualTo(2);
   }
 
-  @SuppressWarnings("unchecked")
   @Test
   public void createXtsTradefedTestJob_hasTestPlanFileAndLocalMode() throws Exception {
     String xtsRootDir = publicDir + "/session_session_id/file";
@@ -286,7 +283,6 @@ public final class ServerJobCreatorTest {
             .setAndroidXtsZip(ANDROID_XTS_ZIP_PATH)
             .addAllModuleNames(ImmutableList.of("mock_module"));
     SessionRequestInfo sessionRequestInfo = SessionRequestInfoUtil.buildAndValidate(builder);
-    ArgumentCaptor<Map<String, String>> driverParamsCaptor = ArgumentCaptor.forClass(Map.class);
 
     when(sessionRequestHandlerUtil.initializeJobConfig(eq(sessionRequestInfo), any(), any(), any()))
         .thenReturn(JobConfig.getDefaultInstance());
@@ -329,7 +325,6 @@ public final class ServerJobCreatorTest {
     assertThat(countOccurrences(commandXmlContent, "TF_DEVICE_")).isEqualTo(2);
   }
 
-  @SuppressWarnings("unchecked")
   @Test
   public void createXtsTradefedTestJob_enableDefaultLogsTrue() throws Exception {
     String xtsRootDir = publicDir + "/session_session_id/file";
@@ -346,7 +341,6 @@ public final class ServerJobCreatorTest {
             .addAllModuleNames(ImmutableList.of("mock_module"))
             .setEnableDefaultLogs(true);
     SessionRequestInfo sessionRequestInfo = SessionRequestInfoUtil.buildAndValidate(builder);
-    ArgumentCaptor<Map<String, String>> driverParamsCaptor = ArgumentCaptor.forClass(Map.class);
 
     when(sessionRequestHandlerUtil.initializeJobConfig(eq(sessionRequestInfo), any(), any(), any()))
         .thenReturn(JobConfig.getDefaultInstance());
@@ -365,7 +359,6 @@ public final class ServerJobCreatorTest {
         .containsEntry("run_command_args", "-m mock_module --enable-default-logs true");
   }
 
-  @SuppressWarnings("unchecked")
   @Test
   public void createTradefedJobInfo_retryAndSetRemoteFilePrefix_addPrefixToSubplan()
       throws Exception {
@@ -387,7 +380,6 @@ public final class ServerJobCreatorTest {
             .setRetrySessionId("0")
             .setRetryResultDir(retryResultDir.getAbsolutePath());
     SessionRequestInfo sessionRequestInfo = SessionRequestInfoUtil.buildAndValidate(builder);
-    ArgumentCaptor<Map<String, String>> driverParamsCaptor = ArgumentCaptor.forClass(Map.class);
 
     when(sessionRequestHandlerUtil.initializeJobConfig(eq(sessionRequestInfo), any(), any(), any()))
         .thenReturn(JobConfig.getDefaultInstance());
@@ -425,7 +417,6 @@ public final class ServerJobCreatorTest {
     assertThat(driverParamsMap.get("subplan_xml")).startsWith("ats-file-server::");
   }
 
-  @SuppressWarnings("unchecked")
   @Test
   public void createXtsTradefedTestJobInfo_retrySubplanWithFilters() throws Exception {
     SubPlan subPlan = new SubPlan();
@@ -447,7 +438,6 @@ public final class ServerJobCreatorTest {
             .addAllIncludeFilters(ImmutableList.of("armeabi-v7a ModuleA android.test.Foo#test1"))
             .addAllExcludeFilters(ImmutableList.of("armeabi-v7a ModuleB android.test.Foo#test1"));
     SessionRequestInfo sessionRequestInfo = SessionRequestInfoUtil.buildAndValidate(builder);
-    ArgumentCaptor<Map<String, String>> driverParamsCaptor = ArgumentCaptor.forClass(Map.class);
     ArgumentCaptor<RetryArgs> retryArgsCaptor = ArgumentCaptor.forClass(RetryArgs.class);
 
     when(retryGenerator.generateRetrySubPlan(any())).thenReturn(subPlan);
@@ -495,7 +485,6 @@ public final class ServerJobCreatorTest {
         .startsWith(Path.of(xtsRootDir).getParent().toString());
   }
 
-  @SuppressWarnings("unchecked")
   @Test
   public void createXtsTradefedTestJobInfo_addSubPlanXmlPathForRetry() throws Exception {
     SubPlan subPlan = new SubPlan();
@@ -514,7 +503,6 @@ public final class ServerJobCreatorTest {
             .setRetrySessionId("previous_session_id")
             .setRetryResultDir("/retry/result/dir");
     SessionRequestInfo sessionRequestInfo = SessionRequestInfoUtil.buildAndValidate(builder);
-    ArgumentCaptor<Map<String, String>> driverParamsCaptor = ArgumentCaptor.forClass(Map.class);
     ArgumentCaptor<RetryArgs> retryArgsCaptor = ArgumentCaptor.forClass(RetryArgs.class);
 
     when(retryGenerator.generateRetrySubPlan(any())).thenReturn(subPlan);
@@ -560,7 +548,6 @@ public final class ServerJobCreatorTest {
         .startsWith(Path.of(xtsRootDir).getParent().toString());
   }
 
-  @SuppressWarnings("unchecked")
   @Test
   public void createXtsTradefedTestJobInfo_addSubPlanXmlPathForSubPlanCommand() throws Exception {
     File xtsRootDir = folder.newFolder("xts_root_dir");
@@ -584,7 +571,6 @@ public final class ServerJobCreatorTest {
                     .setSupportedAbiList("arm64-v8a,armeabi-v7a")
                     .build());
     SessionRequestInfo sessionRequestInfo = SessionRequestInfoUtil.buildAndValidate(builder);
-    ArgumentCaptor<Map<String, String>> driverParamsCaptor = ArgumentCaptor.forClass(Map.class);
 
     doCallRealMethod().when(localFileUtil).isFileExist(any(Path.class));
     doCallRealMethod().when(localFileUtil).removeFileOrDir(any(Path.class));
@@ -626,7 +612,6 @@ public final class ServerJobCreatorTest {
             "arm64-v8a,armeabi-v7a");
   }
 
-  @SuppressWarnings("unchecked")
   @Test
   public void
       createXtsTradefedTestJobInfo_addSubPlanXmlPathForSubPlanCommand_useOriginalSubPlanXml()
@@ -647,7 +632,6 @@ public final class ServerJobCreatorTest {
             .setSubPlanName("subplan2")
             .addAllModuleNames(ImmutableList.of("mock_module"));
     SessionRequestInfo sessionRequestInfo = SessionRequestInfoUtil.buildAndValidate(builder);
-    ArgumentCaptor<Map<String, String>> driverParamsCaptor = ArgumentCaptor.forClass(Map.class);
 
     doCallRealMethod().when(localFileUtil).isFileExist(any(Path.class));
     doCallRealMethod().when(localFileUtil).removeFileOrDir(any(Path.class));
@@ -915,6 +899,12 @@ public final class ServerJobCreatorTest {
         .isEqualTo(XtsConstants.STATIC_XTS_JOB_NAME);
     assertThat(jobInfos.get(1).properties().get(XtsConstants.XTS_JOB_NAME))
         .isEqualTo(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+    // Without MCTS modules downloaded by a setup job, the jobs keep XtsRunStrategy's fallbacks.
+    for (JobInfo jobInfo : jobInfos) {
+      assertThat(
+              jobInfo.properties().get(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY))
+          .isNull();
+    }
     ArgumentCaptor<SessionRequestInfo> sessionRequestInfoCaptor =
         ArgumentCaptor.forClass(SessionRequestInfo.class);
     verify(sessionRequestHandlerUtil, times(2))
@@ -1044,6 +1034,12 @@ public final class ServerJobCreatorTest {
         .isEqualTo(XtsConstants.STATIC_XTS_JOB_NAME);
     assertThat(jobInfos.get(1).properties().get(XtsConstants.XTS_JOB_NAME))
         .isEqualTo(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+    // Without MCTS modules downloaded by a setup job, the jobs keep XtsRunStrategy's fallbacks.
+    for (JobInfo jobInfo : jobInfos) {
+      assertThat(
+              jobInfo.properties().get(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY))
+          .isNull();
+    }
     verify(sessionRequestHandlerUtil, times(2))
         .initializeJobConfig(any(), driverParamsCaptor.capture(), any(), any());
     List<Map<String, String>> capturedDriverParams = driverParamsCaptor.getAllValues();

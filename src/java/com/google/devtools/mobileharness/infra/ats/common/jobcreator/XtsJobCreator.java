@@ -108,6 +108,13 @@ public abstract class XtsJobCreator {
       ImmutableSet.of(
           "cts", "cts-desktop", "cts-sim", "cts-system", "cts-validation", "incremental-deqp");
 
+  /**
+   * Shared library directories under testcases that published MCTS test lists include starting with
+   * 2026-08, but that are not test modules.
+   */
+  private static final ImmutableSet<String> NON_MODULE_TESTCASES_DIRS =
+      ImmutableSet.of("lib", "lib64");
+
   private final SessionRequestHandlerUtil sessionRequestHandlerUtil;
   protected final LocalFileUtil localFileUtil;
   private final RetryGenerator retryGenerator;
@@ -184,11 +191,19 @@ public abstract class XtsJobCreator {
       return ImmutableList.of();
     }
 
+    // Drop shared library directories that published MCTS test lists include under testcases/
+    // (starting with 2026-08) so they are not treated as test modules for filtering or routing.
+    // XtsRunStrategy links them into both jobs separately.
+    ImmutableSet<String> filteredDynamicMctsModules =
+        dynamicMctsModules.stream()
+            .filter(module -> !NON_MODULE_TESTCASES_DIRS.contains(module))
+            .collect(toImmutableSet());
+
     // When dynamic MCTS modules are provided (e.g. after the setup job downloads the canonical
     // test list), filter against those modules; otherwise, fallback to the static MCTS module list.
     ImmutableList<String> tfModules =
         sessionRequestHandlerUtil.getFilteredTradefedModules(
-            sessionRequestInfo, dynamicMctsModules);
+            sessionRequestInfo, filteredDynamicMctsModules);
 
     // If the dynamic MCTS job is skipped (e.g. the device has no preloaded Mainline modules),
     // create
@@ -208,10 +223,16 @@ public abstract class XtsJobCreator {
     }
 
     ImmutableSet<String> effectiveMctsModules =
-        dynamicMctsModules.isEmpty()
+        filteredDynamicMctsModules.isEmpty()
             ? Optional.ofNullable(sessionRequestHandlerUtil.getStaticMctsModules())
                 .orElse(ImmutableSet.of())
-            : dynamicMctsModules;
+            : filteredDynamicMctsModules;
+    // Propagate the downloaded MCTS modules onto the Tradefed jobs so XtsRunStrategy splits test
+    // cases with the same list used to route modules here. When no list was downloaded (e.g.
+    // Mainline initial release or sessions without a setup job), leave the property unset so
+    // XtsRunStrategy keeps its existing fallbacks.
+    String dynamicMctsModulesProperty =
+        filteredDynamicMctsModules.isEmpty() ? null : String.join(",", filteredDynamicMctsModules);
     ImmutableList.Builder<JobInfo> jobInfos = ImmutableList.builder();
 
     if (SessionRequestHandlerUtil.shouldEnableModuleSharding(sessionRequestInfo)) {
@@ -227,7 +248,9 @@ public abstract class XtsJobCreator {
             moduleName != null && effectiveMctsModules.contains(moduleName)
                 ? XtsConstants.DYNAMIC_MCTS_JOB_NAME
                 : XtsConstants.STATIC_XTS_JOB_NAME;
-        jobInfos.add(createDynamicJobInfo(sessionRequestInfo, tradefedJobInfo, jobName));
+        jobInfos.add(
+            createDynamicJobInfo(
+                sessionRequestInfo, tradefedJobInfo, jobName, dynamicMctsModulesProperty));
       }
     } else if (!sessionRequestInfo.getModuleNamesList().isEmpty()) {
       // When module filters (-m) are specified in RUNNER sharding mode, partition the matched
@@ -246,7 +269,10 @@ public abstract class XtsJobCreator {
             createXtsTradefedTestJobInfo(sessionRequestInfo, staticTfModules)) {
           jobInfos.add(
               createDynamicJobInfo(
-                  sessionRequestInfo, tradefedJobInfo, XtsConstants.STATIC_XTS_JOB_NAME));
+                  sessionRequestInfo,
+                  tradefedJobInfo,
+                  XtsConstants.STATIC_XTS_JOB_NAME,
+                  dynamicMctsModulesProperty));
         }
       }
       if (!dynamicTfModules.isEmpty()) {
@@ -254,7 +280,10 @@ public abstract class XtsJobCreator {
             createXtsTradefedTestJobInfo(sessionRequestInfo, dynamicTfModules)) {
           jobInfos.add(
               createDynamicJobInfo(
-                  sessionRequestInfo, tradefedJobInfo, XtsConstants.DYNAMIC_MCTS_JOB_NAME));
+                  sessionRequestInfo,
+                  tradefedJobInfo,
+                  XtsConstants.DYNAMIC_MCTS_JOB_NAME,
+                  dynamicMctsModulesProperty));
         }
       }
     } else {
@@ -273,7 +302,9 @@ public abstract class XtsJobCreator {
       }
       for (TradefedJobInfo tradefedJobInfo : tradefedJobInfoList) {
         for (String jobName : dynamicDownloadJobNames) {
-          jobInfos.add(createDynamicJobInfo(sessionRequestInfo, tradefedJobInfo, jobName));
+          jobInfos.add(
+              createDynamicJobInfo(
+                  sessionRequestInfo, tradefedJobInfo, jobName, dynamicMctsModulesProperty));
         }
       }
     }
@@ -1020,7 +1051,10 @@ public abstract class XtsJobCreator {
       throws MobileHarnessException, InterruptedException {}
 
   private JobInfo createDynamicJobInfo(
-      SessionRequestInfo sessionRequestInfo, TradefedJobInfo tradefedJobInfo, String jobName)
+      SessionRequestInfo sessionRequestInfo,
+      TradefedJobInfo tradefedJobInfo,
+      String jobName,
+      @Nullable String dynamicMctsModulesProperty)
       throws MobileHarnessException, InterruptedException {
     if (jobName.contains(XtsConstants.DYNAMIC_MCTS_JOB_NAME)) {
       sessionRequestInfo = reviseRequestInfoForDynamicJob(sessionRequestInfo);
@@ -1040,6 +1074,13 @@ public abstract class XtsJobCreator {
 
     dynamicDownloadJobInfo.properties().add(XtsConstants.IS_XTS_DYNAMIC_DOWNLOAD_ENABLED, "true");
     dynamicDownloadJobInfo.properties().add(XtsConstants.XTS_JOB_NAME, jobName);
+    if (dynamicMctsModulesProperty != null) {
+      dynamicDownloadJobInfo
+          .properties()
+          .add(
+              XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY,
+              dynamicMctsModulesProperty);
+    }
     configureTradefedJobInfo(sessionRequestInfo, dynamicDownloadJobInfo);
     return dynamicDownloadJobInfo;
   }

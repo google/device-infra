@@ -55,6 +55,7 @@ java_library(
         "//src/java/com/google/wireless/qa/mobileharness/shared/api/decorator:__pkg__",
         "//src/java/com/google/wireless/qa/mobileharness/shared/api/driver:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/integration/concord:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/tradefed:__pkg__",
         "//src/javatests/com/google/devtools/mobileharness/infra/controller/test/util/xtsdownloader:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/common/util:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/suite:__subpackages__",

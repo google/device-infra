@@ -120,7 +120,14 @@ public class XtsConstants {
   public static final String TRADEFED_FILTERED_EXPANDED_MODULES_FOR_TEST_PROPERTY_KEY =
       "tradefed_filtered_expanded_modules_for_test";
 
-  /** MH test property key for the dynamic download test modules (comma-separated). */
+  /**
+   * MH test or job property key for the dynamic download test modules (comma-separated).
+   *
+   * <p>Set as a test property by {@code MctsDynamicDownloadPlugin} after downloading {@code
+   * mcts_test_list.txt}, and propagated as a job property onto both {@link #STATIC_XTS_JOB_NAME}
+   * and {@link #DYNAMIC_MCTS_JOB_NAME} jobs by {@code XtsJobCreator} so {@code XtsRunStrategy}
+   * splits test cases with the same module list used for job routing.
+   */
   public static final String XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY =
       "xts_dynamic_download_test_modules";
 
