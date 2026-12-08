@@ -162,9 +162,6 @@ public class AndroidPackageManagerUtil {
    */
   static final String OUTPUT_ENABLE_APP_SUCCESS = "new state: enabled";
 
-  /** Output with exception. */
-  @VisibleForTesting static final String OUTPUT_EXCEPTION = "Exception";
-
   /** Output when the install app failed by UID changed. */
   public static final String OUTPUT_INSTALL_FAILED_UID_CHANGED = "INSTALL_FAILED_UID_CHANGED";
 
@@ -220,6 +217,15 @@ public class AndroidPackageManagerUtil {
   private static final Pattern VERSIONCODE_REGEX = Pattern.compile(" versionCode=(\\d+)");
 
   private static final Pattern VERSIONCODE_REGEX_BACKUP = Pattern.compile("Version: (\\d+)");
+
+  /**
+   * Line that Android's {@code Binder} prints in the dumpsys output when the service throws an
+   * exception while dumping. Other text in the output, such as component class names, can also
+   * contain "Exception", so it does not mean the dump failed. The pattern allows only spaces and
+   * tabs before the text, so a match stays within one line.
+   */
+  private static final Pattern DUMPSYS_EXCEPTION_REGEX =
+      Pattern.compile("^[ \\t]*Exception occurred while dumping:", Pattern.MULTILINE);
 
   /** Android SDK ADB command line tools executor. */
   private final Adb adb;
@@ -672,7 +678,7 @@ public class AndroidPackageManagerUtil {
     Matcher matcherForBackup = VERSIONCODE_REGEX_BACKUP.matcher(output);
     boolean foundVersionCode = matcher.find();
     boolean foundVersionCodeByBackup = matcherForBackup.find();
-    if ((foundVersionCode || foundVersionCodeByBackup) && !output.contains(OUTPUT_EXCEPTION)) {
+    if ((foundVersionCode || foundVersionCodeByBackup) && !hasDumpsysException(output)) {
       String code = foundVersionCode ? matcher.group(1) : matcherForBackup.group(1);
       try {
         return Integer.parseInt(code);
@@ -712,13 +718,13 @@ public class AndroidPackageManagerUtil {
     }
     Matcher matcher = Pattern.compile(" versionName=(.+)").matcher(output);
     boolean foundVersionName = matcher.find();
-    if (foundVersionName && !output.contains(OUTPUT_EXCEPTION)) {
+    if (foundVersionName && !hasDumpsysException(output)) {
       return matcher.group(1).trim();
     } else {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_PKG_MNGR_UTIL_GET_VERSION_INFO_ERROR,
           foundVersionName
-              ? "Got " + OUTPUT_EXCEPTION + " in the version info of package " + packageName
+              ? "Got an exception in the dumpsys output of package " + packageName
               : "Can not find the version info of package " + packageName);
     }
   }
@@ -1917,6 +1923,11 @@ public class AndroidPackageManagerUtil {
   @VisibleForTesting
   static String cutInstallOutput(String output) {
     return output.contains("[100%]") ? output.substring(output.lastIndexOf("[100%]")) : output;
+  }
+
+  /** Whether the dumpsys output shows that the service threw an exception while dumping. */
+  private static boolean hasDumpsysException(String dumpsysOutput) {
+    return DUMPSYS_EXCEPTION_REGEX.matcher(dumpsysOutput).find();
   }
 
   /** Check if user id has been specified and device sdk version. */
