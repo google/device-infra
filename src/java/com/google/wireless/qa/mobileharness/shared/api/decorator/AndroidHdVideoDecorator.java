@@ -82,6 +82,9 @@ public class AndroidHdVideoDecorator extends AsyncTimerDecorator implements Andr
   /** The expected upper bound of post processing time of screenrecord. */
   @VisibleForTesting static final Duration POST_PROCESSING_TIME = Duration.ofSeconds(10L);
 
+  /** Brief settle wait after {@code screenrecord} exits cleanly on {@code SIGINT}. */
+  @VisibleForTesting static final Duration POST_STOP_SETTLE_TIME = Duration.ofMillis(500L);
+
   @VisibleForTesting static final String DATA_LOCAL_TMP_DIR = "/data/local/tmp";
 
   /** The relative working directory. */
@@ -322,7 +325,7 @@ public class AndroidHdVideoDecorator extends AsyncTimerDecorator implements Andr
     }
   }
 
-  private void killRecordingProcesses(String deviceId, TestInfo testInfo)
+  private Duration killRecordingProcesses(String deviceId, TestInfo testInfo)
       throws InterruptedException, MobileHarnessException {
     logger.atInfo().log("Kill recording processes");
     if (recordVrVideo) {
@@ -331,23 +334,27 @@ public class AndroidHdVideoDecorator extends AsyncTimerDecorator implements Andr
       } catch (MobileHarnessException e) {
         testInfo.log().atInfo().alsoTo(logger).log("%s", e.getMessage());
       }
-    } else {
-      // First to stop the screen record program on device.
-      try {
-        androidMediaUtil.stopScreenRecord(deviceId, POST_PROCESSING_TIME);
-      } catch (MobileHarnessException e) {
-        testInfo
-            .log()
-            .atInfo()
-            .alsoTo(logger)
-            .log("Failed to stop screenrecord by sending CTRL+C, force stop...");
-      }
-
-      for (CommandProcess process : runningProcesses) {
-        process.killForcibly();
-      }
-      runningProcesses.clear();
+      return POST_PROCESSING_TIME;
     }
+
+    // First to stop the screen record program on device.
+    Duration postProcessingWait = POST_STOP_SETTLE_TIME;
+    try {
+      androidMediaUtil.stopScreenRecord(deviceId, POST_PROCESSING_TIME);
+    } catch (MobileHarnessException e) {
+      testInfo
+          .log()
+          .atInfo()
+          .alsoTo(logger)
+          .log("Failed to stop screenrecord by sending CTRL+C, force stop...");
+      postProcessingWait = POST_PROCESSING_TIME;
+    }
+
+    for (CommandProcess process : runningProcesses) {
+      process.killForcibly();
+    }
+    runningProcesses.clear();
+    return postProcessingWait;
   }
 
   @Override
@@ -356,12 +363,15 @@ public class AndroidHdVideoDecorator extends AsyncTimerDecorator implements Andr
     try {
       // Stops screen recording.
       testInfo.log().atInfo().alsoTo(logger).log("Stop screen recording");
+      Duration postProcessingWait;
       synchronized (runningProcesses) {
         hasStopped = true;
-        killRecordingProcesses(deviceId, testInfo);
+        postProcessingWait = killRecordingProcesses(deviceId, testInfo);
       }
       // Waits for post processing completed, or the video files will be incomplete.
-      sleeper.sleep(POST_PROCESSING_TIME);
+      if (!postProcessingWait.isZero()) {
+        sleeper.sleep(postProcessingWait);
+      }
       // TODO: Uploads the video to test result even if the test result is TIMEOUT.
       if (testInfo.resultWithCause().get().type() == TestResult.TIMEOUT) {
         testInfo
