@@ -18,6 +18,7 @@ package com.google.devtools.mobileharness.shared.util.file.remote;
 
 import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.util.concurrent.TimeUnit.SECONDS;
 
 import com.google.api.client.http.InputStreamContent;
 import com.google.api.services.storage.model.StorageObject;
@@ -40,6 +41,7 @@ import com.google.devtools.mobileharness.shared.util.concurrent.ThreadPools;
 import com.google.devtools.mobileharness.shared.util.file.checksum.ChecksumUtil;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.flags.Flags;
+import com.google.devtools.mobileharness.shared.util.path.PathValidator;
 import com.google.devtools.mobileharness.shared.util.system.SystemUtil;
 import com.google.devtools.mobileharness.shared.util.time.Sleeper;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
@@ -49,12 +51,15 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
@@ -343,8 +348,17 @@ public abstract class GcsUtil {
    */
   public void copyFileOrDirectoryToLocal(String gcsFileOrDir, Path localFileOrDir)
       throws MobileHarnessException, InterruptedException {
-    Path gcsPath = GcsUri.parseUri(gcsFileOrDir).objectPath();
-    if (!gcsFileOrDir.endsWith("/") && isFile(gcsPath.toString())) {
+    GcsUri gcsUri = GcsUri.parseUri(gcsFileOrDir);
+    Path gcsPath = gcsUri.objectPath();
+    String gcsPathStr = gcsPath.toString();
+    if (gcsPathStr.isEmpty()
+        || PathValidator.hasDotSegment(gcsFileOrDir)
+        || gcsPath.getNameCount() == 0) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_ILLEGAL_PATH_ERROR,
+          String.format("Illegal GCS file path: %s", gcsFileOrDir));
+    }
+    if (!gcsFileOrDir.endsWith("/") && isFile(gcsPathStr)) {
       copyFileToLocal(gcsPath, localFileOrDir);
     } else {
       copyDirectoryToLocal(gcsPath, localFileOrDir);
@@ -372,14 +386,81 @@ public abstract class GcsUtil {
   private void copyDirectoryToLocal(Path gcsDirectory, Path localDirectory)
       throws MobileHarnessException, InterruptedException {
     logger.atInfo().log("Copying directory from %s to %s", gcsDirectory, localDirectory);
-    localFileUtil.prepareDir(localDirectory);
-    localFileUtil.grantFileOrDirFullAccess(localDirectory);
-    List<String> files = listFiles(gcsDirectory + "/");
+    String dirPrefix = gcsDirectory + "/";
+
+    Path normalizedLocalDir = localDirectory.toAbsolutePath().normalize();
+    List<String> files = listFiles(dirPrefix);
+    // Validate listed entries before preparing or writing local files to avoid partial downloads
+    // on invalid names or lexical path collisions (containment is lexical without symlink
+    // resolution, and conflict keys are case-sensitive).
+    Map<Path, Path> downloads = new LinkedHashMap<>();
     for (String file : files) {
-      if (!file.endsWith("/")) { // Skip directories
-        copyFileToLocal(
-            Path.of(file), localDirectory.resolve(gcsDirectory.relativize(Path.of(file))));
+      if (file.endsWith("/")) { // Skip directories
+        continue;
       }
+      if (!file.startsWith(dirPrefix)) {
+        throw new MobileHarnessException(
+            BasicErrorId.GCS_ILLEGAL_PATH_ERROR,
+            String.format(
+                "Listed GCS object %s does not start with directory prefix %s", file, dirPrefix));
+      }
+      String relativePathStr = file.substring(dirPrefix.length());
+      if (PathValidator.hasDotSegment(relativePathStr)) {
+        logger.atWarning().atMostEvery(60, SECONDS).log(
+            "Skipping listed GCS object %s under directory %s containing '.' or '..' segment",
+            file, gcsDirectory);
+        continue;
+      }
+      Path gcsObjectPath;
+      Path relativePath;
+      try {
+        gcsObjectPath = Path.of(file);
+        relativePath = Path.of(relativePathStr);
+      } catch (InvalidPathException e) {
+        throw new MobileHarnessException(
+            BasicErrorId.GCS_ILLEGAL_PATH_ERROR,
+            String.format("Illegal GCS object path %s under directory %s", file, gcsDirectory),
+            e);
+      }
+      // Path.of collapses consecutive slashes on POSIX; reject keys that cannot be addressed
+      // losslessly via Path-based GcsApiObject (e.g. "dir//file" -> "dir/file").
+      if (!gcsObjectPath.toString().equals(file)) {
+        throw new MobileHarnessException(
+            BasicErrorId.GCS_ILLEGAL_PATH_ERROR,
+            String.format(
+                "Illegal GCS object path %s under directory %s: consecutive slashes are not"
+                    + " representable",
+                file, gcsDirectory));
+      }
+      Path dest = normalizedLocalDir.resolve(relativePath).normalize();
+      if (!PathValidator.isStrictlyWithin(normalizedLocalDir, dest)
+          || downloads.containsKey(dest)) {
+        throw new MobileHarnessException(
+            BasicErrorId.GCS_ILLEGAL_PATH_ERROR,
+            String.format(
+                "Illegal or conflicting destination path %s for GCS object %s under directory %s",
+                dest, file, gcsDirectory));
+      }
+      downloads.put(dest, gcsObjectPath);
+    }
+    for (Map.Entry<Path, Path> entry : downloads.entrySet()) {
+      for (Path ancestor = entry.getKey().getParent();
+          ancestor != null && !ancestor.equals(normalizedLocalDir);
+          ancestor = ancestor.getParent()) {
+        if (downloads.containsKey(ancestor)) {
+          throw new MobileHarnessException(
+              BasicErrorId.GCS_ILLEGAL_PATH_ERROR,
+              String.format(
+                  "Conflicting GCS object paths %s and %s under directory %s",
+                  downloads.get(ancestor), entry.getValue(), gcsDirectory));
+        }
+      }
+    }
+
+    localFileUtil.prepareDir(normalizedLocalDir);
+    localFileUtil.grantFileOrDirFullAccess(normalizedLocalDir);
+    for (Map.Entry<Path, Path> entry : downloads.entrySet()) {
+      copyFileToLocal(entry.getValue(), entry.getKey());
     }
   }
 

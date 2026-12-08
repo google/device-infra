@@ -33,11 +33,14 @@ import com.google.devtools.mobileharness.shared.file.resolver.FileResolver.Resol
 import com.google.devtools.mobileharness.shared.util.file.checksum.proto.ChecksumProto.Algorithm;
 import com.google.devtools.mobileharness.shared.util.file.checksum.proto.ChecksumProto.Checksum;
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsCredentialUtil;
+import com.google.devtools.mobileharness.shared.util.file.remote.GcsUri;
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsUtil;
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsUtil.GcsParams;
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsUtilFactory;
 import com.google.devtools.mobileharness.shared.util.path.PathUtil;
+import com.google.devtools.mobileharness.shared.util.path.PathValidator;
 import com.google.devtools.mobileharness.shared.util.system.SystemUtil;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
@@ -107,11 +110,13 @@ public class GcsFileResolver extends AbstractFileResolver {
     String bucket = parseResult.gcsKey().bucket();
     String filePath = parseResult.objectPath();
     String localPath = PathUtil.join(resolveSource.targetDir(), bucket, filePath);
+    Path localFilePath =
+        validateLocalPath(resolveSource.targetDir(), bucket, localPath, resolveSource.path());
     String gcsPath = String.format("gs://%s/%s", bucket, filePath);
     GcsUtil gcsUtil = getGcsUtil(parseResult.gcsKey());
 
     logger.atInfo().log("Downloading GCS file %s to %s", gcsPath, localPath);
-    gcsUtil.copyFileOrDirectoryToLocal(gcsPath, Path.of(localPath));
+    gcsUtil.copyFileOrDirectoryToLocal(gcsPath, localFilePath);
     Optional<String> checksum = gcsUtil.getDecodedCrc32c(Path.of(filePath));
     return ResolveResult.of(
         ImmutableList.of(
@@ -142,11 +147,60 @@ public class GcsFileResolver extends AbstractFileResolver {
 
     String bucket = matcher.group("bucket");
     String filePath = matcher.group("path");
+    if (!GcsUri.isValidBucketName(bucket)) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_ILLEGAL_PATH_ERROR,
+          String.format("Illegal GCS bucket name in path: %s", fileOrDirPath));
+    }
+    Path parsedObjectPath;
+    try {
+      parsedObjectPath = Path.of(filePath);
+    } catch (InvalidPathException e) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_ILLEGAL_PATH_ERROR,
+          String.format("Illegal GCS file path: %s", fileOrDirPath),
+          e);
+    }
+    if (parsedObjectPath.getNameCount() == 0 || PathValidator.hasDotSegment(filePath)) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_ILLEGAL_PATH_ERROR,
+          String.format("Illegal GCS file path: %s", fileOrDirPath));
+    }
     GcsUtil.CredentialType credentialType =
         GcsCredentialUtil.getGcsResolverCredentialType(
             resolveSource.parameters().get(PARAM_GCS_SERVICE_ACCOUNT));
 
     return ParseResult.create(GcsKey.create(bucket, credentialType), filePath);
+  }
+
+  @VisibleForTesting
+  static Path validateLocalPath(String targetDir, String bucket, String localPath, String gcsUri)
+      throws MobileHarnessException {
+    Path targetDirPath;
+    Path bucketDirPath;
+    Path rawLocalPath;
+    try {
+      targetDirPath = Path.of(targetDir).toAbsolutePath().normalize();
+      bucketDirPath = targetDirPath.resolve(bucket).normalize();
+      rawLocalPath = Path.of(localPath);
+    } catch (InvalidPathException e) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_ILLEGAL_PATH_ERROR,
+          String.format("Illegal local path %s for GCS file %s", localPath, gcsUri),
+          e);
+    }
+    Path normalizedLocalPath = rawLocalPath.toAbsolutePath().normalize();
+    if (!PathValidator.isStrictlyWithin(targetDirPath, bucketDirPath)
+        || !PathValidator.isStrictlyWithin(bucketDirPath, normalizedLocalPath)) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_ILLEGAL_PATH_ERROR,
+          String.format(
+              "Resolved local path %s escapes target directory %s for GCS file %s",
+              localPath, targetDir, gcsUri));
+    }
+    // Return rawLocalPath so relative targetDir values stay consistent with ResolvedFile's
+    // localPath; parseGcsPath already rejected dot segments and normalizedLocalPath is verified.
+    return rawLocalPath;
   }
 
   private GcsUtil getGcsUtil(GcsKey gcsKey) throws MobileHarnessException {

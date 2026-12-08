@@ -23,6 +23,7 @@ import com.google.common.base.CharMatcher;
 import com.google.common.base.Joiner;
 import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableList;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
@@ -64,6 +65,30 @@ public final class PathValidator {
   public static String parentDirSegmentErrorMessage(String path, String parameterName) {
     return String.format(
         "Path [%s] in parameter %s must not contain '..' segments.", path, parameterName);
+  }
+
+  /**
+   * Returns whether {@code path} contains a {@code .} or {@code ..} path segment when split on
+   * {@code /}. Repeated and trailing slashes are ignored.
+   */
+  public static boolean hasDotSegment(String path) {
+    checkNotNull(path);
+    return UNIX_SEGMENT_SPLITTER
+        .splitToStream(path)
+        .anyMatch(segment -> segment.equals(".") || segment.equals(".."));
+  }
+
+  /**
+   * Returns whether {@code candidatePath} resolves strictly beneath {@code baseDir} after lexical
+   * absolute-path normalization. Does not perform filesystem I/O or resolve symlinks.
+   */
+  public static boolean isStrictlyWithin(Path baseDir, Path candidatePath) {
+    checkNotNull(baseDir);
+    checkNotNull(candidatePath);
+    Path normalizedBase = baseDir.toAbsolutePath().normalize();
+    Path normalizedCandidate = candidatePath.toAbsolutePath().normalize();
+    return normalizedCandidate.startsWith(normalizedBase)
+        && !normalizedCandidate.equals(normalizedBase);
   }
 
   /**

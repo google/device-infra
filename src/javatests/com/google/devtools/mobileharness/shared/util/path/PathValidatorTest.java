@@ -22,6 +22,7 @@ import static org.junit.Assert.assertThrows;
 import com.google.common.collect.ImmutableList;
 import com.google.testing.junit.testparameterinjector.TestParameter;
 import com.google.testing.junit.testparameterinjector.TestParameterInjector;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Optional;
 import org.junit.Test;
@@ -66,6 +67,73 @@ public final class PathValidatorTest {
   public void parentDirSegmentErrorMessage_includesPathAndParameterName() {
     assertThat(PathValidator.parentDirSegmentErrorMessage("../out", "pulled_file_dir"))
         .isEqualTo("Path [../out] in parameter pulled_file_dir must not contain '..' segments.");
+  }
+
+  @Test
+  public void hasDotSegment_stringWithDotOrParentDir_returnsTrue(
+      @TestParameter({
+            ".",
+            "..",
+            "./a",
+            "../a",
+            "a/.",
+            "a/..",
+            "a/./b",
+            "a/../b",
+            "in/../in/mhf.bin",
+            "a//..//b",
+            "/./",
+          })
+          String path) {
+    assertThat(PathValidator.hasDotSegment(path)).isTrue();
+  }
+
+  @Test
+  public void hasDotSegment_withoutDotSegments_returnsFalse(
+      @TestParameter({
+            "",
+            "/",
+            "///",
+            ".hidden",
+            "..hidden",
+            "...",
+            "foo..bar",
+            "dir/.config/file.txt",
+            "dir//file.txt",
+            "dir/",
+          })
+          String path) {
+    assertThat(PathValidator.hasDotSegment(path)).isFalse();
+  }
+
+  @Test
+  public void isStrictlyWithin_strictDescendants_returnsTrue() {
+    assertThat(PathValidator.isStrictlyWithin(Path.of("/var"), Path.of("/var/bucket"))).isTrue();
+    assertThat(
+            PathValidator.isStrictlyWithin(Path.of("/var/bucket"), Path.of("/var/bucket/a/b.txt")))
+        .isTrue();
+    assertThat(PathValidator.isStrictlyWithin(Path.of("/var/a/../b"), Path.of("/var/b/file.txt")))
+        .isTrue();
+    assertThat(PathValidator.isStrictlyWithin(Path.of("rel/base"), Path.of("rel/base/child")))
+        .isTrue();
+  }
+
+  @Test
+  public void isStrictlyWithin_sameSiblingOrEscapingPath_returnsFalse() {
+    assertThat(PathValidator.isStrictlyWithin(Path.of("/var/bucket"), Path.of("/var/bucket")))
+        .isFalse();
+    assertThat(PathValidator.isStrictlyWithin(Path.of("/var/bucket"), Path.of("/var/bucket/")))
+        .isFalse();
+    assertThat(PathValidator.isStrictlyWithin(Path.of("/var/bucket"), Path.of("/var/bucket/.")))
+        .isFalse();
+    assertThat(PathValidator.isStrictlyWithin(Path.of("/var/bucket"), Path.of("/var/bucket2/file")))
+        .isFalse();
+    assertThat(
+            PathValidator.isStrictlyWithin(
+                Path.of("/var/bucket"), Path.of("/var/bucket/../../etc/passwd")))
+        .isFalse();
+    assertThat(PathValidator.isStrictlyWithin(Path.of("rel/base"), Path.of("/etc/passwd")))
+        .isFalse();
   }
 
   @Test
