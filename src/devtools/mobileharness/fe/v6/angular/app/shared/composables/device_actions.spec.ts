@@ -28,6 +28,8 @@ describe('useDeviceActions', () => {
       'quarantineDevice',
       'flashDevice',
       'changeQuarantine',
+      'configureDevice',
+      'prepareDevice',
     ]);
     remoteControlServiceSpy = jasmine.createSpyObj('RemoteControlService', [
       'startRemoteControl',
@@ -558,6 +560,127 @@ describe('useDeviceActions', () => {
         ],
         false,
       );
+    });
+  });
+
+  it('configureDevice should delegate to DeviceActionService without a callback by default', () => {
+    TestBed.runInInjectionContext(() => {
+      const {configureDevice} = useDeviceActions();
+
+      configureDevice('device-1', 'host-1', '1.2.3.4', 'google_1p');
+
+      expect(actionServiceSpy.configureDevice).toHaveBeenCalledOnceWith(
+        'device-1',
+        'host-1',
+        '1.2.3.4',
+        'google_1p',
+        undefined,
+      );
+    });
+  });
+
+  it('configureDevice should run onSuccess when the configuration is saved', () => {
+    const onSuccessSpy = jasmine.createSpy('onSuccess');
+
+    TestBed.runInInjectionContext(() => {
+      const {configureDevice} = useDeviceActions();
+
+      configureDevice('device-1', 'host-1', '1.2.3.4', undefined, {
+        onSuccess: onSuccessSpy,
+      });
+    });
+    const onSaved = actionServiceSpy.configureDevice.calls.mostRecent().args[4];
+    onSaved?.();
+
+    expect(onSuccessSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('configureDevice should not run onSuccess after the context is destroyed', () => {
+    const onSuccessSpy = jasmine.createSpy('onSuccess');
+
+    TestBed.runInInjectionContext(() => {
+      const {configureDevice} = useDeviceActions();
+
+      configureDevice('device-1', 'host-1', '1.2.3.4', undefined, {
+        onSuccess: onSuccessSpy,
+      });
+    });
+    const onSaved = actionServiceSpy.configureDevice.calls.mostRecent().args[4];
+    // Destroys the TestBed injector, like the component that opened the dialog.
+    TestBed.resetTestingModule();
+    onSaved?.();
+
+    expect(onSuccessSpy).not.toHaveBeenCalled();
+  });
+
+  it('startRemoteControl should run onSuccess only when remote control succeeds', () => {
+    const onSuccessSpy = jasmine.createSpy('onSuccess');
+    const mockDeviceSummary = {
+      id: 'device-1',
+      model: 'Pixel 9',
+    } as unknown as DeviceSummary;
+
+    TestBed.runInInjectionContext(() => {
+      const {startRemoteControl} = useDeviceActions();
+
+      remoteControlServiceSpy.startRemoteControl.and.returnValue(of(undefined));
+      startRemoteControl('host-1', mockDeviceSummary, {
+        onSuccess: onSuccessSpy,
+      });
+      expect(onSuccessSpy).not.toHaveBeenCalled();
+
+      remoteControlServiceSpy.startRemoteControl.and.returnValue(
+        of({sessions: []}),
+      );
+      startRemoteControl('host-1', mockDeviceSummary, {
+        onSuccess: onSuccessSpy,
+      });
+      expect(onSuccessSpy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('prepareDevice should track loading state and run onSuccess when prepare succeeds', () => {
+    const prepareSubject = new Subject<unknown>();
+    const onSuccessSpy = jasmine.createSpy('onSuccess');
+    actionServiceSpy.prepareDevice.and.returnValue(
+      prepareSubject.asObservable(),
+    );
+
+    TestBed.runInInjectionContext(() => {
+      const {isRunning, prepareDevice} = useDeviceActions();
+      const loading = isRunning('prepare');
+
+      expect(loading()).toBeFalse();
+
+      prepareDevice('device-1', 'host-1', {onSuccess: onSuccessSpy});
+      expect(actionServiceSpy.prepareDevice).toHaveBeenCalledOnceWith(
+        'device-1',
+        'host-1',
+      );
+      expect(loading()).toBeTrue();
+      expect(onSuccessSpy).not.toHaveBeenCalled();
+
+      prepareSubject.next({});
+      prepareSubject.complete();
+
+      expect(loading()).toBeFalse();
+      expect(onSuccessSpy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('prepareDevice should clear loading state without calling onSuccess when prepare fails', () => {
+    const onSuccessSpy = jasmine.createSpy('onSuccess');
+    actionServiceSpy.prepareDevice.and.returnValue(
+      throwError(() => new Error('Prepare failed')),
+    );
+
+    TestBed.runInInjectionContext(() => {
+      const {isRunning, prepareDevice} = useDeviceActions();
+
+      prepareDevice('device-1', 'host-1', {onSuccess: onSuccessSpy});
+
+      expect(isRunning('prepare')()).toBeFalse();
+      expect(onSuccessSpy).not.toHaveBeenCalled();
     });
   });
 

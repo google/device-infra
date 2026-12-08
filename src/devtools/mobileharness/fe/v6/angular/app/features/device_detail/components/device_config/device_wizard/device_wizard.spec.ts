@@ -297,6 +297,7 @@ describe('Device Wizard Component', () => {
   });
 
   it('should close dialog ref on successful config submit in copy flow', async () => {
+    const onSuccess = jasmine.createSpy('onSuccess');
     const fixture = TestBed.createComponent(
       MatTestDialogOpener.withComponent(DeviceWizard, {
         data: {
@@ -305,6 +306,7 @@ describe('Device Wizard Component', () => {
           config: {
             permissions: {owners: ['owner1']},
           },
+          onSuccess,
         },
       }),
     );
@@ -332,6 +334,7 @@ describe('Device Wizard Component', () => {
 
     component.submit();
 
+    expect(onSuccess).toHaveBeenCalledTimes(1);
     expect(wizardDialogRef.close).toHaveBeenCalledWith(true);
   });
 

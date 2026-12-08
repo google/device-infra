@@ -1,0 +1,47 @@
+@let data = breakdown();
+@if (!data) {
+  <div class="device-breakdown-loading" role="status">
+    <span>Loading devices…</span>
+    <mat-progress-bar
+      class="device-breakdown-progress"
+      mode="indeterminate"
+      aria-hidden="true"
+    />
+  </div>
+} @else if (!data.total) {
+  <span class="device-breakdown-empty">No devices</span>
+} @else {
+  @let total = data.total;
+  @let buckets = data.buckets ?? [];
+  <div class="device-breakdown-total">
+    {{ total | number }} total
+  </div>
+  <div class="device-breakdown-bar" aria-hidden="true">
+    @for (bucket of buckets; track bucket.title) {
+      <div
+        class="device-breakdown-segment"
+        [attr.data-ui-state]="bucket.uiState"
+        [style.flex-grow]="bucket.count"
+        [matTooltip]="bucket | bucketTooltip: total"
+      ></div>
+    }
+  </div>
+  <ul class="device-breakdown-legend" aria-label="Devices by health">
+    @for (bucket of buckets; track bucket.title) {
+      <li class="device-breakdown-item" [style.flex-grow]="bucket.count">
+        <span
+          class="device-breakdown-label"
+          tabindex="0"
+          [attr.data-ui-state]="bucket.uiState"
+          [matTooltip]="bucket | bucketTooltip: total"
+        >
+          <span class="device-breakdown-dot" aria-hidden="true"></span>
+          <span>
+            <span class="device-breakdown-count">{{ bucket.count | number }}</span>
+            {{ bucket.title }}
+          </span>
+        </span>
+      </li>
+    }
+  </ul>
+}

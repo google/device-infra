@@ -1,4 +1,3 @@
-// Force recompile
 import {ApplicationRef} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {MatDialog, MatDialogModule} from '@angular/material/dialog';
@@ -102,12 +101,12 @@ describe('Device Settings Component', () => {
     );
     const component =
       dialogOpener.componentInstance.dialogRef.componentInstance;
-    component.config = {
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput('config', {
       dimensions: {
         supported: [{name: 'existing', value: 'value'}],
         required: [],
       },
-    } as DeviceConfig;
+    } as DeviceConfig);
     TestBed.inject(ApplicationRef).tick();
 
     component.activeSection.set(ConfigSection.DIMENSIONS);
@@ -181,7 +180,7 @@ describe('Device Settings Component', () => {
     );
     const component =
       dialogOpener.componentInstance.dialogRef.componentInstance;
-    component.config = {
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput('config', {
       dimensions: {
         supported: [
           {name: 'existing', value: 'value'},
@@ -189,7 +188,7 @@ describe('Device Settings Component', () => {
         ],
         required: [{name: '', value: ''}],
       },
-    } as DeviceConfig;
+    } as DeviceConfig);
     TestBed.inject(ApplicationRef).tick();
 
     component.activeSection.set(ConfigSection.DIMENSIONS);
@@ -224,12 +223,12 @@ describe('Device Settings Component', () => {
     );
     const component =
       dialogOpener.componentInstance.dialogRef.componentInstance;
-    component.config = {
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput('config', {
       dimensions: {
         supported: [{name: 'existing', value: 'value'}],
         required: [],
       },
-    } as DeviceConfig;
+    } as DeviceConfig);
     TestBed.inject(ApplicationRef).tick();
 
     component.activeSection.set(ConfigSection.DIMENSIONS);
@@ -273,19 +272,20 @@ describe('Device Settings Component', () => {
   });
 
   it('should prompt warning dialog, clear empty dimensions, and call API if there are other valid changes', async () => {
+    const onSuccess = jasmine.createSpy('onSuccess');
     const dialogOpener = TestBed.createComponent(
       MatTestDialogOpener.withComponent(DeviceSettings, {
-        data: {deviceId: 'test-device'},
+        data: {deviceId: 'test-device', onSuccess},
       }),
     );
     const component =
       dialogOpener.componentInstance.dialogRef.componentInstance;
-    component.config = {
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput('config', {
       dimensions: {
         supported: [{name: 'existing', value: 'value'}],
         required: [],
       },
-    } as DeviceConfig;
+    } as DeviceConfig);
     TestBed.inject(ApplicationRef).tick();
 
     component.activeSection.set(ConfigSection.DIMENSIONS);
@@ -347,6 +347,10 @@ describe('Device Settings Component', () => {
     TestBed.inject(ApplicationRef).tick();
 
     expect(component.saving()).toBeFalse();
+    expect(component.isCategoryDirty(ConfigSection.DIMENSIONS)).toBeFalse();
+    expect(saveButton.disabled).toBeTrue();
+    expect(discardButton.disabled).toBeTrue();
+    expect(onSuccess).toHaveBeenCalledTimes(1);
     expect(component.newConfig().dimensions?.supported?.length).toBe(1);
     expect(component.newConfig().dimensions?.supported?.[0].value).toBe(
       'NEW_VALUE',
@@ -375,7 +379,7 @@ describe('Device Settings Component', () => {
 
     // Default uiStatus should show all
     TestBed.inject(ApplicationRef).tick();
-    expect(component.navList.map((n) => n.id)).toEqual([
+    expect(component.navList().map((n) => n.id)).toEqual([
       ConfigSection.PERMISSIONS,
       ConfigSection.WIFI,
       ConfigSection.DIMENSIONS,
@@ -383,14 +387,17 @@ describe('Device Settings Component', () => {
     ]);
 
     // Hide WIFI and STABILITY
-    component.uiStatus = {
-      permissions: {visible: true},
-      wifi: {visible: false},
-      dimensions: {visible: true},
-      settings: {visible: false},
-    };
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput(
+      'uiStatus',
+      {
+        permissions: {visible: true},
+        wifi: {visible: false},
+        dimensions: {visible: true},
+        settings: {visible: false},
+      },
+    );
     TestBed.inject(ApplicationRef).tick();
-    expect(component.navList.map((n) => n.id)).toEqual([
+    expect(component.navList().map((n) => n.id)).toEqual([
       ConfigSection.PERMISSIONS,
       ConfigSection.DIMENSIONS,
     ]);
@@ -407,13 +414,13 @@ describe('Device Settings Component', () => {
 
     component.hasPermission.set(true);
     TestBed.inject(ApplicationRef).tick();
-    expect(component.uiStatus.permissions.editability?.editable).toBeTrue();
-    expect(component.uiStatus.wifi.editability?.editable).toBeTrue();
+    expect(component.uiStatus().permissions.editability?.editable).toBeTrue();
+    expect(component.uiStatus().wifi.editability?.editable).toBeTrue();
 
     component.hasPermission.set(false);
     TestBed.inject(ApplicationRef).tick();
-    expect(component.uiStatus.permissions.editability?.editable).toBeFalse();
-    expect(component.uiStatus.wifi.editability?.editable).toBeFalse();
+    expect(component.uiStatus().permissions.editability?.editable).toBeFalse();
+    expect(component.uiStatus().wifi.editability?.editable).toBeFalse();
   });
 
   it('setActiveSection: should change section immediately if not dirty', () => {
@@ -443,9 +450,9 @@ describe('Device Settings Component', () => {
     );
     const component =
       dialogOpener.componentInstance.dialogRef.componentInstance;
-    component.config = {
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput('config', {
       permissions: {owners: ['user1']},
-    } as DeviceConfig;
+    } as DeviceConfig);
     TestBed.inject(ApplicationRef).tick();
 
     // Make it dirty
@@ -477,9 +484,9 @@ describe('Device Settings Component', () => {
     );
     const component =
       dialogOpener.componentInstance.dialogRef.componentInstance;
-    component.config = {
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput('config', {
       permissions: {owners: ['user1']},
-    } as DeviceConfig;
+    } as DeviceConfig);
     TestBed.inject(ApplicationRef).tick();
 
     // Make it dirty
@@ -537,9 +544,9 @@ describe('Device Settings Component', () => {
     );
     const component =
       dialogOpener.componentInstance.dialogRef.componentInstance;
-    component.config = {
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput('config', {
       permissions: {owners: ['user1']},
-    } as DeviceConfig;
+    } as DeviceConfig);
     TestBed.inject(ApplicationRef).tick();
 
     component.updatePermissions({owners: ['user1', 'user2']});
@@ -561,9 +568,9 @@ describe('Device Settings Component', () => {
     );
     const component =
       dialogOpener.componentInstance.dialogRef.componentInstance;
-    component.config = {
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput('config', {
       permissions: {owners: ['user1']},
-    } as DeviceConfig;
+    } as DeviceConfig);
     TestBed.inject(ApplicationRef).tick();
 
     component.activeSection.set(ConfigSection.PERMISSIONS);
@@ -654,10 +661,13 @@ describe('Device Settings Component', () => {
     );
     const component =
       dialogOpener.componentInstance.dialogRef.componentInstance;
-    component.uiStatus = {
-      permissions: {visible: false},
-      wifi: {visible: true},
-    };
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput(
+      'uiStatus',
+      {
+        permissions: {visible: false},
+        wifi: {visible: true},
+      },
+    );
     TestBed.inject(ApplicationRef).tick();
 
     expect(component.activeSection()).toBe(ConfigSection.WIFI);
@@ -666,7 +676,7 @@ describe('Device Settings Component', () => {
     expect(activeNavItem!.textContent).toContain('Wi-Fi');
   });
 
-  it('should default activeSection to first visible section during ngOnInit if PERMISSIONS is hidden in saved UI status', () => {
+  it('should default activeSection to first visible section if PERMISSIONS is hidden in saved UI status', () => {
     fakeDeviceConfigStateService.getUiStatus.and.returnValue({
       permissions: {visible: false, editability: {editable: true}},
       wifi: {visible: true, editability: {editable: true}},
@@ -846,12 +856,12 @@ describe('Device Settings Component', () => {
     );
     const component =
       dialogOpener.componentInstance.dialogRef.componentInstance;
-    component.config = {
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput('config', {
       dimensions: {
         supported: [{name: 'existing', value: 'value'}],
         required: [],
       },
-    } as DeviceConfig;
+    } as DeviceConfig);
     TestBed.inject(ApplicationRef).tick();
 
     component.activeSection.set(ConfigSection.PERMISSIONS); // Saving PERMISSIONS
@@ -896,9 +906,9 @@ describe('Device Settings Component', () => {
     );
     const component =
       dialogOpener.componentInstance.dialogRef.componentInstance;
-    component.config = {
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput('config', {
       wifi: {type: 'custom', ssid: 'old_ssid', psk: '', scanSsid: false},
-    } as DeviceConfig;
+    } as DeviceConfig);
     TestBed.inject(ApplicationRef).tick();
 
     component.activeSection.set(ConfigSection.WIFI);
@@ -930,9 +940,9 @@ describe('Device Settings Component', () => {
     );
     const component =
       dialogOpener.componentInstance.dialogRef.componentInstance;
-    component.config = {
+    dialogOpener.componentInstance.dialogRef.componentRef!.setInput('config', {
       wifi: {type: 'custom', ssid: 'old_ssid', psk: '', scanSsid: false},
-    } as DeviceConfig;
+    } as DeviceConfig);
     TestBed.inject(ApplicationRef).tick();
 
     component.activeSection.set(ConfigSection.WIFI);
@@ -973,14 +983,14 @@ describe('Device Settings Component', () => {
     component.saving.set(true);
     TestBed.inject(ApplicationRef).tick();
 
-    expect(component.uiStatus.permissions.editability?.editable).toBeFalse();
-    expect(component.uiStatus.permissions.editability?.reason).toBe(
+    expect(component.uiStatus().permissions.editability?.editable).toBeFalse();
+    expect(component.uiStatus().permissions.editability?.reason).toBe(
       'Saving in progress...',
     );
 
-    expect(component.uiStatus.wifi.editability?.editable).toBeFalse();
-    expect(component.uiStatus.dimensions.editability?.editable).toBeFalse();
-    expect(component.uiStatus.settings.editability?.editable).toBeFalse();
+    expect(component.uiStatus().wifi.editability?.editable).toBeFalse();
+    expect(component.uiStatus().dimensions.editability?.editable).toBeFalse();
+    expect(component.uiStatus().settings.editability?.editable).toBeFalse();
   });
 
   it('should not change section if saving is in progress', () => {

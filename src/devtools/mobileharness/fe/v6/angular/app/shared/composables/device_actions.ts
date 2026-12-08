@@ -2,7 +2,7 @@ import {computed, DestroyRef, inject, signal, Signal} from '@angular/core';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {MatDialog} from '@angular/material/dialog';
 import {Observable} from 'rxjs';
-import {filter, finalize, tap} from 'rxjs/operators';
+import {filter, finalize} from 'rxjs/operators';
 
 import {DeviceOverview, SubDeviceInfo} from '../../core/models/device_overview';
 import {DeviceSummary} from '../../core/models/host_overview';
@@ -22,6 +22,12 @@ export function useDeviceActions() {
   const remoteControlService = inject(RemoteControlService);
   const destroyRef = inject(DestroyRef);
   const dialog = inject(MatDialog);
+
+  // A callback handed to a dialog can run after the caller is destroyed.
+  let destroyed = false;
+  destroyRef.onDestroy(() => {
+    destroyed = true;
+  });
 
   const activeActions = signal<Record<string, boolean>>({});
   const computedCache = new Map<string, Signal<boolean>>();
@@ -63,7 +69,11 @@ export function useDeviceActions() {
         | DeviceOverview
         | DeviceSummary
         | Array<DeviceOverview | DeviceSummary>,
-      options?: {isSubDevice?: boolean; subDeviceOnly?: SubDeviceInfo},
+      options?: {
+        isSubDevice?: boolean;
+        subDeviceOnly?: SubDeviceInfo;
+        onSuccess?: () => void;
+      },
     ) => {
       const deviceList: Array<DeviceOverview | DeviceSummary> = Array.isArray(
         devices,
@@ -83,7 +93,7 @@ export function useDeviceActions() {
             subDevices: options?.subDeviceOnly
               ? [options.subDeviceOnly]
               : d.subDevices,
-          } as RemoteControlDeviceInfo;
+          };
         } else {
           const isTestbed =
             (d.types?.some((t) => t.type === 'TestbedDevice') ?? false) &&
@@ -96,14 +106,22 @@ export function useDeviceActions() {
             subDevices: options?.subDeviceOnly
               ? [options.subDeviceOnly]
               : d.subDevices,
-          } as RemoteControlDeviceInfo;
+          };
         }
       });
 
       remoteControlService
         .startRemoteControl(hostName, selectedDevices, !!options?.isSubDevice)
-        .pipe(takeUntilDestroyed(destroyRef))
-        .subscribe();
+        .pipe(
+          takeUntilDestroyed(destroyRef),
+          filter((result) => !!result),
+        )
+        .subscribe({
+          next: () => {
+            options?.onSuccess?.();
+          },
+          error: () => {},
+        });
     },
 
     /**
@@ -143,10 +161,7 @@ export function useDeviceActions() {
       hostName: string,
       params?: {deviceType?: string; requiredDimensions?: string},
     ) => {
-      if (!params || !params?.deviceType) {
-        console.log(
-          `needed params for flash device is missing! params: ${JSON.stringify(params)}`,
-        );
+      if (!params || !params.deviceType) {
         dialog.open(ConfirmDialog, {
           data: {
             title: 'Cannot start flashing',
@@ -184,11 +199,11 @@ export function useDeviceActions() {
           .pipe(
             takeUntilDestroyed(destroyRef),
             filter((result) => !!result),
-            tap(() => {
-              options?.onSuccess?.();
-            }),
           ),
       ).subscribe({
+        next: () => {
+          options.onSuccess?.();
+        },
         error: () => {},
       });
     },
@@ -208,13 +223,36 @@ export function useDeviceActions() {
         });
     },
 
+    /**
+     * Opens the configuration dialogs of the device.
+     *
+     * @param deviceId The ID of the device to configure.
+     * @param hostName The name of the host.
+     * @param hostIp The IP of the host.
+     * @param universe The universe of the device (optional).
+     * @param options Optional callbacks. `onSuccess` runs after a configuration
+     *     is saved, unless the caller is destroyed by then.
+     */
     configureDevice: (
       deviceId: string,
       hostName: string,
       hostIp: string,
       universe?: string,
+      options?: {onSuccess?: () => void},
     ) => {
-      actionService.configureDevice(deviceId, hostName, hostIp, universe);
+      const onSuccess = options?.onSuccess;
+      actionService.configureDevice(
+        deviceId,
+        hostName,
+        hostIp,
+        universe,
+        onSuccess &&
+          (() => {
+            if (!destroyed) {
+              onSuccess();
+            }
+          }),
+      );
     },
 
     /**
@@ -222,14 +260,22 @@ export function useDeviceActions() {
      *
      * @param deviceId The ID of the device to prepare.
      * @param hostName The name of the host.
+     * @param options Optional callbacks for the prepare action.
      */
-    prepareDevice: (deviceId: string, hostName: string) => {
+    prepareDevice: (
+      deviceId: string,
+      hostName: string,
+      options?: {onSuccess?: () => void},
+    ) => {
       runAction(
         'prepare',
         actionService
           .prepareDevice(deviceId, hostName)
           .pipe(takeUntilDestroyed(destroyRef)),
       ).subscribe({
+        next: () => {
+          options?.onSuccess?.();
+        },
         error: () => {},
       });
     },

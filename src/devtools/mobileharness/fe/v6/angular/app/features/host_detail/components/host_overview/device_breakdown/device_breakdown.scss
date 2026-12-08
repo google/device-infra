@@ -1,0 +1,155 @@
+@use '@angular/material' as mat;
+@use '../../../../../shared/styles/gm3';
+
+// Distinct shades within the amber and red families so neighboring categories
+// stay visually separate while keeping the hue of their health icon.
+// Transitioning is lighter than gm3.$warning so it stays distinct from error.
+$tone-transitioning: #b06000;
+$tone-recovering: #f0a030;
+$tone-blocked: #e8807a;
+
+// The gap between two segments of the bar, and the smallest gap between two
+// labels of the legend.
+$segment-gap: 2px;
+$label-gap: 16px;
+
+:host {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+  color: gm3.$on-surface;
+}
+
+.device-breakdown-empty {
+  color: gm3.$on-surface-variant;
+}
+
+// As tall as a breakdown with a one-line legend, so that the card keeps its
+// height when the devices arrive.
+.device-breakdown-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 72px;
+  color: gm3.$on-surface-variant;
+}
+
+// The colors of the progress bar in the Devices card.
+.device-breakdown-progress {
+  @include mat.progress-bar-overrides(
+    (
+      active-indicator-color: #1967d2,
+      track-color: #e8f0fe,
+    )
+  );
+}
+
+.device-breakdown-total {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.device-breakdown-bar {
+  display: flex;
+  gap: $segment-gap;
+  height: 8px;
+  border-radius: 9999px;
+  overflow: hidden;
+}
+
+// The template sets flex-grow to the count of the category.
+.device-breakdown-segment {
+  flex: 0 1 0;
+  min-width: 4px;
+  background-color: var(--device-breakdown-tone);
+}
+
+// The legend repeats the layout of the bar: each item shares its line in
+// proportion to its count, with the same gap, so that it starts under the left
+// edge of its segment. An item is never narrower than its label, so a label
+// that is wider than its segment takes room from its neighbors, and the items
+// wrap when they do not fit on one line.
+.device-breakdown-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px $segment-gap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+// The template sets flex-grow to the count of the category.
+.device-breakdown-item {
+  flex: 0 1 0;
+
+  &:not(:last-child) .device-breakdown-label {
+    margin-right: $label-gap - $segment-gap;
+  }
+}
+
+.device-breakdown-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  // Keeps the item as tall as its line, without room below the baseline.
+  vertical-align: top;
+  white-space: nowrap;
+
+  // A label takes keyboard focus so that its tooltip opens without a mouse.
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
+.device-breakdown-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background-color: var(--device-breakdown-tone);
+}
+
+.device-breakdown-count {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+// The color of a segment and of the dot of its legend item, by the presentation
+// intent of the category. Each intent keeps the color family of its icon on the
+// device page and in the Devices table, using a lighter shade for recovering
+// and blocked so neighboring segments stay easy to tell apart; an unspecified
+// intent uses neutral gray.
+.device-breakdown-segment,
+.device-breakdown-label {
+  --device-breakdown-tone: #{gm3.$outline};
+
+  &[data-ui-state='HEALTHY'] {
+    --device-breakdown-tone: #{gm3.$success};
+  }
+
+  &[data-ui-state='BUSY'] {
+    --device-breakdown-tone: #{gm3.$primary};
+  }
+
+  &[data-ui-state='TRANSITIONING'] {
+    --device-breakdown-tone: #{$tone-transitioning};
+  }
+
+  &[data-ui-state='RECOVERING'] {
+    --device-breakdown-tone: #{$tone-recovering};
+  }
+
+  &[data-ui-state='ERROR'] {
+    --device-breakdown-tone: #{gm3.$error};
+  }
+
+  &[data-ui-state='BLOCKED'] {
+    --device-breakdown-tone: #{$tone-blocked};
+  }
+}

@@ -9,6 +9,11 @@ import {
   DEVICE_SERVICE,
   DeviceService,
 } from '../../core/services/device/device_service';
+import {Environment} from '../../core/services/environment';
+import {DeviceConfig} from '../../features/device_detail/components/device_config/device_config';
+import {DeviceEmpty} from '../../features/device_detail/components/device_config/device_empty/device_empty';
+import {DeviceSettings} from '../../features/device_detail/components/device_config/device_settings/device_settings';
+import {DeviceWizard} from '../../features/device_detail/components/device_config/device_wizard/device_wizard';
 import {FlashDialog} from '../../features/device_detail/components/flash_dialog/flash_dialog';
 import {LogcatLinkDialog} from '../../features/device_detail/components/logcat_link_dialog/logcat_link_dialog';
 import {QuarantineDialog} from '../../features/device_detail/components/quarantine_dialog/quarantine_dialog';
@@ -25,6 +30,7 @@ describe('DeviceActionService', () => {
   let deviceServiceSpy: jasmine.SpyObj<DeviceService>;
   let dialogSpy: jasmine.SpyObj<MatDialog>;
   let snackBarSpy: jasmine.SpyObj<SnackBarService>;
+  let environmentSpy: jasmine.SpyObj<Environment>;
   let mockSnackBarRef: jasmine.SpyObj<MatSnackBarRef<SnackBar>>;
 
   beforeEach(() => {
@@ -42,6 +48,8 @@ describe('DeviceActionService', () => {
       'showError',
       'showInProgress',
     ]);
+    environmentSpy = jasmine.createSpyObj('Environment', ['isGoogleInternal']);
+    environmentSpy.isGoogleInternal.and.returnValue(true);
     mockSnackBarRef = jasmine.createSpyObj('MatSnackBarRef', ['dismiss']);
     snackBarSpy.showInProgress.and.returnValue(mockSnackBarRef);
 
@@ -51,6 +59,7 @@ describe('DeviceActionService', () => {
         {provide: DEVICE_SERVICE, useValue: deviceServiceSpy},
         {provide: MatDialog, useValue: dialogSpy},
         {provide: SnackBarService, useValue: snackBarSpy},
+        {provide: Environment, useValue: environmentSpy},
       ],
     });
 
@@ -577,6 +586,240 @@ describe('DeviceActionService', () => {
             errorMessage: 'RPC Failure',
             errorDetails: 'mock stack trace',
             errorTitle: 'Failed to get logcat',
+          },
+        }),
+      );
+    });
+  });
+
+  describe('configureDevice', () => {
+    it('does not open a follow-up dialog when DeviceConfig closes without a result', () => {
+      const configDialogRef = jasmine.createSpyObj('MatDialogRef', [
+        'afterClosed',
+      ]);
+      configDialogRef.afterClosed.and.returnValue(of(undefined));
+      dialogSpy.open.and.returnValue(configDialogRef);
+      const onSuccess = jasmine.createSpy('onSuccess');
+
+      service.configureDevice(
+        'device-1',
+        'test-host',
+        '1.2.3.4',
+        'default',
+        onSuccess,
+      );
+
+      expect(dialogSpy.open).toHaveBeenCalledTimes(1);
+      expect(dialogSpy.open).toHaveBeenCalledWith(
+        DeviceConfig,
+        jasmine.objectContaining({
+          data: {
+            deviceId: 'device-1',
+            hostName: 'test-host',
+            hostIp: '1.2.3.4',
+            universe: 'default',
+            onSuccess,
+          },
+        }),
+      );
+    });
+
+    it('opens DeviceWizard with onSuccess when DeviceConfig returns new in internal env', () => {
+      environmentSpy.isGoogleInternal.and.returnValue(true);
+      const configDialogRef = jasmine.createSpyObj('MatDialogRef', [
+        'afterClosed',
+      ]);
+      configDialogRef.afterClosed.and.returnValue(
+        of({
+          action: 'new',
+          deviceId: 'device-1',
+          config: null,
+          universe: 'default',
+        }),
+      );
+      dialogSpy.open.and.returnValue(configDialogRef);
+      const onSuccess = jasmine.createSpy('onSuccess');
+
+      service.configureDevice(
+        'device-1',
+        'test-host',
+        '1.2.3.4',
+        'default',
+        onSuccess,
+      );
+
+      expect(dialogSpy.open).toHaveBeenCalledWith(
+        DeviceWizard,
+        jasmine.objectContaining({
+          data: {
+            source: 'new',
+            deviceId: 'device-1',
+            config: null,
+            hostName: 'test-host',
+            universe: 'default',
+            onSuccess,
+          },
+        }),
+      );
+    });
+
+    it('opens DeviceWizard with onSuccess when DeviceConfig returns copy', () => {
+      environmentSpy.isGoogleInternal.and.returnValue(false);
+      const configDialogRef = jasmine.createSpyObj('MatDialogRef', [
+        'afterClosed',
+      ]);
+      configDialogRef.afterClosed.and.returnValue(
+        of({
+          action: 'copy',
+          deviceId: 'device-1',
+          config: null,
+          universe: 'default',
+        }),
+      );
+      dialogSpy.open.and.returnValue(configDialogRef);
+      const onSuccess = jasmine.createSpy('onSuccess');
+
+      service.configureDevice(
+        'device-1',
+        'test-host',
+        '1.2.3.4',
+        'default',
+        onSuccess,
+      );
+
+      expect(dialogSpy.open).toHaveBeenCalledWith(
+        DeviceWizard,
+        jasmine.objectContaining({
+          data: {
+            source: 'copy',
+            deviceId: 'device-1',
+            config: null,
+            hostName: 'test-host',
+            universe: 'default',
+            onSuccess,
+          },
+        }),
+      );
+    });
+
+    it('opens DeviceSettings with onSuccess for new in non-internal env and handles reset', () => {
+      environmentSpy.isGoogleInternal.and.returnValue(false);
+      const configDialogRef = jasmine.createSpyObj('MatDialogRef', [
+        'afterClosed',
+      ]);
+      configDialogRef.afterClosed.and.returnValue(
+        of({
+          action: 'new',
+          deviceId: 'device-1',
+          config: null,
+          universe: 'default',
+        }),
+      );
+      const settingsDialogRef = jasmine.createSpyObj('MatDialogRef', [
+        'afterClosed',
+      ]);
+      settingsDialogRef.afterClosed.and.returnValue(
+        of({action: 'reset', deviceId: 'device-1', universe: 'default'}),
+      );
+      const emptyDialogRef = jasmine.createSpyObj('MatDialogRef', [
+        'afterClosed',
+      ]);
+      emptyDialogRef.afterClosed.and.returnValue(of(undefined));
+      dialogSpy.open.and.returnValues(
+        configDialogRef,
+        settingsDialogRef,
+        emptyDialogRef,
+      );
+      const onSuccess = jasmine.createSpy('onSuccess');
+
+      service.configureDevice(
+        'device-1',
+        'test-host',
+        '1.2.3.4',
+        'default',
+        onSuccess,
+      );
+
+      expect(dialogSpy.open).toHaveBeenCalledWith(
+        DeviceSettings,
+        jasmine.objectContaining({
+          data: {
+            deviceId: 'device-1',
+            config: null,
+            hostName: 'test-host',
+            universe: 'default',
+            onSuccess,
+          },
+        }),
+      );
+      expect(dialogSpy.open).toHaveBeenCalledWith(
+        DeviceEmpty,
+        jasmine.objectContaining({
+          data: jasmine.objectContaining({
+            deviceId: 'device-1',
+            hostName: 'test-host',
+            hostIp: '1.2.3.4',
+            universe: 'default',
+          }),
+        }),
+      );
+    });
+
+    it('forwards onSuccess through resetConfiguration to DeviceWizard', () => {
+      environmentSpy.isGoogleInternal.and.returnValue(true);
+      const configDialogRef = jasmine.createSpyObj('MatDialogRef', [
+        'afterClosed',
+      ]);
+      configDialogRef.afterClosed.and.returnValue(
+        of({action: 'reset', deviceId: 'device-1', universe: 'default'}),
+      );
+      const emptyDialogRef = jasmine.createSpyObj('MatDialogRef', [
+        'afterClosed',
+      ]);
+      emptyDialogRef.afterClosed.and.returnValue(
+        of({
+          action: 'copy',
+          deviceId: 'device-1',
+          config: null,
+          universe: 'default',
+        }),
+      );
+      dialogSpy.open.and.returnValues(
+        configDialogRef,
+        emptyDialogRef,
+        jasmine.createSpyObj('MatDialogRef', ['afterClosed']),
+      );
+      const onSuccess = jasmine.createSpy('onSuccess');
+
+      service.configureDevice(
+        'device-1',
+        'test-host',
+        '1.2.3.4',
+        'default',
+        onSuccess,
+      );
+
+      expect(dialogSpy.open).toHaveBeenCalledWith(
+        DeviceEmpty,
+        jasmine.objectContaining({
+          data: jasmine.objectContaining({
+            deviceId: 'device-1',
+            hostName: 'test-host',
+            hostIp: '1.2.3.4',
+            universe: 'default',
+          }),
+        }),
+      );
+      expect(dialogSpy.open).toHaveBeenCalledWith(
+        DeviceWizard,
+        jasmine.objectContaining({
+          data: {
+            source: 'copy',
+            deviceId: 'device-1',
+            config: null,
+            hostName: 'test-host',
+            universe: 'default',
+            onSuccess,
           },
         }),
       );

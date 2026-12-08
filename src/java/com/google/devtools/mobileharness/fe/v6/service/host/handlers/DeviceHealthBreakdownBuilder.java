@@ -1,0 +1,107 @@
+/*
+ * Copyright 2022 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.google.devtools.mobileharness.fe.v6.service.host.handlers;
+
+import com.google.common.collect.EnumMultiset;
+import com.google.common.collect.Multiset;
+import com.google.devtools.mobileharness.api.model.proto.Device.DeviceStatus;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
+import com.google.devtools.mobileharness.fe.v6.service.device.util.DeviceHealth;
+import com.google.devtools.mobileharness.fe.v6.service.proto.device.UiState;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.DeviceHealthBreakdown;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+/** Builder for {@link DeviceHealthBreakdown}. */
+@Singleton
+public final class DeviceHealthBreakdownBuilder {
+
+  /** Health buckets in display order with their label and UI state. */
+  private enum HealthBucket {
+    IN_SERVICE("In Service", UiState.HEALTHY),
+    IN_TRANSITION("In Transition", UiState.TRANSITIONING),
+    IN_AUTO_RECOVERY(DeviceHealth.TITLE_IN_AUTO_RECOVERY, UiState.RECOVERING),
+    NEEDS_MANUAL_REPAIR(DeviceHealth.TITLE_NEEDS_MANUAL_REPAIR, UiState.ERROR),
+    QUARANTINED(DeviceHealth.TITLE_QUARANTINED, UiState.BLOCKED),
+    UNKNOWN(DeviceHealth.TITLE_UNKNOWN, UiState.UI_STATE_UNSPECIFIED);
+
+    final String title;
+    final UiState uiState;
+
+    HealthBucket(String title, UiState uiState) {
+      this.title = title;
+      this.uiState = uiState;
+    }
+  }
+
+  @Inject
+  DeviceHealthBreakdownBuilder() {}
+
+  /**
+   * Builds the {@link DeviceHealthBreakdown} of a host's devices, listing only categories that have
+   * devices in display order.
+   */
+  public DeviceHealthBreakdown build(List<DeviceInfo> deviceInfos) {
+    int total = deviceInfos.size();
+    if (total == 0) {
+      return DeviceHealthBreakdown.getDefaultInstance();
+    }
+
+    Map<HealthBucket, EnumMultiset<DeviceStatus>> countsByBucket =
+        new EnumMap<>(HealthBucket.class);
+    for (DeviceInfo deviceInfo : deviceInfos) {
+      HealthBucket bucket = healthBucketOf(DeviceHealth.of(deviceInfo).state());
+      countsByBucket
+          .computeIfAbsent(bucket, k -> EnumMultiset.create(DeviceStatus.class))
+          .add(deviceInfo.getDeviceStatus());
+    }
+
+    DeviceHealthBreakdown.Builder builder = DeviceHealthBreakdown.newBuilder().setTotal(total);
+    for (Map.Entry<HealthBucket, EnumMultiset<DeviceStatus>> entry : countsByBucket.entrySet()) {
+      builder.addBuckets(buildBucket(entry.getKey(), entry.getValue(), total));
+    }
+    return builder.build();
+  }
+
+  private static HealthBucket healthBucketOf(DeviceHealth.State state) {
+    return switch (state) {
+      case IN_SERVICE_IDLE, IN_SERVICE_BUSY -> HealthBucket.IN_SERVICE;
+      case IN_TRANSITION -> HealthBucket.IN_TRANSITION;
+      case AUTO_RECOVERY -> HealthBucket.IN_AUTO_RECOVERY;
+      case NEEDS_MANUAL_REPAIR -> HealthBucket.NEEDS_MANUAL_REPAIR;
+      case QUARANTINED -> HealthBucket.QUARANTINED;
+      case UNKNOWN -> HealthBucket.UNKNOWN;
+    };
+  }
+
+  private static DeviceHealthBreakdown.Bucket buildBucket(
+      HealthBucket bucket, Multiset<DeviceStatus> statusCounts, int total) {
+    int count = statusCounts.size();
+    DeviceHealthBreakdown.Bucket.Builder builder =
+        DeviceHealthBreakdown.Bucket.newBuilder().setTitle(bucket.title).setUiState(bucket.uiState);
+    for (Multiset.Entry<DeviceStatus> entry : statusCounts.entrySet()) {
+      builder.addStatusBreakdown(
+          DeviceHealthBreakdown.StatusBreakdown.newBuilder()
+              .setStatus(entry.getElement().name())
+              .setCount(entry.getCount()));
+    }
+    return builder.setCount(count).setPercent(100.0f * count / total).build();
+  }
+}

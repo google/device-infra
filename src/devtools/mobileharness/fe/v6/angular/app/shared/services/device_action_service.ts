@@ -22,7 +22,10 @@ import {Environment} from '../../core/services/environment';
 import {DeviceConfig} from '../../features/device_detail/components/device_config/device_config';
 import {DeviceEmpty} from '../../features/device_detail/components/device_config/device_empty/device_empty';
 import {DeviceSettings} from '../../features/device_detail/components/device_config/device_settings/device_settings';
-import {DeviceWizard} from '../../features/device_detail/components/device_config/device_wizard/device_wizard';
+import {
+  DeviceWizard,
+  type DeviceWizardDialogData,
+} from '../../features/device_detail/components/device_config/device_wizard/device_wizard';
 import {FlashDialog} from '../../features/device_detail/components/flash_dialog/flash_dialog';
 import {LogcatLinkDialog} from '../../features/device_detail/components/logcat_link_dialog/logcat_link_dialog';
 import {QuarantineDialog} from '../../features/device_detail/components/quarantine_dialog/quarantine_dialog';
@@ -255,9 +258,10 @@ export class DeviceActionService {
     hostName: string,
     hostIp: string,
     universe?: string,
+    onSuccess?: () => void,
   ): void {
     const dialogRef = this.dialog.open(DeviceConfig, {
-      data: {deviceId, hostName, hostIp, universe},
+      data: {deviceId, hostName, hostIp, universe, onSuccess},
       autoFocus: false,
     });
 
@@ -275,6 +279,7 @@ export class DeviceActionService {
             hostName,
             hostIp,
             result.universe,
+            onSuccess,
           );
           return;
         }
@@ -286,15 +291,17 @@ export class DeviceActionService {
           hostName,
           hostIp,
           result.universe,
+          onSuccess,
         );
       });
   }
 
-  resetConfiguration(
+  private resetConfiguration(
     deviceId: string,
     hostName: string,
     hostIp: string,
     universe?: string,
+    onSuccess?: () => void,
   ) {
     this.dialog
       .open(DeviceEmpty, {
@@ -322,27 +329,43 @@ export class DeviceActionService {
           hostName,
           hostIp,
           result.universe,
+          onSuccess,
         );
       });
   }
 
-  createOrCopyConfiguration(
+  private createOrCopyConfiguration(
     action: string,
     deviceId: string,
     config: DeviceConfigModel | null,
     hostName: string,
     hostIp: string,
     universe?: string,
+    onSuccess?: () => void,
   ) {
     if (
       (this.environment.isGoogleInternal() && action === 'new') ||
       action === 'copy'
     ) {
-      this.openDeviceWizard(action, deviceId, config, hostName, universe);
+      this.openDeviceWizard(
+        action,
+        deviceId,
+        config,
+        hostName,
+        universe,
+        onSuccess,
+      );
     }
 
     if (!this.environment.isGoogleInternal() && action === 'new') {
-      this.openDeviceSettings(deviceId, config, hostName, hostIp, universe);
+      this.openDeviceSettings(
+        deviceId,
+        config,
+        hostName,
+        hostIp,
+        universe,
+        onSuccess,
+      );
     }
   }
 
@@ -353,16 +376,18 @@ export class DeviceActionService {
    * @param config The device configuration model or null.
    * @param hostName The name of the host.
    * @param universe The universe (optional).
+   * @param onSuccess Callback invoked after configuration is saved (optional).
    */
-  openDeviceWizard(
+  private openDeviceWizard(
     action: string,
     deviceId: string,
     config: DeviceConfigModel | null,
     hostName: string,
     universe?: string,
+    onSuccess?: () => void,
   ) {
-    this.dialog.open(DeviceWizard, {
-      data: {source: action, deviceId, config, hostName, universe},
+    this.dialog.open<DeviceWizard, DeviceWizardDialogData>(DeviceWizard, {
+      data: {source: action, deviceId, config, hostName, universe, onSuccess},
       autoFocus: false,
     });
   }
@@ -374,16 +399,18 @@ export class DeviceActionService {
    * @param hostName The name of the host.
    * @param hostIp The IP of the host.
    * @param universe The universe (optional).
+   * @param onSuccess Callback invoked after configuration is saved (optional).
    */
-  openDeviceSettings(
+  private openDeviceSettings(
     deviceId: string,
     config: DeviceConfigModel | null,
     hostName: string,
     hostIp: string,
     universe?: string,
+    onSuccess?: () => void,
   ) {
     const dialogRef = this.dialog.open(DeviceSettings, {
-      data: {deviceId, config, hostName, universe},
+      data: {deviceId, config, hostName, universe, onSuccess},
       autoFocus: false,
     });
 
@@ -400,6 +427,7 @@ export class DeviceActionService {
             hostName,
             hostIp,
             result.universe,
+            onSuccess,
           );
         }
       });
@@ -439,10 +467,9 @@ export class DeviceActionService {
         return this.deviceService.prepareDevice(deviceId, hostName);
       }),
       tap(() => {
-        // It may take around 10 minutes for the device to be prepared.
-        // But when we show this snackbar, device preparation is still in progress,
-        // so there is no need to refresh the device status, and we can NOT tell the user
-        // that the device is prepared successfully yet. Thus we use the following message.
+        // Device preparation runs asynchronously on the backend (often ~10
+        // minutes), so notify the user that preparation is in progress rather
+        // than complete; callers can still refresh via the returned observable.
         this.snackBar.showSuccess(
           `Device ${deviceId} preparation is in progress. It may take several minutes to take effect on the UI side.`,
         );
