@@ -38,9 +38,11 @@ java_test(
     name = "LocalFileUtilTest",
     srcs = ["LocalFileUtilTest.java"],
     deps = [
+        "//src/java/com/google/devtools/mobileharness/api/model/error",
         "//src/java/com/google/devtools/mobileharness/shared/util/command",
         "//src/java/com/google/devtools/mobileharness/shared/util/file/local",
         "//src/javatests/com/google/devtools/mobileharness/builddefs:truth",
+        "@maven//:com_google_errorprone_error_prone_annotations",
         "@maven//:junit_junit",
     ],
 )
