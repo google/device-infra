@@ -12,6 +12,7 @@ import {
   DimensionKeySuggestion,
 } from '../../../core/models/device_config_models';
 import {Row} from '../../../core/models/search';
+import {formatPlural} from '../../../shared/utils/plural_utils';
 import {BulkConfigReviewSummary} from '../models/bulk_config_models';
 
 /** Scans a search result row's cells to extract the primary deviceId, hostName, and universe. */
@@ -66,11 +67,6 @@ export function getDeviceTargetKey(
   return universe ? `${baseKey}@@${universe}` : baseKey;
 }
 
-/** Formats a device count with locale-aware grouping and pluralization (e.g. '1 device', '1,200 devices'). */
-export function formatDeviceCount(count: number): string {
-  return `${count.toLocaleString()} ${count === 1 ? 'device' : 'devices'}`;
-}
-
 /** Formats badge text indicating how many selected devices have a dimension configured. */
 export function formatCurrentSelectionBadge(
   count: number | undefined,
@@ -80,7 +76,7 @@ export function formatCurrentSelectionBadge(
   if (count === totalSelected && totalSelected > 1) {
     return `Configured on all ${totalSelected} selected`;
   }
-  return `Configured on ${formatDeviceCount(count)} selected`;
+  return `Configured on ${formatPlural(count, 'device')} selected`;
 }
 
 /** Resolves the dialog headline across terminal apply states and active step phases. */
@@ -120,16 +116,16 @@ export function formatNothingToUpdateMessage(
   if (same > 0 && skipped === 0) {
     return same === 1
       ? `The selected device ${allMatchPhrase.singular}. No update is needed.`
-      : `All ${formatDeviceCount(same)} ${allMatchPhrase.plural}. No update is needed.`;
+      : `All ${formatPlural(same, 'device')} ${allMatchPhrase.plural}. No update is needed.`;
   }
   if (same > 0 && skipped > 0) {
     const matchVerb = same === 1 ? 'matches' : 'match';
     const readOnlyVerb = skipped === 1 ? 'is' : 'are';
-    return `${formatDeviceCount(same)} already ${matchVerb} this ${targetLabel} and ${formatDeviceCount(skipped)} ${readOnlyVerb} read-only. No devices can be updated.`;
+    return `${formatPlural(same, 'device')} already ${matchVerb} this ${targetLabel} and ${formatPlural(skipped, 'device')} ${readOnlyVerb} read-only. No devices can be updated.`;
   }
   return skipped === 1
     ? 'The selected device is read-only and cannot be updated.'
-    : `All ${formatDeviceCount(skipped)} are read-only and cannot be updated.`;
+    : `All ${formatPlural(skipped, 'device')} are read-only and cannot be updated.`;
 }
 
 /**
@@ -144,10 +140,10 @@ export function formatSuccessSupportText(summary: {
   const {alreadyMatchCount: same, readOnlyCount: skipped} = summary;
   const extraNotes: string[] = [];
   if (same > 0) {
-    extraNotes.push(`${formatDeviceCount(same)} already matched`);
+    extraNotes.push(`${formatPlural(same, 'device')} already matched`);
   }
   if (skipped > 0) {
-    extraNotes.push(`${formatDeviceCount(skipped)} read-only`);
+    extraNotes.push(`${formatPlural(skipped, 'device')} read-only`);
   }
   return extraNotes.length > 0 ? `${extraNotes.join('; ')}.` : '';
 }
@@ -225,7 +221,7 @@ export function filterCandidateDimensionKeys(
     : candidates;
   return matched.slice(0, 50).map((c) => ({
     ...c,
-    fleetSupportText: `${formatDeviceCount(c.fleetDeviceCount ?? 0)} in fleet`,
+    fleetSupportText: `${formatPlural(c.fleetDeviceCount ?? 0, 'device')} in fleet`,
     badge: formatCurrentSelectionBadge(c.selectedDeviceCount, totalSelected),
     isActive: c.dimensionName === query,
   }));
@@ -244,7 +240,7 @@ export function buildDimensionSuggestionRows(
     const canonKey = canonicalizeValueSet(sug.values);
     return {
       ...sug,
-      fleetSupportText: `${formatDeviceCount(sug.deviceCount ?? 0)} in fleet`,
+      fleetSupportText: `${formatPlural(sug.deviceCount ?? 0, 'device')} in fleet`,
       canonKey,
       isActive: canonKey === targetCanon,
     };
@@ -267,7 +263,7 @@ export function filterCandidateWifiOptions(
     wifi: c.wifi,
     subtitle:
       c.fleetInUse?.deviceCount != null
-        ? `${formatDeviceCount(c.fleetInUse.deviceCount)} in fleet`
+        ? `${formatPlural(c.fleetInUse.deviceCount, 'device')} in fleet`
         : c.curatedPreset
           ? 'Preset network'
           : '',
@@ -305,11 +301,11 @@ export function computeBulkReviewSummary(
 
   return {
     willUpdateCount,
-    willUpdateLabel: formatDeviceCount(willUpdateCount),
+    willUpdateLabel: formatPlural(willUpdateCount, 'device'),
     alreadyMatchCount,
-    alreadyMatchLabel: formatDeviceCount(alreadyMatchCount),
+    alreadyMatchLabel: formatPlural(alreadyMatchCount, 'device'),
     readOnlyCount,
-    readOnlyLabel: formatDeviceCount(readOnlyCount),
+    readOnlyLabel: formatPlural(readOnlyCount, 'device'),
   };
 }
 

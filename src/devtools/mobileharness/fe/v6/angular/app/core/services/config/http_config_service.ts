@@ -5,6 +5,8 @@ import {map} from 'rxjs/operators';
 
 import {APP_DATA, AppData} from '../../models/app_data';
 import {
+  ApplyDeviceConfigTemplateRequest,
+  ApplyDeviceConfigTemplateResponse,
   BatchGetDeviceDimensionConfigsRequest,
   BatchGetDeviceDimensionConfigsResponse,
   BatchGetDeviceWifiConfigsRequest,
@@ -20,6 +22,9 @@ import {
   GetBatchConfigOptionsRequest,
   GetBatchConfigOptionsResponse,
   GetDeviceConfigResult,
+  GetDeviceConfigTemplateDriftRequest,
+  GetDeviceConfigTemplateDriftResponse,
+  GetDeviceConfigTemplateResponse,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
   GetRecommendedWifiResponse,
@@ -28,6 +33,8 @@ import {
   RecommendedWifi,
   UpdateDeviceConfigRequest,
   UpdateDeviceConfigResult,
+  UpdateDeviceConfigTemplateRequest,
+  UpdateDeviceConfigTemplateResponse,
 } from '../../models/device_config_models';
 import {
   CheckHostConfigPermissionResult,
@@ -184,6 +191,42 @@ export class HttpConfigService extends ConfigService {
       request,
     );
   }
+
+  // ===== Device Config Template Methods (ATS only) =====
+
+  override getDeviceConfigTemplate(): Observable<GetDeviceConfigTemplateResponse> {
+    return this.http.get<GetDeviceConfigTemplateResponse>(
+      `${this.apiUrl}/configs/device-template`,
+    );
+  }
+
+  override updateDeviceConfigTemplate(
+    request: UpdateDeviceConfigTemplateRequest,
+  ): Observable<UpdateDeviceConfigTemplateResponse> {
+    return this.http.post<UpdateDeviceConfigTemplateResponse>(
+      `${this.apiUrl}/configs/device-template:update`,
+      request,
+    );
+  }
+
+  override getDeviceConfigTemplateDrift(
+    request: GetDeviceConfigTemplateDriftRequest,
+  ): Observable<GetDeviceConfigTemplateDriftResponse> {
+    return this.http.post<GetDeviceConfigTemplateDriftResponse>(
+      `${this.apiUrl}/configs/device-template:drift`,
+      request,
+    );
+  }
+
+  override applyDeviceConfigTemplate(
+    request: ApplyDeviceConfigTemplateRequest,
+  ): Observable<ApplyDeviceConfigTemplateResponse> {
+    return this.http.post<ApplyDeviceConfigTemplateResponse>(
+      `${this.apiUrl}/configs/device-template:apply`,
+      request,
+    );
+  }
+
   // ===== Host Config Methods =====
 
   override getHostDefaultDeviceConfig(
