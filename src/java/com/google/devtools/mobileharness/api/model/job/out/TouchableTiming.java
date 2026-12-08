@@ -17,10 +17,13 @@
 package com.google.devtools.mobileharness.api.model.job.out;
 
 import static com.google.common.base.Preconditions.checkNotNull;
+import static java.util.Comparator.naturalOrder;
 
 import com.google.devtools.mobileharness.service.moss.proto.Result.TimeDetail;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Optional;
+import java.util.stream.Stream;
 
 /** Timing that supports setting and getting last modified time of job/test. */
 public class TouchableTiming extends Timing implements Cloneable {
@@ -67,9 +70,20 @@ public class TouchableTiming extends Timing implements Cloneable {
     this.modifyTime = other.modifyTime;
   }
 
-  /** Returns the time of the last modification. */
+  /**
+   * Returns the time of the last modification, or null if none is known. It is never before the
+   * start or end time: those may come from a clock ahead of the one read on a modification.
+   */
   public Instant getModifyTime() {
-    return modifyTime;
+    Instant modifyTime = this.modifyTime;
+    if (modifyTime == null) {
+      return null;
+    }
+    return Stream.of(getStartTime(), getEndTime())
+        .flatMap(Optional::stream)
+        .filter(modifyTime::isBefore)
+        .max(naturalOrder())
+        .orElse(modifyTime);
   }
 
   /**
@@ -117,11 +131,11 @@ public class TouchableTiming extends Timing implements Cloneable {
   /**
    * Updates the modify time to now.
    *
-   * @return the modified time after the update, which is the current time
+   * @return the modified time after the update
    */
   public Instant touch() {
     modifyTime = getClock().instant();
-    return modifyTime;
+    return getModifyTime();
   }
 
   /** Sets the last modification time. */
