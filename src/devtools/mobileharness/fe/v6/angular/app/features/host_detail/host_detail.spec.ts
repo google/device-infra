@@ -10,6 +10,7 @@ import {
 import {BehaviorSubject, Observable, of, Subject, throwError} from 'rxjs';
 import {APP_DATA} from '../../core/models/app_data';
 import {
+  DeviceSummary,
   GetHostDeviceSummariesResponse,
   HostOverviewPageData,
 } from '../../core/models/host_overview';
@@ -212,7 +213,6 @@ describe('HostDetail Component', () => {
       'host-a-1.example.com',
     );
   });
-
   it('cancels the previous host overview request when navigating to another host', () => {
     let firstOverviewUnsubscribed = false;
     spyOn(hostService, 'getHostOverview').and.callFake((hostName) => {
@@ -449,5 +449,413 @@ describe('HostDetail Component', () => {
     fixture.detectChanges();
 
     expect(snackBarRef.dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  function createMockDeviceSummary(id: string): DeviceSummary {
+    return {
+      id,
+      healthState: {
+        health: 'IN_SERVICE_IDLE',
+        title: 'In Service (Idle)',
+        tooltip: 'Healthy',
+      },
+      types: [{type: 'AndroidRealDevice', isAbnormal: false}],
+      deviceStatus: {status: 'IDLE', isCritical: false},
+      label: '',
+      requiredDims: '',
+      model: 'Pixel 9',
+      version: '16',
+    };
+  }
+
+  it('fetches device summaries in parallel with host overview without duplicate calls', async () => {
+    const overviewSubject = new Subject<HostOverviewPageData>();
+    const deviceSummariesSubject =
+      new Subject<GetHostDeviceSummariesResponse>();
+    const overviewSpy = spyOn(hostService, 'getHostOverview').and.returnValue(
+      overviewSubject,
+    );
+    const devicesSpy = spyOn(
+      hostService,
+      'getHostDeviceSummaries',
+    ).and.returnValue(deviceSummariesSubject);
+
+    fixture.detectChanges();
+
+    expect(overviewSpy).toHaveBeenCalledOnceWith('host-a-1.example.com');
+    expect(devicesSpy).toHaveBeenCalledOnceWith('host-a-1.example.com');
+
+    // Device summaries resolve before host overview completes.
+    deviceSummariesSubject.next({
+      deviceSummaries: [createMockDeviceSummary('device-parallel-1')],
+    });
+    deviceSummariesSubject.complete();
+
+    overviewSubject.next(createMockPageData(false));
+    overviewSubject.complete();
+    await detectChangesAndFlush(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(devicesSpy).toHaveBeenCalledTimes(1);
+    expect(compiled.querySelector('.device-loading-bar')).toBeNull();
+    expect(compiled.textContent).toContain('device-parallel-1');
+  });
+
+  it('renders host overview immediately while device summaries are still loading', async () => {
+    const overviewSubject = new Subject<HostOverviewPageData>();
+    const deviceSummariesSubject =
+      new Subject<GetHostDeviceSummariesResponse>();
+    spyOn(hostService, 'getHostOverview').and.returnValue(overviewSubject);
+    spyOn(hostService, 'getHostDeviceSummaries').and.returnValue(
+      deviceSummariesSubject,
+    );
+
+    fixture.detectChanges();
+
+    overviewSubject.next(createMockPageData(false));
+    overviewSubject.complete();
+    await detectChangesAndFlush(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('.host-title')?.textContent).toContain(
+      'host-a-1.example.com',
+    );
+    expect(compiled.querySelector('.device-loading-bar')).not.toBeNull();
+
+    deviceSummariesSubject.next({
+      deviceSummaries: [createMockDeviceSummary('device-delayed-1')],
+    });
+    deviceSummariesSubject.complete();
+    await detectChangesAndFlush(fixture);
+
+    expect(compiled.querySelector('.device-loading-bar')).toBeNull();
+    expect(compiled.textContent).toContain('device-delayed-1');
+  });
+
+  it('keeps host overview rendered and shows an error when device summaries fail', async () => {
+    const overviewSubject = new Subject<HostOverviewPageData>();
+    const deviceSummariesSubject =
+      new Subject<GetHostDeviceSummariesResponse>();
+    spyOn(hostService, 'getHostOverview').and.returnValue(overviewSubject);
+    spyOn(hostService, 'getHostDeviceSummaries').and.returnValue(
+      deviceSummariesSubject,
+    );
+
+    fixture.detectChanges();
+
+    deviceSummariesSubject.error(new Error('backend unavailable'));
+    overviewSubject.next(createMockPageData(false));
+    overviewSubject.complete();
+    await detectChangesAndFlush(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('.host-title')?.textContent).toContain(
+      'host-a-1.example.com',
+    );
+    expect(mockSnackBarService.showError).toHaveBeenCalledWith(
+      'Failed to load devices: backend unavailable',
+    );
+  });
+
+  it('cancels the in-flight device summaries request when host overview fails', async () => {
+    let deviceRequestUnsubscribed = false;
+    spyOn(hostService, 'getHostOverview').and.returnValue(
+      throwError(() => new Error('host not found')),
+    );
+    spyOn(hostService, 'getHostDeviceSummaries').and.returnValue(
+      new Observable<GetHostDeviceSummariesResponse>(() => () => {
+        deviceRequestUnsubscribed = true;
+      }),
+    );
+
+    await detectChangesAndFlush(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(deviceRequestUnsubscribed).toBeTrue();
+    expect(compiled.textContent).toContain('host not found');
+  });
+
+  it('refetches host overview and device summaries in parallel on triggerRefresh', async () => {
+    const refreshSnackBarRef = jasmine.createSpyObj<
+      ReturnType<SnackBarService['showInProgress']>
+    >('MatSnackBarRef', ['dismiss']);
+    mockSnackBarService.showInProgress.and.returnValue(refreshSnackBarRef);
+    const overviewSubjects = [
+      new Subject<HostOverviewPageData>(),
+      new Subject<HostOverviewPageData>(),
+    ];
+    const deviceSubjects = [
+      new Subject<GetHostDeviceSummariesResponse>(),
+      new Subject<GetHostDeviceSummariesResponse>(),
+    ];
+    let overviewCalls = 0;
+    let deviceCalls = 0;
+
+    spyOn(hostService, 'getHostOverview').and.callFake(
+      () => overviewSubjects[overviewCalls++],
+    );
+    spyOn(hostService, 'getHostDeviceSummaries').and.callFake(
+      () => deviceSubjects[deviceCalls++],
+    );
+
+    fixture.detectChanges();
+    deviceSubjects[0].next({
+      deviceSummaries: [createMockDeviceSummary('device-v1')],
+    });
+    deviceSubjects[0].complete();
+    overviewSubjects[0].next(createMockPageData(false));
+    overviewSubjects[0].complete();
+    await detectChangesAndFlush(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.textContent).toContain('device-v1');
+
+    jasmine.clock().tick(1000);
+    component.triggerRefresh();
+    fixture.detectChanges();
+
+    expect(overviewCalls).toBe(2);
+    expect(deviceCalls).toBe(2);
+
+    deviceSubjects[1].next({
+      deviceSummaries: [createMockDeviceSummary('device-v2')],
+    });
+    deviceSubjects[1].complete();
+    overviewSubjects[1].next(createMockPageData(false));
+    overviewSubjects[1].complete();
+    await detectChangesAndFlush(fixture);
+
+    expect(deviceCalls).toBe(2);
+    expect(refreshSnackBarRef.dismiss).toHaveBeenCalled();
+    expect(mockSnackBarService.showSuccess).toHaveBeenCalledWith(
+      'Host data refreshed.',
+    );
+    expect(compiled.textContent).toContain('device-v2');
+    expect(compiled.textContent).not.toContain('device-v1');
+  });
+
+  it('dismisses refresh snackbar and keeps existing devices when refresh overview fails', async () => {
+    const refreshSnackBarRef = jasmine.createSpyObj<
+      ReturnType<SnackBarService['showInProgress']>
+    >('MatSnackBarRef', ['dismiss']);
+    mockSnackBarService.showInProgress.and.returnValue(refreshSnackBarRef);
+    let refreshDeviceUnsubscribed = false;
+    let overviewCalls = 0;
+    let deviceCalls = 0;
+
+    spyOn(hostService, 'getHostOverview').and.callFake(() =>
+      overviewCalls++ === 0
+        ? of(createMockPageData(false))
+        : throwError(() => new Error('refresh failed')),
+    );
+    spyOn(hostService, 'getHostDeviceSummaries').and.callFake(() =>
+      deviceCalls++ === 0
+        ? of({deviceSummaries: [createMockDeviceSummary('device-v1')]})
+        : new Observable<GetHostDeviceSummariesResponse>(() => () => {
+            refreshDeviceUnsubscribed = true;
+          }),
+    );
+
+    await detectChangesAndFlush(fixture);
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.textContent).toContain('device-v1');
+
+    jasmine.clock().tick(1000);
+    component.triggerRefresh();
+    await detectChangesAndFlush(fixture);
+
+    expect(refreshDeviceUnsubscribed).toBeTrue();
+    expect(refreshSnackBarRef.dismiss).toHaveBeenCalled();
+    expect(mockSnackBarService.showError).toHaveBeenCalledWith(
+      'Failed to refresh host data for host: host-a-1.example.com.',
+    );
+    expect(compiled.textContent).toContain('device-v1');
+  });
+
+  it('unsubscribes in-flight overview and device requests when superseded by refresh', () => {
+    let firstOverviewUnsubscribed = false;
+    let firstDeviceUnsubscribed = false;
+    let overviewCalls = 0;
+    let deviceCalls = 0;
+
+    spyOn(hostService, 'getHostOverview').and.callFake(() =>
+      overviewCalls++ === 0
+        ? new Observable<HostOverviewPageData>(() => () => {
+            firstOverviewUnsubscribed = true;
+          })
+        : new Subject<HostOverviewPageData>(),
+    );
+    spyOn(hostService, 'getHostDeviceSummaries').and.callFake(() =>
+      deviceCalls++ === 0
+        ? new Observable<GetHostDeviceSummariesResponse>(() => () => {
+            firstDeviceUnsubscribed = true;
+          })
+        : new Subject<GetHostDeviceSummariesResponse>(),
+    );
+
+    fixture.detectChanges();
+    expect(firstOverviewUnsubscribed).toBeFalse();
+    expect(firstDeviceUnsubscribed).toBeFalse();
+
+    jasmine.clock().tick(1000);
+    component.triggerRefresh();
+    fixture.detectChanges();
+
+    expect(firstOverviewUnsubscribed).toBeTrue();
+    expect(firstDeviceUnsubscribed).toBeTrue();
+  });
+
+  it('keeps handed-off device fetch alive if refresh overview fails', async () => {
+    const initialDeviceSubject = new Subject<GetHostDeviceSummariesResponse>();
+    let initialDeviceUnsubscribed = false;
+    let overviewCalls = 0;
+    let deviceCalls = 0;
+
+    spyOn(hostService, 'getHostOverview').and.callFake(() =>
+      overviewCalls++ === 0
+        ? of(createMockPageData(false))
+        : throwError(() => new Error('refresh failed')),
+    );
+    spyOn(hostService, 'getHostDeviceSummaries').and.callFake(() =>
+      deviceCalls++ === 0
+        ? new Observable<GetHostDeviceSummariesResponse>((subscriber) => {
+            const sub = initialDeviceSubject.subscribe(subscriber);
+            return () => {
+              initialDeviceUnsubscribed = true;
+              sub.unsubscribe();
+            };
+          })
+        : new Subject<GetHostDeviceSummariesResponse>(),
+    );
+
+    await detectChangesAndFlush(fixture);
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('.device-loading-bar')).not.toBeNull();
+
+    jasmine.clock().tick(1000);
+    component.triggerRefresh();
+    await detectChangesAndFlush(fixture);
+
+    expect(initialDeviceUnsubscribed).toBeFalse();
+
+    initialDeviceSubject.next({
+      deviceSummaries: [createMockDeviceSummary('device-from-initial')],
+    });
+    initialDeviceSubject.complete();
+    await detectChangesAndFlush(fixture);
+
+    expect(compiled.querySelector('.device-loading-bar')).toBeNull();
+    expect(compiled.textContent).toContain('device-from-initial');
+  });
+
+  it('cancels handed-off device fetch when replacement refresh overview succeeds', async () => {
+    let initialDeviceUnsubscribed = false;
+    let deviceCalls = 0;
+
+    spyOn(hostService, 'getHostOverview').and.returnValue(
+      of(createMockPageData(false)),
+    );
+    spyOn(hostService, 'getHostDeviceSummaries').and.callFake(() =>
+      deviceCalls++ === 0
+        ? new Observable<GetHostDeviceSummariesResponse>(() => () => {
+            initialDeviceUnsubscribed = true;
+          })
+        : of({deviceSummaries: [createMockDeviceSummary('device-v2')]}),
+    );
+
+    await detectChangesAndFlush(fixture);
+    expect(initialDeviceUnsubscribed).toBeFalse();
+
+    jasmine.clock().tick(1000);
+    component.triggerRefresh();
+    await detectChangesAndFlush(fixture);
+
+    expect(initialDeviceUnsubscribed).toBeTrue();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      'device-v2',
+    );
+  });
+
+  it('cancels handed-off device fetch when navigating to a different host', async () => {
+    let firstHostDeviceUnsubscribed = false;
+    spyOn(hostService, 'getHostOverview').and.callFake((hostName) =>
+      hostName === 'host-a-1.example.com'
+        ? of(createMockPageData(false))
+        : new Subject<HostOverviewPageData>(),
+    );
+    spyOn(hostService, 'getHostDeviceSummaries').and.callFake((hostName) =>
+      hostName === 'host-a-1.example.com'
+        ? new Observable<GetHostDeviceSummariesResponse>(() => () => {
+            firstHostDeviceUnsubscribed = true;
+          })
+        : new Subject<GetHostDeviceSummariesResponse>(),
+    );
+
+    await detectChangesAndFlush(fixture);
+    expect(firstHostDeviceUnsubscribed).toBeFalse();
+
+    jasmine.clock().tick(1000);
+    paramMapSubject.next(
+      convertToParamMap({'hostName': 'host-b-2.example.com'}),
+    );
+    fixture.detectChanges();
+
+    expect(firstHostDeviceUnsubscribed).toBeTrue();
+  });
+
+  it('cancels handed-off device fetch when the component is destroyed', async () => {
+    let deviceUnsubscribed = false;
+    spyOn(hostService, 'getHostOverview').and.returnValue(
+      of(createMockPageData(false)),
+    );
+    spyOn(hostService, 'getHostDeviceSummaries').and.returnValue(
+      new Observable<GetHostDeviceSummariesResponse>(() => () => {
+        deviceUnsubscribed = true;
+      }),
+    );
+
+    await detectChangesAndFlush(fixture);
+    expect(deviceUnsubscribed).toBeFalse();
+
+    fixture.destroy();
+
+    expect(deviceUnsubscribed).toBeTrue();
+  });
+
+  it('handles synchronous throw from getHostDeviceSummaries without breaking hostPageData', async () => {
+    spyOn(hostService, 'getHostOverview').and.returnValue(
+      of(createMockPageData(false)),
+    );
+    spyOn(hostService, 'getHostDeviceSummaries').and.throwError(
+      new Error('sync devices error'),
+    );
+
+    await detectChangesAndFlush(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('.host-title')?.textContent).toContain(
+      'host-a-1.example.com',
+    );
+    expect(mockSnackBarService.showError).toHaveBeenCalledWith(
+      'Failed to load devices: sync devices error',
+    );
+  });
+
+  it('handles synchronous throw from getHostOverview and cancels device fetch', async () => {
+    let deviceUnsubscribed = false;
+    spyOn(hostService, 'getHostOverview').and.throwError(
+      new Error('sync overview error'),
+    );
+    spyOn(hostService, 'getHostDeviceSummaries').and.returnValue(
+      new Observable<GetHostDeviceSummariesResponse>(() => () => {
+        deviceUnsubscribed = true;
+      }),
+    );
+
+    await detectChangesAndFlush(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(deviceUnsubscribed).toBeTrue();
+    expect(compiled.textContent).toContain('sync overview error');
   });
 });

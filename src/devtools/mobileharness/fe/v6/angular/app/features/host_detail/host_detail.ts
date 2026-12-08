@@ -10,7 +10,14 @@ import {rxResource, toSignal} from '@angular/core/rxjs-interop';
 import {MatIconModule} from '@angular/material/icon';
 import {MatSnackBarRef} from '@angular/material/snack-bar';
 import {ActivatedRoute} from '@angular/router';
-import {Observable, of, Subject} from 'rxjs';
+import {
+  defer,
+  Observable,
+  of,
+  ReplaySubject,
+  Subject,
+  Subscription,
+} from 'rxjs';
 import {
   catchError,
   map,
@@ -20,7 +27,10 @@ import {
 } from 'rxjs/operators';
 
 import {APP_DATA, getLegacyFeUrl} from '../../core/models/app_data';
-import {HostOverviewPageData} from '../../core/models/host_overview';
+import {
+  GetHostDeviceSummariesResponse,
+  HostOverviewPageData,
+} from '../../core/models/host_overview';
 import {HOST_SERVICE} from '../../core/services/host/host_service';
 import {LegacyConsoleBanner} from '../../shared/components/legacy_console_banner/legacy_console_banner';
 import {NavLink} from '../../shared/components/nav_link/nav_link';
@@ -40,6 +50,7 @@ interface HostLoadRequest {
 
 interface HostPageData {
   hostOverviewPageData: HostOverviewPageData | null;
+  deviceSummaries$?: Observable<GetHostDeviceSummariesResponse>;
   error?: string;
   hostName: string | null;
 }
@@ -110,6 +121,7 @@ export class HostDetail {
   );
 
   private refreshSnackBarRef?: MatSnackBarRef<unknown>;
+  private activeDeviceFetch?: {hostName: string; sub: Subscription};
 
   private readonly hostResource = rxResource<
     HostPageData,
@@ -144,6 +156,7 @@ export class HostDetail {
   constructor() {
     usePageTitle(this.pageTitle);
     this.destroyRef.onDestroy(() => {
+      this.activeDeviceFetch?.sub.unsubscribe();
       this.dismissRefreshSnackBar();
       this.loadingService.hide();
     });
@@ -165,6 +178,13 @@ export class HostDetail {
     hostName,
     isRefresh,
   }: HostLoadRequest): Observable<HostPageData> {
+    if (
+      this.activeDeviceFetch &&
+      this.activeDeviceFetch.hostName !== hostName
+    ) {
+      this.activeDeviceFetch.sub.unsubscribe();
+    }
+
     if (!hostName) {
       this.dismissRefreshSnackBar();
       this.loadingService.hide();
@@ -183,34 +203,60 @@ export class HostDetail {
     }
     this.loadingService.show();
 
-    return this.hostService.getHostOverview(hostName).pipe(
-      map((hostOverviewPageData) => {
-        this.loadingService.hide();
-        if (isRefresh) {
-          this.dismissRefreshSnackBar();
-          this.snackBar.showSuccess('Host data refreshed.');
+    return new Observable<HostPageData>((subscriber) => {
+      const deviceSummariesSubject =
+        new ReplaySubject<GetHostDeviceSummariesResponse>(1);
+      const deviceSummaries$ = deviceSummariesSubject.asObservable();
+      let handedOff = false;
+
+      const deviceSub = defer(() =>
+        this.hostService.getHostDeviceSummaries(hostName),
+      ).subscribe(deviceSummariesSubject);
+
+      const overviewSub = defer(() =>
+        this.hostService.getHostOverview(hostName),
+      )
+        .pipe(
+          map((hostOverviewPageData) => {
+            this.loadingService.hide();
+            this.activeDeviceFetch?.sub.unsubscribe();
+            this.activeDeviceFetch = {hostName, sub: deviceSub};
+            handedOff = true;
+            if (isRefresh) {
+              this.dismissRefreshSnackBar();
+              this.snackBar.showSuccess('Host data refreshed.');
+            }
+            return {
+              hostOverviewPageData,
+              deviceSummaries$,
+              error: undefined,
+              hostName,
+            };
+          }),
+          catchError((err) => {
+            console.error(`Error fetching host ${hostName}:`, err);
+            this.loadingService.hide();
+            if (isRefresh) {
+              this.dismissRefreshSnackBar();
+              this.snackBar.showError(
+                `Failed to refresh host data for host: ${hostName}.`,
+              );
+            }
+            return of<HostPageData>({
+              hostOverviewPageData: null,
+              error: `Failed to load host data for host: ${hostName}. ${getErrorMessage(err)}`,
+              hostName,
+            });
+          }),
+        )
+        .subscribe(subscriber);
+
+      return () => {
+        overviewSub.unsubscribe();
+        if (!handedOff) {
+          deviceSub.unsubscribe();
         }
-        return {
-          hostOverviewPageData,
-          error: undefined,
-          hostName,
-        };
-      }),
-      catchError((err) => {
-        console.error(`Error fetching host ${hostName}:`, err);
-        this.loadingService.hide();
-        if (isRefresh) {
-          this.dismissRefreshSnackBar();
-          this.snackBar.showError(
-            `Failed to refresh host data for host: ${hostName}.`,
-          );
-        }
-        return of<HostPageData>({
-          hostOverviewPageData: null,
-          error: `Failed to load host data for host: ${hostName}. ${getErrorMessage(err)}`,
-          hostName,
-        });
-      }),
-    );
+      };
+    });
   }
 }

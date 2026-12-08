@@ -8,7 +8,14 @@ import {
   convertToParamMap,
   provideRouter,
 } from '@angular/router';
-import {BehaviorSubject, Observable, of, Subject, throwError} from 'rxjs';
+import {
+  BehaviorSubject,
+  EMPTY,
+  Observable,
+  of,
+  Subject,
+  throwError,
+} from 'rxjs';
 
 import {ActionBarAction} from '../../../../core/constants/action_bar_config';
 import {DEVICE_VERSION_DESCRIPTION} from '../../../../core/constants/device_version_constants';
@@ -2109,5 +2116,142 @@ describe('HostOverview Component', () => {
       expect(component.flagsExpanded()).toBeFalse();
       expect(compiled.querySelectorAll('.flag-line').length).toBe(4);
     });
+  });
+
+  it('uses prefetched deviceSummaries$ without triggering a duplicate hostService call', () => {
+    const prefetchedDevice = {
+      id: 'prefetched-device-1',
+      healthState: {
+        health: 'IN_SERVICE_IDLE',
+        title: 'In Service (Idle)',
+        tooltip: 'Healthy',
+      },
+      types: [{type: 'AndroidRealDevice', isAbnormal: false}],
+      deviceStatus: {status: 'IDLE', isCritical: false},
+    } as unknown as DeviceSummary;
+    const healthBreakdown = {
+      total: 1,
+      buckets: [
+        {
+          title: 'In Service',
+          count: 1,
+          uiState: 'HEALTHY' as const,
+          percent: 100,
+          statusBreakdown: [{status: 'IDLE', count: 1}],
+        },
+      ],
+    };
+    const devicesSpy = spyOn(hostService, 'getHostDeviceSummaries');
+
+    fixture.componentRef.setInput(
+      'deviceSummaries$',
+      of({deviceSummaries: [prefetchedDevice], healthBreakdown}),
+    );
+    fixture.detectChanges();
+
+    expect(devicesSpy).not.toHaveBeenCalled();
+    expect(component.isDeviceLoading()).toBeFalse();
+    expect(component.deviceDataSource.data).toEqual([prefetchedDevice]);
+    expect(component.deviceHealthBreakdown()).toEqual(healthBreakdown);
+  });
+
+  it('lazily mounts testbed sub-device tables on first expand and keeps them mounted while collapsing', () => {
+    const testbedDevice = {
+      id: 'testbed-lazy-1',
+      healthState: {
+        health: 'IN_SERVICE_IDLE',
+        title: 'Idle',
+        tooltip: 'Healthy',
+      },
+      types: [{type: 'TestbedDevice', isAbnormal: false}],
+      deviceStatus: {status: 'IDLE', isCritical: false},
+      subDevices: [
+        {
+          id: 'sub-lazy-1',
+          types: [{type: 'AndroidRealDevice', isAbnormal: false}],
+          model: 'Pixel 9',
+          version: '16',
+        },
+      ],
+    } as unknown as DeviceSummary;
+
+    fixture.componentRef.setInput(
+      'deviceSummaries$',
+      of({deviceSummaries: [testbedDevice]}),
+    );
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('.sub-device-table')).toBeNull();
+
+    component.toggleRow(testbedDevice);
+    fixture.detectChanges();
+    expect(compiled.querySelector('.element-detail.expanded')).not.toBeNull();
+    expect(compiled.querySelector('.sub-device-table')).not.toBeNull();
+    expect(compiled.querySelector('.sub-device-table')?.textContent).toContain(
+      'sub-lazy-1',
+    );
+
+    component.toggleRow(testbedDevice);
+    fixture.detectChanges();
+    expect(compiled.querySelector('.element-detail.expanded')).toBeNull();
+    expect(compiled.querySelector('.sub-device-table')).not.toBeNull();
+  });
+
+  it('clears isDeviceLoading when deviceSummaries$ completes without emitting', () => {
+    fixture.componentRef.setInput('deviceSummaries$', EMPTY);
+    fixture.detectChanges();
+
+    expect(component.isDeviceLoading()).toBeFalse();
+  });
+
+  it('resets expandedElement when the host input changes', () => {
+    const testbedDevice = {
+      id: 'testbed-reset-1',
+      healthState: {
+        health: 'IN_SERVICE_IDLE',
+        title: 'Idle',
+        tooltip: 'Healthy',
+      },
+      types: [{type: 'TestbedDevice', isAbnormal: false}],
+      deviceStatus: {status: 'IDLE', isCritical: false},
+    } as unknown as DeviceSummary;
+
+    fixture.componentRef.setInput(
+      'deviceSummaries$',
+      of({deviceSummaries: [testbedDevice]}),
+    );
+    fixture.detectChanges();
+    component.toggleRow(testbedDevice);
+    expect(component.expandedElement()).toBe(testbedDevice);
+
+    fixture.componentRef.setInput('host', {
+      ...mockHost,
+      hostName: 'host-b-2.prod.example.com',
+    });
+    fixture.detectChanges();
+
+    expect(component.expandedElement()).toBeNull();
+  });
+
+  it('unsubscribes prior device summaries stream when superseded by loadDevices', () => {
+    let priorUnsubscribed = false;
+    const pendingStream$ = new Observable<{deviceSummaries: DeviceSummary[]}>(
+      () => () => {
+        priorUnsubscribed = true;
+      },
+    );
+
+    fixture.componentRef.setInput('deviceSummaries$', pendingStream$);
+    fixture.detectChanges();
+    expect(priorUnsubscribed).toBeFalse();
+
+    spyOn(hostService, 'getHostDeviceSummaries').and.returnValue(
+      of({deviceSummaries: []}),
+    );
+    component.loadDevices();
+
+    expect(priorUnsubscribed).toBeTrue();
+    expect(component.isDeviceLoading()).toBeFalse();
   });
 });

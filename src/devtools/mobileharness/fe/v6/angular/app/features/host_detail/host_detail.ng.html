@@ -54,6 +54,7 @@
           </div>
           <app-host-overview-page
             [host]="host"
+            [deviceSummaries$]="data.deviceSummaries$"
             (refresh)="triggerRefresh()">
           </app-host-overview-page>
         </div>

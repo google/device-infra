@@ -28,7 +28,7 @@ import {MatTableDataSource, MatTableModule} from '@angular/material/table';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {ActivatedRoute} from '@angular/router';
 
-import {EMPTY, of, Subject, throwError} from 'rxjs';
+import {EMPTY, Observable, of, Subject, throwError} from 'rxjs';
 import {catchError, map, switchMap, tap} from 'rxjs/operators';
 import {ActionButton} from '../../../../shared/components/action_button/action_button';
 import {NavLink} from '../../../../shared/components/nav_link/nav_link';
@@ -54,6 +54,7 @@ import {
   DeviceHealthBreakdown,
   DeviceSummary,
   DiagnosticLink,
+  GetHostDeviceSummariesResponse,
   HostConnectivityStatus,
   LabServerReleaseStatus,
   type HostOverview,
@@ -248,6 +249,8 @@ export class HostOverviewPage {
   > = ['release', 'restart', 'start', 'stop'];
 
   readonly host = input.required<HostOverview>();
+  readonly deviceSummaries$ =
+    input<Observable<GetHostDeviceSummariesResponse>>();
   readonly refresh = output<void>();
 
   protected readonly localHost = linkedSignal(() => this.host());
@@ -255,9 +258,11 @@ export class HostOverviewPage {
   constructor() {
     effect(() => {
       const host = this.host();
+      const prefetchedSummaries$ = this.deviceSummaries$();
       untracked(() => {
+        this.expandedElement.set(null);
         this.passThroughFlags.set(host.labServer.passThroughFlags);
-        this.loadDevices();
+        this.loadDevices(prefetchedSummaries$);
       });
     });
 
@@ -265,8 +270,13 @@ export class HostOverviewPage {
     // earlier load (for example of the previous host) cannot replace it.
     this.deviceListRequest$
       .pipe(
-        switchMap((hostName) =>
-          this.hostService.getHostDeviceSummaries(hostName).pipe(
+        switchMap((summaries$) =>
+          summaries$.pipe(
+            tap({
+              complete: () => {
+                this.isDeviceLoading.set(false);
+              },
+            }),
             catchError((err: unknown) => {
               this.snackBar.showError(
                 `Failed to load devices: ${getErrorMessage(err)}`,
@@ -363,11 +373,14 @@ export class HostOverviewPage {
   readonly deviceHealthBreakdown = signal<DeviceHealthBreakdown | undefined>(
     undefined,
   );
-  /** The hosts whose device lists to load, in the order of the requests. */
-  private readonly deviceListRequest$ = new Subject<string>();
+  /** The device summary streams to load, in the order of the requests. */
+  private readonly deviceListRequest$ = new Subject<
+    Observable<GetHostDeviceSummariesResponse>
+  >();
   /** The host whose devices the table shows or is loading. */
   private deviceListHostName?: string;
   expandedElement = signal<DeviceSummary | null>(null);
+  private readonly mountedSubDeviceRows = new WeakSet<DeviceSummary>();
 
   readonly isOpeningReleaseDialog = this.actionService.isOpeningReleaseDialog;
   readonly isOpeningUpgrade = this.actionService.isOpeningUpgrade;
@@ -606,7 +619,9 @@ export class HostOverviewPage {
   }
 
   // --- Devices Card ---
-  loadDevices() {
+  loadDevices(
+    prefetchedSummaries$?: Observable<GetHostDeviceSummariesResponse>,
+  ) {
     const hostName = this.localHost().hostName;
     // The rows and the Device Breakdown stay on screen while the same host
     // reloads. Another host starts from an empty card, so it never shows the
@@ -618,7 +633,9 @@ export class HostOverviewPage {
     }
     this.isDeviceLoading.set(true);
     this.selection.clear();
-    this.deviceListRequest$.next(hostName);
+    this.deviceListRequest$.next(
+      prefetchedSummaries$ ?? this.hostService.getHostDeviceSummaries(hostName),
+    );
   }
 
   applyDeviceFilter() {
@@ -813,8 +830,17 @@ export class HostOverviewPage {
   }
 
   toggleRow(element: DeviceSummary) {
-    this.expandedElement.set(
-      this.expandedElement() === element ? null : element,
+    const next = this.expandedElement() === element ? null : element;
+    if (next) {
+      this.mountedSubDeviceRows.add(next);
+    }
+    this.expandedElement.set(next);
+  }
+
+  shouldRenderSubDevices(element: DeviceSummary): boolean {
+    return (
+      this.expandedElement() === element ||
+      this.mountedSubDeviceRows.has(element)
     );
   }
 
