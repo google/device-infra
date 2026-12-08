@@ -16,6 +16,8 @@
 
 package com.google.wireless.qa.mobileharness.shared.api.spec;
 
+import com.google.common.base.Splitter;
+import com.google.common.collect.ImmutableList;
 import com.google.wireless.qa.mobileharness.shared.api.annotation.FileAnnotation;
 import com.google.wireless.qa.mobileharness.shared.api.annotation.ParamAnnotation;
 import java.time.Duration;
@@ -23,11 +25,31 @@ import java.time.Duration;
 /** Specs for AndroidInstallMainlineModulesDecorator. */
 public interface AndroidInstallMainlineModulesDecoratorSpec {
 
+  /** Delimiter for separating multiple file tags in {@link #MAINLINE_MODULE_FILE_TAGS}. */
+  public static final String MODULE_FILE_TAGS_DELIMITER = ",";
+
+  /** Parses comma-separated mainline module file tags from {@link #MAINLINE_MODULE_FILE_TAGS}. */
+  static ImmutableList<String> parseModuleFileTags(String rawTags) {
+    return ImmutableList.copyOf(
+        Splitter.on(MODULE_FILE_TAGS_DELIMITER).trimResults().split(rawTags));
+  }
+
   @FileAnnotation(help = "The bundletool jar.", required = false)
   public static final String TAG_BUNDLETOOL_FILE = "bundletool";
 
-  @FileAnnotation(help = "The mainline modules, which are .apks files.", required = true)
+  @FileAnnotation(
+      help =
+          "The mainline modules, which are .apks or .apex files. Used when"
+              + " mainline_module_file_tags is not set.",
+      required = false)
   public static final String TAG_MODULE_FILES = "mainline_modules";
+
+  @ParamAnnotation(
+      help =
+          "Comma-separated input file tags specifying the mainline module files (.apks or .apex)"
+              + " to install on this device. When unset, defaults to 'mainline_modules'.",
+      required = false)
+  public static final String MAINLINE_MODULE_FILE_TAGS = "mainline_module_file_tags";
 
   @ParamAnnotation(
       help = "Whether to reboot the device after installation. Default to be true",

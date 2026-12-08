@@ -127,6 +127,8 @@ public final class DriverDecoratorMetadata {
     builder.put("AndroidFlashGkiDecorator", "AndroidFlashGkiDecoratorSpec");
     builder.put("AndroidInstallAppsDecorator", "InstallApkStepSpec");
     builder.put(
+        "AndroidInstallMainlineModulesDecorator", "AndroidInstallMainlineModulesDecoratorSpec");
+    builder.put(
         "AndroidLabTestSupportSettingsDecorator", "AndroidLabTestSupportSettingsDecoratorSpec");
     builder.put("AndroidLogcatMonitoringDecorator", "AndroidLogcatMonitoringDecoratorSpec");
     builder.put("AndroidMainlineModulesCheckDecorator", "AndroidMainlineModulesCheckDecoratorSpec");
