@@ -94,16 +94,17 @@ public class MctsDynamicDownloadPlugin implements XtsDynamicDownloadPlugin {
   // Version scheme v2: For the month of platform initial release ONLY, 5th digit >= 4 indicates
   // platform beta (or mainline beta if >=8 or daily if => 9), refer to b/413266608 for more
   // details.
+  // In both version schemes, digits 3-4 cannot be 00 or 99.
   private static final Pattern VERSIONCODE_PATTERN_V2 =
-      Pattern.compile("3[5-6](?!(00|99))\\d{2}[0-7]\\d{4}");
+      Pattern.compile("3[5-6](?:0[1-9]|[1-8]\\d|9[0-8])[0-7]\\d{4}");
   private static final Pattern PLATFORM_BETA_VERSIONCODE_PATTERN_V2 =
       Pattern.compile("3610[4-9]\\d{4}");
   // Version scheme v3: Use the 2nd digit of the mission number to determine if it's a non-beta
   // release version.
   private static final Pattern VERSIONCODE_PATTERN_V3 =
-      Pattern.compile("(3[7-9]|[4-9]\\d)(?!(00|99))\\d[05]\\d{5}");
+      Pattern.compile("(3[7-9]|[4-9]\\d)(?:05|[1-9][05])\\d{5}");
   private static final Pattern VERSIONCODE_PATTERN_V3P1 =
-      Pattern.compile("(3[8-9]|[4-9]\\d)(?!(00|99))\\d[0459]\\d{5}");
+      Pattern.compile("(3[8-9]|[4-9]\\d)(?:0[459]|[1-8][0459]|9[045])\\d{5}");
 
   // Add the initial release versioncode for Android SDK release which we don't need to download
   // the MCTS files.
@@ -119,10 +120,18 @@ public class MctsDynamicDownloadPlugin implements XtsDynamicDownloadPlugin {
               ImmutableList.of(
                   "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07",
                   "2026-08"),
+          "37.2",
+              ImmutableList.of(
+                  "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07",
+                  "2026-08", "2026-09", "2026-10"),
           "38.0", ImmutableList.of("2027-01", "2027-02", "2027-03", "2027-04"),
           "38.1",
               ImmutableList.of(
-                  "2027-01", "2027-02", "2027-03", "2027-04", "2027-05", "2027-06", "2027-07"));
+                  "2027-01", "2027-02", "2027-03", "2027-04", "2027-05", "2027-06", "2027-07"),
+          "38.2",
+              ImmutableList.of(
+                  "2027-01", "2027-02", "2027-03", "2027-04", "2027-05", "2027-06", "2027-07",
+                  "2027-08", "2027-09", "2027-10"));
 
   private static final String MAINLINE_AOSP_VERSION_KEY = "AOSP";
 

@@ -615,6 +615,14 @@ public final class MctsDynamicDownloadPluginTest {
         .isEqualTo("2027-01");
     assertThat(
             spyMctsDynamicDownloadPlugin.processModuleVersion(
+                "373000000", "some_module", "default", "37.2"))
+        .isEqualTo("default"); // 26Q4 (37.2) initial release month.
+    assertThat(
+            spyMctsDynamicDownloadPlugin.processModuleVersion(
+                "373500000", "some_module", "default", "37.2"))
+        .isEqualTo("2026-11"); // Monthly release after the 37.2 initial release.
+    assertThat(
+            spyMctsDynamicDownloadPlugin.processModuleVersion(
                 "373200000", "some_module", "default", "37.0"))
         .isEqualTo("default"); // Mainline beta mission.
     assertThat(
@@ -669,6 +677,18 @@ public final class MctsDynamicDownloadPluginTest {
             spyMctsDynamicDownloadPlugin.processModuleVersion(
                 "380000000", "some_module", "default", "38.0"))
         .isEqualTo("default"); // AOSP version.
+    assertThat(
+            spyMctsDynamicDownloadPlugin.processModuleVersion(
+                "383400000", "some_module", "default", "38.2"))
+        .isEqualTo("default"); // 27Q4 (38.2) FRC initial release month.
+    assertThat(
+            spyMctsDynamicDownloadPlugin.processModuleVersion(
+                "383500000", "some_module", "default", "38.2"))
+        .isEqualTo("default"); // 27Q4 (38.2) monthly initial release month.
+    assertThat(
+            spyMctsDynamicDownloadPlugin.processModuleVersion(
+                "384000000", "some_module", "default", "38.2"))
+        .isEqualTo("2027-11"); // Monthly release after the 38.2 initial release.
   }
 
   @Test
