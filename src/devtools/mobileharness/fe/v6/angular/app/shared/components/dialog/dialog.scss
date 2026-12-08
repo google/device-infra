@@ -7,6 +7,7 @@
   display: flex;
   inset: 0px;
   position: var(--dialog-container-position, fixed);
+  pointer-events: var(--dialog-container-pointer-events, auto);
   animation-duration: 0.3s;
   animation-timing-function: ease-out;
 }
@@ -20,19 +21,22 @@
   width: 100%;
   overflow: hidden;
   border: var(--dialog-card-border, 1px solid #e2e8f0);
+  pointer-events: auto;
 
   .config-header {
+    flex-shrink: 0;
     padding: var(--dialog-header-padding, 1.5rem);
     border-bottom: var(--dialog-header-border-bottom, 1px solid #e2e8f0);
     position: relative;
 
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: var(--dialog-header-align, center);
     gap: var(--dialog-header-gap, 0.5rem);
 
     .header-title-container {
       flex-grow: 1;
+      min-width: 0;
     }
 
     .config-title {
@@ -40,10 +44,12 @@
       font-weight: var(--dialog-title-weight, 600);
       line-height: var(--dialog-title-line-height, 1.75rem);
       color: var(--dialog-title-color, #1e293b);
+      margin: 0;
     }
 
     .config-subtitle {
       font-size: var(--dialog-subtitle-size, 0.875rem);
+      line-height: var(--dialog-subtitle-line-height, 1.25rem);
       color: var(--dialog-subtitle-color, #64748b);
       margin: 4px 0 0;
     }
@@ -52,6 +58,7 @@
       gap: 0.25rem;
       display: flex;
       align-items: center;
+      flex-shrink: 0;
 
       .header-menu {
         position: relative;
@@ -63,7 +70,7 @@
         justify-content: center;
         padding: 0;
         box-sizing: border-box;
-        color: #64748b;
+        color: var(--dialog-close-color, #64748b);
         transition:
           background-color 0.2s,
           color 0.2s;
@@ -78,15 +85,20 @@
           margin: 0;
         }
       }
-      .close-button:hover {
-        background-color: #f1f5f9;
+      .close-button:hover:not(:disabled) {
+        background-color: var(--dialog-close-hover-bg, #f1f5f9);
+      }
+      .close-button:disabled {
+        opacity: 0.38;
+        cursor: default;
       }
     }
   }
 
   .config-footer {
-    padding: 1rem 1.5rem;
-    border-top: 1px solid #e2e8f0;
+    flex-shrink: 0;
+    padding: var(--dialog-footer-padding, 1rem 1.5rem);
+    border-top: var(--dialog-footer-border-top, 1px solid #e2e8f0);
 
     mat-dialog-actions {
       padding: 0;

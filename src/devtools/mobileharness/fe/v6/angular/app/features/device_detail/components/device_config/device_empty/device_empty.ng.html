@@ -1,7 +1,7 @@
 <app-dialog
   dialogTitle="Configure Device"
   subtitle="Device ID: {{ deviceId }}"
-  [param]="{deviceId: deviceId, hostName: hostName}"
+  footerType="none"
 >
   @if (hostMissing()) {
     <mat-dialog-content class="device-config-content">
@@ -71,9 +71,15 @@
     </mat-dialog-content>
   }
 
-  <ng-template #actionsTemplate>
-    <button mat-button mat-dialog-close class="cancel-button">
-      Cancel
-    </button>
-  </ng-template>
+  <app-footer
+    dialog-footer
+    type="device"
+    [param]="{deviceId: deviceId, hostName: hostName}"
+  >
+    <ng-container footer-buttons>
+      <button mat-button mat-dialog-close class="cancel-button">
+        Cancel
+      </button>
+    </ng-container>
+  </app-footer>
 </app-dialog>
