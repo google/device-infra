@@ -17,10 +17,14 @@ GOOGLE3_DCON_EXCLUDES = [
     "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_bench_test.go",
     "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_compat_test.go",
     "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_helpers_test.go",
+    "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_race_disabled_test.go",
+    "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_race_enabled_test.go",
     "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_stress_test.go",
     "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_teardown_test.go",
     "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/flow_control_test.go",
     "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/integration_test.go",
+    "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/race_disabled_test.go",
+    "src/devtools/mobileharness/shared/util/comm/dualconduit/tests/race_enabled_test.go",
 ]
 
 def dcon_build_file_replace(before_target, after_target, export_only = False):
