@@ -90,6 +90,13 @@ public class MctsDynamicDownloadPlugin implements XtsDynamicDownloadPlugin {
 
   private static final Duration STALE_SESSION_DIR_EXPIRATION_TIME = Duration.ofDays(14);
 
+  /**
+   * Marker file written at the end of a completed dynamic download in the session's download dir,
+   * so the dynamic MCTS job skips re-downloading even when no JDK zip was downloaded.
+   */
+  @VisibleForTesting
+  static final String DYNAMIC_DOWNLOAD_COMPLETE_MARKER_FILE = "mcts_download_complete";
+
   // Only consider the Module released in Android V+ and not beta version.
   // Version scheme v2: For the month of platform initial release ONLY, 5th digit >= 4 indicates
   // platform beta (or mainline beta if >=8 or daily if => 9), refer to b/413266608 for more
@@ -351,6 +358,18 @@ public class MctsDynamicDownloadPlugin implements XtsDynamicDownloadPlugin {
         logger.atInfo().log("Downloaded MCTS JDK files");
       }
     }
+    markDynamicDownloadPrepared(testInfo);
+  }
+
+  private void markDynamicDownloadPrepared(TestInfo testInfo) throws MobileHarnessException {
+    String sessionId = getSessionId(testInfo);
+    Path markerFile = getDynamicDownloadCompleteMarkerFile(sessionId);
+    fileUtil.writeToFile(markerFile.toString(), "");
+  }
+
+  private static Path getDynamicDownloadCompleteMarkerFile(String sessionId) {
+    return XtsDirUtil.getXtsDynamicDownloadDir(sessionId)
+        .resolve(DYNAMIC_DOWNLOAD_COMPLETE_MARKER_FILE);
   }
 
   private String getSessionId(TestInfo testInfo) throws MobileHarnessException {
@@ -426,11 +445,12 @@ public class MctsDynamicDownloadPlugin implements XtsDynamicDownloadPlugin {
   private boolean hasSetupJobPreparedDynamicDownloadDir(TestInfo testInfo) {
     try {
       String sessionId = getSessionId(testInfo);
+      Path markerFile = getDynamicDownloadCompleteMarkerFile(sessionId);
       Path mctsJdkDir = XtsDirUtil.getXtsDynamicDownloadJdkDir(sessionId);
-      return fileUtil.isDirExist(mctsJdkDir);
+      return fileUtil.isFileExist(markerFile) || fileUtil.isDirExist(mctsJdkDir);
     } catch (MobileHarnessException e) {
       logger.atWarning().withCause(e).log(
-          "Failed to get session ID to check dynamic download JDK dir for dynamic MCTS job.");
+          "Failed to get session ID to check dynamic download state for dynamic MCTS job.");
       return false;
     }
   }

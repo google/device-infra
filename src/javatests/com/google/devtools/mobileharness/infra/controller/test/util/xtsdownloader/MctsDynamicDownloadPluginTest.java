@@ -61,6 +61,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -252,6 +253,14 @@ public final class MctsDynamicDownloadPluginTest {
             "/android/xts/mcts/tool/35/jdk.zip");
   }
 
+  @After
+  public void tearDown() throws Exception {
+    Path sessionDir = XtsDirUtil.getXtsDynamicDownloadDir("test_session_id");
+    if (localFileUtil.isDirExist(sessionDir)) {
+      localFileUtil.removeFileOrDir(sessionDir.toString());
+    }
+  }
+
   @Test
   public void onTestStarting_setupJob_success() throws Exception {
     when(jobProperties.getOptional(XtsConstants.XTS_JOB_NAME))
@@ -395,6 +404,100 @@ public final class MctsDynamicDownloadPluginTest {
     } finally {
       localFileUtil.removeFileOrDir(sessionDir.toString());
     }
+  }
+
+  @Test
+  public void onTestStarting_dynamicMctsJob_markerFileExistsWithoutJdkDir_skipsDynamicDownload()
+      throws Exception {
+    Path sessionDir = XtsDirUtil.getXtsDynamicDownloadDir("test_session_id");
+    Path markerFile =
+        sessionDir.resolve(MctsDynamicDownloadPlugin.DYNAMIC_DOWNLOAD_COMPLETE_MARKER_FILE);
+    localFileUtil.writeToFile(markerFile.toString(), "");
+
+    when(jobProperties.get(XtsConstants.XTS_JOB_NAME))
+        .thenReturn(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+
+    spyMctsDynamicDownloadPlugin.onTestStarting(mockEvent);
+
+    verify(spyMctsDynamicDownloadPlugin, Mockito.never()).downloadPublicUrlFiles(any(), any());
+  }
+
+  @Test
+  public void onTestStarting_setupJobWithoutJdk_writesMarkerAndDynamicMctsJobSkipsDownload()
+      throws Exception {
+    when(jobProperties.get(XtsConstants.XTS_JOB_NAME)).thenReturn(XtsConstants.SETUP_JOB_NAME);
+    generateTestZipFilesForDynamicJob();
+
+    spyMctsDynamicDownloadPlugin.onTestStarting(mockEvent);
+
+    Path sessionDir = XtsDirUtil.getXtsDynamicDownloadDir("test_session_id");
+    Path markerFile =
+        sessionDir.resolve(MctsDynamicDownloadPlugin.DYNAMIC_DOWNLOAD_COMPLETE_MARKER_FILE);
+    assertThat(localFileUtil.isFileExist(markerFile)).isTrue();
+    assertThat(localFileUtil.isDirExist(XtsDirUtil.getXtsDynamicDownloadJdkDir("test_session_id")))
+        .isFalse();
+
+    Mockito.clearInvocations(spyMctsDynamicDownloadPlugin);
+    when(jobProperties.get(XtsConstants.XTS_JOB_NAME))
+        .thenReturn(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+
+    spyMctsDynamicDownloadPlugin.onTestStarting(mockEvent);
+
+    verify(spyMctsDynamicDownloadPlugin, Mockito.never()).downloadPublicUrlFiles(any(), any());
+  }
+
+  @Test
+  public void
+      onTestStarting_setupJobWithNoPublishedFiles_writesMarkerAndDynamicMctsJobSkipsDownload()
+          throws Exception {
+    when(jobProperties.get(XtsConstants.XTS_JOB_NAME)).thenReturn(XtsConstants.SETUP_JOB_NAME);
+    Mockito.doReturn(null).when(spyMctsDynamicDownloadPlugin).downloadPublicUrlFiles(any(), any());
+
+    spyMctsDynamicDownloadPlugin.onTestStarting(mockEvent);
+
+    Path sessionDir = XtsDirUtil.getXtsDynamicDownloadDir("test_session_id");
+    Path markerFile =
+        sessionDir.resolve(MctsDynamicDownloadPlugin.DYNAMIC_DOWNLOAD_COMPLETE_MARKER_FILE);
+    assertThat(localFileUtil.isFileExist(markerFile)).isTrue();
+    assertThat(
+            localFileUtil.isDirExist(
+                XtsDirUtil.getXtsDynamicDownloadTestCasesDir("test_session_id")))
+        .isFalse();
+    assertThat(localFileUtil.isDirExist(XtsDirUtil.getXtsDynamicDownloadJdkDir("test_session_id")))
+        .isFalse();
+
+    Mockito.clearInvocations(spyMctsDynamicDownloadPlugin);
+    when(jobProperties.get(XtsConstants.XTS_JOB_NAME))
+        .thenReturn(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+
+    spyMctsDynamicDownloadPlugin.onTestStarting(mockEvent);
+
+    verify(spyMctsDynamicDownloadPlugin, Mockito.never()).downloadPublicUrlFiles(any(), any());
+  }
+
+  @Test
+  public void onTestStarting_setupJobFailsMidDownload_doesNotWriteMarker() throws Exception {
+    when(jobProperties.get(XtsConstants.XTS_JOB_NAME)).thenReturn(XtsConstants.SETUP_JOB_NAME);
+    generateTestZipFilesForDynamicJob();
+    Mockito.doThrow(
+            new MobileHarnessException(
+                AndroidErrorId.XTS_DYNAMIC_DOWNLOADER_FILE_DOWNLOAD_ERROR, "download failed"))
+        .when(spyMctsDynamicDownloadPlugin)
+        .downloadPublicUrlFiles(
+            "https://dl.google.com/dl/android/xts/mcts/2024-10/arm64/android-mcts-networking.zip",
+            "/android/xts/mcts/2024-10/arm64/android-mcts-networking.zip");
+
+    SkipTestException thrown =
+        assertThrows(
+            SkipTestException.class, () -> spyMctsDynamicDownloadPlugin.onTestStarting(mockEvent));
+    assertThat(thrown).hasCauseThat().isInstanceOf(MobileHarnessException.class);
+    assertThat(((MobileHarnessException) thrown.getCause()).getErrorId())
+        .isEqualTo(AndroidErrorId.XTS_DYNAMIC_DOWNLOADER_FILE_DOWNLOAD_ERROR);
+
+    Path markerFile =
+        XtsDirUtil.getXtsDynamicDownloadDir("test_session_id")
+            .resolve(MctsDynamicDownloadPlugin.DYNAMIC_DOWNLOAD_COMPLETE_MARKER_FILE);
+    assertThat(localFileUtil.isFileExist(markerFile)).isFalse();
   }
 
   @Test
