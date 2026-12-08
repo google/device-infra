@@ -18,7 +18,21 @@ package com.google.devtools.mobileharness.platform.android.accountmanager;
 
 /** Android account credential types. */
 public enum AccountCredentialType {
-  PASSWORD,
-  AUTHORIZATION_CODE,
-  LOGIN_SCOPED_TOKEN;
+  PASSWORD(1),
+  AUTHORIZATION_CODE(2),
+  LOGIN_SCOPED_TOKEN(3);
+
+  private final int value;
+
+  AccountCredentialType(int value) {
+    this.value = value;
+  }
+
+  /**
+   * Returns the numeric credential type value expected by {@code AccountManagerApp} and {@code
+   * AccountUtils}.
+   */
+  public int getValue() {
+    return value;
+  }
 }

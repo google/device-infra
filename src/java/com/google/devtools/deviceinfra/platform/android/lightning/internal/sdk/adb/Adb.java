@@ -86,12 +86,11 @@ public class Adb {
 
   @VisibleForTesting final Sleeper sleeper = Sleeper.defaultSleeper();
 
-  // Max length of a command that be run via adb is 4090, i.e.,
-  // The adb protocol limit is 1024*4 for API below 24.
-  // For shell commands, the format is 'shell:<command>'
-  // The maximum supported limit is 4090 (4096 - 6)(UTF-8).
-  // We can update the limit to higher once we don't support SDK<=23.
-  private static final int MAX_ADB_SHELL_COMMAND_SIZE = 4090;
+  /**
+   * Max length of a command that can be run directly via adb shell without script-file fallback
+   * (4096 - 6 UTF-8 bytes for the {@code shell:<command>} protocol prefix on API below 24).
+   */
+  public static final int MAX_ADB_SHELL_COMMAND_SIZE = 4090;
 
   /** Shell binary on Android device. */
   private static final String SHELL_BINARY = "/system/bin/sh";
@@ -715,27 +714,30 @@ public class Adb {
   }
 
   /**
-   * Runs an adb shell command with retry, piping {@code stdinInput} as a single sensitive line to
-   * standard input and closing stdin immediately afterward so sensitive values do not appear in
-   * command arguments or stdin failure logs.
+   * Runs an adb shell command, piping {@code stdinInput} as a single sensitive line to standard
+   * input and closing stdin immediately afterward so sensitive values do not appear in command
+   * arguments or stdin failure logs.
    *
    * <p>The command length must not exceed 4090 UTF-8 bytes (script file fallback is not supported),
-   * and {@code stdinInput} must not contain newline characters.
+   * and {@code stdinInput} must not contain newline or NUL characters.
    *
    * @param serial device serial number
    * @param command the shell command
    * @param stdinInput single-line sensitive input piped to the shell command's standard input
+   * @param timeout max execution time, or null for default timeout
    * @return command std output
    * @throws MobileHarnessException if fails to execute the command or timeout
    * @throws InterruptedException if the thread executing the command is interrupted
    */
   @CanIgnoreReturnValue
-  public String runShellWithSensitiveStdinWithRetry(
-      String serial, String command, String stdinInput)
+  public String runShellWithSensitiveStdin(
+      String serial, String command, String stdinInput, @Nullable Duration timeout)
       throws MobileHarnessException, InterruptedException {
     checkArgument(
-        stdinInput.indexOf('\n') < 0 && stdinInput.indexOf('\r') < 0,
-        "stdinInput must not contain newline characters");
+        stdinInput.indexOf('\n') < 0
+            && stdinInput.indexOf('\r') < 0
+            && stdinInput.indexOf('\0') < 0,
+        "stdinInput must not contain newline or NUL characters");
     if (StrUtil.isEmptyOrWhitespace(command)) {
       return "";
     }
@@ -748,8 +750,33 @@ public class Adb {
             .args("-s", serial, "shell", command)
             .sensitiveInputLn(stdinInput)
             .closeStdinAfterInput();
+    if (timeout != null) {
+      adbCommand = adbCommand.timeout(timeout);
+    }
+    return syncCommand(adbCommand).stdoutWithoutTrailingLineTerminator();
+  }
+
+  /**
+   * Runs an adb shell command with retry, piping {@code stdinInput} as a single sensitive line to
+   * standard input and closing stdin immediately afterward so sensitive values do not appear in
+   * command arguments or stdin failure logs.
+   *
+   * <p>The command length must not exceed 4090 UTF-8 bytes (script file fallback is not supported),
+   * and {@code stdinInput} must not contain newline or NUL characters.
+   *
+   * @param serial device serial number
+   * @param command the shell command
+   * @param stdinInput single-line sensitive input piped to the shell command's standard input
+   * @return command std output
+   * @throws MobileHarnessException if fails to execute the command or timeout
+   * @throws InterruptedException if the thread executing the command is interrupted
+   */
+  @CanIgnoreReturnValue
+  public String runShellWithSensitiveStdinWithRetry(
+      String serial, String command, String stdinInput)
+      throws MobileHarnessException, InterruptedException {
     return runShellCommandWithRetry(
-        () -> syncCommand(adbCommand).stdoutWithoutTrailingLineTerminator());
+        () -> runShellWithSensitiveStdin(serial, command, stdinInput, /* timeout= */ null));
   }
 
   private String runShellCommandWithRetry(MobileHarnessCallable<String> command)

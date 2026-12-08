@@ -335,10 +335,12 @@ public class AndroidConnectivityUtil {
     boolean forceTryConnect = args.forceTryConnect().orElse(false);
 
     if (!Strings.isNullOrEmpty(wifiPsk)
-        && (wifiPsk.indexOf('\n') >= 0 || wifiPsk.indexOf('\r') >= 0)) {
+        && (wifiPsk.indexOf('\n') >= 0
+            || wifiPsk.indexOf('\r') >= 0
+            || wifiPsk.indexOf('\0') >= 0)) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_CONNECTIVITY_FAIL_CONNECT_TO_WIFI,
-          "Failed to connect to Wifi: password must not contain newline characters");
+          "Failed to connect to Wifi: password must not contain newline or NUL characters");
     }
 
     wifiSsid = ShellUtils.shellEscape(wifiSsid);

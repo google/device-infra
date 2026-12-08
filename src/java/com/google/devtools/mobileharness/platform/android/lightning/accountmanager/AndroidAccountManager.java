@@ -145,8 +145,18 @@ public class AndroidAccountManager {
       throws MobileHarnessException, InterruptedException {
     String deviceId = device.getDeviceId();
     String email = accountArgs.accountSetting().email();
+    String password = accountArgs.accountSetting().password();
     int maxAttempts = accountArgs.maxAttempts().orElse(DEFAULT_ADD_ACCOUNT_ATTEMPTS);
     boolean ignoreLoginError = accountArgs.ignoreLoginError().orElse(false);
+
+    if (password.indexOf('\n') >= 0 || password.indexOf('\r') >= 0 || password.indexOf('\0') >= 0) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_ACCOUNT_MANAGER_INVALID_ARGS,
+          String.format(
+              "Failed to add Google account %s on device %s: credential must not contain newline"
+                  + " or NUL characters.",
+              email, deviceId));
+    }
 
     if (accountArgs.accountSetting().credentialType() == AccountCredentialType.LOGIN_SCOPED_TOKEN) {
       boolean deviceIsRooted = false;
@@ -172,26 +182,25 @@ public class AndroidAccountManager {
       SharedLogUtil.logMsg(
           logger, log, "Successfully add Google account %s on device %s", email, deviceId);
     } catch (MobileHarnessException e) {
+      ErrorId mappedErrorId = mapAddAccountErrorId(e.getErrorId());
       MobileHarnessException newException =
           new MobileHarnessException(
-              e.getErrorId() == AndroidErrorId.ANDROID_ACCOUNT_MNGR_UTIL_WRONG_PASSWORD
-                  ? AndroidErrorId.ANDROID_ACCOUNT_MANAGER_ACCOUNT_WRONG_PASSWORD
-                  : AndroidErrorId.ANDROID_ACCOUNT_MANAGER_ADD_ACCOUNT_ERROR,
+              mappedErrorId,
               String.format(
                   "Failed to add Google account %s on device %s. \n originalMessage: %s",
                   email, deviceId, e.getMessage()),
               e);
-      if (ignoreLoginError) {
-        SharedLogUtil.logMsg(
-            logger,
-            Level.WARNING,
-            log,
-            newException,
-            "Login failed on device %s but ignored error as request",
-            deviceId);
-      } else {
+      if (mappedErrorId == AndroidErrorId.ANDROID_ACCOUNT_MANAGER_INVALID_ARGS
+          || !ignoreLoginError) {
         throw newException;
       }
+      SharedLogUtil.logMsg(
+          logger,
+          Level.WARNING,
+          log,
+          newException,
+          "Login failed on device %s but ignored error as request",
+          deviceId);
     }
   }
 
@@ -389,5 +398,16 @@ public class AndroidAccountManager {
       return externalResFile.get();
     }
     return resUtil.getResourceFile(this.getClass(), resPath);
+  }
+
+  private static AndroidErrorId mapAddAccountErrorId(ErrorId errorId) {
+    if (errorId == AndroidErrorId.ANDROID_ACCOUNT_MNGR_UTIL_WRONG_PASSWORD) {
+      return AndroidErrorId.ANDROID_ACCOUNT_MANAGER_ACCOUNT_WRONG_PASSWORD;
+    }
+    if (errorId == AndroidErrorId.ANDROID_ACCOUNT_MNGR_UTIL_INVALID_CREDENTIAL
+        || errorId == AndroidErrorId.ANDROID_ACCOUNT_MNGR_UTIL_INVALID_ARGS) {
+      return AndroidErrorId.ANDROID_ACCOUNT_MANAGER_INVALID_ARGS;
+    }
+    return AndroidErrorId.ANDROID_ACCOUNT_MANAGER_ADD_ACCOUNT_ERROR;
   }
 }
