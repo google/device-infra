@@ -18,6 +18,7 @@ package com.google.wireless.qa.mobileharness.shared.api.decorator;
 
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
@@ -38,8 +39,9 @@ import com.google.wireless.qa.mobileharness.shared.api.decorator.base.LifecycleD
 import com.google.wireless.qa.mobileharness.shared.api.decorator.base.LifecycleDecorator.SetupResult;
 import com.google.wireless.qa.mobileharness.shared.api.decorator.base.SetupOnlyDecorator;
 import com.google.wireless.qa.mobileharness.shared.api.driver.Driver;
-import com.google.wireless.qa.mobileharness.shared.api.spec.AndroidInstallMainlineModulesDecoratorSpec;
 import com.google.wireless.qa.mobileharness.shared.model.job.TestInfo;
+import com.google.wireless.qa.mobileharness.shared.model.job.in.spec.SpecConfigable;
+import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidInstallMainlineModulesDecoratorSpec;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.AbstractMap.SimpleEntry;
@@ -56,7 +58,9 @@ import javax.inject.Inject;
  */
 @DecoratorAnnotation(help = "Decorator that installs Android Mainline modules.")
 public class AndroidInstallMainlineModulesDecorator extends SetupOnlyDecorator
-    implements AndroidInstallMainlineModulesDecoratorSpec {
+    implements com.google.wireless.qa.mobileharness.shared.api.spec
+            .AndroidInstallMainlineModulesDecoratorSpec,
+        SpecConfigable<AndroidInstallMainlineModulesDecoratorSpec> {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   private static final String APKS_FILE_EXTENSION = ".apks";
@@ -88,20 +92,34 @@ public class AndroidInstallMainlineModulesDecorator extends SetupOnlyDecorator
   protected SetupResult setUp(SetupContext context)
       throws MobileHarnessException, InterruptedException {
     TestInfo testInfo = context.testInfo();
+    AndroidInstallMainlineModulesDecoratorSpec spec =
+        testInfo.jobInfo().combinedSpec(this, deviceId);
     if (testInfo.jobInfo().inputFiles().isTagNotEmpty(TAG_BUNDLETOOL_FILE)) {
       bundletool =
           bundletool.withCustomBundletoolJar(
               Path.of(testInfo.jobInfo().inputFiles().getSingle(TAG_BUNDLETOOL_FILE)));
+    } else if (!spec.getBundletool().isEmpty()) {
+      bundletool = bundletool.withCustomBundletoolJar(Path.of(spec.getBundletool()));
     }
-    installModules(testInfo);
+    installModules(testInfo, spec);
     return SetupResult.continueDecorated();
   }
 
-  private void installModules(TestInfo testInfo)
+  private void installModules(TestInfo testInfo, AndroidInstallMainlineModulesDecoratorSpec spec)
       throws MobileHarnessException, InterruptedException {
     String genFileDirRoot = testInfo.getGenFileDir();
 
-    ImmutableSet<String> modules = testInfo.jobInfo().inputFiles().get(TAG_MODULE_FILES);
+    ImmutableSet<String> modules = getModuleFiles(testInfo, spec);
+    if (modules.isEmpty()) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_INSTALL_MAINLINE_MODULES_DECORATOR_INSTALL_FAILURE,
+          String.format(
+              "No mainline module files found for device %s (mainline_module_file_tags=%s).",
+              deviceId,
+              spec.hasMainlineModuleFileTags()
+                  ? spec.getMainlineModuleFileTags()
+                  : TAG_MODULE_FILES));
+    }
     testInfo.log().atInfo().alsoTo(logger).log("Going to install mainline modules %s", modules);
 
     JavaSystemProperties javaProps = BundletoolUtil.createJavaSystemProperties(testInfo);
@@ -151,34 +169,64 @@ public class AndroidInstallMainlineModulesDecorator extends SetupOnlyDecorator
     androidPackageManagerUtil.installMultiPackage(
         deviceId,
         allApks,
-        Duration.ofMillis(
-            testInfo
-                .jobInfo()
-                .params()
-                .getLong(
-                    WAIT_FOR_STAGED_SESSION_READY_MS,
-                    DEFAULT_WAIT_FOR_STAGED_SESSION_READY.toMillis())),
-        Duration.ofMinutes(
-            testInfo
-                .jobInfo()
-                .params()
-                .getLong(
-                    INSTALL_MULTI_PACKAGE_TIMEOUT_MIN,
-                    DEFAULT_INSTALL_MULTI_PACKAGE_TIMEOUT.toMinutes())));
+        Duration.ofMillis(spec.getWaitForStagedSessionReadyMs()),
+        Duration.ofMinutes(spec.getInstallMultiPackageTimeoutMin()));
 
     // TODO: Auto detect whether the reboot is needed.
     // TODO: b/589639029 - SystemStateManager.reboot() currently checks Device.canReboot()
     // (--disable_device_reboot), which conflates framework lifecycle reboots with test-required
     // reboots and silently skips rebooting instead of activating staged APEX modules.
-    if (testInfo
-        .jobInfo()
-        .params()
-        .getBool(REBOOT_AFTER_INSTALLATION, DEFAULT_REBOOT_AFTER_INSTALLATION)) {
+    if (spec.getRebootAfterInstallation()) {
       systemStateManager.reboot(getDevice(), testInfo.log(), /* deviceReadyTimeout= */ null);
     }
 
-    if (testInfo.jobInfo().params().getBool(VERIFY_INSTALLATION, DEFAULT_VERIFY_INSTALLATION)) {
+    if (spec.getVerifyInstallation()) {
       verifyInstallation(testInfo, allApks);
+    }
+  }
+
+  private static ImmutableSet<String> getModuleFiles(
+      TestInfo testInfo, AndroidInstallMainlineModulesDecoratorSpec spec)
+      throws MobileHarnessException {
+    ImmutableSet.Builder<String> modulesBuilder = ImmutableSet.builder();
+    if (spec.hasMainlineModuleFileTags()) {
+      ImmutableList<String> tags =
+          com.google.wireless.qa.mobileharness.shared.api.spec
+              .AndroidInstallMainlineModulesDecoratorSpec.parseModuleFileTags(
+              spec.getMainlineModuleFileTags());
+      if (tags.stream().anyMatch(String::isEmpty)) {
+        throw new MobileHarnessException(
+            AndroidErrorId.ANDROID_INSTALL_MAINLINE_MODULES_DECORATOR_INSTALL_FAILURE,
+            String.format(
+                "Invalid %s parameter '%s': file tags must not be empty.",
+                MAINLINE_MODULE_FILE_TAGS, spec.getMainlineModuleFileTags()));
+      }
+      for (String tag : tags) {
+        addModuleFilesForTag(testInfo, spec, tag, modulesBuilder);
+      }
+    } else {
+      addModuleFilesForTag(testInfo, spec, TAG_MODULE_FILES, modulesBuilder);
+    }
+    return modulesBuilder.build();
+  }
+
+  private static void addModuleFilesForTag(
+      TestInfo testInfo,
+      AndroidInstallMainlineModulesDecoratorSpec spec,
+      String tag,
+      ImmutableSet.Builder<String> modulesBuilder) {
+    if (tag.equals(TAG_MODULE_FILES)) {
+      modulesBuilder.addAll(spec.getMainlineModulesList());
+    }
+    ImmutableSet<String> jobFiles = testInfo.jobInfo().inputFiles().get(tag);
+    if (jobFiles != null) {
+      modulesBuilder.addAll(jobFiles);
+    }
+    if (testInfo.inputFiles() != null) {
+      ImmutableSet<String> testFiles = testInfo.inputFiles().get(tag);
+      if (testFiles != null) {
+        modulesBuilder.addAll(testFiles);
+      }
     }
   }
 
