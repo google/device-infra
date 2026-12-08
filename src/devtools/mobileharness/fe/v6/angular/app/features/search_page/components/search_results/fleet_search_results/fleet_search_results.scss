@@ -176,7 +176,8 @@ mat-card.results-area.grouped-mode,
 // Stage 3: Move utilization legend from top toolbar to bottom pagination bar (<= 720px)
 @container results-card (max-width: 720px) {
   .results-area .rt-util-key-top,
-  .rt-toolbar .rt-util-key-top {
+  .rt-toolbar .rt-util-key-top,
+  .rt-toolbar .rt-util-key-divider {
     display: none;
   }
 

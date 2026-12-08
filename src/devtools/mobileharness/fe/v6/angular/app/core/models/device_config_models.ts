@@ -153,8 +153,7 @@ export declare interface GetDeviceConfigResult {
 /**
  * The result object returned when checking device config permissions.
  */
-export declare interface CheckDeviceConfigPermissionResult
-  extends WritePermissionResult {}
+export declare interface CheckDeviceConfigPermissionResult extends WritePermissionResult {}
 
 /**
  * Error code for update operations matching config_service.proto UpdateError.Code.
@@ -374,6 +373,8 @@ export declare interface ConfigurableDimension {
   dimensionName: string;
   /** Which dimension list in composite_dimension this entry configures. */
   dimensionList: DimensionList;
+  /** Short operator-facing description of what this dimension controls. */
+  description?: string;
 }
 
 /**
@@ -536,5 +537,245 @@ export declare interface BatchUpdateDeviceWifiConfigsRequest {
  */
 export declare interface BatchUpdateDeviceWifiConfigsResponse {
   errors?: Record<string, UpdateError>;
+}
+
+/**
+ * A configured dimension key with its values.
+ * Aligns with config_service.proto ConfiguredDimension.
+ */
+export declare interface ConfiguredDimension {
+  /** Dimension key name (e.g. "recovery", "skip_suw_app", "pool"). */
+  name: string;
+  /** Which dimension list the key belongs to (supported or required). */
+  dimensionList: DimensionList;
+  /** Non-empty list of configured values for the key. */
+  values: string[];
+}
+
+/**
+ * A dimension of the controller-wide device config template.
+ * Aligns with config_service.proto TemplateDimension.
+ */
+export declare interface TemplateDimension {
+  /** Dimension key name. */
+  name: string;
+  /** Which dimension list the key belongs to (supported or required). */
+  dimensionList: DimensionList;
+  /** Non-empty list of template values for the key. */
+  values: string[];
+  /**
+   * Number of existing devices whose configured values for (name,
+   * dimensionList) differ from values.
+   */
+  differingDeviceCount?: number;
+}
+
+/**
+ * Controller-wide template copied once into a new device's configuration when
+ * it first connects.
+ * Aligns with config_service.proto DeviceConfigTemplate.
+ */
+export declare interface DeviceConfigTemplate {
+  dimensions?: TemplateDimension[];
+}
+
+/**
+ * An existing dimension key discovered across device configurations on the
+ * controller, offered for key autocomplete.
+ * Aligns with config_service.proto ConfigDimensionKey.
+ */
+export declare interface ConfigDimensionKey {
+  /** Dimension key name. */
+  dimensionName: string;
+  /** Which dimension list the key appears in. */
+  dimensionList: DimensionList;
+  /** Number of devices that configure the key in dimensionList. */
+  deviceCount?: number;
+}
+
+/**
+ * Request for GetDeviceConfigTemplate.
+ * Aligns with config_service.proto GetDeviceConfigTemplateRequest.
+ */
+export declare interface GetDeviceConfigTemplateRequest {}
+
+/**
+ * Response for GetDeviceConfigTemplate.
+ * Aligns with config_service.proto GetDeviceConfigTemplateResponse.
+ */
+export declare interface GetDeviceConfigTemplateResponse {
+  /** Saved template with per-dimension differing device counts. */
+  deviceConfigTemplate?: DeviceConfigTemplate;
+  /** Curated dimension keys offered first when adding a dimension. */
+  curatedDimensions?: ConfigurableDimension[];
+  /** Existing dimension keys on the controller. */
+  candidateKeys?: ConfigDimensionKey[];
+  /** Dimension names that operators cannot configure manually. */
+  blockedDimensionNames?: string[];
+  /** Number of devices on the controller. */
+  deviceCount?: number;
+  /** Number of distinct devices that differ on at least one template dimension. */
+  differingDeviceCount?: number;
+}
+
+/**
+ * Request for UpdateDeviceConfigTemplate.
+ * Aligns with config_service.proto UpdateDeviceConfigTemplateRequest.
+ */
+export declare interface UpdateDeviceConfigTemplateRequest {
+  /** Full desired template. An empty list clears the template. */
+  dimensions: ConfiguredDimension[];
+}
+
+/**
+ * A dimension-level difference between the previous and the saved template.
+ * Aligns with config_service.proto TemplateDimensionChange.
+ */
+export declare interface TemplateDimensionChange {
+  /** Dimension key name. */
+  name: string;
+  /** Which dimension list the change targets. */
+  dimensionList: DimensionList;
+  /** Values in the previous template (empty when the dimension was added). */
+  previousValues?: string[];
+  /** Values in the saved template (empty when the dimension was removed). */
+  values?: string[];
+  /** Number of existing devices whose configured values differ from values. */
+  differingDeviceCount?: number;
+}
+
+/**
+ * Response for UpdateDeviceConfigTemplate.
+ * Aligns with config_service.proto UpdateDeviceConfigTemplateResponse.
+ */
+export declare interface UpdateDeviceConfigTemplateResponse {
+  /** Saved template with per-dimension differing device counts. */
+  deviceConfigTemplate?: DeviceConfigTemplate;
+  /** Dimension-level changes between the previous and the saved template. */
+  changes?: TemplateDimensionChange[];
+  /** Number of distinct devices that differ on at least one dimension in changes. */
+  changeDifferingDeviceCount?: number;
+  /** Number of distinct devices that differ on at least one saved dimension. */
+  differingDeviceCount?: number;
+}
+
+/**
+ * Request for GetDeviceConfigTemplateDrift.
+ * Aligns with config_service.proto GetDeviceConfigTemplateDriftRequest.
+ */
+export declare interface GetDeviceConfigTemplateDriftRequest {
+  /** Dimension key name. */
+  dimensionName: string;
+  /** Which dimension list the key belongs to. */
+  dimensionList: DimensionList;
+}
+
+/**
+ * Devices that share the same current values for a dimension, with the
+ * difference between those values and the template values.
+ * Aligns with config_service.proto TemplateDriftGroup.
+ */
+export declare interface TemplateDriftGroup {
+  /** Current configured values of the devices (empty when not set). */
+  currentValues?: string[];
+  /** Current values that the template values keep. */
+  keptValues?: string[];
+  /** Current values that applying the template removes. */
+  removedValues?: string[];
+  /** Template values that applying the template adds. */
+  addedValues?: string[];
+  /** Number of distinct hosts the devices connect to. */
+  hostCount?: number;
+  /** Devices in the group. */
+  devices?: DeviceTarget[];
+}
+
+/**
+ * A device whose configuration cannot be updated.
+ * Aligns with config_service.proto ReadOnlyDevice.
+ */
+export declare interface ReadOnlyDevice {
+  /** Device identifier. */
+  deviceId: string;
+  /** Host name of the lab server managing the device. */
+  hostName?: string;
+  /** Why the device configuration cannot be updated. */
+  readOnlyReason?: string;
+}
+
+/**
+ * Response for GetDeviceConfigTemplateDrift.
+ * Aligns with config_service.proto GetDeviceConfigTemplateDriftResponse.
+ */
+export declare interface GetDeviceConfigTemplateDriftResponse {
+  /**
+   * Values the template gives a new device for the dimension (empty when the
+   * template does not set the dimension).
+   */
+  templateValues?: string[];
+  /**
+   * Updatable devices whose values differ from templateValues, grouped by
+   * current values, largest group first.
+   */
+  groups?: TemplateDriftGroup[];
+  /** Number of updatable devices whose values already match templateValues. */
+  alreadyMatchesCount?: number;
+  /**
+   * Devices whose values differ from templateValues but whose configuration
+   * cannot be updated.
+   */
+  readOnlyDevices?: ReadOnlyDevice[];
+}
+
+/**
+ * Template values to apply for one dimension on selected devices.
+ * Aligns with config_service.proto TemplateDimensionApply.
+ */
+export declare interface TemplateDimensionApply {
+  /** Dimension key name. */
+  name: string;
+  /** Which dimension list the key belongs to. */
+  dimensionList: DimensionList;
+  /** Values to set (empty removes the dimension from the devices). */
+  values: string[];
+  /** Devices selected for this dimension. */
+  devices: DeviceTarget[];
+}
+
+/**
+ * Request for ApplyDeviceConfigTemplate.
+ * Aligns with config_service.proto ApplyDeviceConfigTemplateRequest.
+ */
+export declare interface ApplyDeviceConfigTemplateRequest {
+  /** One entry per dimension. Dimensions not listed are left untouched. */
+  applies: TemplateDimensionApply[];
+}
+
+/**
+ * Outcome of applying one dimension.
+ * Aligns with config_service.proto TemplateDimensionApplyResult.
+ */
+export declare interface TemplateDimensionApplyResult {
+  /** Dimension key name. */
+  name: string;
+  /** Which dimension list the key belongs to. */
+  dimensionList: DimensionList;
+  /** Devices updated for this dimension. */
+  updatedDeviceIds?: string[];
+  /** Errors keyed by deviceId. Empty when every selected device succeeded. */
+  errors?: Record<string, UpdateError>;
+}
+
+/**
+ * Response for ApplyDeviceConfigTemplate.
+ * Aligns with config_service.proto ApplyDeviceConfigTemplateResponse.
+ */
+export declare interface ApplyDeviceConfigTemplateResponse {
+  /** One result per requested dimension, in request order. */
+  results?: TemplateDimensionApplyResult[];
+  /** Saved template with refreshed per-dimension differing device counts. */
+  deviceConfigTemplate?: DeviceConfigTemplate;
+  /** Number of distinct devices that differ on at least one template dimension. */
+  differingDeviceCount?: number;
 }
 

@@ -80,7 +80,7 @@ import {SnackBarService} from '../../../../shared/services/snackbar_service';
 import {dateUtils} from '../../../../shared/utils/date_utils';
 import {getErrorMessage} from '../../../../shared/utils/error_utils';
 import {objectUtils} from '../../../../shared/utils/object_utils';
-import {useBulkConfigActions} from '../../../search_page/components/bulk_config/bulk_config_actions';
+import {useBulkConfigActions} from '../../../bulk_config/bulk_config_actions';
 import {DeviceBreakdown} from './device_breakdown/device_breakdown';
 import {FlagsDialog} from './flags_dialog/flags_dialog';
 import {LabServerActionService} from './lab_server_action_service';

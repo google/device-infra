@@ -1,0 +1,465 @@
+@use '../../../shared/styles/common';
+
+// Shared Material 3 design tokens for bulk configuration wizards.
+$color-primary: var(--md-sys-color-primary, #0b57d0);
+$color-primary-container: var(--md-sys-color-primary-container, #d3e3fd);
+$color-on-primary-container: var(--md-sys-color-on-primary-container, #041e49);
+$color-secondary-container: var(--md-sys-color-secondary-container, #c2e7ff);
+$color-on-secondary-container: var(
+  --md-sys-color-on-secondary-container,
+  #001d35
+);
+$color-surface: var(--md-sys-color-surface, #fff);
+$color-surface-subtle: var(--md-sys-color-surface-container-lowest, #f8fafd);
+$color-surface-variant: var(--md-sys-color-surface-container-highest, #dde3ea);
+$color-on-surface: var(--md-sys-color-on-surface, #1f1f1f);
+$color-on-surface-variant: var(--md-sys-color-on-surface-variant, #49454f);
+$color-outline-variant: var(--md-sys-color-outline-variant, #cac4d0);
+$color-error: var(--md-sys-color-error, #b3261e);
+$color-error-container: var(--md-sys-color-error-container, #f9dedc);
+$color-on-error-container: var(--md-sys-color-on-error-container, #410e0b);
+$color-error-surface: #fdf2f2;
+
+// Shared status count chips used in Step 1 candidate lists and Step 2 review banners.
+@mixin bulk-count-chips {
+  .bw-count-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  .bw-count-chip-update {
+    background: $color-primary-container;
+    color: $color-on-primary-container;
+  }
+
+  .bw-count-chip-same {
+    background: #eceef4;
+    color: $color-on-surface-variant;
+  }
+
+  .bw-count-chip-skip {
+    background: $color-error-container;
+    color: $color-on-error-container;
+  }
+}
+
+// Shared table layout used in Step 2 review tables and terminal error tables.
+@mixin bulk-table {
+  .bw-table-section {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    gap: 12px;
+  }
+
+  .bw-table-container {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    @include common.shared-scrollbar-style();
+    border: 1px solid $color-outline-variant;
+    border-radius: 12px;
+    background: $color-surface;
+  }
+
+  .bw-table-container .bw-table {
+    width: 100%;
+    border-spacing: 0;
+    border: 0;
+    table-layout: fixed;
+    white-space: nowrap;
+    background: $color-surface;
+
+    th,
+    td {
+      box-sizing: border-box;
+      text-align: start;
+      padding-block: 0;
+      padding-inline: 20px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      border-block-end: 1px solid $color-outline-variant;
+
+      &:last-child {
+        text-align: end;
+      }
+    }
+
+    thead tr {
+      background-color: $color-surface-subtle;
+      height: 44px;
+    }
+
+    thead th {
+      position: sticky;
+      inset-block-start: 0;
+      top: 0;
+      z-index: 2;
+      height: 44px;
+      font-size: 0.75rem;
+      font-weight: 500;
+      line-height: 1rem;
+      letter-spacing: 0.1px;
+      background-color: $color-surface-subtle;
+      color: $color-on-surface-variant;
+    }
+
+    tbody tr {
+      height: 48px;
+      transition: background-color 0.15s;
+
+      &:last-child td {
+        border-block-end: none;
+      }
+
+      &:hover td {
+        background: #f2f4f8;
+      }
+    }
+
+    tbody td {
+      font-size: 0.875rem;
+      font-weight: 400;
+      line-height: 1.25rem;
+      color: $color-on-surface;
+      background: $color-surface;
+      vertical-align: middle;
+    }
+  }
+
+  .bw-li-mono {
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.875rem;
+    color: $color-on-surface;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .bw-device-cell {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    padding: 4px 0;
+  }
+
+  .bw-device-host {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: $color-on-surface-variant;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+// Shared banner layout used in review headers and error summaries.
+@mixin bulk-banner-base {
+  .bw-review-banner {
+    flex: none;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px 20px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+}
+
+// Shared inline text action button used in Step 1 banners, list rows, and inline status alerts.
+@mixin bulk-text-btn {
+  .bw-text-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+    height: 36px;
+    padding: 0 12px;
+    border: none;
+    background: transparent;
+    color: $color-primary;
+    font-family: inherit;
+    font-size: 0.875rem;
+    font-weight: 500;
+    border-radius: 18px;
+    cursor: pointer;
+    transition: background-color 0.15s;
+
+    &:hover {
+      background-color: rgba(11, 87, 208, 0.08);
+    }
+  }
+}
+
+// Base styles for bulk wizard parent dialogs (`BulkConfigWifiDialog`, `BulkConfigDimensionDialog`).
+@mixin bulk-wizard-base {
+  :host {
+    display: block;
+    box-sizing: border-box;
+  }
+
+  @include bulk-text-btn;
+
+  // --- Body ---
+  .bw-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    padding: 24px;
+    gap: 20px;
+    overflow-y: auto;
+    @include common.shared-scrollbar-style();
+  }
+
+  // --- Step 1 Layout ---
+  .bw-step1 {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    gap: 20px;
+  }
+
+  // Top band
+  .bw-apply-band {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .bw-apply-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .bw-apply-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 1.5rem;
+    color: $color-on-surface;
+  }
+
+  .bw-apply-sub {
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    color: $color-on-surface-variant;
+  }
+
+  .bw-apply-fields {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  // M3 filled text field
+  .bw-tf {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    height: 56px;
+    background: $color-surface-variant;
+    border-radius: 4px 4px 0 0;
+    border-bottom: 1px solid $color-on-surface-variant;
+    box-sizing: border-box;
+
+    &:hover {
+      border-bottom-color: $color-on-surface;
+    }
+
+    &:focus-within {
+      border-bottom: 2px solid $color-primary;
+    }
+  }
+
+  .bw-tf-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    padding: 24px 16px 8px;
+    border: none;
+    background: transparent;
+    outline: none;
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: 1.5rem;
+    color: $color-on-surface;
+  }
+
+  .bw-tf-label {
+    position: absolute;
+    left: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 1rem;
+    line-height: 1.5rem;
+    color: $color-on-surface-variant;
+    pointer-events: none;
+    transition:
+      top 0.15s,
+      font-size 0.15s,
+      color 0.15s;
+  }
+
+  .bw-tf-input:focus ~ .bw-tf-label,
+  .bw-tf-input:not(:placeholder-shown) ~ .bw-tf-label {
+    top: 14px;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: $color-primary;
+  }
+
+  .bw-tf-input:not(:focus):not(:placeholder-shown) ~ .bw-tf-label {
+    color: $color-on-surface-variant;
+  }
+
+  // Panel
+  .bw-panel {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: $color-surface;
+    border: 1px solid $color-outline-variant;
+    border-radius: 16px;
+    overflow: hidden;
+  }
+
+  .bw-panel-head {
+    flex: none;
+    padding: 12px 16px;
+    border-bottom: 1px solid $color-outline-variant;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25rem;
+    color: $color-on-surface-variant;
+  }
+
+  .bw-panel-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 0;
+    @include common.shared-scrollbar-style();
+  }
+
+  .bw-list-empty {
+    padding: 24px 16px;
+    text-align: center;
+    font-size: 0.875rem;
+    color: $color-on-surface-variant;
+  }
+
+  // List items
+  .bw-li {
+    width: 100%;
+    box-sizing: border-box;
+    text-align: left;
+    border: none;
+    background: transparent;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 8px 16px;
+    min-height: 56px;
+    transition: background 0.15s;
+
+    &:hover {
+      background: rgba(11, 87, 208, 0.08);
+    }
+
+    &.bw-li-active {
+      background: rgba(11, 87, 208, 0.12);
+
+      .bw-li-lead {
+        color: $color-primary;
+      }
+    }
+  }
+
+  .bw-li-lead {
+    flex: none;
+    font-size: 22px;
+    width: 22px;
+    height: 22px;
+    color: $color-on-surface-variant;
+  }
+
+  .bw-li-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .bw-li-headline {
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25rem;
+    color: $color-on-surface;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .bw-li-support {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: $color-on-surface-variant;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  // --- Step 2 Layout ---
+  .bw-step2 {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    gap: 16px;
+  }
+
+  .bw-cell-unset {
+    font-size: 0.875rem;
+    font-weight: 400;
+    font-style: normal;
+    color: $color-on-surface-variant;
+  }
+
+  // --- Shared Success Card Projected Body ---
+  .bw-success-card-lead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+
+    mat-icon {
+      color: $color-primary;
+    }
+  }
+
+  .bw-success-card-title {
+    font-weight: 500;
+    font-size: 1.1rem;
+  }
+
+  .bw-success-card-detail {
+    margin-top: 6px;
+    font-size: 0.85rem;
+    opacity: 0.8;
+  }
+}

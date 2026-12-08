@@ -52,8 +52,8 @@ import {ComingSoonService} from '../../../../shared/services/coming_soon_service
 import {DeviceActionService} from '../../../../shared/services/device_action_service';
 import {RemoteControlService} from '../../../../shared/services/remote_control_service';
 import {SnackBarService} from '../../../../shared/services/snackbar_service';
-import {BulkConfigDimensionDialog} from '../../../search_page/components/bulk_config/dimension_dialog/bulk_config_dimension_dialog';
-import {BulkConfigWifiDialog} from '../../../search_page/components/bulk_config/wifi_dialog/bulk_config_wifi_dialog';
+import {BulkConfigDimensionDialog} from '../../../bulk_config/dimension_dialog/bulk_config_dimension_dialog';
+import {BulkConfigWifiDialog} from '../../../bulk_config/wifi_dialog/bulk_config_wifi_dialog';
 import {HostOverviewPage} from './host_overview';
 import {LabServerActionService} from './lab_server_action_service';
 import {ReleaseDialog} from './release_dialog/release_dialog';
