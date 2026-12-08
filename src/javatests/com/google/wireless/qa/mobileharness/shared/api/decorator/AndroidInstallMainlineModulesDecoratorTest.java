@@ -211,42 +211,14 @@ public final class AndroidInstallMainlineModulesDecoratorTest {
   public void run_installationVerification() throws Exception {
     params.add("verify_installation", "true");
 
-    SortedSet<PackageInfo> packageInfoSet = new TreeSet<>();
-    packageInfoSet.add(
-        PackageInfo.builder()
-            .setPackageName("base1")
-            .setVersionCode(123)
-            .setSourceDir("/data/apex/decompressed/base1@123.decompressed.apk")
-            .build());
-    packageInfoSet.add(
-        PackageInfo.builder()
-            .setPackageName("base2")
-            .setVersionCode(124)
-            .setSourceDir("/data/apex/decompressed/base2@124.decompressed.apk")
-            .build());
+    SortedSet<PackageInfo> packageInfoSet = createBaseActivePackageInfos();
     packageInfoSet.add(
         PackageInfo.builder()
             .setPackageName("base")
             .setVersionCode(125)
-            .setSourceDir("/data/apex/decompressed/base@125.decompressed.apex")
+            .setSourceDir("/data/apex/active/base@125.apex")
             .build());
-
-    when(androidPackageManagerUtil.listApexPackageInfos(DEVICE_ID)).thenReturn(packageInfoSet);
-
-    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module1.apks/base1.apk"))
-        .thenReturn("base1");
-    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module1.apks/base1.apk"))
-        .thenReturn(123);
-
-    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module1.apks/base2.apk"))
-        .thenReturn("base2");
-    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module1.apks/base2.apk"))
-        .thenReturn(124);
-
-    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module2.apk/base.apex"))
-        .thenReturn("base");
-    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module2.apk/base.apex"))
-        .thenReturn(125);
+    mockVerificationMetadata(packageInfoSet);
 
     decorator.run(testInfo);
 
@@ -266,45 +238,35 @@ public final class AndroidInstallMainlineModulesDecoratorTest {
   }
 
   @Test
-  public void run_installationVerification_packageNotInstalledInDataFolder() throws Exception {
+  public void run_installationVerification_dmLinearApexPath() throws Exception {
     params.add("verify_installation", "true");
 
-    SortedSet<PackageInfo> packageInfoSet = new TreeSet<>();
-    packageInfoSet.add(
-        PackageInfo.builder()
-            .setPackageName("base1")
-            .setVersionCode(123)
-            .setSourceDir("/data/apex/decompressed/base1@123.decompressed.apk")
-            .build());
-    packageInfoSet.add(
-        PackageInfo.builder()
-            .setPackageName("base2")
-            .setVersionCode(124)
-            .setSourceDir("/data/apex/decompressed/base2@124.decompressed.apk")
-            .build());
+    SortedSet<PackageInfo> packageInfoSet = createBaseActivePackageInfos();
     packageInfoSet.add(
         PackageInfo.builder()
             .setPackageName("base")
             .setVersionCode(125)
-            .setSourceDir("/system/apex/decompressed/base@125.decompressed.apex")
+            .setSourceDir("/dev/block/dm-64")
             .build());
+    mockVerificationMetadata(packageInfoSet);
 
-    when(androidPackageManagerUtil.listApexPackageInfos(DEVICE_ID)).thenReturn(packageInfoSet);
+    decorator.run(testInfo);
 
-    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module1.apks/base1.apk"))
-        .thenReturn("base1");
-    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module1.apks/base1.apk"))
-        .thenReturn(123);
+    verify(androidPackageManagerUtil).listApexPackageInfos(DEVICE_ID);
+  }
 
-    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module1.apks/base2.apk"))
-        .thenReturn("base2");
-    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module1.apks/base2.apk"))
-        .thenReturn(124);
+  @Test
+  public void run_installationVerification_factorySystemApexRejected() throws Exception {
+    params.add("verify_installation", "true");
 
-    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module2.apk/base.apex"))
-        .thenReturn("base");
-    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module2.apk/base.apex"))
-        .thenReturn(125);
+    SortedSet<PackageInfo> packageInfoSet = createBaseActivePackageInfos();
+    packageInfoSet.add(
+        PackageInfo.builder()
+            .setPackageName("base")
+            .setVersionCode(125)
+            .setSourceDir("/system/apex/base.apex")
+            .build());
+    mockVerificationMetadata(packageInfoSet);
 
     MobileHarnessException exception =
         assertThrows(MobileHarnessException.class, () -> decorator.run(testInfo));
@@ -314,50 +276,70 @@ public final class AndroidInstallMainlineModulesDecoratorTest {
     assertThat(exception)
         .hasMessageThat()
         .contains(
-            "Failed to install mainline modules: [Package: base is not installed in /data folder."
-                + " Installed in /system/apex/decompressed/base@125.decompressed.apex]");
+            "Failed to install mainline modules: [Package: base is not installed as an updated"
+                + " APEX (expected /data/apex/active/ or /dev/block/dm-). Installed in"
+                + " /system/apex/base.apex]");
+  }
+
+  @Test
+  public void run_installationVerification_decompressedFactoryApexRejected() throws Exception {
+    params.add("verify_installation", "true");
+
+    SortedSet<PackageInfo> packageInfoSet = createBaseActivePackageInfos();
+    packageInfoSet.add(
+        PackageInfo.builder()
+            .setPackageName("base")
+            .setVersionCode(125)
+            .setSourceDir("/data/apex/decompressed/base@125.decompressed.apex")
+            .build());
+    mockVerificationMetadata(packageInfoSet);
+
+    MobileHarnessException exception =
+        assertThrows(MobileHarnessException.class, () -> decorator.run(testInfo));
+
+    assertThat(exception.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_INSTALL_MAINLINE_MODULES_DECORATOR_INSTALL_FAILURE);
+    assertThat(exception)
+        .hasMessageThat()
+        .contains(
+            "Failed to install mainline modules: [Package: base is not installed as an updated"
+                + " APEX (expected /data/apex/active/ or /dev/block/dm-). Installed in"
+                + " /data/apex/decompressed/base@125.decompressed.apex]");
+  }
+
+  @Test
+  public void run_installationVerification_emptySourceDirRejected() throws Exception {
+    params.add("verify_installation", "true");
+
+    SortedSet<PackageInfo> packageInfoSet = createBaseActivePackageInfos();
+    packageInfoSet.add(
+        PackageInfo.builder().setPackageName("base").setVersionCode(125).setSourceDir("").build());
+    mockVerificationMetadata(packageInfoSet);
+
+    MobileHarnessException exception =
+        assertThrows(MobileHarnessException.class, () -> decorator.run(testInfo));
+
+    assertThat(exception.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_INSTALL_MAINLINE_MODULES_DECORATOR_INSTALL_FAILURE);
+    assertThat(exception)
+        .hasMessageThat()
+        .contains(
+            "Failed to install mainline modules: [Package: base is not installed as an updated"
+                + " APEX (expected /data/apex/active/ or /dev/block/dm-). Installed in ]");
   }
 
   @Test
   public void run_installationVerification_versionCodeNotMatch() throws Exception {
     params.add("verify_installation", "true");
 
-    SortedSet<PackageInfo> packageInfoSet = new TreeSet<>();
-    packageInfoSet.add(
-        PackageInfo.builder()
-            .setPackageName("base1")
-            .setVersionCode(123)
-            .setSourceDir("/data/apex/decompressed/base1@123.decompressed.apk")
-            .build());
-    packageInfoSet.add(
-        PackageInfo.builder()
-            .setPackageName("base2")
-            .setVersionCode(124)
-            .setSourceDir("/data/apex/decompressed/base2@124.decompressed.apk")
-            .build());
+    SortedSet<PackageInfo> packageInfoSet = createBaseActivePackageInfos();
     packageInfoSet.add(
         PackageInfo.builder()
             .setPackageName("base")
             .setVersionCode(126)
-            .setSourceDir("/system/apex/decompressed/base@125.decompressed.apex")
+            .setSourceDir("/data/apex/active/base@126.apex")
             .build());
-
-    when(androidPackageManagerUtil.listApexPackageInfos(DEVICE_ID)).thenReturn(packageInfoSet);
-
-    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module1.apks/base1.apk"))
-        .thenReturn("base1");
-    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module1.apks/base1.apk"))
-        .thenReturn(123);
-
-    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module1.apks/base2.apk"))
-        .thenReturn("base2");
-    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module1.apks/base2.apk"))
-        .thenReturn(124);
-
-    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module2.apk/base.apex"))
-        .thenReturn("base");
-    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module2.apk/base.apex"))
-        .thenReturn(125);
+    mockVerificationMetadata(packageInfoSet);
 
     MobileHarnessException exception =
         assertThrows(MobileHarnessException.class, () -> decorator.run(testInfo));
@@ -375,36 +357,8 @@ public final class AndroidInstallMainlineModulesDecoratorTest {
   public void run_installationVerification_packageNotInstalled() throws Exception {
     params.add("verify_installation", "true");
 
-    SortedSet<PackageInfo> packageInfoSet = new TreeSet<>();
-    packageInfoSet.add(
-        PackageInfo.builder()
-            .setPackageName("base1")
-            .setVersionCode(123)
-            .setSourceDir("/data/apex/decompressed/base1@123.decompressed.apk")
-            .build());
-    packageInfoSet.add(
-        PackageInfo.builder()
-            .setPackageName("base2")
-            .setVersionCode(124)
-            .setSourceDir("/data/apex/decompressed/base2@124.decompressed.apk")
-            .build());
-
-    when(androidPackageManagerUtil.listApexPackageInfos(DEVICE_ID)).thenReturn(packageInfoSet);
-
-    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module1.apks/base1.apk"))
-        .thenReturn("base1");
-    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module1.apks/base1.apk"))
-        .thenReturn(123);
-
-    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module1.apks/base2.apk"))
-        .thenReturn("base2");
-    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module1.apks/base2.apk"))
-        .thenReturn(124);
-
-    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module2.apk/base.apex"))
-        .thenReturn("base");
-    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module2.apk/base.apex"))
-        .thenReturn(125);
+    SortedSet<PackageInfo> packageInfoSet = createBaseActivePackageInfos();
+    mockVerificationMetadata(packageInfoSet);
 
     MobileHarnessException exception =
         assertThrows(MobileHarnessException.class, () -> decorator.run(testInfo));
@@ -420,24 +374,12 @@ public final class AndroidInstallMainlineModulesDecoratorTest {
   public void run_installationVerification_packageParsingError() throws Exception {
     params.add("verify_installation", "true");
 
-    SortedSet<PackageInfo> packageInfoSet = new TreeSet<>();
-    packageInfoSet.add(
-        PackageInfo.builder()
-            .setPackageName("base1")
-            .setVersionCode(123)
-            .setSourceDir("/data/apex/decompressed/base1@123.decompressed.apk")
-            .build());
-    packageInfoSet.add(
-        PackageInfo.builder()
-            .setPackageName("base2")
-            .setVersionCode(124)
-            .setSourceDir("/data/apex/decompressed/base2@124.decompressed.apk")
-            .build());
+    SortedSet<PackageInfo> packageInfoSet = createBaseActivePackageInfos();
     packageInfoSet.add(
         PackageInfo.builder()
             .setPackageName("base")
             .setVersionCode(126)
-            .setSourceDir("/system/apex/decompressed/base@125.decompressed.apex")
+            .setSourceDir("/system/apex/base@126.apex")
             .build());
 
     when(androidPackageManagerUtil.listApexPackageInfos(DEVICE_ID)).thenReturn(packageInfoSet);
@@ -456,5 +398,41 @@ public final class AndroidInstallMainlineModulesDecoratorTest {
         .contains(
             "Failed to parse package info from apk file:"
                 + " /usr/local/test/gen/module1.apks/base1.apk");
+  }
+
+  private SortedSet<PackageInfo> createBaseActivePackageInfos() {
+    SortedSet<PackageInfo> packageInfoSet = new TreeSet<>();
+    packageInfoSet.add(
+        PackageInfo.builder()
+            .setPackageName("base1")
+            .setVersionCode(123)
+            .setSourceDir("/data/apex/active/base1@123.apex")
+            .build());
+    packageInfoSet.add(
+        PackageInfo.builder()
+            .setPackageName("base2")
+            .setVersionCode(124)
+            .setSourceDir("/dev/block/dm-63")
+            .build());
+    return packageInfoSet;
+  }
+
+  private void mockVerificationMetadata(SortedSet<PackageInfo> packageInfoSet) throws Exception {
+    when(androidPackageManagerUtil.listApexPackageInfos(DEVICE_ID)).thenReturn(packageInfoSet);
+
+    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module1.apks/base1.apk"))
+        .thenReturn("base1");
+    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module1.apks/base1.apk"))
+        .thenReturn(123);
+
+    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module1.apks/base2.apk"))
+        .thenReturn("base2");
+    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module1.apks/base2.apk"))
+        .thenReturn(124);
+
+    when(androidPackageManagerUtil.getApkPackageName("/usr/local/test/gen/module2.apk/base.apex"))
+        .thenReturn("base");
+    when(androidPackageManagerUtil.getApkVersionCode("/usr/local/test/gen/module2.apk/base.apex"))
+        .thenReturn(125);
   }
 }

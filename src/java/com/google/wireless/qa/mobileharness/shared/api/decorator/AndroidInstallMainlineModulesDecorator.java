@@ -60,6 +60,8 @@ public class AndroidInstallMainlineModulesDecorator extends SetupOnlyDecorator
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   private static final String APKS_FILE_EXTENSION = ".apks";
+  private static final String DATA_APEX_ACTIVE_PATH_PREFIX = "/data/apex/active/";
+  private static final String DM_BLOCK_DEVICE_PATH_PREFIX = "/dev/block/dm-";
 
   private final String deviceId;
   private final LocalFileUtil localFileUtil;
@@ -238,13 +240,17 @@ public class AndroidInstallMainlineModulesDecorator extends SetupOnlyDecorator
         continue;
       }
 
-      // Check if the installed module is in /data folder.
+      // Check if the installed module is an updated APEX (not a preloaded/factory APEX).
       String installationPath = installedModuleInfo.getKey();
-      if (!installationPath.startsWith("/data")) {
+      if (!isUpdatedApexPath(installationPath)) {
         installationFailureModuleDetails.add(
             String.format(
-                "Package: %s is not installed in /data folder. Installed in %s",
-                packageName, installationPath));
+                "Package: %s is not installed as an updated APEX (expected %s or %s). Installed"
+                    + " in %s",
+                packageName,
+                DATA_APEX_ACTIVE_PATH_PREFIX,
+                DM_BLOCK_DEVICE_PATH_PREFIX,
+                installationPath));
       }
     }
 
@@ -254,5 +260,13 @@ public class AndroidInstallMainlineModulesDecorator extends SetupOnlyDecorator
           String.format(
               "Failed to install mainline modules: %s", installationFailureModuleDetails));
     }
+  }
+
+  private static boolean isUpdatedApexPath(String installationPath) {
+    // Updated APEXes live under /data/apex/active/, or /dev/block/dm-<N> when
+    // apexd mount_before_data is enabled (Android 17+). Factory CAPEXes decompressed to
+    // /data/apex/decompressed/ and preinstalled /system/apex/ packages must be rejected.
+    return installationPath.startsWith(DATA_APEX_ACTIVE_PATH_PREFIX)
+        || installationPath.startsWith(DM_BLOCK_DEVICE_PATH_PREFIX);
   }
 }
