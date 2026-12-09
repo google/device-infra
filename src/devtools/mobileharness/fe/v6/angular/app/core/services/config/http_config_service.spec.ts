@@ -6,7 +6,6 @@ import {
 import {TestBed} from '@angular/core/testing';
 import {APP_DATA, AppData} from '../../models/app_data';
 import {
-  BatchGetConfigurableDimensionKeysResponse,
   BatchGetDeviceDimensionConfigsResponse,
   BatchGetDeviceWifiConfigsRequest,
   BatchGetDeviceWifiConfigsResponse,
@@ -16,7 +15,8 @@ import {
   DeviceConfig,
   DeviceConfigChangeStatus,
   DimensionList,
-  GetConfigurableDimensionsResponse,
+  GetBatchConfigDimensionKeySuggestionsResponse,
+  GetBatchConfigOptionsResponse,
   GetDeviceConfigResult,
   GetDimensionValueSuggestionsResponse,
   GetWifiSuggestionsResponse,
@@ -307,38 +307,42 @@ describe('HttpConfigService', () => {
     req.flush(mockResponse);
   });
 
-  it('should retrieve configurable dimensions via GET', () => {
-    const mockResponse: GetConfigurableDimensionsResponse = {
+  it('should retrieve batch config options via GET', () => {
+    const mockResponse: GetBatchConfigOptionsResponse = {
       dimensions: [
         {
           dimensionName: 'recovery',
           dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+          description:
+            'Recovery action between tests, such as wipe or test_harness',
         },
       ],
       allowCustomDimensions: true,
     };
 
-    service.getConfigurableDimensions().subscribe((res) => {
+    service.getBatchConfigOptions().subscribe((res) => {
       expect(res).toEqual(mockResponse);
     });
 
     const req = httpMock.expectOne(
-      'http://testdomain.com/v6/configs/dimensions:configurable',
+      'http://testdomain.com/v6/configs/batch:options',
     );
     expect(req.request.method).toBe('GET');
     req.flush(mockResponse);
   });
 
-  it('should call batchGetConfigurableDimensionKeys via POST', () => {
-    const mockResponse: BatchGetConfigurableDimensionKeysResponse = {
-      candidateKeys: [
+  it('should call getBatchConfigDimensionKeySuggestions via POST', () => {
+    const mockResponse: GetBatchConfigDimensionKeySuggestionsResponse = {
+      suggestions: [
         {
           dimensionName: 'recovery',
           selectedDeviceCount: 2,
           fleetDeviceCount: 8420,
+          description:
+            'Recovery action between tests, such as wipe or test_harness',
         },
       ],
-      systemDimensionNames: ['model', 'sdk_version'],
+      blockedDimensionNames: ['model', 'sdk_version', 'subdevice_dimensions'],
     };
 
     const mockRequest = {
@@ -349,12 +353,14 @@ describe('HttpConfigService', () => {
       dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
     };
 
-    service.batchGetConfigurableDimensionKeys(mockRequest).subscribe((res) => {
-      expect(res).toEqual(mockResponse);
-    });
+    service
+      .getBatchConfigDimensionKeySuggestions(mockRequest)
+      .subscribe((res) => {
+        expect(res).toEqual(mockResponse);
+      });
 
     const req = httpMock.expectOne(
-      'http://testdomain.com/v6/devices:batchGetConfigurableDimensionKeys',
+      'http://testdomain.com/v6/configs/dimensions:keySuggestions',
     );
     expect(req.request.method).toBe('POST');
     expect(req.request.body).toEqual(mockRequest);

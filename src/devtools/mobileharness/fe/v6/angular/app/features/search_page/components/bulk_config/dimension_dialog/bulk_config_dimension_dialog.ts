@@ -13,6 +13,7 @@ import {
   linkedSignal,
   signal,
   viewChild,
+  WritableSignal,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MAT_DIALOG_DATA} from '@angular/material/dialog';
@@ -20,10 +21,10 @@ import {MatIconModule} from '@angular/material/icon';
 import {MatTooltipModule} from '@angular/material/tooltip';
 
 import {
-  CandidateDimensionKey,
   CandidateDimensionValue,
   DeviceDimensionConfigEntry,
   DeviceTarget,
+  DimensionKeySuggestion,
   DimensionList,
   TargetDimensionValues,
 } from '../../../../../core/models/device_config_models';
@@ -120,15 +121,19 @@ export class BulkConfigDimensionDialog {
 
   // --- Step 1 (Key Step) State ---
   readonly customKey = signal<string>('');
-  readonly candidateKeys = signal<CandidateDimensionKey[]>([]);
+  readonly candidateKeys: WritableSignal<DimensionKeySuggestion[]> = signal<
+    DimensionKeySuggestion[]
+  >([]);
   readonly keysTask = useInlineTask(
     'Failed to load configurable dimension keys',
   );
-  readonly systemDimensionNames = signal<Set<string>>(new Set());
+  readonly blockedDimensionNames: WritableSignal<Set<string>> = signal<
+    Set<string>
+  >(new Set());
 
-  /** Validation error for custom key, computed reactively from input and system blocklist. */
+  /** Validation error for custom key, computed reactively from input and blocked key list. */
   readonly customKeyError = computed<string>(() =>
-    validateCustomDimensionKey(this.customKey(), this.systemDimensionNames()),
+    validateCustomDimensionKey(this.customKey(), this.blockedDimensionNames()),
   );
 
   // --- Dimension Target Metadata ---
@@ -289,17 +294,17 @@ export class BulkConfigDimensionDialog {
 
   // ================= STEP 1: KEY SELECTION (CUSTOM ONLY) =================
 
-  /** Loads configurable dimension keys and system dimension blocklist from backend. */
+  /** Loads dimension key suggestions and blocked dimension names from backend. */
   loadConfigurableDimensionKeys() {
     this.keysTask.run(
       () =>
-        this.configService.batchGetConfigurableDimensionKeys({
+        this.configService.getBatchConfigDimensionKeySuggestions({
           devices: this.dialogData.devices,
           dimensionList: this.dimensionList,
         }),
       (res) => {
-        this.candidateKeys.set(res.candidateKeys ?? []);
-        this.systemDimensionNames.set(new Set(res.systemDimensionNames));
+        this.candidateKeys.set(res.suggestions ?? []);
+        this.blockedDimensionNames.set(new Set(res.blockedDimensionNames));
       },
     );
   }

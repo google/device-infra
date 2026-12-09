@@ -3,13 +3,13 @@
  */
 
 import {
-  CandidateDimensionKey,
   CandidateDimensionValue,
   CandidateWifi,
   DeviceConfigChangeStatus,
   DeviceDimensionConfigEntry,
   DeviceTarget,
   DeviceWifi,
+  DimensionKeySuggestion,
 } from '../../../core/models/device_config_models';
 import {Row} from '../../../core/models/search';
 import {BulkConfigReviewSummary} from '../models';
@@ -180,13 +180,13 @@ export function canonicalizeValueSet(values: readonly string[]): string {
 
 const VALID_CUSTOM_DIM_KEY_REGEX = /^[a-z0-9_\-\.]+$/;
 
-/** Validates a custom dimension key against the system blocklist and character rules. */
+/** Validates a custom dimension key against the blocked key list and character rules. */
 export function validateCustomDimensionKey(
   cleanKey: string,
-  systemDimensionNames: ReadonlySet<string>,
+  blockedDimensionNames: ReadonlySet<string>,
 ): string {
   if (!cleanKey) return '';
-  if (systemDimensionNames.has(cleanKey)) {
+  if (blockedDimensionNames.has(cleanKey)) {
     return `"${cleanKey}" is automatically detected by OmniLab and cannot be configured manually.`;
   }
   if (!VALID_CUSTOM_DIM_KEY_REGEX.test(cleanKey)) {
@@ -216,7 +216,7 @@ export function buildDimensionReviewRows(
 
 /** Filters and enriches candidate dimension keys with fleet count text and selection badges. */
 export function filterCandidateDimensionKeys(
-  candidates: readonly CandidateDimensionKey[],
+  candidates: readonly DimensionKeySuggestion[],
   query: string,
   totalSelected: number,
 ) {

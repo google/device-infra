@@ -145,9 +145,9 @@ describe('HostOverview Component', () => {
       'showForDevice',
     ]);
     configServiceSpy = jasmine.createSpyObj('ConfigService', [
-      'getConfigurableDimensions',
+      'getBatchConfigOptions',
     ]);
-    configServiceSpy.getConfigurableDimensions.and.returnValue(
+    configServiceSpy.getBatchConfigOptions.and.returnValue(
       of({
         enabled: true,
         dimensions: [
@@ -1382,7 +1382,7 @@ describe('HostOverview Component', () => {
       fixture.detectChanges();
 
       expect(component.bulkConfig.dimensionConfig().enabled).toBeFalse();
-      expect(configServiceSpy.getConfigurableDimensions).not.toHaveBeenCalled();
+      expect(configServiceSpy.getBatchConfigOptions).not.toHaveBeenCalled();
 
       const compiled = fixture.nativeElement as HTMLElement;
       expect(compiled.textContent).not.toContain('Configure Wi-Fi');
@@ -1406,9 +1406,7 @@ describe('HostOverview Component', () => {
       await fixture.whenStable();
       fixture.detectChanges();
 
-      expect(configServiceSpy.getConfigurableDimensions).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(configServiceSpy.getBatchConfigOptions).toHaveBeenCalledTimes(1);
       expect(component.bulkConfig.dimensionConfig().enabled).toBeTrue();
 
       const compiled = fixture.nativeElement as HTMLElement;
@@ -1486,10 +1484,10 @@ describe('HostOverview Component', () => {
       await fixture.whenStable();
 
       expect(component.bulkConfig.dimensionConfig().enabled).toBeFalse();
-      expect(configServiceSpy.getConfigurableDimensions).not.toHaveBeenCalled();
+      expect(configServiceSpy.getBatchConfigOptions).not.toHaveBeenCalled();
 
       // Create component on own fleet with an initial RPC error, then retry
-      configServiceSpy.getConfigurableDimensions.and.returnValue(
+      configServiceSpy.getBatchConfigOptions.and.returnValue(
         throwError(() => new Error('RPC timeout')),
       );
       oemSpy.and.returnValue(false);
@@ -1501,7 +1499,7 @@ describe('HostOverview Component', () => {
 
       expect(component.bulkConfig.dimensionConfig().error).toBe('RPC timeout');
 
-      configServiceSpy.getConfigurableDimensions.and.returnValue(
+      configServiceSpy.getBatchConfigOptions.and.returnValue(
         of({
           enabled: true,
           dimensions: [],
@@ -1900,7 +1898,7 @@ describe('HostOverview Component', () => {
     it('hides the toolbar separator in OSS when bulk config returns enabled=false', async () => {
       featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(true);
       featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(true);
-      configServiceSpy.getConfigurableDimensions.and.returnValue(
+      configServiceSpy.getBatchConfigOptions.and.returnValue(
         of({
           enabled: false,
           dimensions: [],
@@ -1988,7 +1986,7 @@ describe('HostOverview Component', () => {
       fixture.detectChanges();
 
       expect(component.bulkConfig.dimensionConfig().enabled).toBeFalse();
-      expect(configServiceSpy.getConfigurableDimensions).not.toHaveBeenCalled();
+      expect(configServiceSpy.getBatchConfigOptions).not.toHaveBeenCalled();
 
       // Switching to google_1p enables bulk config
       queryParamMap$.next(convertToParamMap({'universe': 'google_1p'}));
@@ -1997,9 +1995,7 @@ describe('HostOverview Component', () => {
       fixture.detectChanges();
 
       expect(component.bulkConfig.dimensionConfig().enabled).toBeTrue();
-      expect(configServiceSpy.getConfigurableDimensions).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(configServiceSpy.getBatchConfigOptions).toHaveBeenCalledTimes(1);
     });
   });
 

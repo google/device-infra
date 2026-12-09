@@ -2,8 +2,6 @@ import {Injectable} from '@angular/core';
 import {Observable, of, throwError, timer} from 'rxjs';
 import {delay, switchMap} from 'rxjs/operators';
 import {
-  BatchGetConfigurableDimensionKeysRequest,
-  BatchGetConfigurableDimensionKeysResponse,
   BatchGetDeviceDimensionConfigsRequest,
   BatchGetDeviceDimensionConfigsResponse,
   BatchGetDeviceWifiConfigsRequest,
@@ -12,7 +10,6 @@ import {
   BatchUpdateDeviceDimensionConfigsResponse,
   BatchUpdateDeviceWifiConfigsRequest,
   BatchUpdateDeviceWifiConfigsResponse,
-  CandidateDimensionKey,
   CandidateDimensionValue,
   CandidateWifi,
   CheckDeviceConfigPermissionResult,
@@ -25,9 +22,12 @@ import {
   DeviceTarget,
   DeviceWifi,
   DeviceWifiConfigEntry,
+  DimensionKeySuggestion,
   DimensionList,
-  GetConfigurableDimensionsRequest,
-  GetConfigurableDimensionsResponse,
+  GetBatchConfigDimensionKeySuggestionsRequest,
+  GetBatchConfigDimensionKeySuggestionsResponse,
+  GetBatchConfigOptionsRequest,
+  GetBatchConfigOptionsResponse,
   GetDeviceConfigResult,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
@@ -430,25 +430,32 @@ export class FakeConfigService extends ConfigService {
     return of({entries}).pipe(delay(500));
   }
 
-  override getConfigurableDimensions(
-    request?: GetConfigurableDimensionsRequest,
-  ): Observable<GetConfigurableDimensionsResponse> {
+  override getBatchConfigOptions(
+    _request?: GetBatchConfigOptionsRequest,
+  ): Observable<GetBatchConfigOptionsResponse> {
     const dimensions: ConfigurableDimension[] = [
       {
         dimensionName: 'recovery',
         dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+        description:
+          'Recovery action between tests, such as wipe or test_harness',
       },
       {
         dimensionName: 'skip_suw_app',
         dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+        description:
+          'Setup wizard packages disabled on the device during preparation',
       },
       {
         dimensionName: 'pool',
-        dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+        dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+        description: 'Restricts the device to jobs that request this pool',
       },
       {
         dimensionName: 'persist_test_harness',
-        dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+        dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+        description:
+          'Only accepts jobs that keep persistent test harness mode off (value must be false)',
       },
       {
         dimensionName: 'sim_operator',
@@ -463,29 +470,36 @@ export class FakeConfigService extends ConfigService {
     }).pipe(delay(200));
   }
 
-  override batchGetConfigurableDimensionKeys(
-    request: BatchGetConfigurableDimensionKeysRequest,
-  ): Observable<BatchGetConfigurableDimensionKeysResponse> {
-    const candidateKeys: CandidateDimensionKey[] = [
+  override getBatchConfigDimensionKeySuggestions(
+    request: GetBatchConfigDimensionKeySuggestionsRequest,
+  ): Observable<GetBatchConfigDimensionKeySuggestionsResponse> {
+    const suggestions: DimensionKeySuggestion[] = [
       {
         dimensionName: 'recovery',
         selectedDeviceCount: request.devices.length,
         fleetDeviceCount: 8420,
+        description:
+          'Recovery action between tests, such as wipe or test_harness',
       },
       {
         dimensionName: 'skip_suw_app',
         selectedDeviceCount: Math.floor(request.devices.length / 2),
         fleetDeviceCount: 6150,
+        description:
+          'Setup wizard packages disabled on the device during preparation',
       },
       {
         dimensionName: 'pool',
         selectedDeviceCount: Math.floor(request.devices.length / 3),
         fleetDeviceCount: 5280,
+        description: 'Restricts the device to jobs that request this pool',
       },
       {
         dimensionName: 'persist_test_harness',
         selectedDeviceCount: 0,
         fleetDeviceCount: 3110,
+        description:
+          'Only accepts jobs that keep persistent test harness mode off (value must be false)',
       },
       {
         dimensionName: 'sim_operator',
@@ -494,7 +508,7 @@ export class FakeConfigService extends ConfigService {
       },
     ];
 
-    const systemDimensionNames = [
+    const blockedDimensionNames = [
       'model',
       'sdk_version',
       'battery_level',
@@ -513,11 +527,12 @@ export class FakeConfigService extends ConfigService {
       'port',
       'driver',
       'type',
+      'subdevice_dimensions',
     ];
 
     return of({
-      candidateKeys,
-      systemDimensionNames,
+      suggestions,
+      blockedDimensionNames,
     }).pipe(delay(200));
   }
 
