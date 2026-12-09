@@ -32,6 +32,7 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.xml.sax.Attributes;
 import org.xml.sax.SAXException;
 import org.xml.sax.helpers.DefaultHandler;
@@ -45,6 +46,9 @@ public class SubPlan extends AbstractXmlParser {
   private final HashMultimap<String, String> includeFiltersMultimap;
   private final HashMultimap<String, String> excludeFiltersMultimap;
 
+  // Strict include filters are only supported for TF tests.
+  private final HashMultimap<String, String> strictIncludeFiltersMultimap;
+
   private final HashMultimap<String, String> nonTfIncludeFiltersMultimap;
   private final HashMultimap<String, String> nonTfExcludeFiltersMultimap;
 
@@ -57,6 +61,7 @@ public class SubPlan extends AbstractXmlParser {
   private static final String ENTRY_TAG = "Entry";
   private static final String EXCLUDE_ATTR = "exclude";
   private static final String INCLUDE_ATTR = "include";
+  private static final String STRICT_INCLUDE_ATTR = "strict_include";
   private static final String ABI_ATTR = "abi";
   private static final String NAME_ATTR = "name";
   private static final String IS_NON_TF_ATTR = "isNonTf";
@@ -72,6 +77,7 @@ public class SubPlan extends AbstractXmlParser {
   public SubPlan() {
     includeFiltersMultimap = HashMultimap.create();
     excludeFiltersMultimap = HashMultimap.create();
+    strictIncludeFiltersMultimap = HashMultimap.create();
 
     nonTfIncludeFiltersMultimap = HashMultimap.create();
     nonTfExcludeFiltersMultimap = HashMultimap.create();
@@ -88,6 +94,24 @@ public class SubPlan extends AbstractXmlParser {
   public void addAllIncludeFilters(Set<String> filters) {
     for (String filter : filters) {
       addIncludeFilter(filter);
+    }
+  }
+
+  /**
+   * Adds a strict filter of which TF tests to include.
+   *
+   * <p>If a subplan has strict include filters, TF runs only the tests matched by the strict
+   * include filters and the include filters of the subplan, and ignores the include filters from
+   * the test plan, the command line and the module args. Exclude filters still apply.
+   */
+  public void addStrictIncludeFilter(String filter) {
+    addFilterHelper(strictIncludeFiltersMultimap, filter);
+  }
+
+  /** Adds the {@link Set} of strict filters of which TF tests to include. */
+  public void addAllStrictIncludeFilters(Set<String> filters) {
+    for (String filter : filters) {
+      addStrictIncludeFilter(filter);
     }
   }
 
@@ -152,6 +176,21 @@ public class SubPlan extends AbstractXmlParser {
   }
 
   /**
+   * Gets the current {@link SetMultimap} of strict include filters for TF tests.
+   *
+   * <p>Note: the returned map is a copy of the original map, so it will have extra performance
+   * cost. If just want to check if the subplan has any TF strict include filters, use {@link
+   * hasAnyTfStrictIncludeFilters} instead.
+   */
+  public SetMultimap<String, String> getStrictIncludeFiltersMultimap() {
+    return HashMultimap.create(strictIncludeFiltersMultimap);
+  }
+
+  public boolean hasAnyTfStrictIncludeFilters() {
+    return !strictIncludeFiltersMultimap.isEmpty();
+  }
+
+  /**
    * Gets the current {@link SetMultimap} of exclude filters for TF tests.
    *
    * <p>Note: the returned map is a copy of the original map, so it will have extra performance
@@ -181,9 +220,15 @@ public class SubPlan extends AbstractXmlParser {
     return !nonTfExcludeFiltersMultimap.isEmpty();
   }
 
+  /** Returns whether the subplan has any TF include, strict include or exclude filters. */
+  public boolean hasAnyTfFilters() {
+    return hasAnyTfIncludeFilters() || hasAnyTfStrictIncludeFilters() || hasAnyTfExcludeFilters();
+  }
+
   /** Deletes all the include filters currently tracked. */
   public void clearIncludeFilters() {
     includeFiltersMultimap.clear();
+    strictIncludeFiltersMultimap.clear();
     nonTfIncludeFiltersMultimap.clear();
   }
 
@@ -262,6 +307,14 @@ public class SubPlan extends AbstractXmlParser {
         .build();
   }
 
+  /** Gets all strict include filters. */
+  public ImmutableList<String> getAllStrictIncludeFilters() {
+    return getFiltersFromMap(
+        strictIncludeFiltersMultimap,
+        /* isIncludeFilter= */ true,
+        /* sortFiltersByNaturalOrder= */ false);
+  }
+
   /** Gets all exclude filters. */
   public ImmutableList<String> getAllExcludeFilters() {
     ImmutableList.Builder<String> excludeFilters = ImmutableList.builder();
@@ -322,12 +375,21 @@ public class SubPlan extends AbstractXmlParser {
         serializer,
         includeFiltersMultimap,
         /* isIncludeFilter= */ true,
+        INCLUDE_ATTR,
+        /* isNonTf= */ false,
+        sortFiltersByNaturalOrder);
+    serializeFiltersMultimap(
+        serializer,
+        strictIncludeFiltersMultimap,
+        /* isIncludeFilter= */ true,
+        STRICT_INCLUDE_ATTR,
         /* isNonTf= */ false,
         sortFiltersByNaturalOrder);
     serializeFiltersMultimap(
         serializer,
         excludeFiltersMultimap,
         /* isIncludeFilter= */ false,
+        EXCLUDE_ATTR,
         /* isNonTf= */ false,
         sortFiltersByNaturalOrder);
 
@@ -336,12 +398,14 @@ public class SubPlan extends AbstractXmlParser {
           serializer,
           nonTfIncludeFiltersMultimap,
           /* isIncludeFilter= */ true,
+          INCLUDE_ATTR,
           /* isNonTf= */ true,
           sortFiltersByNaturalOrder);
       serializeFiltersMultimap(
           serializer,
           nonTfExcludeFiltersMultimap,
           /* isIncludeFilter= */ false,
+          EXCLUDE_ATTR,
           /* isNonTf= */ true,
           sortFiltersByNaturalOrder);
     }
@@ -354,21 +418,22 @@ public class SubPlan extends AbstractXmlParser {
       XmlSerializer serializer,
       HashMultimap<String, String> filtersMultimap,
       boolean isIncludeFilter,
+      String filterAttr,
       boolean isNonTf,
       boolean sortFiltersByNaturalOrder)
       throws IOException {
     processFiltersFromFiltersMultimap(
         filtersMultimap,
         isIncludeFilter,
-        (String filter) -> serializeOneEntry(serializer, filter, isIncludeFilter, isNonTf),
+        (String filter) -> serializeOneEntry(serializer, filter, filterAttr, isNonTf),
         sortFiltersByNaturalOrder);
   }
 
   private void serializeOneEntry(
-      XmlSerializer serializer, String filter, boolean isIncludeFilter, boolean isNonTf)
+      XmlSerializer serializer, String filter, String filterAttr, boolean isNonTf)
       throws IOException {
     serializer.startTag(NS, ENTRY_TAG);
-    serializer.attribute(NS, isIncludeFilter ? INCLUDE_ATTR : EXCLUDE_ATTR, filter);
+    serializer.attribute(NS, filterAttr, filter);
     if (isNonTf) {
       serializer.attribute(NS, IS_NON_TF_ATTR, "true");
     }
@@ -453,15 +518,32 @@ public class SubPlan extends AbstractXmlParser {
       if (Objects.equals(localName, ENTRY_TAG)) {
         String includeString = attributes.getValue(INCLUDE_ATTR);
         String excludeString = attributes.getValue(EXCLUDE_ATTR);
-        if (includeString != null && excludeString != null) {
-          throw new IllegalArgumentException(
-              "Cannot specify include and exclude filter in the same element");
+        String strictIncludeString = attributes.getValue(STRICT_INCLUDE_ATTR);
+        if (Stream.of(includeString, excludeString, strictIncludeString)
+                .filter(Objects::nonNull)
+                .count()
+            > 1) {
+          throw new SAXException(
+              "Cannot specify more than one of include, exclude and strict_include filters in the"
+                  + " same element");
         }
         String abiString = attributes.getValue(ABI_ATTR);
         String nameString = attributes.getValue(NAME_ATTR);
         boolean isNonTf = Boolean.parseBoolean(attributes.getValue(IS_NON_TF_ATTR));
+        if (includeString == null
+            && excludeString == null
+            && strictIncludeString == null
+            && nameString == null) {
+          throw new SAXException(
+              "An element must have an include, exclude or strict_include filter, or a name");
+        }
 
-        if (excludeString == null) {
+        if (strictIncludeString != null) {
+          if (isNonTf) {
+            throw new SAXException("strict_include filters are not supported for non-TF tests");
+          }
+          parseFilter(abiString, nameString, strictIncludeString, strictIncludeFiltersMultimap);
+        } else if (excludeString == null) {
           parseFilter(
               abiString,
               nameString,

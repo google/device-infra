@@ -500,6 +500,7 @@ public class SessionResultHandlerUtil {
         finalReportBuilder.setTestFilter(sessionRequestInfo.getTestName());
       }
       ImmutableSet.Builder<String> includeFilters = ImmutableSet.builder();
+      ImmutableSet.Builder<String> strictIncludeFilters = ImmutableSet.builder();
       ImmutableSet.Builder<String> excludeFilters = ImmutableSet.builder();
       if (!sessionRequestInfo.getIncludeFiltersList().isEmpty()) {
         includeFilters.addAll(sessionRequestInfo.getIncludeFiltersList());
@@ -519,11 +520,13 @@ public class SessionResultHandlerUtil {
         logger.atInfo().log("Loading subplan file from %s", subPlanPath);
         SubPlan subPlan = SessionHandlerHelper.loadSubPlan(subPlanPath.toFile());
         includeFilters.addAll(subPlan.getAllIncludeFilters());
+        strictIncludeFilters.addAll(subPlan.getAllStrictIncludeFilters());
         excludeFilters.addAll(subPlan.getAllExcludeFilters());
       }
       finalReport =
           finalReportBuilder
               .addAllIncludeFilter(includeFilters.build())
+              .addAllStrictIncludeFilter(strictIncludeFilters.build())
               .addAllExcludeFilter(excludeFilters.build())
               .build();
       Result userfacingReport = preprocessReport(finalReport, sessionRequestInfo);

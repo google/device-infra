@@ -292,6 +292,106 @@ public final class ConsoleJobCreatorTest {
   }
 
   @Test
+  public void createXtsTradefedTestJob_withSubPlanOnlyStrictIncludeFilters() throws Exception {
+    File xtsRootDir = folder.newFolder("xts_root_dir_strict_include");
+    File subplansDir = folder.newFolder("xts_root_dir_strict_include", "android-cts", "subplans");
+    Path subPlanPath = new File(subplansDir, "strict_include_sub_plan.xml").toPath();
+    Files.writeString(
+        subPlanPath,
+        """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <subPlan>
+            <Entry strict_include="armeabi-v7a MockModule2 TestName"/>
+        </subPlan>
+        """);
+
+    SessionRequestInfo.Builder builder =
+        SessionRequestInfo.newBuilder()
+            .setTestPlan("cts")
+            .setCommandLineArgs("cts")
+            .setXtsType("cts")
+            .setXtsRootDir(xtsRootDir.getAbsolutePath())
+            .setSubPlanName("strict_include_sub_plan")
+            .setDeviceInfo(
+                DeviceInfo.newBuilder()
+                    .setDeviceId("mock_device_id")
+                    .setSupportedAbiList("arm64-v8a,armeabi-v7a")
+                    .build())
+            .setEnableDefaultLogs(false);
+    SessionRequestInfo sessionRequestInfo = SessionRequestInfoUtil.buildAndValidate(builder);
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<Map<String, String>> driverParamsCaptor = ArgumentCaptor.forClass(Map.class);
+
+    when(sessionRequestHandlerUtil.initializeJobConfig(eq(sessionRequestInfo), any(), any(), any()))
+        .thenReturn(JobConfig.getDefaultInstance());
+
+    ImmutableList<TradefedJobInfo> tradefedJobInfoList =
+        jobCreator.createXtsTradefedTestJobInfo(
+            sessionRequestInfo, ImmutableList.of("MockModule1", "MockModule2"));
+
+    assertThat(tradefedJobInfoList).hasSize(1);
+    verify(sessionRequestHandlerUtil)
+        .initializeJobConfig(
+            eq(sessionRequestInfo),
+            driverParamsCaptor.capture(),
+            eq(MOCK_SUB_DEVICE_SPEC_LIST),
+            any());
+    assertThat(driverParamsCaptor.getValue().get("subplan_xml"))
+        .endsWith("strict_include_sub_plan.xml");
+    assertThat(tradefedJobInfoList.get(0).extraJobProperties())
+        .containsEntry(Job.FILTERED_TRADEFED_MODULES, "MockModule2");
+  }
+
+  @Test
+  public void createXtsTradefedTestJob_withStrictIncludeAndNonTfFilters_keepsStrictIncludeForTf()
+      throws Exception {
+    File xtsRootDir = folder.newFolder("xts_root_dir_strict_include_non_tf");
+    File subplansDir =
+        folder.newFolder("xts_root_dir_strict_include_non_tf", "android-cts", "subplans");
+    Files.writeString(
+        new File(subplansDir, "strict_include_non_tf_sub_plan.xml").toPath(),
+        """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <subPlan>
+            <Entry strict_include="armeabi-v7a MockModule2 TestName"/>
+            <Entry include="armeabi-v7a NonTfModule" isNonTf="true"/>
+        </subPlan>
+        """);
+
+    SessionRequestInfo.Builder builder =
+        SessionRequestInfo.newBuilder()
+            .setTestPlan("cts")
+            .setCommandLineArgs("cts")
+            .setXtsType("cts")
+            .setXtsRootDir(xtsRootDir.getAbsolutePath())
+            .setSubPlanName("strict_include_non_tf_sub_plan")
+            .setEnableDefaultLogs(false);
+    SessionRequestInfo sessionRequestInfo = SessionRequestInfoUtil.buildAndValidate(builder);
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<Map<String, String>> driverParamsCaptor = ArgumentCaptor.forClass(Map.class);
+
+    when(sessionRequestHandlerUtil.initializeJobConfig(eq(sessionRequestInfo), any(), any(), any()))
+        .thenReturn(JobConfig.getDefaultInstance());
+
+    ImmutableList<TradefedJobInfo> tradefedJobInfoList =
+        jobCreator.createXtsTradefedTestJobInfo(
+            sessionRequestInfo, ImmutableList.of("MockModule1", "MockModule2"));
+
+    assertThat(tradefedJobInfoList).hasSize(1);
+    verify(sessionRequestHandlerUtil)
+        .initializeJobConfig(
+            eq(sessionRequestInfo),
+            driverParamsCaptor.capture(),
+            eq(MOCK_SUB_DEVICE_SPEC_LIST),
+            any());
+    String tfSubPlanXml = driverParamsCaptor.getValue().get("subplan_xml");
+    assertThat(tfSubPlanXml).contains("strict_include_non_tf_sub_plan_tf_auto_gen_");
+    String tfSubPlanContent = Files.readString(Path.of(tfSubPlanXml));
+    assertThat(tfSubPlanContent).contains("strict_include=\"armeabi-v7a MockModule2 TestName\"");
+    assertThat(tfSubPlanContent).doesNotContain("NonTfModule");
+  }
+
+  @Test
   public void createXtsTradefedTestJob_withModuleSharding() throws Exception {
     SessionRequestInfo.Builder builder =
         SessionRequestInfo.newBuilder()

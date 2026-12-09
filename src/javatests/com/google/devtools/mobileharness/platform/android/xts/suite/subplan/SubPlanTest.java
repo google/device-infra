@@ -18,13 +18,16 @@ package com.google.devtools.mobileharness.platform.android.xts.suite.subplan;
 
 import static com.google.common.truth.Truth.assertThat;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.Assert.assertThrows;
 
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Multimaps;
 import com.google.common.collect.SetMultimap;
+import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.Writer;
@@ -128,6 +131,146 @@ public final class SubPlanTest {
     } finally {
       writer.close();
     }
+  }
+
+  @Test
+  public void parsing_strictInclude() throws Exception {
+    File subPlanFile =
+        writeSubPlanXml(
+            String.format(
+                """
+                  <Entry strict_include="%1$s %2$s %3$s"/>
+                  <Entry strict_include="%4$s" name="%2$s" abi="%1$s"/>
+                  <Entry include="%5$s"/>
+                  <Entry exclude="%5$s %6$s"/>
+                """,
+                ABI, MODULE_A, TEST_1, TEST_2, MODULE_B, TEST_3));
+
+    SubPlan subPlan = parseSubPlan(subPlanFile);
+
+    assertThat(Multimaps.asMap(subPlan.getStrictIncludeFiltersMultimap()))
+        .containsExactly(ABI + " " + MODULE_A, ImmutableSet.of(TEST_1, TEST_2));
+    assertThat(subPlan.getAllStrictIncludeFilters())
+        .containsExactly(
+            String.format(FILTER_STRING_TEMPLATE, ABI, MODULE_A, TEST_1),
+            String.format(FILTER_STRING_TEMPLATE, ABI, MODULE_A, TEST_2));
+    assertThat(Multimaps.asMap(subPlan.getIncludeFiltersMultimap()))
+        .containsExactly(MODULE_B, ImmutableSet.of(SubPlan.ALL_TESTS_IN_MODULE));
+    assertThat(Multimaps.asMap(subPlan.getExcludeFiltersMultimap()))
+        .containsExactly(MODULE_B, ImmutableSet.of(TEST_3));
+  }
+
+  @Test
+  public void parsing_onlyStrictInclude_hasTfFilters() throws Exception {
+    File subPlanFile =
+        writeSubPlanXml(String.format("  <Entry strict_include=\"%s %s\"/>\n", MODULE_A, TEST_1));
+
+    SubPlan subPlan = parseSubPlan(subPlanFile);
+
+    assertThat(subPlan.hasAnyTfIncludeFilters()).isFalse();
+    assertThat(subPlan.hasAnyTfStrictIncludeFilters()).isTrue();
+    assertThat(subPlan.hasAnyTfFilters()).isTrue();
+  }
+
+  @Test
+  public void parsing_moreThanOneFilterInEntry_throwsException() throws Exception {
+    File subPlanFile =
+        writeSubPlanXml(
+            String.format(
+                "  <Entry include=\"%s\" strict_include=\"%s %s\"/>\n",
+                MODULE_A, MODULE_A, TEST_1));
+
+    MobileHarnessException e =
+        assertThrows(MobileHarnessException.class, () -> parseSubPlan(subPlanFile));
+
+    assertThat(e)
+        .hasCauseThat()
+        .hasMessageThat()
+        .contains("more than one of include, exclude and strict_include");
+  }
+
+  @Test
+  public void parsing_strictIncludeForNonTfTest_throwsException() throws Exception {
+    File subPlanFile =
+        writeSubPlanXml(
+            String.format("  <Entry strict_include=\"%s\" isNonTf=\"true\"/>\n", NON_TF_MODULE_C));
+
+    MobileHarnessException e =
+        assertThrows(MobileHarnessException.class, () -> parseSubPlan(subPlanFile));
+
+    assertThat(e).hasCauseThat().hasMessageThat().contains("not supported for non-TF tests");
+  }
+
+  @Test
+  public void parsing_entryWithoutFilterOrName_throwsException() throws Exception {
+    File subPlanFile = writeSubPlanXml(String.format("  <Entry abi=\"%s\"/>\n", ABI));
+
+    MobileHarnessException e =
+        assertThrows(MobileHarnessException.class, () -> parseSubPlan(subPlanFile));
+
+    assertThat(e)
+        .hasCauseThat()
+        .hasMessageThat()
+        .contains("must have an include, exclude or strict_include filter, or a name");
+  }
+
+  @Test
+  public void serialization_strictInclude() throws Exception {
+    SubPlan subPlan = new SubPlan();
+    subPlan.addStrictIncludeFilter(String.format(FILTER_STRING_TEMPLATE, ABI, MODULE_A, TEST_1));
+    subPlan.addAllStrictIncludeFilters(ImmutableSet.of(MODULE_B));
+    subPlan.addIncludeFilter(MODULE_D);
+    subPlan.addExcludeFilter(MODULE_D + " " + TEST_2);
+    File subPlanFile = temporaryFolder.newFile("test-subPlan-strict-include-serialization.xml");
+
+    try (OutputStream subPlanOutputStream = new FileOutputStream(subPlanFile)) {
+      subPlan.serialize(subPlanOutputStream, /* tfFiltersOnly= */ true);
+    }
+
+    assertThat(Files.readString(subPlanFile.toPath()))
+        .contains(
+            String.format(
+                "strict_include=\"%s\"",
+                String.format(FILTER_STRING_TEMPLATE, ABI, MODULE_A, TEST_1)));
+    SubPlan parsedSubPlan = parseSubPlan(subPlanFile);
+    assertThat(Multimaps.asMap(parsedSubPlan.getStrictIncludeFiltersMultimap()))
+        .containsExactly(
+            ABI + " " + MODULE_A,
+            ImmutableSet.of(TEST_1),
+            MODULE_B,
+            ImmutableSet.of(SubPlan.ALL_TESTS_IN_MODULE));
+    assertThat(Multimaps.asMap(parsedSubPlan.getIncludeFiltersMultimap()))
+        .containsExactly(MODULE_D, ImmutableSet.of(SubPlan.ALL_TESTS_IN_MODULE));
+    assertThat(Multimaps.asMap(parsedSubPlan.getExcludeFiltersMultimap()))
+        .containsExactly(MODULE_D, ImmutableSet.of(TEST_2));
+  }
+
+  @Test
+  public void clearIncludeFilters_clearsStrictIncludeFilters() {
+    SubPlan subPlan = new SubPlan();
+    subPlan.addStrictIncludeFilter(MODULE_A);
+
+    subPlan.clearIncludeFilters();
+
+    assertThat(subPlan.hasAnyTfStrictIncludeFilters()).isFalse();
+  }
+
+  private File writeSubPlanXml(String entries) throws IOException {
+    File subPlanFile = temporaryFolder.newFile();
+    Files.writeString(
+        subPlanFile.toPath(),
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<SubPlan version=\"2.0\">\n"
+            + entries
+            + "</SubPlan>\n");
+    return subPlanFile;
+  }
+
+  private static SubPlan parseSubPlan(File subPlanFile) throws Exception {
+    SubPlan subPlan = new SubPlan();
+    try (InputStream subPlanInputStream = new FileInputStream(subPlanFile)) {
+      subPlan.parse(subPlanInputStream);
+    }
+    return subPlan;
   }
 
   private void checkSubPlan(File subPlanFile, boolean isSubPlanFileFromSerialization)

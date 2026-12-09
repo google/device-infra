@@ -71,6 +71,7 @@ import com.google.wireless.qa.mobileharness.shared.model.job.TestLocator;
 import com.google.wireless.qa.mobileharness.shared.model.job.in.Params;
 import com.google.wireless.qa.mobileharness.shared.model.job.out.Properties;
 import com.google.wireless.qa.mobileharness.shared.proto.Job.JobType;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -863,6 +864,55 @@ public final class SessionResultHandlerUtilTest {
         .isTrue();
     assertThat(resultDir.resolve("vintf-files").resolve("device_manifest.xml").toFile().exists())
         .isTrue();
+  }
+
+  @Test
+  public void processResult_withSubPlan_addsSubPlanFiltersToReport() throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_subplan").toString());
+    Path resultDir = folder.newFolder("subplan_result_dir").toPath();
+    Path logDir = folder.newFolder("subplan_log_dir").toPath();
+    Path xtsRootDir = folder.newFolder("subplan_xts_root_dir").toPath();
+    Path subPlansDir = Files.createDirectories(xtsRootDir.resolve("android-cts/subplans"));
+    Files.writeString(
+        subPlansDir.resolve("strict_include_sub_plan.xml"),
+        """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <SubPlan version="2.0">
+          <Entry include="arm64-v8a CtsModule1"/>
+          <Entry strict_include="arm64-v8a CtsModule2 android.test.Foo#test1"/>
+          <Entry exclude="arm64-v8a CtsModule3"/>
+        </SubPlan>
+        """);
+    setUpNonTradefedJob(
+        XtsConstants.SETUP_JOB_NAME,
+        TestResult.PASS,
+        /* cause= */ null,
+        folder.newFolder("subplan_test_gen_files").toString());
+    when(jobProperties.get(SessionHandlerHelper.XTS_MODULE_NAME_PROP))
+        .thenReturn(XtsConstants.SETUP_JOB_NAME);
+    when(compatibilityReportMerger.mergeReports(anyList(), anyBoolean(), anyBoolean()))
+        .thenReturn(Optional.of(Result.getDefaultInstance()));
+
+    sessionResultHandlerUtil.processResult(
+        resultDir,
+        logDir,
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(jobInfo),
+        newCtsSessionRequestInfo().toBuilder()
+            .setXtsRootDir(xtsRootDir.toString())
+            .setSubPlanName("strict_include_sub_plan")
+            .build());
+
+    ArgumentCaptor<Result> reportCaptor = ArgumentCaptor.forClass(Result.class);
+    verify(reportCreator)
+        .createReport(
+            reportCaptor.capture(), any(), any(), any(), anyBoolean(), anyString(), any(), any());
+    Result report = reportCaptor.getValue();
+    assertThat(report.getIncludeFilterList()).containsExactly("arm64-v8a CtsModule1");
+    assertThat(report.getStrictIncludeFilterList())
+        .containsExactly("arm64-v8a CtsModule2 android.test.Foo#test1");
+    assertThat(report.getExcludeFilterList()).containsExactly("arm64-v8a CtsModule3");
   }
 
   @Test
