@@ -270,6 +270,7 @@ public final class HostServiceLogicImplTest {
 
     when(deviceOpsStub.getDeviceDebugInfoAsync(any(), eq(true)))
         .thenReturn(immediateFuture(labResponse));
+    when(featureManager.isHostDebugFeatureEnabled()).thenReturn(true);
     when(instantSource.millis()).thenReturn(123456L);
 
     GetHostDebugInfoResponse actualResponse = hostServiceLogicImpl.getHostDebugInfo(request).get();
