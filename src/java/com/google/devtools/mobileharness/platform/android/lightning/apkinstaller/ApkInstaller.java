@@ -38,7 +38,6 @@ import com.google.devtools.mobileharness.platform.android.lightning.shared.Share
 import com.google.devtools.mobileharness.platform.android.packagemanager.AndroidPackageManagerUtil;
 import com.google.devtools.mobileharness.platform.android.packagemanager.InstallCmdArgs;
 import com.google.devtools.mobileharness.platform.android.packagemanager.PackageManagerErrors;
-import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidVersion;
 import com.google.devtools.mobileharness.platform.android.shared.autovalue.UtilArgs;
 import com.google.devtools.mobileharness.platform.android.shared.constant.PackageConstants;
 import com.google.devtools.mobileharness.platform.android.systemsetting.AndroidSystemSettingUtil;
@@ -97,12 +96,8 @@ public class ApkInstaller {
 
   @VisibleForTesting static final String NOT_INSTALL_FOR_USER_ERROR = "Failure [not installed for";
 
-  /** Default user id for API < 24. */
+  /** Default user id placeholder when multi-user is not applicable. */
   @VisibleForTesting static final String MULTI_USER_DEFAULT_ID = "all";
-
-  /** Limit multi-user feature to >= API 24, given the poor support in ADB. */
-  @VisibleForTesting
-  static final int MULTI_USER_START_SDK_VERSION = AndroidVersion.NOUGAT.getStartSdkVersion();
 
   @VisibleForTesting static final String PROPERTY_NAME_CACHED_ABI = "cached_abi";
 
@@ -239,9 +234,7 @@ public class ApkInstaller {
 
     try {
       int deviceSdkVersion = systemSettingUtil.getDeviceSdkVersion(deviceId);
-      if (isMultiUserSupported(deviceSdkVersion)) {
-        userId = getCurrentUser(deviceId, deviceSdkVersion);
-      }
+      userId = getCurrentUser(deviceId, deviceSdkVersion);
     } catch (MobileHarnessException e) {
       logger.atWarning().withCause(e).log("Failed to get device %s sdk version.", deviceId);
     } catch (InterruptedException ie) {
@@ -428,10 +421,10 @@ public class ApkInstaller {
 
     String deviceId = deviceInfo.deviceId().controlId();
     int deviceSdkVersion = systemSettingUtil.getDeviceSdkVersion(deviceId);
-    String userId = MULTI_USER_DEFAULT_ID;
-    if (isMultiUserSupported(deviceSdkVersion)) {
-      userId = installArgs.userId().orElse(getCurrentUser(deviceId, deviceSdkVersion));
-    }
+    String userId =
+        installArgs.userId().isPresent()
+            ? installArgs.userId().get()
+            : getCurrentUser(deviceId, deviceSdkVersion);
 
     // Checks whether the apk has been installed.
     String packageName = aapt.getApkPackageName(firstApkFile);
@@ -712,13 +705,7 @@ public class ApkInstaller {
     String deviceId = deviceInfo.deviceId().controlId();
     try {
       int deviceSdkVersion = systemSettingUtil.getDeviceSdkVersion(deviceId);
-      // Get user id if specified in params.
-      // For sdkVersion >= MULTI_USER_START_SDK_VERSION, current user.
-      // For sdkVersion < MULTI_USER_START_SDK_VERSION, user "all".
-      String userId = MULTI_USER_DEFAULT_ID;
-      if (isMultiUserSupported(deviceSdkVersion)) {
-        userId = getCurrentUser(deviceId, deviceSdkVersion);
-      }
+      String userId = getCurrentUser(deviceId, deviceSdkVersion);
       uninstallApk(deviceInfo, userId, deviceSdkVersion, packageName, logFailures, log);
     } catch (MobileHarnessException e) {
       if (logFailures) {
@@ -935,9 +922,7 @@ public class ApkInstaller {
   private String getCurrentUser(String deviceId, int deviceSdkVersion) throws InterruptedException {
     // Try to get current running user or null.
     try {
-      if (isMultiUserSupported(deviceSdkVersion)) {
-        return Integer.toString(androidUserUtil.getCurrentUser(deviceId, deviceSdkVersion));
-      }
+      return Integer.toString(androidUserUtil.getCurrentUser(deviceId, deviceSdkVersion));
     } catch (MobileHarnessException e) {
       logger.atWarning().withCause(e).log(
           "Failed to get current user ID with exception %s", e.getMessage());
@@ -991,9 +976,6 @@ public class ApkInstaller {
    */
   private String getUserId(Device device, int deviceSdkVersion, Installable installable)
       throws InterruptedException {
-    if (!isMultiUserSupported(deviceSdkVersion)) {
-      return MULTI_USER_DEFAULT_ID;
-    }
     if (installable instanceof Apk apk) {
       if (apk.userId().isPresent()) {
         return apk.userId().get();
@@ -1059,10 +1041,6 @@ public class ApkInstaller {
         logger, log, "Retry to install package %s on device %s...", packageName, serial);
     androidPackageManagerUtil.installPackage(
         utilArgs, installCmdArgs, packageName, artifactPaths, false, installTimeout);
-  }
-
-  private static boolean isMultiUserSupported(int sdkVersion) {
-    return sdkVersion >= MULTI_USER_START_SDK_VERSION;
   }
 
   /** Check if apk should be skipped for installing according to apk version code. */
