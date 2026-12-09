@@ -265,15 +265,19 @@ describe('HttpHostService', () => {
     service.checkRemoteControlEligibility('test-host', []).subscribe((res) => {
       expect(res.results.length).toBe(1);
       expect(res.results[0].supportedProxyTypes).toEqual([]);
-      expect(res.results[0].runAsCandidates).toEqual([]);
+      expect(res.results[0].runAsOptions).toEqual([]);
       expect(res.results[0].subDeviceResults).toEqual([]);
       expect(res.sessionOptions?.commonProxyTypes).toEqual([]);
-      expect(res.sessionOptions?.commonRunAsCandidates).toEqual([]);
+      expect(res.sessionOptions?.commonRunAsOptions).toEqual([]);
     });
     const req = httpMock.expectOne(
       'http://testdomain.com/v6/hosts/test-host/checkRemoteControlEligibility',
     );
     expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({
+      'targets': [],
+      'allowPartialEligibility': true,
+    });
     req.flush({
       results: [{deviceId: 'dev-1', isEligible: true}],
       sessionOptions: {maxDurationHours: 12},

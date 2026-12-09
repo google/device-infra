@@ -1,6 +1,6 @@
 import {DeviceConfig} from '../../../models/device_config_models';
 import {DeviceOverview, TestbedConfig} from '../../../models/device_overview';
-import {MockDeviceScenario} from '../models';
+import {MOCK_CALLER_IDENTITIES, MockDeviceScenario} from '../models';
 
 const DEVICE_ID = 'eos_connectivity_36081RTJWN0DVK';
 const HOST_NAME = 'aw-zo3.sjc.corp.example.com';
@@ -9,7 +9,7 @@ const HOST_NAME = 'aw-zo3.sjc.corp.example.com';
 export const MOCK_CONFIG_TESTBED_DEVICE: DeviceConfig = {
   permissions: {
     owners: ['testbed-owner'],
-    executors: ['testbed-runner'],
+    executors: ['testbed-runner', ...MOCK_CALLER_IDENTITIES],
   },
   wifi: {type: 'none', ssid: '', psk: '', scanSsid: false},
   dimensions: {

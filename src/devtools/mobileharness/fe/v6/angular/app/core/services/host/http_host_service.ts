@@ -3,7 +3,6 @@ import {inject, Injectable} from '@angular/core';
 import {Observable} from 'rxjs';
 import {map} from 'rxjs/operators';
 
-import {toDeviceProxyType} from '../../../shared/utils/enum_utils';
 import {APP_DATA, AppData} from '../../models/app_data';
 import {
   DecommissionHostResponse,
@@ -133,24 +132,23 @@ export class HttpHostService extends HostService {
         `${this.apiUrl}/${hostName}/checkRemoteControlEligibility`,
         {
           'targets': targets, // TODO: Find a way to make the API work well without renaming the params.
+          'allowPartialEligibility': true,
         },
       )
       .pipe(
         map((response) => {
+          // The backend omits empty repeated fields. A backend released
+          // before the Run as options sends none of them either.
           response.results = response.results ?? [];
           for (const res of response.results) {
-            res.supportedProxyTypes =
-              res.supportedProxyTypes?.map(toDeviceProxyType) ?? [];
-            res.runAsCandidates ??= [];
+            res.supportedProxyTypes ??= [];
+            res.runAsOptions ??= [];
             res.subDeviceResults ??= [];
           }
 
           if (response.sessionOptions) {
-            response.sessionOptions.commonProxyTypes =
-              response.sessionOptions.commonProxyTypes?.map(
-                toDeviceProxyType,
-              ) ?? [];
-            response.sessionOptions.commonRunAsCandidates ??= [];
+            response.sessionOptions.commonProxyTypes ??= [];
+            response.sessionOptions.commonRunAsOptions ??= [];
           }
           return response;
         }),

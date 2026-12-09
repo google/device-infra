@@ -1,0 +1,47 @@
+@use '../../../styles/gm3';
+
+:host {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 12px;
+  font-family:
+    Roboto,
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 400;
+
+  mat-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    width: 18px;
+    height: 1.25rem;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+}
+
+:host(.rc-notice-warning) {
+  background-color: gm3.$warning-container;
+  color: gm3.$on-warning-container;
+
+  mat-icon {
+    color: gm3.$warning;
+  }
+}
+
+:host(.rc-notice-neutral) {
+  background-color: gm3.$surface-container;
+  color: gm3.$on-surface-variant;
+
+  mat-icon {
+    color: gm3.$on-surface-variant;
+  }
+}

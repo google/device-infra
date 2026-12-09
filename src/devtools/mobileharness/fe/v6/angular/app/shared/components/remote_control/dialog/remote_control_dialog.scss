@@ -1,155 +1,39 @@
 @use '@angular/material' as mat;
 @use '../../../styles/common';
+@use '../../../styles/gm3';
+@use 'rc_shared' as shared;
 
-// Variables
-$gray-50: #f9fafb;
-$gray-100: #f3f4f6;
-$gray-200: #e5e7eb;
-$gray-300: #d1d5db;
-$gray-400: #9ca3af;
-$gray-500: #6b7280;
-$gray-600: #4b5563;
-$gray-700: #374151;
-$gray-800: #1f2937;
-$gray-900: #111827;
+// Local aliases for shared dialog tokens and mixins.
+$gm3-secondary-container: shared.$gm3-secondary-container;
+$gm3-on-secondary-container: shared.$gm3-on-secondary-container;
+$gm3-muted: shared.$gm3-muted;
+$gm3-hairline: shared.$gm3-hairline;
+$gm3-subtle-divider: shared.$gm3-subtle-divider;
+$gm3-icon-bg: shared.$gm3-icon-bg;
+$font-brand: shared.$font-brand;
+$font-plain: shared.$font-plain;
+$font-mono: shared.$font-mono;
 
-$blue-50: #eff6ff;
-$blue-100: #dbeafe;
-$blue-200: #bfdbfe;
-$blue-300: #93c5fd;
-$blue-400: #60a5fa;
-$blue-500: #3b82f6;
-$blue-600: #2563eb;
-$blue-700: #1d4ed8;
-
-$red-50: #fef2f2;
-$red-100: #fee2e2;
-$red-200: #fecaca;
-$red-600: #dc2626;
-$red-700: #b45309;
-$red-800: #92400e;
-
-$green-500: #22c55e;
-
-$yellow-50: #fffbeb;
-$yellow-300: #fcd34d;
-
-$slate-500: #64748b;
-
-$white: #fff;
-$black: #000;
-
-// Mixins
 @mixin icon-size($size) {
-  font-size: $size;
-  width: $size;
-  height: $size;
+  @include shared.icon-size($size);
 }
 
-@mixin flex-center {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-@mixin flex-between-center {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-@mixin card-base {
-  display: block;
-  border: 1px solid $gray-200;
-  border-radius: 0.75rem;
-  background-color: $white;
-  transition: all 0.2s;
-  letter-spacing: normal;
-}
-
-@mixin header-base {
-  @include flex-between-center;
-  width: 100%;
-  padding: 1rem;
-  box-sizing: border-box;
-  cursor: pointer;
-
-  // Reset button styles if it's a button
-  background: none;
-  border: none;
-  text-align: left;
-}
-
-@mixin header-content-group {
-  .header-left-group {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-
-    .header-icon-circle {
-      @include flex-center;
-      @include icon-size(2rem); // Container size
-      border-radius: 50%;
-      background-color: $blue-50;
-      border: 1px solid $blue-100;
-      color: $blue-600;
-      transition: all 0.2s;
-
-      mat-icon {
-        @include icon-size(1.125rem);
-      }
-    }
-
-    .header-text-group {
-      .header-title {
-        display: block;
-        font-size: 0.875rem;
-        font-weight: 600;
-        color: $gray-900;
-        line-height: 1.25rem;
-      }
-      .header-subtitle {
-        display: block;
-        font-size: 0.75rem;
-        color: $gray-500;
-        font-weight: 500;
-        line-height: 1rem;
-      }
-    }
-  }
-}
-
-// Global Dialog Overrides
+// Material dialog container overrides scoped to RemoteControlDialog.
 ::ng-deep body .remote-control-dialog-panel {
   width: 100%;
 
-  @include mat.dialog-overrides((
-    container-shape: .5rem,
-    container-max-width: 42rem,
-  ));
-
-  @include mat.slider-overrides((
-    active-track-color: $blue-600,
-    handle-color: $blue-600,
-    focus-handle-color: $blue-600,
-    hover-handle-color: $blue-600,
-  ));
-
-  @include mat.form-field-overrides((
-    container-vertical-padding: 0.5rem,
-    container-height: 1rem,
-    container-text-line-height: 1.25rem,
-    outlined-container-shape: 0.5rem,
-    outlined-outline-color: $gray-300,
-    outlined-hover-outline-color: $gray-300,
-    outlined-error-outline-color: $red-600,
-    outlined-error-hover-outline-color: $red-600,
-    outlined-focus-outline-color: $blue-500,
-    outlined-error-focus-outline-color: $blue-500,
-    outlined-caret-color: $gray-900,
-    outlined-error-caret-color: $gray-900,
-    error-text-color: $red-600,
-  ));
+  @include mat.dialog-overrides(
+    (
+      container-shape: 28px,
+      container-max-width: min(640px, calc(100vw - 32px)),
+      container-small-max-width: calc(100vw - 32px),
+      container-color: gm3.$surface,
+      container-elevation-shadow: (
+        0 12px 36px rgba(15, 23, 42, 0.16),
+        0 2px 8px rgba(15, 23, 42, 0.06),
+      ),
+    )
+  );
 }
 
 .rc-modal-container {
@@ -157,1197 +41,1211 @@ $black: #000;
   flex-direction: column;
   max-height: 90vh;
   width: 100%;
-  max-width: 42rem;
-  background: $white;
-  border-radius: 1rem;
+  background-color: gm3.$surface;
+  color: gm3.$on-surface;
+  font-family: $font-plain;
+  border-radius: 28px;
+  border: 1px solid gm3.$surface-container-highest;
   overflow: hidden;
+  box-sizing: border-box;
+  outline: none;
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
 }
 
+// Header
 .modal-header {
-  @include flex-between-center;
-  padding: 1.5rem;
-  border-bottom: 1px solid $gray-200;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 24px 14px;
+  flex-shrink: 0;
 
-  h3 {
-    font-size: 1.25rem;
-    font-weight: 600;
-    margin: 0 0 0.25rem;
-    color: $gray-900;
+  .header-text {
+    min-width: 0;
   }
 
-  p {
+  .dialog-title {
+    font-family: $font-brand;
+    font-size: 1.375rem;
+    line-height: 1.75rem;
+    font-weight: 400;
+    color: gm3.$on-surface;
     margin: 0;
-    font-size: 0.875rem;
-    color: $gray-500;
+    letter-spacing: -0.005em;
   }
 
-  .close-button {
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    color: $slate-500;
+  .dialog-subtitle {
+    font-family: $font-plain;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    color: gm3.$on-surface-variant;
+    margin: 2px 0 0;
+    overflow-wrap: anywhere;
+  }
+
+  // Align the 36px close button vertically with the 28px title line and line
+  // up its 20px icon with the 24px content edge.
+  .gm3-icon-btn {
+    margin: -4px -8px 0 0;
   }
 }
 
+.gm3-icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: gm3.$on-surface-variant;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+
+  mat-icon {
+    @include icon-size(20px);
+  }
+
+  &:hover {
+    background-color: gm3.$surface-container;
+    color: gm3.$on-surface;
+  }
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+    outline-offset: 2px;
+  }
+}
+
+// Scrollable dialog body
 .modal-body {
-  padding: 1.5rem;
-  overflow-y: auto;
-  flex: 1;
+  padding: 4px 24px 20px;
+  overflow: hidden auto;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 2rem;
+  gap: 16px;
+  min-width: 0;
 
   &.custom-scrollbar {
     @include common.shared-scrollbar-style();
   }
 }
 
-.info-banner {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.75rem;
-  padding: 0.75rem;
-  background-color: $blue-50;
-  border: 1px solid $blue-100;
-  border-radius: 0.5rem;
-  color: $blue-700;
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-
-  mat-icon {
-    @include icon-size(1.25rem);
-    color: $blue-600;
-    flex-shrink: 0;
-  }
-
-  p {
-    margin: 0;
-  }
-}
-
-section {
+.rc-section {
   display: block;
   width: 100%;
+  min-width: 0;
 }
 
-.section-header {
-  @include flex-between-center;
-  margin-bottom: 1rem;
-
-  h4 {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: $gray-900;
-    margin: 0;
-
-    .indicator {
-      width: 0.25rem;
-      height: 1rem;
-      background-color: $blue-600;
-      border-radius: 9999px;
-    }
-
-    .badge {
-      @include flex-center;
-      @include icon-size(1.25rem); // Badge size
-      font-size: 0.75rem;
-      font-weight: 400;
-      color: $gray-500;
-      background-color: $gray-100;
-      border-radius: 50%;
-    }
-  }
-}
-
-// Global Selector
-.global-selector {
+.section-header-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  padding: 0 0.75rem;
-  height: 2.25rem;
-  max-width: 16rem;
-  border-radius: 9999px;
-  border: 1px solid $gray-200;
-  background-color: $white;
-  transition: all 0.2s;
-  position: relative;
-
-  &:hover {
-    border-color: $blue-400;
-    box-shadow: 0 1px 2px rgba($black, 0.05);
-  }
-
-  &.static {
-    max-width: fit-content;
-    .static-wrapper {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      font-size: 0.75rem;
-      color: $gray-600;
-
-      mat-icon {
-        @include icon-size(1.125rem);
-        color: $gray-400;
-      }
-
-      strong {
-        color: $gray-900;
-      }
-    }
-  }
-
-  mat-form-field {
-    @include mat.form-field-overrides((
-      outlined-outline-color: transparent,
-      outlined-hover-outline-color: transparent,
-      outlined-focus-outline-color: transparent,
-      outlined-error-outline-color: transparent,
-      container-vertical-padding: 0,
-    ));
-    min-width: 80px;
-
-    .hidden-option {
-      display: none;
-    }
-
-    .prefix-wrapper {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      margin-right: 0.5rem;
-
-      mat-icon {
-        @include icon-size(1.125rem);
-        color: $gray-400;
-      }
-
-      label {
-        font-size: 0.6875rem;
-        font-weight: 600;
-        color: $gray-500;
-        text-transform: uppercase;
-        letter-spacing: 0.025em;
-        white-space: nowrap;
-      }
-    }
-  }
-
-  mat-select {
-    @include mat.select-overrides((
-      trigger-text-size: 0.75rem,
-      trigger-text-weight: 700,
-      enabled-trigger-text-color: $gray-800,
-      enabled-arrow-color: $gray-400,
-    ));
-  }
-
-  &.mixed {
-    background-color: $yellow-50;
-    border-color: $yellow-300;
-
-    .prefix-wrapper {
-      label {
-        color: $red-800;
-      }
-
-      mat-icon {
-        color: $red-800;
-      }
-    }
-
-    mat-select {
-      @include mat.select-overrides((
-        enabled-trigger-text-color: $red-700,
-        enabled-arrow-color: $red-800,
-      ));
-    }
-
-    ::ng-deep .mat-mdc-select-value {
-      font-style: italic;
-    }
-  }
-}
-
-.no-common-identity {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0 0.75rem;
-  height: 2.25rem;
-  border-radius: 9999px;
-  border: 1px solid $gray-200;
-  background-color: $gray-50;
-  opacity: 0.7;
-  cursor: not-allowed;
-
-  mat-icon {
-    @include icon-size(0.875rem);
-    color: $gray-400;
-  }
-
-  span {
-    font-size: 0.75rem;
-    font-weight: 500;
-    color: $gray-500;
-  }
-}
-
-.note-footer {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px dashed $gray-200;
-  font-size: 0.6875rem;
-  color: $gray-500;
-  line-height: 1.4;
-
-  mat-icon {
-    @include icon-size(0.875rem);
-    color: $blue-400;
-    flex-shrink: 0;
-  }
-
-  strong {
-    font-weight: 600;
-    color: $gray-700;
-  }
-
-  a {
-    color: $blue-600;
-    text-decoration: none;
-    font-weight: 500;
-
-    &:hover {
-      text-decoration: underline;
-    }
-  }
-}
-
-// Device Grid
-.device-grid {
-  display: grid;
-  gap: 0.75rem;
-
-  &.cols-1 { grid-template-columns: 1fr; }
-  &.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  &.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-
-.device-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  padding: 0.625rem;
-  border: 1px solid $gray-200;
-  border-radius: 0.75rem;
-  background-color: $white;
-  transition: all 0.2s;
-
-  &:hover {
-    box-shadow: 0 4px 6px -1px rgba($black, 0.1);
-    border-color: $blue-400;
-  }
-
-  &.no-access {
-    background-color: $red-50;
-    border-color: $red-200;
-    opacity: 0.8;
-  }
-
-  .remove-btn {
-    @include flex-center;
-    position: absolute;
-    top: 0.5rem;
-    right: 0.5rem;
-    @include icon-size(1.5rem); // Button size
-    padding: 0;
-    background: transparent;
-    border: none;
-    color: $gray-400;
-    cursor: pointer;
-    border-radius: 50%;
-
-    &:hover {
-      background-color: $red-100;
-      color: $red-600;
-    }
-
-    mat-icon {
-      @include icon-size(0.875rem);
-    }
-  }
-
-  .card-header {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 0.625rem;
-    padding-right: 1.5rem;
-
-    .icon-wrapper {
-      @include flex-center;
-      position: relative;
-      @include icon-size(2.5rem); // Wrapper size
-      background-color: $gray-50;
-      border: 1px solid $gray-100;
-      border-radius: 0.5rem;
-      color: $gray-500;
-      box-sizing: border-box;
-
-      .status-dot {
-        position: absolute;
-        bottom: -0.25rem;
-        right: -0.25rem;
-        @include icon-size(0.5rem); // Dot size
-        background-color: $green-500;
-        border: 2px solid $white;
-        border-radius: 50%;
-      }
-    }
-
-    .info {
-      min-width: 0;
-      flex: 1;
-      line-height: normal;
-
-      h5 {
-        font-size: 0.75rem;
-        font-weight: 700;
-        color: $gray-800;
-        margin: 0 0 0.125rem;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        line-height: 1.25;
-      }
-
-      p {
-        font-size: 0.625rem;
-        color: $gray-500;
-        margin: 0;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-    }
-  }
-
-  .card-action {
-    .static-identity {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      padding: 0 0.5rem;
-      height: 2rem;
-      background-color: $gray-50;
-      border-radius: 0.5rem;
-      font-size: 0.75rem;
-      color: $gray-600;
-
-      mat-icon {
-        @include icon-size(0.875rem);
-        color: $gray-400;
-      }
-
-      strong {
-        color: $gray-900;
-      }
-    }
-
-    .identity-select-wrapper {
-      width: 100%;
-
-      mat-form-field {
-        width: 100%;
-
-        @include mat.form-field-overrides((
-          outlined-outline-color: $gray-200,
-          outlined-hover-outline-color: $blue-400,
-          outlined-focus-outline-color: $blue-500,
-          container-vertical-padding: 0.25rem,
-          container-text-line-height: 1rem,
-        ));
-
-        .label {
-          display: flex;
-          align-items: center;
-          gap: 0.25rem;
-          margin: 0 0.5rem;
-
-          mat-icon {
-            @include icon-size(0.875rem);
-            color: $gray-400;
-          }
-
-          span {
-            font-size: 0.75rem;
-            font-weight: 700;
-            color: $gray-500;
-            white-space: nowrap;
-          }
-        }
-      }
-
-      mat-select {
-        @include mat.select-overrides((
-          trigger-text-size: 0.75rem,
-          trigger-text-weight: 500,
-          enabled-trigger-text-color: $gray-700,
-        ));
-      }
-    }
-
-    .access-denied-badge {
-      @include flex-center;
-      gap: 0.375rem;
-      height: 2rem;
-      background-color: $red-50;
-      border: 1px solid $red-100;
-      border-radius: 0.5rem;
-      color: $red-600;
-      font-size: 0.6875rem;
-      font-weight: 500;
-      box-sizing: border-box;
-
-      mat-icon {
-        @include icon-size(0.875rem);
-      }
-    }
-  }
-
-  .sub-device-section {
-    margin-top: 0.75rem;
-    padding-top: 0.75rem;
-    border-top: 1px solid $gray-100;
-
-    .sub-device-header {
-      @include flex-between-center;
-      margin-bottom: 0.5rem;
-      cursor: pointer;
-
-      .title {
-        font-size: 10px;
-        font-weight: 600;
-        color: $gray-500;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-      }
-
-      .badge {
-        margin-left: 0.5rem;
-        background-color: $gray-100;
-        color: $gray-700;
-        font-size: 10px;
-        font-weight: 500;
-        padding: 0.125rem 0.5rem;
-        border-radius: 9999px;
-        line-height: 1.25rem;
-      }
-
-      .expand-icon {
-        color: $gray-400;
-        @include icon-size(1.25rem);
-        margin-left: auto;
-        transition: transform 0.2s;
-
-        &.rotated {
-          transform: rotate(180deg);
-        }
-      }
-    }
-
-    .sub-device-list {
-      display: flex;
-      &[hidden] {
-        display: none;
-      }
-      flex-direction: column;
-      background-color: $gray-50;
-      border-radius: 0.5rem;
-      padding: 0.5rem;
-      border: 1px solid $gray-100;
-
-      .sub-device-row {
-        @include flex-between-center;
-        padding: 0.5rem;
-        line-height: normal;
-        border-bottom: 1px solid $gray-100;
-
-        &:last-child {
-          border-bottom: none;
-        }
-
-        .left {
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-
-          .status-icon {
-            @include icon-size(1rem);
-            &.success { color: $green-500; }
-            &.error { color: $red-600; }
-          }
-
-          .sub-device-id {
-            font-size: 0.75rem;
-            line-height: 1rem;
-            color: $gray-700;
-          }
-        }
-
-        .error-reason {
-          font-size: 10px;
-          color: $red-600;
-          font-style: italic;
-          text-align: right;
-        }
-      }
-    }
-  }
-}
-
-// Duration Section
-.section-label-row {
-  display: flex;
   justify-content: space-between;
-  align-items: flex-end;
-  margin-bottom: 0.75rem;
+  gap: 8px 12px;
+  margin-bottom: 6px;
+}
 
-  label {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: $gray-900;
+.section-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 
-    mat-icon {
-      color: $blue-600;
-      @include icon-size(1.25rem);
+.gm3-section-label {
+  font-family: $font-plain;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: gm3.$on-surface;
+}
 
-      &.help-icon {
-        cursor: help;
-      }
-    }
-  }
+.count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 9999px;
+  background-color: gm3.$primary-container;
+  color: gm3.$on-primary-container;
+  font-size: 0.75rem;
+  line-height: 1;
+  font-weight: 500;
+}
 
-  .end-time-badge {
-    font-size: 0.75rem;
-    color: $blue-700;
-    font-weight: 500;
-    background-color: $blue-50;
-    padding: 0.125rem 0.5rem;
-    border: 1px solid $blue-100;
-    border-radius: 0.25rem;
-    line-height: 1rem;
+// Bottom Run as bar below the multi-device list
+.run-as-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 36px;
+  margin-top: 12px;
+}
+
+.run-as-bar-status {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: gm3.$on-surface-variant;
+}
+
+.run-as-mode-btn.gm3-btn-text {
+  height: 36px;
+  padding: 0 12px;
+  margin-right: -12px;
+}
+
+@include shared.gm3-select-styles;
+
+.proxy-select.mat-mdc-select {
+  min-width: 172px;
+  max-width: min(280px, 100%);
+}
+
+// Right-align menus opened from triggers on the right edge of the dialog so
+// they stay inside the dialog bounds when wider than the closed field.
+::ng-deep .cdk-overlay-pane:has(> .gm3-select-panel-end) {
+  justify-content: flex-end;
+}
+
+// GM3 menu panel for the selects in the dialog and its Run as pickers. The
+// panel renders in the overlay container, outside any component, so it is
+// matched by its panel class once here.
+::ng-deep .cdk-overlay-pane div.mat-mdc-select-panel.gm3-select-panel {
+  flex: 0 0 auto;
+  width: max-content;
+  min-width: max(100%, 240px);
+  max-width: min(360px, calc(100vw - 32px));
+  margin-top: 4px;
+  padding: 8px 0;
+  border-radius: 8px;
+  @include mat.select-overrides(
+    (
+      panel-background-color: gm3.$surface-container,
+      container-elevation-shadow: (
+        0 1px 2px rgba(0, 0, 0, 0.3),
+        0 2px 6px 2px rgba(0, 0, 0, 0.15),
+      ),
+    )
+  );
+  @include mat.option-overrides(
+    (
+      label-text-color: gm3.$on-surface,
+      label-text-font: $font-plain,
+      label-text-size: 0.875rem,
+      label-text-weight: 400,
+      label-text-line-height: 1.25rem,
+      label-text-tracking: normal,
+      hover-state-layer-color: rgba(31, 31, 31, 0.08),
+      focus-state-layer-color: rgba(31, 31, 31, 0.12),
+      selected-state-layer-color: $gm3-secondary-container,
+      selected-state-label-text-color: $gm3-on-secondary-container,
+    )
+  );
+
+  // Lets long option names wrap cleanly inside the flex option container.
+  // stylelint-disable-next-line selector-class-pattern -- the option label wrapper only exists as an MDC class.
+  .mdc-list-item__primary-text {
+    flex: 1 1 auto;
+    min-width: 0;
   }
 }
 
-.duration-box {
-  background-color: $white;
-  border: 1px solid $gray-200;
-  border-radius: 0.75rem;
-  padding: 1rem;
-  box-shadow: 0 1px 2px rgba($black, 0.05);
+::ng-deep
+  .cdk-overlay-pane.mat-mdc-select-panel-above
+  div.mat-mdc-select-panel.gm3-select-panel {
+  margin-top: 0;
+  margin-bottom: 4px;
+}
 
-  .slider-row {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    margin-bottom: 1rem;
+// Single target device / testbed card
+.single-device-card {
+  border-radius: 16px;
+  background-color: gm3.$surface-container-low;
+  border: 1px solid gm3.$surface-container-highest;
+  padding: 12px 16px;
+}
 
-    .slider {
-      flex: 1;
-    }
+.single-device-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
 
-    .inputs {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
+.device-identity-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
 
-      .input-wrapper {
-        position: relative;
-        width: 4rem;
+.device-icon-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background-color: $gm3-icon-bg;
+  color: gm3.$primary;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 
-        input {
-          width: 100%;
-          padding: 0.5rem 1.5rem 0.5rem 0.5rem;
-          border: 1px solid $gray-300;
-          border-radius: 0.5rem;
-          text-align: center;
-          font-weight: 700;
-          font-size: 0.875rem;
-          background-color: $gray-50;
-          box-sizing: border-box;
-
-          &:focus {
-            outline: none;
-            background-color: $white;
-            border-color: $blue-500;
-          }
-        }
-
-        span {
-          position: absolute;
-          right: 0.5rem;
-          top: 50%;
-          transform: translateY(-50%);
-          font-size: 0.75rem;
-          color: $gray-500;
-          font-weight: 500;
-          pointer-events: none;
-        }
-
-        &.invalid {
-          input {
-            border-color: $red-600;
-            background-color: $red-50;
-          }
-        }
-      }
-
-      .colon {
-        color: $gray-400;
-        font-weight: 700;
-      }
-    }
-  }
-
-  .chips-row {
-    display: flex;
-    gap: 0.5rem;
-
-    mat-chip-option {
-      @include mat.chips-overrides((
-        label-text-size: 0.875rem,
-        label-text-weight: 500,
-        label-text-color: #4b5563,
-        outline-color: #e5e7eb,
-        selected-label-text-color: #1d4ed8,
-        focus-state-layer-opacity: 0,
-        selected-focus-state-layer-opacity: 0,
-        focus-outline-color: #e5e7eb,
-      ));
-
-      flex: 1;
-      display: grid;
-      justify-content: center;
-      cursor: pointer;
-      background-color: $white;
-      border: 1px solid $gray-200;
-      border-radius: 0.5rem;
-
-      &:hover {
-        @include mat.chips-overrides((
-          label-text-color: #1d4ed8,
-        ));
-        background-color: $blue-50;
-        border-color: $blue-300;
-      }
-
-      &.mat-mdc-chip-selected {
-        @include mat.chips-overrides((
-          label-text-weight: 600,
-        ));
-
-        background-color: $blue-50;
-        box-shadow: inset 0 0 0 2px $blue-600;
-
-        &:hover {
-          background-color: $blue-50;
-          border-color: $blue-600;
-          box-shadow: inset 0 0 0 1px $blue-600;
-          font-weight: 600;
-        }
-      }
-    }
-  }
-
-  .duration-error {
-    color: $red-600;
-    font-size: 0.75rem;
-    margin-top: 0.5rem;
-    display: block;
+  mat-icon {
+    @include icon-size(20px);
   }
 }
 
-// Flash Section
-.flash-section {
-  @include card-base;
-
-  &.active {
-    border-color: $blue-300;
-    background-color: rgba($blue-50, 0.3);
-    box-shadow: 0 0 0 1px $blue-300;
-
-    .header-icon-circle {
-      background-color: $blue-100;
-      border-color: $blue-200;
-      color: $blue-700;
-    }
-  }
-
-  .flash-header {
-    @include header-base;
-    @include header-content-group;
-  }
-
-  .flash-fields {
-    padding: 1.25rem;
-    background-color: rgba($blue-50, 0.2);
-    border-top: 1px solid $gray-200;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-
-    .row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 1rem;
-    }
-
-    .full-width {
-      width: 100%;
-      grid-column: 1 / -1;
-    }
-
-    .flash-field-group {
-      display: flex;
-      flex-direction: column;
-      gap: 0.375rem;
-
-      .field-label {
-        display: flex;
-        align-items: center;
-        gap: 0.25rem;
-        font-size: 0.75rem;
-        font-weight: 700;
-        color: $gray-800;
-
-        .required {
-          color: $red-600;
-          margin-left: 0.125rem;
-        }
-
-        .help-icon {
-          @include icon-size(1rem);
-          color: $gray-400;
-          cursor: help;
-          margin-left: 0.125rem;
-        }
-      }
-
-      mat-form-field {
-        width: 100%;
-
-        // Icon color
-        .mat-icon {
-           color: $gray-400;
-        }
-
-        .mat-icon[matPrefix] {
-          margin-right: -0.25rem;
-        }
-      }
-    }
-
-
-  }
+.device-meta {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
-// Advanced Section
-.advanced-section {
-  @include card-base;
+.device-id {
+  font-family: $font-mono;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: gm3.$on-surface;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
-  .advanced-header {
-    @include header-base;
-    @include header-content-group;
+.device-submeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: $gm3-muted;
+  margin-top: 2px;
+  min-width: 0;
+}
+
+.device-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-ready-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: gm3.$success;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.status-dot-inline {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: gm3.$success;
+}
+
+.device-action-slot {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+// Multi-device full-width horizontal list
+.multi-device-list {
+  border-radius: 16px;
+  border: 1px solid $gm3-hairline;
+  background-color: gm3.$surface-container-low;
+  overflow: hidden;
+}
+
+.device-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  background-color: rgba(gm3.$surface, 0.65);
+  border-bottom: 1px solid $gm3-hairline;
+  transition: background-color 0.15s ease;
+
+  &:last-child {
+    border-bottom: none;
+  }
+
+  &:hover {
+    background-color: gm3.$surface;
+  }
+
+  &.is-skipped {
+    background-color: rgba(gm3.$error-container, 0.35);
 
     &:hover {
-      background-color: $gray-50;
-    }
-
-    .chevron {
-      color: $gray-400;
-      transition: transform 0.3s;
-      &.rotated { transform: rotate(180deg); }
+      background-color: rgba(gm3.$error-container, 0.45);
     }
   }
 
-  .advanced-panel {
-    border-top: 1px solid $gray-200;
-    background-color: $gray-50;
-    padding: 1.25rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1.25rem;
-
-    .reset-row {
-      display: flex;
-      justify-content: flex-end;
-      margin-bottom: -1rem;
-      margin-top: -0.5rem;
-    }
-
-    .reset-button {
-      color: $blue-600;
-      font-weight: 600;
-      font-size: 0.75rem;
-      min-width: 0;
-      padding: 0 0.5rem;
-      height: 2rem;
-
-      mat-icon {
-        @include icon-size(1rem);
-        margin-right: 0.25rem;
-      }
-    }
-
-    .divider { height: 1px; background-color: $gray-200; }
-
-    .field-group {
-      display: flex;
-      flex-direction: column;
-      gap: 0.5rem;
-    }
-
-    .field-label-wrapper {
-      display: flex;
-      align-items: center;
-      margin-bottom: 0.25rem;
-    }
-
-    .field-label {
-      display: flex;
-      align-items: center;
-      gap: 0.25rem;
-      font-size: 0.75rem;
-      font-weight: 700;
-      color: $gray-800;
-
-      .help-icon {
-        @include icon-size(1rem);
-        color: $gray-400;
-        cursor: help;
-        margin-left: 0.125rem;
-      }
-    }
-
-    .proxy-select {
-        width: 100%;
-        background-color: $white;
-        mat-icon {
-          color: $gray-400;
-          margin-right: 0.5rem;
-        }
-    }
-
-    .row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 1.25rem;
-    }
-
-    .field {
-      display: flex;
-      flex-direction: column;
-    }
-
-    .limit-video-box {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 0.75rem;
-      height: 2.5rem;
-      border: 1px solid $gray-300;
-      border-radius: 0.5rem;
-      background-color: $white;
-      box-sizing: border-box;
-
-      mat-icon {
-        color: $gray-400;
-        margin-right: 0.5rem;
-        @include icon-size(1.25rem);
-      }
-
-      .limit-label {
-        flex: 1;
-        font-size: 0.75rem;
-        font-weight: 500;
-        color: $gray-700;
-      }
-    }
-
-    // Toggle Button Group overrides
-    mat-button-toggle-group {
-      width: 100%;
-      border: none;
-      background-color: $gray-200;
-      border-radius: 0.5rem;
-      padding: 0.25rem;
-      gap: 0.25rem;
-      align-items: center;
-      height: 2rem;
-      box-shadow: none;
-
-      mat-button-toggle {
-        flex: 1;
-        border: none;
-        background: transparent;
-        border-radius: 0.25rem;
-        font-size: 0.875rem;
-        color: $gray-600;
-        height: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        &.mat-button-toggle-checked {
-          background-color: $white;
-          color: $blue-600;
-          box-shadow: 0 1px 2px rgba($black, 0.1);
-          font-weight: 600;
-        }
-      }
-    }
+  // Nested sub-device drawer for a ready testbed row (aligned with device ID
+  // past the 8px status dot and 10px gap).
+  .sub-device-section {
+    flex: 1 0 calc(100% - 18px);
+    min-width: 0;
+    margin-top: 2px;
+    margin-left: 18px;
   }
 }
 
-.modal-footer {
-  @include flex-between-center;
-  padding: 1rem 1.5rem;
-  border-top: 1px solid $gray-200;
-  background-color: $gray-50;
+.device-row-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
 
-  .help-link {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    font-size: 0.75rem;
-    font-weight: 500;
-    color: $gray-500;
-    text-decoration: none;
+.row-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  flex-shrink: 0;
 
-    &:hover { color: $blue-600; }
-
-    mat-icon {
-      @include icon-size(0.875rem);
-    }
+  &.is-ready {
+    background-color: gm3.$success;
   }
 
-  .buttons {
-    display: flex;
-    gap: 0.75rem;
-
-    button[mat-button] {
-      @include common.shared-button('secondary');
-      border: none;
-      color: $gray-700;
-
-      &:hover {
-        background-color: $gray-100;
-      }
-    }
-
-    button[mat-flat-button] {
-      @include common.shared-button('primary');
-    }
+  &.is-skipped {
+    background-color: gm3.$error;
   }
 }
 
-// Confirmation Content Styles
-.confirm-connection-content {
+.row-device-id {
+  font-family: $font-mono;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: gm3.$on-surface;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-device-model {
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  color: $gm3-muted;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-row-right {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: auto;
+  max-width: 100%;
+}
+
+.skipped-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.gm3-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+
+  mat-icon {
+    @include icon-size(15px);
+  }
+
+  &.critical {
+    background-color: gm3.$error-container;
+    color: gm3.$error;
+  }
+}
+
+.remove-device-btn {
+  width: 28px;
+  height: 28px;
+
+  mat-icon {
+    @include icon-size(16px);
+  }
+
+  &:hover {
+    background-color: gm3.$error-container;
+    color: gm3.$error;
+  }
+}
+
+// Session duration section
+.end-time-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  color: gm3.$on-surface-variant;
+
+  mat-icon {
+    @include icon-size(14px);
+    color: $gm3-muted;
+  }
+}
+
+.duration-card {
+  border-radius: 16px;
+  background-color: gm3.$surface-container-low;
+  border: 1px solid gm3.$surface-container-highest;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 10px;
+}
 
-  .confirm-message {
+.duration-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.duration-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gm3-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid gm3.$outline;
+  background-color: gm3.$surface;
+  color: gm3.$on-surface-variant;
+  font-family: $font-plain;
+  font-size: 0.8125rem;
+  line-height: 1;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+
+  &:hover {
+    background-color: gm3.$surface-container;
+  }
+
+  &.is-selected {
+    background-color: $gm3-secondary-container;
+    border-color: transparent;
+    color: $gm3-on-secondary-container;
+    padding-left: 9px;
+  }
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+    outline-offset: 2px;
+  }
+
+  .chip-check {
+    @include icon-size(16px);
+  }
+}
+
+// Symmetric GM3 compound duration input ([ 3 hr | 0 min ])
+.gm3-duration-field {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid gm3.$outline;
+  background-color: gm3.$surface;
+  flex-shrink: 0;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+
+  &:hover {
+    border-color: gm3.$on-surface;
+  }
+
+  &:focus-within {
+    border-color: gm3.$primary;
+    box-shadow: 0 0 0 1px gm3.$primary;
+  }
+}
+
+.gm3-duration-segment {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  gap: 4px;
+  padding: 0 8px;
+  cursor: text;
+
+  &:first-child {
+    padding-left: 10px;
+  }
+
+  &:last-child {
+    padding-right: 10px;
+  }
+}
+
+.gm3-duration-divider {
+  width: 1px;
+  height: 14px;
+  background-color: gm3.$surface-container-highest;
+  flex-shrink: 0;
+}
+
+input.gm3-duration-num[type='number'] {
+  field-sizing: content;
+  width: auto;
+  min-width: 1ch;
+  max-width: 3ch;
+  height: 1.25rem;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  text-align: center;
+  font-family: $font-plain;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: gm3.$on-surface;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+
+  &:focus {
+    outline: none;
+  }
+
+  &::-webkit-outer-spin-button,
+  &::-webkit-inner-spin-button {
+    appearance: none;
     margin: 0;
-    color: $gray-700;
-    font-size: 0.875rem;
-    line-height: 1.25rem;
   }
+}
 
-  .skipped-section {
-    .skipped-header {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      cursor: pointer;
-      font-size: 0.75rem;
-      font-weight: 500;
-      color: $red-600;
-      margin-bottom: 0.5rem;
+.gm3-duration-unit {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 400;
+  color: gm3.$on-surface-variant;
+  user-select: none;
+}
 
-      .warning-icon {
-        color: $red-600;
-        @include icon-size(1rem);
-      }
+// Duration range slider
+.duration-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 2px;
+}
 
-      .chevron {
-        color: $red-600;
-        transition: transform 0.2s;
-        @include icon-size(1.25rem);
-        margin-left: auto;
+.slider-bound {
+  font-size: 0.6875rem;
+  line-height: 1;
+  color: $gm3-muted;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
-        &.rotated {
-          transform: rotate(180deg);
-        }
-      }
-    }
+.gm3-mat-slider.mat-mdc-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  @include mat.slider-overrides(
+    (
+      active-track-color: gm3.$primary,
+      inactive-track-color: gm3.$primary-container,
+      handle-color: gm3.$primary,
+      focus-handle-color: gm3.$primary,
+      hover-handle-color: gm3.$primary,
+      focus-state-layer-color: rgba(gm3.$primary, 0.2),
+      hover-state-layer-color: rgba(gm3.$primary, 0.08),
+      ripple-color: gm3.$primary,
+      active-track-height: 4px,
+      inactive-track-height: 4px,
+      active-track-shape: 9999px,
+      inactive-track-shape: 9999px,
+      handle-width: 16px,
+      handle-height: 16px,
+      handle-shape: 9999px,
+      handle-elevation: 0 1px 3px rgba(11, 87, 208, 0.35),
+    )
+  );
+}
 
-    .skipped-list {
-      display: flex;
-      flex-direction: column;
-      gap: 0.5rem;
-      padding-left: 1.75rem;
-      border-left: 2px solid $red-100;
-      margin-left: 0.625rem;
+.duration-caption {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: $gm3-muted;
+}
 
-      .skipped-item {
-        @include flex-between-center;
+.shared-pool-note {
+  margin-top: 8px;
+}
 
-        .device-id {
-          font-family: monospace;
-          font-size: 0.75rem;
-          color: $gray-600;
-          text-decoration: line-through;
-        }
+.gm3-field-support {
+  margin: 0;
+  font-family: $font-plain;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: gm3.$on-surface-variant;
 
-        .reason-badge {
-          font-size: 0.625rem;
-          color: $red-600;
-          background-color: $red-50;
-          padding: 0.125rem 0.375rem;
-          border-radius: 0.25rem;
-          border: 1px solid $red-100;
-          line-height: 1rem;
-        }
-      }
-    }
+  &.is-error {
+    color: gm3.$error;
   }
+}
 
-  .target-section {
-    border: 1px solid $gray-200;
-    border-radius: 0.75rem;
+// Flat hairline disclosure sections (Flash build & Advanced settings)
+.gm3-disclosure-section {
+  border-top: 1px solid $gm3-hairline;
+  padding-top: 10px;
+}
+
+.disclosure-switch-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.disclosure-row-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.disclosure-icon {
+  @include icon-size(18px);
+  color: gm3.$on-surface-variant;
+  flex-shrink: 0;
+}
+
+.disclosure-text {
+  min-width: 0;
+}
+
+.disclosure-title {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: gm3.$on-surface;
+}
+
+.disclosure-subtitle {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: $gm3-muted;
+  margin-top: 2px;
+
+  &.summary-text {
     overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
 
-    .section-title {
-      @include flex-between-center;
-      padding: 0.5rem 0.75rem;
-      background-color: $gray-50;
-      border-bottom: 1px solid $gray-200;
+// Flash fields
+.flash-fields-body {
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 
-      span {
-        font-size: 0.75rem;
-        font-weight: 700;
-        color: $gray-500;
-      }
+.flash-subdevice-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 
-      .count-badge {
-        background-color: $blue-100;
-        color: $blue-600;
-        font-size: 0.625rem;
-        font-weight: 700;
-        border-radius: 50%;
-        width: 1.25rem;
-        height: 1.25rem;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-    }
+.flash-subdevice-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 
-    .device-list {
-      display: flex;
-      flex-direction: column;
+// Single-choice chips. A chip shows that it is chosen with the fill and the
+// check mark of the duration chips. Its radio input is not drawn, and stays
+// for the keyboard and assistive technology.
+.flash-subdevice-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  max-width: 100%;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid gm3.$surface-container-highest;
+  background-color: gm3.$surface-container-low;
+  color: gm3.$on-surface;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 
-      .device-item {
-        @include flex-between-center;
-        padding: 0.5rem;
-        border-bottom: 1px solid $gray-100;
-
-        &:last-child {
-          border-bottom: none;
-        }
-
-        .check-icon {
-          color: $green-500;
-          @include icon-size(1.25rem);
-          margin-right: 0.75rem;
-        }
-
-        .device-id {
-          flex: 1;
-          font-size: 0.75rem;
-          font-weight: 600;
-          color: $gray-900;
-        }
-
-        .run-as {
-          display: flex;
-          align-items: center;
-          gap: 0.5rem;
-
-          .label {
-            font-size: 0.625rem;
-            font-weight: 700;
-            color: $gray-400;
-            text-transform: uppercase;
-          }
-
-          .value {
-            background-color: $gray-100;
-            color: $gray-800;
-            font-size: 0.75rem;
-            font-weight: 600;
-            padding: 0.125rem 0.5rem;
-            border-radius: 0.375rem;
-            max-width: 150px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-          }
-        }
-      }
-    }
+  &:hover {
+    background-color: gm3.$surface-container;
   }
 
-  .settings-summary {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.5rem;
-    background-color: $gray-50;
-    border: 1px solid $gray-200;
-    border-radius: 0.75rem;
-    gap: 0.5rem;
+  &:has(.flash-subdevice-radio:checked) {
+    background-color: $gm3-secondary-container;
+    border-color: transparent;
+    color: $gm3-on-secondary-container;
+    padding-left: 9px;
+  }
 
-    .setting-chip {
-      display: flex;
-      align-items: center;
-      gap: 0.375rem;
-      color: $gray-600;
-      font-size: 0.75rem;
-      font-weight: 500;
-      white-space: nowrap;
-      line-height: normal;
+  &:has(.flash-subdevice-radio:focus-visible) {
+    outline: 2px solid gm3.$primary;
+    outline-offset: 2px;
+  }
+}
 
-      mat-icon {
-        @include icon-size(1rem);
-        color: $gray-400;
-      }
+.flash-subdevice-radio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.flash-subdevice-check {
+  @include icon-size(16px);
+  flex-shrink: 0;
+}
+
+.flash-subdevice-radio:not(:checked) + .flash-subdevice-check {
+  display: none;
+}
+
+.flash-subdevice-id {
+  font-family: $font-mono;
+  overflow-wrap: anywhere;
+}
+
+.flash-build-inputs-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.flash-inputs-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.flash-input-col {
+  min-width: 0;
+}
+
+.gm3-field-label {
+  display: block;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  color: gm3.$on-surface-variant;
+  margin-bottom: 4px;
+}
+
+.required-mark {
+  color: gm3.$error;
+}
+
+.gm3-field {
+  width: 100%;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid gm3.$outline;
+  background-color: gm3.$surface;
+  color: gm3.$on-surface;
+  font-family: $font-plain;
+  font-size: 0.8125rem;
+  padding: 0 12px;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+
+  &.mono-field {
+    font-family: $font-mono;
+  }
+
+  &:hover {
+    border-color: gm3.$on-surface;
+  }
+
+  &:focus {
+    outline: none;
+    border-color: gm3.$primary;
+    box-shadow: 0 0 0 1px gm3.$primary;
+  }
+
+  &.is-invalid {
+    border-color: gm3.$error;
+
+    &:focus {
+      border-color: gm3.$error;
+      box-shadow: 0 0 0 1px gm3.$error;
     }
+  }
+}
 
-    .divider {
-      width: 1px;
-      height: 1rem;
-      background-color: $gray-300;
-    }
+.flash-browse-row {
+  display: flex;
+  align-items: center;
+}
+
+.inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  color: gm3.$primary;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  mat-icon {
+    @include icon-size(14px);
+  }
+}
+
+// Advanced settings disclosure
+.gm3-disclosure-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.gm3-disclosure-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  margin: 0 -8px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  // A button does not inherit the font family by default.
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+
+  &:hover {
+    background-color: gm3.$surface-container;
+  }
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+    outline-offset: 2px;
+  }
+}
+
+.disclosure-chevron {
+  @include icon-size(20px);
+  color: gm3.$on-surface-variant;
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
+
+  &.is-open {
+    transform: rotate(180deg);
+  }
+}
+
+.reset-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  border: none;
+  background: transparent;
+  padding: 0 8px;
+  font-family: $font-plain;
+  font-size: 0.75rem;
+  line-height: 1;
+  font-weight: 500;
+  color: gm3.$primary;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.gm3-disclosure-body {
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gm3-setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.gm3-setting-row-divider {
+  padding-top: 12px;
+  border-top: 1px solid $gm3-subtle-divider;
+}
+
+.switch-setting-row {
+  cursor: pointer;
+  user-select: none;
+}
+
+.setting-text {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.setting-label {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: gm3.$on-surface;
+}
+
+// Compact GM3 Segmented Button (32px, content-width)
+.gm3-segmented {
+  display: inline-flex;
+  align-items: stretch;
+  height: 32px;
+  border: 1px solid gm3.$surface-container-highest;
+  border-radius: 9999px;
+  overflow: hidden;
+  background-color: gm3.$surface;
+  flex-shrink: 0;
+}
+
+.gm3-segmented-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 12px;
+  border: none;
+  border-right: 1px solid gm3.$surface-container-highest;
+  background: transparent;
+  color: gm3.$on-surface-variant;
+  font-family: $font-plain;
+  font-size: 0.8125rem;
+  line-height: 1;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+
+  &:last-child {
+    border-right: none;
+  }
+
+  &:hover:not(.is-active) {
+    background-color: gm3.$surface-container;
+  }
+
+  &.is-active {
+    background-color: $gm3-secondary-container;
+    color: $gm3-on-secondary-container;
+  }
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+    outline-offset: -2px;
+  }
+
+  .seg-check {
+    @include icon-size(15px);
+  }
+}
+
+// Footer
+.modal-footer {
+  padding: 14px 24px 20px;
+  border-top: 1px solid $gm3-subtle-divider;
+  background-color: gm3.$surface;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.footer-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.help-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: gm3.$on-surface-variant;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 0.15s ease;
+
+  &:hover {
+    color: gm3.$primary;
+  }
+
+  mat-icon {
+    @include icon-size(16px);
+  }
+}
+
+.footer-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.gm3-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 24px;
+  border-radius: 9999px;
+  font-family: $font-plain;
+  font-size: 0.875rem;
+  line-height: 1;
+  font-weight: 500;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+    outline-offset: 2px;
+  }
+}
+
+.gm3-btn-text {
+  background-color: transparent;
+  color: gm3.$primary;
+  padding: 0 16px;
+
+  &:hover:not(:disabled) {
+    background-color: rgba(gm3.$primary, 0.08);
+  }
+}
+
+.gm3-btn-primary {
+  background-color: gm3.$primary;
+  color: gm3.$on-primary;
+
+  &:hover:not(:disabled) {
+    background-color: gm3.$primary-hover;
+  }
+
+  &:disabled {
+    background-color: rgba(gm3.$on-surface, 0.12);
+    color: rgba(gm3.$on-surface, 0.38);
+    cursor: not-allowed;
+  }
+}
+
+@media (max-width: 560px) {
+  .modal-header {
+    padding: 18px 16px 12px;
+  }
+
+  .modal-body {
+    padding: 4px 16px 16px;
+  }
+
+  .modal-footer {
+    padding: 12px 16px 16px;
+  }
+
+  .flash-inputs-grid {
+    grid-template-columns: 1fr;
   }
 }

@@ -2,6 +2,7 @@ import {Injectable} from '@angular/core';
 import {Observable, of, throwError, timer} from 'rxjs';
 import {delay, switchMap, tap} from 'rxjs/operators';
 
+import {getAppData} from '../../models/app_data';
 import {HealthState, UiState} from '../../models/device_overview';
 import {
   DecommissionHostResponse,
@@ -22,18 +23,18 @@ import {
 } from '../../models/host_action';
 import {
   CheckRemoteControlEligibilityResponse,
-  DeviceEligibilityResult,
   DeviceHealthBreakdown,
-  DeviceProxyType,
   DeviceSummary,
   DeviceTarget,
-  EligibilityStatus,
   GetHostDeviceSummariesResponse,
   HostOverviewPageData,
   RemoteControlDevicesRequest,
   RemoteControlDevicesResponse,
 } from '../../models/host_overview';
-import {MOCK_HOST_SCENARIOS} from '../mock_data';
+import {
+  checkMockRemoteControlEligibility,
+  MOCK_HOST_SCENARIOS,
+} from '../mock_data';
 import {
   createDefaultReleaseResponse,
   createHostActions,
@@ -581,213 +582,20 @@ TX errors 0 dropped 0 overruns 0 carrier 0 collisions 0`,
     hostName: string,
     targets: DeviceTarget[],
   ): Observable<CheckRemoteControlEligibilityResponse> {
-    const results: DeviceEligibilityResult[] = [];
+    const scenario = MOCK_HOST_SCENARIOS.find(
+      (s) => s.hostName === hostName,
+    )?.factory(this.getHostOverviewCallCount);
+    // The BFF returns the caller's own LDAP as a Run as candidate, so the mock
+    // needs to know who is signed in. This reads the page's app data directly
+    // because tests construct this service outside an injection context.
+    const callerLdap = (getAppData().email ?? '').split('@')[0];
+    const response = checkMockRemoteControlEligibility(
+      scenario,
+      targets,
+      callerLdap || undefined,
+    );
 
-    const isTestbed = (id: string) =>
-      id.includes('TESTBED') && targets.length > 1;
-
-    targets.forEach((target) => {
-      const id = target.subDeviceId || target.deviceId;
-      const result: DeviceEligibilityResult = {
-        deviceId: target.subDeviceId || id,
-        isEligible: true,
-        supportedProxyTypes: [
-          DeviceProxyType.ADB_AND_VIDEO,
-          DeviceProxyType.SSH,
-        ],
-        runAsCandidates: [],
-      };
-
-      if (id.includes('TESTBED-SINGLE-ELIGIBLE-SUB')) {
-        result.subDeviceResults = [
-          {
-            deviceId: id + '_sub_1',
-            isEligible: true,
-          },
-        ];
-      } else if (id.includes('TESTBED-MIXED-ELIGIBILITY')) {
-        result.subDeviceResults = [
-          {
-            deviceId: id + '_sub_1',
-            isEligible: true,
-          },
-          {
-            deviceId: id + '_sub_2',
-            isEligible: false,
-            ineligibilityReason: {
-              code: 'DEVICE_NOT_IDLE',
-              message: 'Device is busy',
-            },
-          },
-          {
-            deviceId: id + '_sub_3',
-            isEligible: false,
-            ineligibilityReason: {
-              code: 'DEVICE_TYPE_NOT_SUPPORTED',
-              message: 'Not supported type',
-            },
-          },
-          {
-            deviceId: id + '_sub_4',
-            isEligible: true,
-          },
-        ];
-      } else if (id.includes('RC-TESTBED-VALID')) {
-        result.subDeviceResults = [
-          {
-            deviceId: 'sub-device-tb-valid-1',
-            isEligible: true,
-          },
-          {
-            deviceId: 'sub-device-tb-valid-2',
-            isEligible: true,
-          },
-          {
-            deviceId: 'sub-device-tb-valid-3',
-            isEligible: false,
-            ineligibilityReason: {
-              code: 'DEVICE_NOT_IDLE',
-              message: 'Status: BUSY',
-            },
-          },
-          {
-            deviceId: 'sub-device-tb-valid-4',
-            isEligible: true,
-          },
-          {
-            deviceId: 'sub-device-tb-valid-5',
-            isEligible: false,
-            ineligibilityReason: {
-              code: 'DEVICE_TYPE_NOT_SUPPORTED',
-              message: 'Not supported',
-            },
-          },
-        ];
-      }
-
-      if (id.includes('ineligible-busy') || id.includes('ineligible-failed')) {
-        result.isEligible = false;
-        result.ineligibilityReason = {
-          code: 'DEVICE_NOT_IDLE',
-          message: `Status is not IDLE.`,
-        };
-      } else if (id.includes('ineligible-no-acid')) {
-        result.isEligible = false;
-        result.ineligibilityReason = {
-          code: 'ACID_NOT_SUPPORTED',
-          message: `No AcidRemoteDriver`,
-        };
-      } else if (isTestbed(id)) {
-        result.isEligible = false;
-        result.ineligibilityReason = {
-          code: 'DEVICE_TYPE_NOT_SUPPORTED',
-          message: `Not AndroidRealDevice`,
-        };
-      } else if (id.includes('NO-PERM')) {
-        result.isEligible = false;
-        result.ineligibilityReason = {
-          code: 'PERMISSION_DENIED',
-          message: `Permission Denied`,
-        };
-      } else {
-        result.runAsCandidates = ['user1', 'mdb/group1', 'mdb/group2'];
-
-        if (id.includes('VALID-GROUP')) {
-          result.runAsCandidates = ['mdb/group1', 'mdb/group2'];
-        } else if (id.includes('VALID-USER')) {
-          result.runAsCandidates = ['user1'];
-        }
-
-        if (id.includes('PROXY-MISMATCH-1')) {
-          result.supportedProxyTypes = [DeviceProxyType.ADB_ONLY];
-        } else if (id.includes('PROXY-MISMATCH-2')) {
-          result.supportedProxyTypes = [DeviceProxyType.SSH];
-        } else if (id.includes('NO-PROXY')) {
-          result.supportedProxyTypes = [];
-        }
-      }
-      results.push(result);
-    });
-
-    // 1. Check for global permission denied (mock logic: if all devices are no-perm)
-    const allDenied =
-      results.length > 0 &&
-      results.every(
-        (r) =>
-          !r.isEligible && r.ineligibilityReason?.code === 'PERMISSION_DENIED',
-      );
-    if (allDenied) {
-      return of({
-        status: EligibilityStatus.BLOCK_ALL_PERMISSION_DENIED,
-        results,
-      }).pipe(delay(1000));
-    }
-
-    // 2. Check for ineligible devices
-    if (
-      results.some(
-        (r) =>
-          !r.isEligible && r.ineligibilityReason?.code !== 'PERMISSION_DENIED',
-      )
-    ) {
-      return of({
-        status: EligibilityStatus.BLOCK_DEVICES_INELIGIBLE,
-        results,
-      }).pipe(delay(1000));
-    }
-
-    // 3. Check for common proxy
-    if (results.length > 0) {
-      const eligibleResults = results.filter((r) => r.isEligible);
-      let commonProxies = eligibleResults[0].supportedProxyTypes;
-      for (let i = 1; i < eligibleResults.length; i++) {
-        commonProxies = commonProxies.filter((p) =>
-          eligibleResults[i].supportedProxyTypes.includes(p),
-        );
-      }
-
-      if (commonProxies.length === 0) {
-        return of({
-          status: EligibilityStatus.BLOCK_NO_COMMON_PROXY,
-          results,
-        }).pipe(delay(1000));
-      }
-
-      // Calculate common runAs candidates
-      let commonRunAs = eligibleResults[0].runAsCandidates || [];
-      for (let i = 1; i < eligibleResults.length; i++) {
-        commonRunAs = commonRunAs.filter((c) =>
-          eligibleResults[i].runAsCandidates?.includes(c),
-        );
-      }
-
-      // Calculate max duration hours
-      let maxDurationHours = 12;
-      if (eligibleResults.some((r) => r.deviceId.includes('pool-shared'))) {
-        maxDurationHours = 3;
-      }
-
-      return of({
-        status: EligibilityStatus.READY,
-        results,
-        sessionOptions: {
-          commonProxyTypes: commonProxies,
-          commonRunAsCandidates: commonRunAs,
-          maxDurationHours,
-        },
-      }).pipe(delay(1000));
-    }
-
-    // Default empty case (should not happen if deviceControlIds is not empty)
-    return of({
-      status: EligibilityStatus.READY,
-      results,
-      sessionOptions: {
-        commonProxyTypes: [],
-        commonRunAsCandidates: [],
-        maxDurationHours: 12,
-      },
-    }).pipe(delay(1000));
+    return of(response).pipe(delay(1000));
   }
 
   /**

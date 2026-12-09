@@ -1,0 +1,52 @@
+<button
+  type="button"
+  class="sub-device-toggle"
+  (click)="toggle()"
+  [attr.aria-expanded]="expanded()"
+>
+  <span class="sub-device-toggle-left">
+    <span class="sub-device-title">Sub-devices</span>
+    <span class="sub-device-ready-pill">
+      {{ readyCount() }} of {{ subDevices().length }} ready
+    </span>
+  </span>
+  <mat-icon class="sub-device-chevron">
+    {{ expanded() ? 'expand_less' : 'expand_more' }}
+  </mat-icon>
+</button>
+
+@if (expanded()) {
+  <div class="sub-device-list">
+    @for (sub of subDevices(); track sub.deviceId) {
+      <div class="sub-device-row">
+        <div class="sub-device-row-left">
+          <mat-icon
+            class="sub-status-icon"
+            [class.is-ready]="sub.isEligible"
+            [class.is-skipped]="!sub.isEligible"
+          >
+            {{ sub.isEligible ? 'check_circle' : 'remove_circle_outline' }}
+          </mat-icon>
+          <span
+            class="sub-device-id"
+            [class.is-skipped]="!sub.isEligible"
+            [title]="sub.deviceId"
+          >
+            {{ sub.deviceId }}
+          </span>
+        </div>
+        @if (sub.isEligible) {
+          <span class="sub-ready-label">Ready</span>
+        } @else {
+          <span class="sub-reason-chip">
+            {{ sub.ineligibilityReason?.message || 'Ineligible' }}
+          </span>
+        }
+      </div>
+    }
+  </div>
+}
+
+@if (skippedWarning(); as warningText) {
+  <app-rc-notice class="sub-device-warning">{{ warningText }}</app-rc-notice>
+}

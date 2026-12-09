@@ -1,0 +1,176 @@
+@use '@angular/material' as mat;
+@use '../../../styles/gm3';
+
+// GM3 light-theme tokens shared by RemoteControlDialog and its sub-components.
+$gm3-secondary-container: #c2e7ff;
+$gm3-on-secondary-container: #001d35;
+$gm3-surface-high: #e9eef6;
+$gm3-muted: #5f6368;
+$gm3-hairline: #e0e3e7;
+$gm3-subtle-divider: #eef2f6;
+$gm3-icon-bg: #e8f0fe;
+
+$font-brand:
+  'Google Sans',
+  Roboto,
+  -apple-system,
+  BlinkMacSystemFont,
+  sans-serif;
+$font-plain:
+  Roboto,
+  -apple-system,
+  BlinkMacSystemFont,
+  sans-serif;
+$font-mono: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+@mixin icon-size($size) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: $size;
+  width: $size;
+  height: $size;
+  line-height: 1;
+}
+
+// Angular Material selects styled as content-sized GM3 outlined fields, plus
+// the menu row styles stamped onto their mat-option elements.
+@mixin gm3-select-styles {
+  .gm3-select.mat-mdc-select {
+    display: inline-block;
+    width: auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    @include mat.select-overrides(
+      (
+        enabled-trigger-text-color: gm3.$on-surface,
+        enabled-arrow-color: gm3.$on-surface-variant,
+        trigger-text-font: $font-plain,
+        trigger-text-size: 0.875rem,
+        trigger-text-weight: 500,
+        trigger-text-line-height: 1.25rem,
+        trigger-text-tracking: normal,
+      )
+    );
+
+    ::ng-deep .mat-mdc-select-trigger {
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      height: 36px;
+      gap: 8px;
+      padding: 0 6px 0 12px;
+      border: 1px solid gm3.$outline;
+      border-radius: 8px;
+      background-color: gm3.$surface;
+      transition:
+        border-color 0.15s ease,
+        box-shadow 0.15s ease;
+    }
+
+    &:hover ::ng-deep .mat-mdc-select-trigger {
+      border-color: gm3.$on-surface;
+    }
+
+    &:focus-visible {
+      outline: none;
+    }
+
+    &:focus-visible,
+    &.mat-select-open {
+      ::ng-deep .mat-mdc-select-trigger {
+        border-color: gm3.$primary;
+        box-shadow: inset 0 0 0 1px gm3.$primary;
+      }
+    }
+
+    &.mat-select-open {
+      @include mat.select-overrides(
+        (
+          enabled-arrow-color: gm3.$primary,
+        )
+      );
+    }
+
+    ::ng-deep .mat-mdc-select-value {
+      width: auto;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    ::ng-deep .mat-mdc-select-value-text {
+      display: block;
+    }
+  }
+
+  .gm3-option.mat-mdc-option {
+    min-height: 48px;
+    padding: 6px 16px 6px 12px;
+  }
+
+  // The selected row keeps its container color while hovered or focused, with a
+  // state layer on top.
+  .gm3-option.mat-mdc-option[aria-selected='true'] {
+    background-color: $gm3-secondary-container;
+    color: $gm3-on-secondary-container;
+
+    &:hover,
+    &.mat-mdc-option-active {
+      background-image: linear-gradient(
+        rgba(0, 29, 53, 0.08),
+        rgba(0, 29, 53, 0.08)
+      );
+    }
+  }
+
+  .gm3-option-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .gm3-option-row .gm3-option-check.mat-icon {
+    @include icon-size(20px);
+    flex: 0 0 auto;
+    margin: 0;
+    color: $gm3-on-secondary-container;
+    visibility: hidden;
+  }
+
+  .gm3-option[aria-selected='true']
+    .gm3-option-row
+    .gm3-option-check.mat-icon {
+    visibility: visible;
+  }
+
+  .gm3-option-row .gm3-option-icon.mat-icon {
+    @include icon-size(18px);
+    flex: 0 0 auto;
+    margin: 0;
+    color: gm3.$on-surface-variant;
+  }
+
+  .gm3-option-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  // Long option names wrap in the menu instead of hiding behind an ellipsis.
+  .gm3-option-name {
+    overflow-wrap: anywhere;
+  }
+
+  .gm3-option-description {
+    color: gm3.$on-surface-variant;
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+
+  .gm3-option[aria-selected='true'] .gm3-option-description {
+    color: $gm3-on-secondary-container;
+  }
+}

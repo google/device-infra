@@ -1,5 +1,4 @@
 import {MockHostScenario, MockHostScenarioWrapper} from '../models';
-import {scenarioHostLocalMtt} from './local_mtt_host';
 import {SCENARIO_HOST_NO_CONFIG} from './01_no_config';
 import {SCENARIO_HOST_BASIC_EDITABLE} from './02_basic_editable';
 import {SCENARIO_HOST_SHARED_MODE} from './03_shared_mode';
@@ -15,10 +14,12 @@ import {SCENARIO_HOST_NO_VALID_VERSIONS} from './12_no_valid_versions';
 import {SCENARIO_HOST_PERMISSIONS_WIFI_STA} from './13_permissions_wifi_sta_only';
 import {SCENARIO_HOST_X_PROD} from './host_x_prod';
 import {SCENARIO_HOST_Z_PROD} from './host_z_prod';
+import {scenarioHostLocalMtt} from './local_mtt_host';
 import {
   SCENARIO_RC_ALL_VALID,
   SCENARIO_RC_MIXED_ALL,
   SCENARIO_RC_PROXY_MISMATCH,
+  scenarioRcPoolDuration,
 } from './multi_remote_control';
 import {OVERVIEW_01} from './overview_01';
 import {OVERVIEW_02} from './overview_02';
@@ -116,6 +117,7 @@ export const MOCK_HOST_SCENARIOS: MockHostScenarioWrapper[] = [
   wrapHost(SCENARIO_RC_ALL_VALID),
   wrapHost(SCENARIO_RC_MIXED_ALL),
   wrapHost(SCENARIO_RC_PROXY_MISMATCH),
+  wrapHost(scenarioRcPoolDuration),
   wrapHost(SCENARIO_RC_PERMISSIONS_ALL),
   wrapHost(OVERVIEW_01),
   wrapHost(OVERVIEW_02),

@@ -1,6 +1,6 @@
 import {DeviceConfig} from '../../../models/device_config_models';
 import {DeviceOverview} from '../../../models/device_overview';
-import {MockDeviceScenario} from '../models';
+import {MOCK_CALLER_IDENTITIES, MockDeviceScenario} from '../models';
 
 const DEVICE_ID = 'FUSION_DEVICE_001';
 
@@ -30,10 +30,10 @@ const OVERVIEW: DeviceOverview = {
   },
   permissions: {
     owners: ['fusion-user'],
-    executors: ['fusion-executor'],
+    executors: ['fusion-executor', ...MOCK_CALLER_IDENTITIES],
   },
   capabilities: {
-    supportedDrivers: ['AndroidInstrumentation'],
+    supportedDrivers: ['AcidRemoteDriver', 'AndroidInstrumentation'],
     supportedDecorators: ['AndroidLogCatDecorator'],
   },
   dimensions: {
@@ -42,6 +42,9 @@ const OVERVIEW: DeviceOverview = {
         dimensions: [
           {name: 'dm_type', value: 'fusion'},
           {name: 'pool', value: 'fusion-pool'},
+          {name: 'communication_type', value: 'USB'},
+          {name: 'communication_type', value: 'ADB'},
+          {name: 'sdk_version', value: '35'},
         ],
       },
     },
@@ -53,7 +56,7 @@ const OVERVIEW: DeviceOverview = {
 const CONFIG: DeviceConfig = {
   permissions: {
     owners: ['fusion-user'],
-    executors: ['fusion-executor'],
+    executors: ['fusion-executor', ...MOCK_CALLER_IDENTITIES],
   },
   wifi: {
     type: 'pre-configured',

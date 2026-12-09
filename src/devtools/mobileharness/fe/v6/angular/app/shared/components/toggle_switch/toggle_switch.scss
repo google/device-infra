@@ -1,164 +1,153 @@
-// SCSS Variables
-$toggle-color: #007bff;
-$toggle-bg: #e9ecef;
-$toggle-border: #ced4da;
-$toggle-thumb-bg: #fff;
-$toggle-shadow: rgba(0, 0, 0, 0.1);
-$toggle-transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-
-// Dark mode variables
-$toggle-dark-bg: #343a40;
-$toggle-dark-border: #495057;
-$toggle-dark-shadow: rgba(0, 0, 0, 0.3);
-
-// Size variables
-$toggle-small-width: 36px;
-$toggle-small-height: 20px;
-$toggle-small-thumb: 16px;
-
-$toggle-medium-width: 44px;
-$toggle-medium-height: 24px;
-$toggle-medium-thumb: 20px;
-
-$toggle-large-width: 52px;
-$toggle-large-height: 28px;
-$toggle-large-thumb: 24px;
+@use '../../styles/gm3';
 
 :host {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .toggle-switch-container {
   display: inline-flex;
   align-items: center;
   gap: 12px;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family:
+    Roboto,
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
 }
 
 .toggle-switch {
+  --toggle-width: 44px;
+  --toggle-height: 26px;
+  --toggle-thumb-off: 14px;
+  --toggle-thumb-on: 18px;
+  --toggle-thumb-left-off: 4px;
+  --toggle-thumb-left-on: 20px;
+  --toggle-icon-size: 14px;
+
   position: relative;
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  width: var(--toggle-width);
+  height: var(--toggle-height);
+  flex-shrink: 0;
   cursor: pointer;
-  background-color: $toggle-bg;
-  // border: 2px solid $toggle-border;
-  border-radius: 50px;
-  transition: $toggle-transition;
   user-select: none;
 
-  // Hide native checkbox
-  .toggle-switch__input {
-    position: absolute;
-    opacity: 0;
-    width: 0;
-    height: 0;
-    pointer-events: none;
-  }
-
-  // Thumb circle
-  .toggle-switch__thumb {
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    background-color: $toggle-thumb-bg;
-    border-radius: 50%;
-    box-shadow: 0 2px 4px $toggle-shadow;
-    transition: $toggle-transition;
-    width: 16px;
-    height: 16px;
-    // border: 1px solid #ddd;
-  }
-
-  // Checked state
-  &--checked {
-    background-color: $toggle-color;
-    border-color: $toggle-color;
-
-    .toggle-switch__thumb {
-      transform: translateX(20px);
-    }
-  }
-
-  // Disabled state
-  &--disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-
-    .toggle-switch__thumb {
-      background-color: #f8f9fa;
-    }
-  }
-
-  // Size variants
   &--small {
-    width: $toggle-small-width;
-    height: $toggle-small-height;
-
-    .toggle-switch__thumb {
-      width: $toggle-small-thumb;
-      height: $toggle-small-thumb;
-      top: 2px;
-      left: 2px;
-    }
-
-    &.toggle-switch--checked .toggle-switch__thumb {
-      transform: translateX($toggle-small-thumb);
-    }
-  }
-
-  &--medium {
-    width: $toggle-medium-width;
-    height: $toggle-medium-height;
-
-    .toggle-switch__thumb {
-      width: $toggle-medium-thumb;
-      height: $toggle-medium-thumb;
-      top: 2px;
-      left: 2px;
-    }
-
-    &.toggle-switch--checked .toggle-switch__thumb {
-      transform: translateX($toggle-medium-thumb);
-    }
+    --toggle-width: 36px;
+    --toggle-height: 22px;
+    --toggle-thumb-off: 12px;
+    --toggle-thumb-on: 14px;
+    --toggle-thumb-left-off: 3px;
+    --toggle-thumb-left-on: 15px;
+    --toggle-icon-size: 12px;
   }
 
   &--large {
-    width: $toggle-large-width;
-    height: $toggle-large-height;
-
-    .toggle-switch__thumb {
-      width: $toggle-large-thumb;
-      height: $toggle-large-thumb;
-      top: 2px;
-      left: 2px;
-    }
-
-    &.toggle-switch--checked .toggle-switch__thumb {
-      transform: translateX($toggle-large-thumb);
-    }
+    --toggle-width: 52px;
+    --toggle-height: 32px;
+    --toggle-thumb-off: 16px;
+    --toggle-thumb-on: 24px;
+    --toggle-thumb-left-off: 6px;
+    --toggle-thumb-left-on: 22px;
+    --toggle-icon-size: 16px;
   }
 
-  // Hover effects
-  &:not(&--disabled):hover {
-    box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.1);
+  &--disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
 
-    .toggle-switch__thumb {
-      box-shadow: 0 4px 8px $toggle-shadow;
+    .toggle-switch__input {
+      cursor: not-allowed;
     }
-  }
-
-  // Focus state
-  &:focus-within {
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.25);
   }
 }
 
-// Label styles
+.toggle-switch__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 1;
+
+  &:focus-visible + .toggle-switch__track {
+    outline: 2px solid var(--toggle-active-color, gm3.$primary);
+    outline-offset: 2px;
+  }
+}
+
+.toggle-switch__track {
+  box-sizing: border-box;
+  position: relative;
+  width: var(--toggle-width);
+  height: var(--toggle-height);
+  background-color: #e1e3e1;
+  border: 2px solid gm3.$outline;
+  border-radius: 9999px;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.toggle-switch__thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--toggle-thumb-left-off);
+  transform: translateY(-50%);
+  width: var(--toggle-thumb-off);
+  height: var(--toggle-thumb-off);
+  border-radius: 9999px;
+  background-color: gm3.$outline;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    left 0.18s cubic-bezier(0.2, 0, 0, 1),
+    width 0.18s ease,
+    height 0.18s ease,
+    background-color 0.18s ease;
+
+  mat-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--toggle-icon-size);
+    width: var(--toggle-icon-size);
+    height: var(--toggle-icon-size);
+    line-height: 1;
+    color: var(--toggle-active-color, gm3.$primary);
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+}
+
+.toggle-switch--checked {
+  .toggle-switch__track {
+    background-color: var(--toggle-active-color, gm3.$primary);
+    border-color: var(--toggle-active-color, gm3.$primary);
+  }
+
+  .toggle-switch__thumb {
+    left: var(--toggle-thumb-left-on);
+    width: var(--toggle-thumb-on);
+    height: var(--toggle-thumb-on);
+    background-color: gm3.$surface;
+
+    mat-icon {
+      opacity: 1;
+    }
+  }
+}
+
 .toggle-switch__label {
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 500;
-  color: #495057;
+  color: gm3.$on-surface;
   cursor: pointer;
   user-select: none;
 
@@ -169,60 +158,4 @@ $toggle-large-thumb: 24px;
   &--right {
     order: 1;
   }
-}
-
-// Responsive design
-@media (max-width: 768px) {
-  .toggle-switch {
-    &--small {
-      width: $toggle-small-width - 4px;
-      height: $toggle-small-height - 2px;
-
-      .toggle-switch__thumb {
-        width: $toggle-small-thumb - 2px;
-        height: $toggle-small-thumb - 2px;
-      }
-    }
-
-    &--medium {
-      width: $toggle-medium-width - 4px;
-      height: $toggle-medium-height - 2px;
-
-      .toggle-switch__thumb {
-        width: $toggle-medium-thumb - 2px;
-        height: $toggle-medium-thumb - 2px;
-      }
-    }
-
-    &--large {
-      width: $toggle-large-width - 4px;
-      height: $toggle-large-height - 2px;
-
-      .toggle-switch__thumb {
-        width: $toggle-large-thumb - 2px;
-        height: $toggle-large-thumb - 2px;
-      }
-    }
-  }
-
-  .toggle-switch__label {
-    font-size: 13px;
-  }
-}
-
-// Dark mode support
-@media (prefers-color-scheme: dark) {
-  // .toggle-switch {
-  //   background-color: $toggle-dark-bg;
-  //   border-color: $toggle-dark-border;
-
-  //   .toggle-switch__thumb {
-  //     background-color: $toggle-thumb-bg;
-  //     box-shadow: 0 2px 4px $toggle-dark-shadow;
-  //   }
-  // }
-
-  // .toggle-switch__label {
-  //   color: #e9ecef;
-  // }
 }

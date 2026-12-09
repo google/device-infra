@@ -1,0 +1,148 @@
+@use '../../../styles/gm3';
+@use 'rc_shared' as shared;
+
+:host {
+  display: block;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid gm3.$surface-container-highest;
+}
+
+.sub-device-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+}
+
+.sub-device-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sub-device-title {
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: gm3.$on-surface;
+}
+
+.sub-device-ready-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  background-color: gm3.$success-container;
+  color: gm3.$success;
+  font-size: 0.6875rem;
+  line-height: 1;
+  font-weight: 500;
+}
+
+.sub-device-chevron {
+  @include shared.icon-size(18px);
+  color: gm3.$on-surface-variant;
+}
+
+.sub-device-list {
+  margin-top: 6px;
+  border-radius: 12px;
+  background-color: gm3.$surface;
+  border: 1px solid gm3.$surface-container-highest;
+  overflow: hidden;
+}
+
+.sub-device-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-bottom: 1px solid shared.$gm3-subtle-divider;
+
+  &:last-child {
+    border-bottom: none;
+  }
+}
+
+.sub-device-row-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.sub-status-icon {
+  @include shared.icon-size(15px);
+  flex-shrink: 0;
+
+  &.is-ready {
+    color: gm3.$success;
+  }
+
+  &.is-skipped {
+    color: gm3.$error;
+  }
+}
+
+.sub-device-id {
+  font-family: shared.$font-mono;
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: gm3.$on-surface;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &.is-skipped {
+    color: shared.$gm3-muted;
+    font-weight: 400;
+  }
+}
+
+.sub-ready-label {
+  font-size: 0.6875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: gm3.$success;
+  white-space: nowrap;
+}
+
+.sub-reason-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  background-color: gm3.$error-container;
+  color: gm3.$error;
+  font-size: 0.6875rem;
+  line-height: 1;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.sub-device-warning {
+  margin-top: 8px;
+}

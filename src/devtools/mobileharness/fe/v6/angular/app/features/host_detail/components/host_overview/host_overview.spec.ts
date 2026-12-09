@@ -567,7 +567,11 @@ describe('HostOverview Component', () => {
 
     component.startRemoteControl(mockDevices);
 
-    expect(remoteControlService.startRemoteControl).toHaveBeenCalled();
+    expect(remoteControlService.startRemoteControl).toHaveBeenCalledWith(
+      component.host().hostName,
+      jasmine.any(Array),
+      false,
+    );
   });
 
   it('startSubDeviceRemoteControl should delegate to deviceActions with sub-device options', () => {

@@ -1,23 +1,21 @@
-import {CommonModule} from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
-  EventEmitter,
   forwardRef,
-  Input,
-  OnInit,
-  Output,
+  input,
+  model,
+  output,
 } from '@angular/core';
 import {ControlValueAccessor, NG_VALUE_ACCESSOR} from '@angular/forms';
+import {MatIconModule} from '@angular/material/icon';
 
-/** Component for toggle switch. */
+/** GM3 toggle switch supporting both signal bindings and ControlValueAccessor. */
 @Component({
   selector: 'toggle-switch',
-  standalone: true,
   templateUrl: './toggle_switch.ng.html',
   styleUrl: './toggle_switch.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule],
+  imports: [MatIconModule],
   providers: [
     {
       provide: NG_VALUE_ACCESSOR,
@@ -26,28 +24,23 @@ import {ControlValueAccessor, NG_VALUE_ACCESSOR} from '@angular/forms';
     },
   ],
 })
-export class ToggleSwitch implements OnInit, ControlValueAccessor {
-  @Input() checked = false;
-  @Input() disabled = false;
-  @Input() size: 'small' | 'medium' | 'large' = 'medium';
-  @Input() color = '#007bff';
-  @Input() label = '';
-  @Input() labelPosition: 'left' | 'right' = 'right';
+export class ToggleSwitch implements ControlValueAccessor {
+  readonly checked = model(false);
+  readonly disabled = model(false);
+  readonly size = input<'small' | 'medium' | 'large'>('medium');
+  readonly color = input('');
+  readonly label = input('');
+  readonly labelPosition = input<'left' | 'right'>('right');
+  readonly inputId = input<string | undefined>(undefined);
+  readonly ariaLabel = input<string | undefined>(undefined);
 
-  @Output() readonly checkedChange = new EventEmitter<boolean>();
-  @Output() readonly toggle = new EventEmitter<boolean>();
+  readonly toggle = output<boolean>();
 
-  // ControlValueAccessor properties
   private onChange = (value: boolean) => {};
   private onTouched = () => {};
 
-  ngOnInit() {
-    // Component initialization logic
-  }
-
-  // ControlValueAccessor implementation
   writeValue(value: boolean): void {
-    this.checked = value;
+    this.checked.set(Boolean(value));
   }
 
   registerOnChange(fn: (value: boolean) => void): void {
@@ -59,29 +52,29 @@ export class ToggleSwitch implements OnInit, ControlValueAccessor {
   }
 
   setDisabledState(isDisabled: boolean): void {
-    this.disabled = isDisabled;
+    this.disabled.set(isDisabled);
   }
 
-  onToggle() {
-    if (this.disabled) {
+  onToggle(): void {
+    if (this.disabled()) {
       return;
     }
 
-    this.checked = !this.checked;
-
-    this.onChange(this.checked);
+    const next = !this.checked();
+    this.checked.set(next);
+    this.onChange(next);
     this.onTouched();
-
-    this.checkedChange.emit(this.checked);
-    this.toggle.emit(this.checked);
+    this.toggle.emit(next);
   }
 
-  get toggleClasses() {
-    return {
-      'toggle-switch': true,
-      [`toggle-switch--${this.size}`]: true,
-      'toggle-switch--checked': this.checked,
-      'toggle-switch--disabled': this.disabled,
-    };
+  protected onTrackClick(event: MouseEvent): void {
+    // Real clicks land on the full-bleed <input> overlay and trigger its native
+    // (change). Only handle synthetic clicks dispatched directly on the track,
+    // and prevent an enclosing <label> from re-activating the <input>.
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+    event.preventDefault();
+    this.onToggle();
   }
 }

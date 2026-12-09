@@ -1,757 +1,782 @@
-import {CommonModule} from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   inject,
+  linkedSignal,
   NgZone,
-  OnDestroy,
-  OnInit,
   signal,
 } from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
+import {takeUntilDestroyed, toSignal} from '@angular/core/rxjs-interop';
 import {
   AbstractControl,
-  FormArray,
   FormBuilder,
-  FormGroup,
-  FormsModule,
   ReactiveFormsModule,
   ValidationErrors,
-  ValidatorFn,
-  Validators,
 } from '@angular/forms';
-import {MatButtonModule} from '@angular/material/button';
-import {MatButtonToggleModule} from '@angular/material/button-toggle';
-import {MatCheckboxModule} from '@angular/material/checkbox';
-import {MatChipsModule} from '@angular/material/chips';
 import {
   MAT_DIALOG_DATA,
-  MatDialog,
   MatDialogModule,
   MatDialogRef,
 } from '@angular/material/dialog';
-import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
-import {MatInputModule} from '@angular/material/input';
 import {MatSelectModule} from '@angular/material/select';
 import {MatSliderModule} from '@angular/material/slider';
-import {MatTooltipModule} from '@angular/material/tooltip';
 import {
   DeviceProxyType,
   DeviceRemoteControlConfig,
   RemoteControlDevicesRequest,
+  RunAsCandidate,
   SubDeviceEligibilityResult,
 } from '@deviceinfra/app/core/models/host_overview';
-import {ConfirmDialog} from '@deviceinfra/app/shared/components/confirm_dialog/confirm_dialog';
-import {ToggleSwitch} from '@deviceinfra/app/shared/components/toggle_switch/toggle_switch';
-import {SnackBarService} from '@deviceinfra/app/shared/services/snackbar_service';
-import {toDeviceProxyType} from '@deviceinfra/app/shared/utils/enum_utils';
-import {ConfirmConnectionContent} from '../feedback/confirm_connection_content';
+import {merge} from 'rxjs';
+import {filter, map} from 'rxjs/operators';
 import {
+  DEFAULT_DURATION_MINUTES,
   DeviceListItem,
   DURATION_CHIPS,
   DURATION_CHIPS_SHORT,
+  DurationChip,
+  FLASH_BUILD_FIELDS,
+  FlashBuildFieldKey,
+  MIN_DURATION_MINUTES,
+  MS_PER_MINUTE,
   PROXY_TYPE_LABELS,
   RemoteControlDialogData,
+  SHARED_POOL_MAX_DURATION_HOURS,
+  VIDEO_RESOLUTION_OPTIONS,
+  VideoResolution,
 } from '../remote_control.types';
-
-/** Sentinel value indicating mixed run_as identities across selected devices. */
-export const MIXED_RUN_AS = '__MIXED__';
-
-declare interface RemoteControlFormValue {
-  deviceConfigs: DeviceRemoteControlConfig[];
-  globalRunAs: string;
-  durationMinutes: number;
-  durationH: number;
-  durationM: number;
-  enableFlash: boolean;
-  flashSubDeviceId: string;
-  flashBranch: string;
-  flashBuildId: string;
-  flashTarget: string;
-  proxyType: DeviceProxyType;
-  videoResolution: string;
-  limitVideoSize: boolean;
-}
+import {ToggleSwitch} from '../../toggle_switch/toggle_switch';
+import {RcNotice} from './rc_notice';
+import {RcRunAsPicker} from './rc_run_as_picker';
+import {RcSubDeviceSection} from './rc_sub_device_section';
 
 /**
- * Dialog for configuring and starting a remote control session.
- * Handles device selection, identity (Run As), duration, and other settings.
+ * Dialog for configuring and starting a remote control session in one step.
+ * Handles target device readiness, Run as identity, duration, optional build
+ * flashing with inline warnings, and advanced proxy/stream settings.
  */
 @Component({
   selector: 'app-remote-control-dialog',
-  standalone: true,
   imports: [
-    CommonModule,
-    FormsModule,
     ReactiveFormsModule,
-    MatButtonModule,
-    MatButtonToggleModule,
-    MatCheckboxModule,
-    MatChipsModule,
     MatDialogModule,
-    MatFormFieldModule,
     MatIconModule,
-    MatInputModule,
     MatSelectModule,
     MatSliderModule,
-    MatTooltipModule,
+    RcNotice,
+    RcRunAsPicker,
+    RcSubDeviceSection,
     ToggleSwitch,
   ],
   templateUrl: './remote_control_dialog.ng.html',
-  styleUrls: ['./remote_control_dialog.scss'],
+  styleUrl: './remote_control_dialog.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class RemoteControlDialog implements OnInit, OnDestroy {
+export class RemoteControlDialog {
   private readonly dialogRef = inject(MatDialogRef<RemoteControlDialog>);
-  private readonly dialog = inject(MatDialog);
-  readonly data = inject<RemoteControlDialogData>(MAT_DIALOG_DATA);
+  private readonly data = inject<RemoteControlDialogData>(MAT_DIALOG_DATA);
   private readonly fb = inject(FormBuilder);
-  private readonly snackBar = inject(SnackBarService);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly ngZone = inject(NgZone);
 
-  /** Form group for the dialog configuration. */
-  // use string key to avoid those key got uglified.
-  readonly form = this.fb.group({
-    'deviceConfigs': this.fb.array([]), // FormArray of {deviceId, runAs}
-    'globalRunAs': [''], // Control for the global selector
-    'durationMinutes': [180, [Validators.required, Validators.min(10)]],
-    'durationH': [3, [Validators.min(0)]],
-    'durationM': [0, [Validators.min(0), Validators.max(59)]],
-
-    // Flash Settings
-    'enableFlash': [false],
-    'flashSubDeviceId': ['', this.requiredIfFlashEnabled(true)],
-    'flashBranch': ['', this.requiredIfFlashEnabled()],
-    'flashBuildId': ['', this.requiredIfFlashEnabled()],
-    'flashTarget': ['', this.requiredIfFlashEnabled()],
-
-    // Advanced Settings
-    'proxyType': [DeviceProxyType.NONE],
-    'videoResolution': ['default'],
-    'limitVideoSize': [false],
-  });
-
-  // State for UI toggles
-  showAdvancedSettings = signal(false);
-  showSkippedInConfirm = signal(true);
-  private isSyncingDuration = false;
-
-  // Processed data for the view
-  deviceList = signal<DeviceListItem[]>([]);
-
-  // Track expanded state of sub-device sections
-  expandedDeviceIds = signal<Set<string>>(new Set());
-
-  // Eligible sub-devices for flashing (if any)
-  eligibleSubDevices = computed(() => {
-    return this.deviceList()
-      .flatMap((d) => d.subDevices)
-      .filter((s) => s.isEligible);
-  });
-
-  commonIdentities = signal<string[]>([]);
-  globalRunAsOptions = computed(() => {
-    return this.commonIdentities();
-  });
-  readonly isAllDefaultIdentities = computed(() => {
-    const list = this.deviceList();
-    return list.length > 0 && list.every((d) => d.validIdentities.length === 0);
-  });
-
-  startingSession = signal(false);
-  readonly PROXY_TYPE_LABELS = PROXY_TYPE_LABELS;
-  readonly DeviceProxyType = DeviceProxyType;
-  readonly MIXED_RUN_AS = MIXED_RUN_AS;
-
-  getGlobalRunAsDisplay(): string {
-    const val = this.form.get('globalRunAs')?.value;
-    if (val === MIXED_RUN_AS) {
-      return 'Mixed';
-    }
-    if (!val) {
-      return 'Default';
-    }
-    return val;
-  }
-
-  get deviceConfigs(): FormArray {
-    return this.form.get('deviceConfigs') as FormArray;
-  }
-
-  /** Maximum session duration hours from configuration. */
-  readonly maxDurationHours = computed(() => {
-    return this.data.sessionOptions.maxDurationHours;
-  });
-
-  /** Chip options for session duration based on max allowed hours. */
-  readonly durationChips = computed(() => {
-    const maxMinutes = this.maxDurationHours() * 60;
-    let chips: number[];
-
-    if (this.maxDurationHours() <= 3) {
-      chips = DURATION_CHIPS_SHORT.filter((m) => m <= maxMinutes);
-    } else {
-      chips = DURATION_CHIPS.filter((m) => m <= maxMinutes);
-    }
-
-    return chips.map((m) => {
-      const h = Math.floor(m / 60);
-      const min = m % 60;
-      return {
-        label: m < 60 ? `${m}m` : min === 0 ? `${h}h` : `${h}h${min}m`,
-        value: m,
-      };
-    });
-  });
-
-  /** CSS class for the device grid based on the number of selected devices. */
-  readonly deviceGridClass = computed(() => {
-    return `cols-${Math.min(3, this.deviceList().length)}`;
-  });
-
-  // Proxies common to all selected devices
-  commonProxyModes = signal<Array<DeviceProxyType | string>>([]);
-
-  // Current time signal, updated periodically
-  currentTime = signal(Date.now());
-  private intervalId: ReturnType<typeof setInterval> | undefined;
-  private timerId: ReturnType<typeof setTimeout> | undefined;
-
-  // Reactively track duration minutes from the form
-  readonly durationMinutes = toSignal(
-    this.form.get('durationMinutes')!.valueChanges,
-    {initialValue: this.form.get('durationMinutes')!.value},
+  /** The selected devices in display order: ready ones first, then skipped. */
+  readonly deviceList = signal<readonly DeviceListItem[]>(
+    this.buildDeviceList(),
   );
 
-  // Computed signal for End Time
-  /** Computed end time string, recalculates when duration or currentTime changes. */
-  readonly endTime = computed(() => {
-    const minutes = this.durationMinutes() || 0;
+  /** Run as options accepted by every ready device, in backend order. */
+  readonly globalRunAsOptions: readonly RunAsCandidate[] =
+    this.data.sessionOptions.commonRunAsOptions;
+
+  /** Proxy types supported by every ready device, in backend proto order. */
+  readonly commonProxyModes: readonly DeviceProxyType[] =
+    this.data.sessionOptions.commonProxyTypes.filter(
+      (p) => p !== DeviceProxyType.DEVICE_PROXY_TYPE_UNSPECIFIED,
+    );
+
+  /** The options of the Connection proxy menu: the default, then the rest. */
+  protected readonly proxyOptions: readonly DeviceProxyType[] = [
+    DeviceProxyType.DEVICE_PROXY_TYPE_UNSPECIFIED,
+    ...this.commonProxyModes,
+  ];
+
+  /** Maximum session duration in hours from the backend. */
+  protected readonly maxDurationHours =
+    this.data.sessionOptions.maxDurationHours;
+
+  protected readonly maxDurationMinutes = this.maxDurationHours * 60;
+
+  protected readonly minDurationMinutes = MIN_DURATION_MINUTES;
+
+  /** Whether the limit is that of a selection with a shared pool device. */
+  protected readonly hasSharedPoolLimit =
+    this.maxDurationHours <= SHARED_POOL_MAX_DURATION_HOURS;
+
+  private readonly initialDurationMinutes = Math.max(
+    MIN_DURATION_MINUTES,
+    Math.min(DEFAULT_DURATION_MINUTES, this.maxDurationMinutes),
+  );
+
+  /**
+   * Ready devices and their eligible sub-devices. Only skipped rows can be
+   * removed from the dialog, so these stay constant after initialization.
+   */
+  protected readonly readyDevices: readonly DeviceListItem[] = this.deviceList().filter(
+    (item) => item.isEligible,
+  );
+
+  protected readonly eligibleSubDevices: readonly SubDeviceEligibilityResult[] =
+    this.readyDevices
+      .flatMap((d) => d.subDevices)
+      .filter((s) => s.isEligible);
+
+  /**
+   * Selected Run as value per ready device ID (empty string means Default).
+   */
+  private readonly runAsByDevice = signal<Readonly<Record<string, string>>>(
+    this.buildInitialRunAsMap(),
+  );
+
+  /** The `[hr | min]` boxes. A number input gives `null` while it is empty. */
+  protected readonly durationHoursControl = this.fb.control<number | null>(
+    Math.floor(this.initialDurationMinutes / 60),
+  );
+  protected readonly durationMinutesControl = this.fb.control<number | null>(
+    this.initialDurationMinutes % 60,
+  );
+
+  // Quoted keys prevent JSCompiler property renaming from breaking
+  // formControlName and formGroupName bindings.
+  readonly form = this.fb.group({
+    // Written only by `updateDuration()`, which keeps it in the allowed range.
+    'durationMinutes': this.fb.nonNullable.control(this.initialDurationMinutes),
+    'enableFlash': this.fb.nonNullable.control(false),
+    // Enabled only while `enableFlash` is on, so that empty flash fields do not
+    // invalidate the form when nothing is flashed.
+    'flash': this.fb.group({
+      // The ready sub-device to flash, or empty when the dialog has none. One
+      // is selected when flashing is switched on and the choice cannot be
+      // cleared, so the control needs no validator.
+      'subDeviceId': this.fb.nonNullable.control(''),
+      'branch': this.fb.nonNullable.control('', [requiredTrimmed]),
+      'buildId': this.fb.nonNullable.control('', [requiredTrimmed]),
+      'target': this.fb.nonNullable.control('', [requiredTrimmed]),
+    }),
+    'proxyType': this.fb.nonNullable.control<DeviceProxyType>(
+      DeviceProxyType.DEVICE_PROXY_TYPE_UNSPECIFIED,
+    ),
+    'videoResolution': this.fb.nonNullable.control<VideoResolution>('DEFAULT'),
+    'limitVideoSize': this.fb.nonNullable.control(false),
+  });
+
+  /**
+   * The form value, including the `flash` group while it is disabled. State
+   * derived from what the user entered reads this signal.
+   */
+  private readonly formValue = toSignal(
+    this.form.valueChanges.pipe(map(() => this.form.getRawValue())),
+    {initialValue: this.form.getRawValue()},
+  );
+
+  /**
+   * Changes on every form event, including touched and dirty changes on
+   * individual flash fields that do not re-emit on the root group once it is
+   * already touched. State derived from what the form value does not carry
+   * (validity, touched and dirty) reads this signal first, then the controls.
+   */
+  private readonly formEvents = toSignal(
+    merge(
+      this.form.events,
+      ...FLASH_BUILD_FIELDS.map(
+        (field) => this.form.controls['flash'].controls[field.key].events,
+      ),
+    ),
+  );
+
+  readonly showAdvancedSettings = signal(false);
+  readonly subDevicesExpanded = signal(
+    this.deviceList().some((item) => item.subDevices.length > 0),
+  );
+  private readonly startingSession = signal(false);
+  private readonly currentTime = signal(Date.now());
+
+  protected readonly PROXY_TYPE_LABELS = PROXY_TYPE_LABELS;
+  protected readonly flashBuildFields = FLASH_BUILD_FIELDS;
+  protected readonly videoResolutionOptions = VIDEO_RESOLUTION_OPTIONS;
+
+  protected readonly isMultiDevice = computed(
+    () => this.deviceList().length > 1,
+  );
+
+  /** Whether the dialog targets one testbed rather than its sub-device. */
+  protected readonly isTestbedTarget = computed(() => {
+    const list = this.deviceList();
+    return (
+      list.length === 1 &&
+      (list[0].subDevices.length > 0 || list[0].summary.isTestbed)
+    );
+  });
+
+  /** Names what the session runs on and where, such as `2 devices on host`. */
+  readonly dialogSubtitle = computed(() => {
+    const count = this.deviceList().length;
+    let target = `${count} devices`;
+    if (count === 1) {
+      target = this.isTestbedTarget() ? '1 testbed' : '1 device';
+    }
+    return `${target} on ${this.data.hostName}`;
+  });
+
+  /** The Run as values of the ready devices, in row order. */
+  private readonly readyRunAsValues = computed(() =>
+    this.readyDevices.map((item) => this.runAsFor(item.summary.id)),
+  );
+
+  /**
+   * The value Run all as shows: the single Run as value every ready device
+   * uses, or undefined when ready devices differ.
+   */
+  protected readonly sharedRunAs = computed(() => {
+    const values = this.readyRunAsValues();
+    const first = values[0];
+    return first !== undefined && values.every((value) => value === first)
+      ? first
+      : undefined;
+  });
+
+  /** Whether several ready devices have no Run as value Run all as can show. */
+  private readonly hasMixedRunAs = computed(
+    () =>
+      this.readyRunAsValues().length > 1 && this.sharedRunAs() === undefined,
+  );
+
+  /**
+   * Whether the user sets Run as on each device row instead of with Run all
+   * as. Turns on when the rows start to differ and then stays on until the
+   * user switches back with Use same for all.
+   */
+  private readonly runAsPerDevice = linkedSignal<boolean, boolean>({
+    source: this.hasMixedRunAs,
+    computation: (mixed, previous) => mixed || (previous?.value ?? false),
+  });
+
+  readonly isAllDefaultIdentities: boolean = this.readyDevices.every(
+    (d) => d.runAsOptions.length === 0,
+  );
+
+  protected readonly showRunAsBar: boolean = this.readyDevices.length > 1;
+
+  protected readonly canFollowRunAllAs: boolean =
+    this.showRunAsBar && this.globalRunAsOptions.length > 0;
+
+  protected readonly isPerDeviceRunAs = computed(
+    () => !this.canFollowRunAllAs || this.runAsPerDevice(),
+  );
+
+  protected readonly showRowRunAsPickers = computed(() => {
+    if (!this.showRunAsBar) {
+      return true;
+    }
+    return !this.isAllDefaultIdentities && this.isPerDeviceRunAs();
+  });
+
+  readonly runAsBarStatusText = computed(() => {
+    if (!this.canFollowRunAllAs) {
+      return 'No shared identity across devices';
+    }
+    return this.hasMixedRunAs()
+      ? 'Using different identities per device'
+      : 'Setting Run as per device';
+  });
+
+  readonly durationChips: readonly DurationChip[] = (
+    this.hasSharedPoolLimit ? DURATION_CHIPS_SHORT : DURATION_CHIPS
+  )
+    .filter((m) => m <= this.maxDurationMinutes)
+    .map((m) => ({
+      label: formatChipDuration(m),
+      value: m,
+    }));
+
+  protected readonly durationMinutes = computed(
+    () => this.formValue()['durationMinutes'],
+  );
+
+  protected readonly endTime = computed(() => {
     const now = this.currentTime();
-    const d = new Date(now + minutes * 60000);
-    const timeStr = d.toLocaleTimeString([], {
+    const endDate = new Date(now + this.durationMinutes() * MS_PER_MINUTE);
+    const timeStr = endDate.toLocaleTimeString([], {
       hour: 'numeric',
       minute: '2-digit',
     });
-    if (d.getDate() !== new Date(now).getDate()) {
-      return `Tomorrow, ${timeStr}`;
+    if (endDate.getDate() !== new Date(now).getDate()) {
+      return `Ends at Tomorrow, ${timeStr}`;
     }
     return `Ends at ${timeStr}`;
   });
 
-  ngOnInit() {
-    this.initializeDeviceData();
-    this.setupDurationSync();
-    this.setupGlobalRunAsSync();
-    this.setupFlashValidation();
-    this.setupDurationValidators();
+  protected readonly flashEnabled = computed(
+    () => this.formValue()['enableFlash'],
+  );
 
-    // Timer to update currentTime every minute.
-    // Run outside Angular Zone to prevent triggering global change detection
-    // on every tick, as the Signal itself will handle local UI updates.
-    this.ngZone.runOutsideAngular(() => {
-      const now = new Date();
-      const msToNextMinute =
-        (60 - now.getSeconds()) * 1000 - now.getMilliseconds();
-      this.timerId = setTimeout(() => {
-        this.currentTime.set(Date.now());
-        this.intervalId = setInterval(() => {
-          this.currentTime.set(Date.now());
-        }, 60000);
-      }, msToNextMinute);
-    });
-  }
-
-  ngOnDestroy() {
-    if (this.intervalId) {
-      clearInterval(this.intervalId);
+  readonly missingBuildFieldsMessage = computed(() => {
+    if (!this.flashEnabled()) {
+      return '';
     }
-    if (this.timerId) {
-      clearTimeout(this.timerId);
-    }
-  }
+    this.formEvents();
+    const flash = this.form.controls['flash'].controls;
+    const missing = FLASH_BUILD_FIELDS.filter(
+      (field) => flash[field.key].invalid,
+    ).map((field) => field.messageName);
+    return missing.length > 0
+      ? `Enter a ${joinWithAnd(missing)} to flash.`
+      : '';
+  });
 
-  private initializeDeviceData() {
-    const devices = this.data.devices;
-    const results = this.data.eligibilityResults;
-
-    const initialExpanded = new Set<string>();
-
-    const processedList: DeviceListItem[] = devices.flatMap(
-      (device): DeviceListItem[] => {
-        let result = results.find((r) => r.deviceId === device.id);
-        let summary = device;
-        if (this.data.isSubDevice) {
-          result = results[0];
-          summary = {
-            id:
-              device.subDevices?.find((sd) => sd.id === result?.deviceId)?.id ||
-              '',
-            model:
-              device.subDevices?.find((sd) => sd.id === result?.deviceId)
-                ?.model || '',
-            isTestbed: true,
-            subDevices: [],
-          };
-        }
-
-        const validIdentities: string[] = result?.runAsCandidates || [];
-        // Device has access if it is eligible OR (not eligible AND reason is NOT PERMISSION_DENIED)
-        // i.e. access is denied only if not eligible AND reason IS PERMISSION_DENIED
-        const hasAccess =
-          result?.isEligible ||
-          result?.ineligibilityReason?.code !== 'PERMISSION_DENIED';
-
-        // Add control to form array
-        const deviceGroup = this.fb.group({
-          deviceId: [device.id],
-          runAs: [
-            hasAccess && validIdentities.length > 0 ? validIdentities[0] : '',
-          ],
-        });
-        this.deviceConfigs.push(deviceGroup);
-
-        const subDevices: SubDeviceEligibilityResult[] =
-          result?.subDeviceResults || [];
-        const readySubDeviceCount = subDevices.filter(
-          (s) => s.isEligible,
-        ).length;
-
-        if (subDevices.length > 0) {
-          initialExpanded.add(device.id);
-        }
-
-        return [
-          {
-            summary,
-            eligibility: result!,
-            validIdentities,
-            hasAccess,
-            subDevices,
-            readySubDeviceCount,
-          },
-        ];
-      },
-    );
-
-    this.deviceList.set(processedList);
-    this.expandedDeviceIds.set(initialExpanded);
-
-    // Initialize Common Identities from Data
-    const commonIds = (
-      this.data.sessionOptions.commonRunAsCandidates || []
-    ).sort();
-    this.commonIdentities.set(commonIds);
-
-    // Multi-device initialization:
-    if (this.deviceList().length > 1) {
-      if (commonIds.length > 0) {
-        const defaultId = commonIds[0];
-        this.form.get('globalRunAs')?.setValue(defaultId, {emitEvent: false});
-
-        this.deviceConfigs.controls.forEach(
-          (control: AbstractControl, index: number) => {
-            const deviceData = this.deviceList()[index];
-            if (deviceData.validIdentities.includes(defaultId)) {
-              control.get('runAs')?.setValue(defaultId);
-            }
-          },
-        );
-      } else {
-        // When devices have no common groups, cleanly default all devices to Default ('')
-        this.form.get('globalRunAs')?.setValue('', {emitEvent: false});
-        this.deviceConfigs.controls.forEach((control: AbstractControl) => {
-          control.get('runAs')?.setValue('');
-        });
-      }
-    }
-
-    // Initialize Common Proxies from Data
-    const mappedProxies = (this.data.sessionOptions.commonProxyTypes || [])
-      .map(toDeviceProxyType)
-      .sort((a, b) => String(a).localeCompare(String(b)));
-    this.commonProxyModes.set(mappedProxies);
-  }
-
-  // --- Form Helpers ---
-
-  getDeviceControl(index: number): FormGroup {
-    return this.deviceConfigs.at(index) as FormGroup;
-  }
-
-  // --- Logic ---
-
-  requiredIfFlashEnabled(isSubDeviceField = false): ValidatorFn {
-    return (control: AbstractControl): ValidationErrors | null => {
-      const form = control.parent;
-      if (!form) return null;
-      const enableFlash = form.get('enableFlash')?.value;
-
-      if (
-        enableFlash &&
-        !control.value &&
-        (!isSubDeviceField || this.eligibleSubDevices().length > 0)
-      ) {
-        return {'required': true};
-      }
-
-      return null;
-    };
-  }
-
-  private setupFlashValidation() {
-    this.form.get('enableFlash')?.valueChanges.subscribe((enabled) => {
-      const fields = [
-        'flashSubDeviceId',
-        'flashBranch',
-        'flashBuildId',
-        'flashTarget',
-      ];
-      for (const field of fields) {
-        const control = this.form.get(field);
-        if (!control) continue;
-
-        control.updateValueAndValidity();
-        enabled ? control.markAsTouched() : control.markAsUntouched();
-      }
-
-      // Default select the first eligible sub-device when flash is enabled
-      if (enabled) {
-        const firstId = this.eligibleSubDevices()[0]?.deviceId;
-        this.form.get('flashSubDeviceId')?.setValue(firstId || '');
-      }
-    });
-  }
-
-  private setupDurationSync() {
-    // Slider -> Inputs
-    this.form.get('durationMinutes')?.valueChanges.subscribe((val) => {
-      if (this.isSyncingDuration) return;
-      if (val === null || val === undefined) return;
-      this.isSyncingDuration = true;
-      const h = Math.floor(val / 60);
-      const m = val % 60;
-      this.form.get('durationH')?.setValue(h, {emitEvent: false});
-      this.form.get('durationM')?.setValue(m, {emitEvent: false});
-      this.isSyncingDuration = false;
-    });
-
-    // Inputs -> Slider
-    const syncToSlider = () => {
-      if (this.isSyncingDuration) return;
-      const h = this.form.get('durationH')?.value || 0;
-      const m = this.form.get('durationM')?.value || 0;
-      const total = h * 60 + m;
-      this.isSyncingDuration = true;
-      this.form.get('durationMinutes')?.setValue(total);
-      this.isSyncingDuration = false;
-    };
-
-    this.form.get('durationH')?.valueChanges.subscribe(syncToSlider);
-    this.form.get('durationM')?.valueChanges.subscribe(syncToSlider);
-  }
-
-  private setupDurationValidators() {
-    const maxMinutes = this.maxDurationHours() * 60;
-    const maxHours = this.maxDurationHours();
-
-    this.form.get('durationMinutes')?.setValidators([
-      Validators.required,
-      Validators.min(10),
-      Validators.max(maxMinutes),
-    ]);
-
-    this.form.get('durationH')?.setValidators([
-      Validators.required,
-      Validators.min(0),
-      Validators.max(maxHours),
-      this.integerValidator(),
-    ]);
-
-    this.form.get('durationM')?.setValidators([
-      Validators.required,
-      Validators.min(0),
-      Validators.max(59),
-      this.integerValidator(),
-    ]);
-
-    this.form.get('durationMinutes')?.updateValueAndValidity();
-    this.form.get('durationH')?.updateValueAndValidity();
-    this.form.get('durationM')?.updateValueAndValidity();
-  }
-
-  private integerValidator(): ValidatorFn {
-    return (control: AbstractControl): ValidationErrors | null => {
-      const val = control.value;
-      if (val === null || val === undefined || val === '') {
-        return null;
-      }
-      if (!Number.isInteger(Number(val))) {
-        return {'integer': true};
-      }
-      return null;
-    };
-  }
-
-  private setupGlobalRunAsSync() {
-    // Global -> Devices
-    this.form.get('globalRunAs')?.valueChanges.subscribe((val) => {
-      if (val === MIXED_RUN_AS) {
-        return;
-      }
-
-      if (!val) {
-        this.deviceConfigs.controls.forEach((control: AbstractControl) => {
-          control.get('runAs')?.setValue('');
-        });
-        return;
-      }
-
-      this.deviceConfigs.controls.forEach(
-        (control: AbstractControl, index: number) => {
-          const deviceData = this.deviceList()[index];
-          if (deviceData.validIdentities.includes(val)) {
-            control.get('runAs')?.setValue(val);
-          }
-        },
+  /** The build fields that are invalid and that the user interacted with. */
+  readonly invalidFlashFields = computed<ReadonlySet<FlashBuildFieldKey>>(
+    () => {
+      this.formEvents();
+      const flash = this.form.controls['flash'].controls;
+      return new Set(
+        FLASH_BUILD_FIELDS.map((field) => field.key).filter((key) => {
+          const control = flash[key];
+          return control.invalid && (control.dirty || control.touched);
+        }),
       );
+    },
+  );
+
+  /** Whether the user left a build field empty after interacting with it. */
+  readonly hasTouchedMissingBuildField = computed(
+    () => this.invalidFlashFields().size > 0,
+  );
+
+  readonly flashWarningMessage = computed(() => {
+    if (!this.flashEnabled()) {
+      return '';
+    }
+    const ready = this.readyDevices;
+    let singleTarget: string | undefined;
+    if (this.eligibleSubDevices.length > 0) {
+      singleTarget = this.formValue()['flash']['subDeviceId'];
+    } else if (ready.length === 1) {
+      singleTarget = ready[0].summary.id;
+    }
+    if (singleTarget !== undefined) {
+      return `Flashing replaces the current build on ${singleTarget} before the session starts.`;
+    }
+    return `Flashing replaces the current build on ${ready.length} devices before the sessions start.`;
+  });
+
+  readonly skippedDevicesWarningMessage = computed(() => {
+    const total = this.deviceList().length;
+    const ready = this.readyDevices.length;
+    const skipped = total - ready;
+    if (skipped === 0) {
+      return '';
+    }
+    const readyPhrase =
+      ready === 1
+        ? 'The session starts on the ready one.'
+        : `Sessions start on the ${ready} ready ones.`;
+    return `${skipped} of ${total} devices will be skipped. ${readyPhrase}`;
+  });
+
+  protected readonly videoResolution = computed(
+    () => this.formValue()['videoResolution'],
+  );
+
+  readonly isAdvancedCustomized = computed(() => {
+    const value = this.formValue();
+    return (
+      value['proxyType'] !== DeviceProxyType.DEVICE_PROXY_TYPE_UNSPECIFIED ||
+      value['videoResolution'] !== 'DEFAULT' ||
+      value['limitVideoSize']
+    );
+  });
+
+  readonly advancedSummary = computed(() => {
+    const value = this.formValue();
+    const proxy = value['proxyType'];
+    const res = value['videoResolution'];
+
+    const overrides: string[] = [];
+    if (proxy !== DeviceProxyType.DEVICE_PROXY_TYPE_UNSPECIFIED) {
+      overrides.push(`${PROXY_TYPE_LABELS[proxy] ?? 'Unknown'} proxy`);
+    }
+    if (res !== 'DEFAULT') {
+      const label =
+        VIDEO_RESOLUTION_OPTIONS.find((opt) => opt.value === res)?.label ?? res;
+      overrides.push(`${label} quality`);
+    }
+    if (value['limitVideoSize']) {
+      overrides.push('1024px cap');
+    }
+    return overrides.length === 0
+      ? 'Connection proxy and stream quality'
+      : overrides.join(', ');
+  });
+
+  readonly canStartSession = computed(() => {
+    this.formEvents();
+    return !this.startingSession() && this.form.valid;
+  });
+
+  readonly primaryButtonLabel = computed(() => {
+    const readyCount = this.readyDevices.length;
+    const action = this.flashEnabled() ? 'Flash and start' : 'Start';
+
+    // A single ready testbed that skips some of its sub-devices names the
+    // ready ones, even when another selected device is skipped.
+    if (!this.flashEnabled() && readyCount === 1) {
+      const {readySubDeviceCount: readySubs, subDevices} =
+        this.readyDevices[0];
+      if (readySubs < subDevices.length) {
+        return `Start session on ${readySubs} sub-device${readySubs === 1 ? '' : 's'}`;
+      }
+    }
+
+    if (this.isMultiDevice()) {
+      return `${action} ${readyCount} session${readyCount === 1 ? '' : 's'}`;
+    }
+    if (this.flashEnabled()) {
+      return `${action} session`;
+    }
+
+    return `Start ${formatDurationCompact(this.durationMinutes())} session`;
+  });
+
+  constructor() {
+    const flash = this.form.controls['flash'];
+    flash.disable();
+    this.form.controls['enableFlash'].valueChanges
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((enabled) => {
+        if (!enabled) {
+          flash.disable();
+          return;
+        }
+        this.subDevicesExpanded.set(false);
+        this.selectDefaultFlashSubDevice();
+        // Errors show again only after the user interacts with a field.
+        flash.markAsUntouched();
+        flash.markAsPristine();
+        flash.enable();
+      });
+
+    // The dialog is opened with `disableClose`, so that a click outside does
+    // not discard the form. Escape closes it, like Cancel. An open select
+    // panel is above the dialog and takes the key first.
+    this.dialogRef
+      .keydownEvents()
+      .pipe(
+        filter(
+          (event) =>
+            event.key === 'Escape' &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.shiftKey,
+        ),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((event) => {
+        event.preventDefault();
+        this.dialogRef.close();
+      });
+
+    // Run the minute tick outside Angular's zone so zone-based builds (such as
+    // the OSS Karma suite) do not treat the pending timer as unstable or run
+    // global change detection on every tick.
+    const now = new Date();
+    const delay = (60 - now.getSeconds()) * 1000 - now.getMilliseconds();
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    let intervalId: ReturnType<typeof setInterval> | undefined;
+    this.ngZone.runOutsideAngular(() => {
+      timerId = setTimeout(() => {
+        this.currentTime.set(Date.now());
+        intervalId = setInterval(() => {
+          this.currentTime.set(Date.now());
+        }, MS_PER_MINUTE);
+      }, delay);
     });
-
-    // Devices -> Global
-    this.deviceConfigs.valueChanges.subscribe(
-      (vals: Array<{deviceId: string; runAs: string}>) => {
-        const runAsValues = vals.map((v) => v.runAs);
-        const unique = new Set(runAsValues);
-
-        if (unique.size === 1) {
-          const val = runAsValues[0];
-          if (val === '') {
-            if (this.form.get('globalRunAs')?.value !== '') {
-              this.form.get('globalRunAs')?.setValue('', {emitEvent: false});
-            }
-            return;
-          }
-          if (this.commonIdentities().includes(val)) {
-            if (this.form.get('globalRunAs')?.value !== val) {
-              this.form.get('globalRunAs')?.setValue(val, {emitEvent: false});
-            }
-            return;
-          }
-        }
-
-        if (this.form.get('globalRunAs')?.value !== MIXED_RUN_AS) {
-          this.form.get('globalRunAs')?.setValue(MIXED_RUN_AS, {emitEvent: false});
-        }
-      },
-    );
+    this.destroyRef.onDestroy(() => {
+      if (timerId != null) {
+        clearTimeout(timerId);
+      }
+      if (intervalId != null) {
+        clearInterval(intervalId);
+      }
+    });
   }
 
-  // --- Actions ---
+  /** Returns the selected Run as value for a device row ('' for Default). */
+  runAsFor(deviceId: string): string {
+    return this.runAsByDevice()[deviceId] ?? '';
+  }
 
-  toggleSubDevices(deviceId: string) {
-    const current = new Set(this.expandedDeviceIds());
-    if (current.has(deviceId)) {
-      current.delete(deviceId);
-    } else {
-      current.add(deviceId);
+  /** Sets the Run as value for one device row. */
+  setDeviceRunAs(deviceId: string, runAs: string): void {
+    this.runAsByDevice.update((current) => ({...current, [deviceId]: runAs}));
+  }
+
+  /**
+   * Sets Run as on every ready device. Values come from `globalRunAsOptions`
+   * (already the backend intersection) or '' for Default.
+   */
+  applyRunAsToAll(runAs: string): void {
+    const next: Record<string, string> = {};
+    for (const item of this.readyDevices) {
+      next[item.summary.id] = runAs;
     }
-    this.expandedDeviceIds.set(current);
+    this.runAsByDevice.set(next);
   }
 
-  isExpanded(deviceId: string): boolean {
-    return this.expandedDeviceIds().has(deviceId);
-  }
-
-  removeDevice(index: number) {
-    this.deviceConfigs.removeAt(index);
-
-    // Also update our local list
-    const currentList = this.deviceList();
-    currentList.splice(index, 1);
-    this.deviceList.set([...currentList]);
-
-    if (currentList.length === 0) {
-      this.dialogRef.close();
+  /**
+   * Switches the host multi-device dialog between follow and per-device Run
+   * as. Its button is shown only while Run all as has identities to offer.
+   */
+  protected toggleRunAsMode(): void {
+    if (!this.runAsPerDevice()) {
+      this.runAsPerDevice.set(true);
+      return;
+    }
+    const mixed = this.hasMixedRunAs();
+    this.runAsPerDevice.set(false);
+    if (mixed) {
+      // Rows that differ go back to the identity the dialog opened with.
+      this.applyRunAsToAll(this.globalRunAsOptions[0].name);
     }
   }
 
-  updateDuration(minutes: number) {
-    this.form.get('durationMinutes')?.setValue(minutes || 10);
+  /** Toggles the Advanced settings disclosure section. */
+  toggleAdvancedSettings(): void {
+    const willOpen = !this.showAdvancedSettings();
+    this.showAdvancedSettings.set(willOpen);
+    if (willOpen) {
+      this.subDevicesExpanded.set(false);
+    }
   }
 
-  getSettingsSummary(): string {
-    const proxy =
-      (this.form.get('proxyType')?.value as DeviceProxyType) ??
-      DeviceProxyType.NONE;
-    const res = this.form.get('videoResolution')?.value ?? 'default';
-    const limit = this.form.get('limitVideoSize')?.value;
-
-    const parts = [];
-    parts.push(PROXY_TYPE_LABELS[proxy] || 'Proxy');
-
-    let qual = res.charAt(0).toUpperCase() + res.slice(1) + ' Quality';
-    if (limit) qual += ' (1024px)';
-    parts.push(qual);
-
-    return parts.join(' • ');
-  }
-
-  // Helpers for Confirm Dialog
-  getDurationLabel(req: RemoteControlDevicesRequest): string {
-    const minutes = Math.floor(req.durationSeconds / 60);
-    return `${minutes}m`;
-  }
-
-  getResolutionLabel(req: RemoteControlDevicesRequest): string {
-    const res = req.videoResolution;
-    const limit = req.maxVideoSize === '1024' ? ' (1024px)' : '';
-
-    if (!res) return 'Default Quality' + limit;
-    return res === 'HIGH' ? 'High Quality' + limit : 'Low Quality' + limit;
-  }
-
-  getProxyLabel(req: RemoteControlDevicesRequest): string {
-    return PROXY_TYPE_LABELS[req.proxyType] || 'Unknown';
-  }
-
-  getFlashLabel(req: RemoteControlDevicesRequest): string {
-    return req.flashOptions ? 'Flash On' : 'Flash Off';
-  }
-
-  isFormValid(): boolean {
-    // Check if the form is valid, including all controls.
-    // The validation logic is mostly in the control validators, but we can add
-    // specific checks if needed.
-    return this.form.valid;
-  }
-
-  isControlInvalid(controlName: string): boolean {
-    const control = this.form.get(controlName);
-    return !!(control && control.invalid && (control.touched || control.dirty));
-  }
-
-  isDurationCombinedInvalid(): boolean {
-    const minutes = this.form.get('durationMinutes');
-    const h = this.form.get('durationH');
-    const m = this.form.get('durationM');
-
-    const anyInvalid = !!(minutes?.invalid || h?.invalid || m?.invalid);
-    const anyTouchedOrDirty = !!(
-      minutes?.touched || minutes?.dirty ||
-      h?.touched || h?.dirty ||
-      m?.touched || m?.dirty
+  /** Resets proxy, stream quality, and video cap controls to their defaults. */
+  resetAdvancedSettings(): void {
+    this.form.controls['proxyType'].setValue(
+      DeviceProxyType.DEVICE_PROXY_TYPE_UNSPECIFIED,
     );
-
-    return anyInvalid && anyTouchedOrDirty;
+    this.form.controls['videoResolution'].setValue('DEFAULT');
+    this.form.controls['limitVideoSize'].setValue(false);
   }
 
-  /** Validates the form and initiates the remote control session start process. */
-  startSession() {
-    if (!this.isFormValid()) {
-      this.snackBar.showError('Please correct the errors in the form.');
+  /** Sets the video resolution segmented control value. */
+  setVideoResolution(resolution: VideoResolution): void {
+    this.form.controls['videoResolution'].setValue(resolution);
+  }
+
+  /**
+   * Removes a skipped device from the dialog list. Only skipped rows have a
+   * remove button, so the session options from the backend stay valid.
+   */
+  protected removeDevice(index: number): void {
+    this.deviceList.update((list) => list.filter((_, idx) => idx !== index));
+  }
+
+  /** Updates the session duration in minutes, clamped to the valid range. */
+  updateDuration(minutes: number): void {
+    const clamped = Math.min(
+      this.maxDurationMinutes,
+      Math.max(
+        MIN_DURATION_MINUTES,
+        Math.round(minutes || MIN_DURATION_MINUTES),
+      ),
+    );
+    this.form.controls['durationMinutes'].setValue(clamped);
+    this.durationHoursControl.setValue(Math.floor(clamped / 60));
+    this.durationMinutesControl.setValue(clamped % 60);
+  }
+
+  /**
+   * Sets the duration from the `[hr | min]` boxes when the user commits one of
+   * them with Tab, Enter or by leaving it. The two parts are added up, so
+   * 3 hr 70 min becomes 4 hr 10 min, and the total is clamped to the allowed
+   * range. An empty box counts as 0 and decimals are dropped. Nothing changes
+   * while the user is still typing.
+   */
+  protected onDurationPartsChange(): void {
+    this.updateDuration(
+      Math.trunc(this.durationHoursControl.value ?? 0) * 60 +
+        Math.trunc(this.durationMinutesControl.value ?? 0),
+    );
+  }
+
+  /** Validates the form and closes with the launch request. */
+  startSession(): void {
+    if (!this.canStartSession()) {
       return;
     }
     this.startingSession.set(true);
 
-    const val = this.form.value as RemoteControlFormValue;
+    const value = this.form.getRawValue();
+    const readyConfigs: DeviceRemoteControlConfig[] = this.readyDevices.map(
+      (item) => ({
+        deviceId: item.requestDeviceId,
+        runAs: this.runAsFor(item.summary.id),
+        // The row of a sub-device target is listed under the sub-device's ID.
+        subDeviceId: this.data.isSubDevice ? item.summary.id : '',
+      }),
+    );
 
-    // Construct request
-    const rawConfigs = val.deviceConfigs;
-    const deviceConfigs = (rawConfigs ?? [])
-      .map((c) => {
-        const deviceSummary = this.data.devices.find(
-          (d) => d.id === c.deviceId,
-        );
-
-        const subDeviceId = this.data.isSubDevice
-          ? deviceSummary?.subDevices?.[0]?.id
-          : '';
-
-        return {
-          deviceId: c.deviceId,
-          runAs: c.runAs || '',
-          subDeviceId,
-        };
-      });
+    const videoResolution = value['videoResolution'];
+    const flash = value['flash'];
 
     const req: RemoteControlDevicesRequest = {
-      deviceConfigs,
-      durationSeconds: (val.durationMinutes ?? 180) * 60,
-      proxyType: (val.proxyType as DeviceProxyType) ?? DeviceProxyType.NONE,
+      deviceConfigs: readyConfigs,
+      durationSeconds: value['durationMinutes'] * 60,
+      proxyType: value['proxyType'],
       videoResolution:
-        val.videoResolution === 'default'
-          ? undefined
-          : val.videoResolution === 'high'
-            ? 'HIGH'
-            : 'LOW',
-      maxVideoSize: val.limitVideoSize ? '1024' : 'DEFAULT',
-      flashOptions: val.enableFlash
+        videoResolution === 'DEFAULT' ? undefined : videoResolution,
+      maxVideoSize: value['limitVideoSize'] ? '1024' : 'DEFAULT',
+      flashOptions: value['enableFlash']
         ? {
-            branch: val.flashBranch ?? '',
-            buildId: val.flashBuildId ?? '',
-            target: val.flashTarget ?? '',
-            subDeviceId: val.flashSubDeviceId ?? '',
+            branch: flash['branch'].trim(),
+            buildId: flash['buildId'].trim(),
+            target: flash['target'].trim(),
+            subDeviceId: flash['subDeviceId'],
           }
         : undefined,
     };
 
-    // Correction for maxVideoSize based on logic in original CL (checked = 1024)
-    if (val.limitVideoSize) {
-      req.maxVideoSize = '1024';
-    } else {
-      req.maxVideoSize = 'DEFAULT';
-    }
-
-    this.openConfirmDialog(req);
+    this.dialogRef.close(req);
   }
 
-  private openConfirmDialog(req: RemoteControlDevicesRequest) {
-    const targetIds = this.data.isSubDevice
-      ? new Set(req.deviceConfigs.map((c) => c.subDeviceId))
-      : new Set(req.deviceConfigs.map((c) => c.deviceId));
+  /** Builds the device rows from the dialog data: ready ones first. */
+  private buildDeviceList(): DeviceListItem[] {
+    const results = this.data.eligibilityResults;
 
-    const skippedDevices = this.deviceList()
-      .map((d) => d.summary)
-      .filter((d) => !targetIds.has(d.id))
-      .map((d) => {
-        const result = this.data.eligibilityResults.find(
-          (r) => r.deviceId === d.id,
+    const {isSubDevice} = this.data;
+
+    const items: DeviceListItem[] = this.data.devices.map((device) => {
+      // A sub-device is the only target of its dialog. Its result carries the
+      // ID of the sub-device, and its row shows the sub-device, not the
+      // testbed.
+      const result = isSubDevice
+        ? results[0]
+        : results.find((r) => r.deviceId === device.id);
+      let summary = device;
+      if (isSubDevice) {
+        const matchingSub = device.subDevices?.find(
+          (sd) => sd.id === result?.deviceId,
         );
-        let reason = 'Skipped';
-        if (result && !result.isEligible) {
-          reason =
-            result.ineligibilityReason?.code === 'PERMISSION_DENIED'
-              ? 'Denied'
-              : 'Ineligible';
-        }
-        return {id: d.id, reason};
-      });
+        summary = {
+          id: matchingSub?.id ?? '',
+          model: matchingSub?.model ?? '',
+          isTestbed: false,
+          subDevices: [],
+        };
+      }
 
-    this.dialog
-      .open(ConfirmDialog, {
-        panelClass: 'confirm-dialog-panel',
-        data: {
-          title: 'Confirm Connection',
-          contentComponent: ConfirmConnectionContent,
-          contentComponentInputs: {
-            'request': req,
-            'skippedDevices': skippedDevices,
-          },
-          type: 'info',
-          primaryButtonLabel: `Launch Session (${req.deviceConfigs.length})`,
-          primaryButtonIcon: 'open_in_new',
-          secondaryButtonLabel: 'Cancel',
-        },
-        disableClose: true,
-      })
-      .afterClosed()
-      .subscribe((result) => {
-        if (result === 'primary') {
-          this.dialogRef.close(req);
-        }
-        this.startingSession.set(false);
-      });
+      const runAsOptions = result?.runAsOptions ?? [];
+      const isEligible = result?.isEligible ?? false;
+      const skipReason = isEligible
+        ? ''
+        : (result?.ineligibilityReason?.message ?? 'Ineligible');
+
+      const rawSubDevices: SubDeviceEligibilityResult[] =
+        result?.subDeviceResults ?? [];
+      const eligibleSubDevices = rawSubDevices.filter((s) => s.isEligible);
+      const subDevices = [
+        ...eligibleSubDevices,
+        ...rawSubDevices.filter((s) => !s.isEligible),
+      ];
+      const readySubDeviceCount = eligibleSubDevices.length;
+
+      return {
+        summary,
+        requestDeviceId: device.id,
+        isEligible,
+        skipReason,
+        runAsOptions,
+        subDevices,
+        readySubDeviceCount,
+        subDeviceSkippedWarning: formatSubDeviceSkippedWarning(
+          subDevices.length,
+          readySubDeviceCount,
+        ),
+      };
+    });
+
+    // Show ready devices first and skipped devices after so rows align cleanly.
+    return [
+      ...items.filter((item) => item.isEligible),
+      ...items.filter((item) => !item.isEligible),
+    ];
   }
+
+  /**
+   * Builds the initial per-device Run as map for ready devices. Each opens on
+   * the first identity that every ready device accepts, or on Default when
+   * they share none. With one ready device, that is its own first identity.
+   */
+  private buildInitialRunAsMap(): Record<string, string> {
+    const initialRunAs = this.globalRunAsOptions[0]?.name ?? '';
+    const map: Record<string, string> = {};
+    for (const item of this.readyDevices) {
+      map[item.summary.id] = initialRunAs;
+    }
+    return map;
+  }
+
+  /** Selects the first ready sub-device to flash unless one is selected. */
+  private selectDefaultFlashSubDevice(): void {
+    const eligibleSubs = this.eligibleSubDevices;
+    const subDeviceId = this.form.controls['flash'].controls['subDeviceId'];
+    if (!eligibleSubs.some((s) => s.deviceId === subDeviceId.value)) {
+      subDeviceId.setValue(eligibleSubs[0]?.deviceId ?? '');
+    }
+  }
+}
+
+function formatSubDeviceSkippedWarning(total: number, ready: number): string {
+  const skipped = total - ready;
+  if (skipped === 0) {
+    return '';
+  }
+  const readyPhrase =
+    ready === 1
+      ? 'The session uses the ready one.'
+      : `The session uses the ${ready} ready ones.`;
+  return `${skipped} of ${total} sub-devices will be skipped. ${readyPhrase}`;
+}
+
+/** Requires a value that is not empty after trimming. */
+function requiredTrimmed(control: AbstractControl): ValidationErrors | null {
+  const value: unknown = control.value;
+  return typeof value === 'string' && value.trim() ? null : {'required': true};
+}
+
+function formatDurationCompact(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rem = minutes % 60;
+  if (hours > 0 && rem > 0) {
+    return `${hours}h ${rem}m`;
+  }
+  if (hours > 0) {
+    return `${hours}h`;
+  }
+  return `${rem}m`;
+}
+
+/** Labels a preset in minutes below one hour and in hours from there on. */
+function formatChipDuration(minutes: number): string {
+  return minutes < 60 ? `${minutes}m` : `${minutes / 60}h`;
+}
+
+function joinWithAnd(items: readonly string[]): string {
+  if (items.length <= 2) {
+    return items.join(' and ');
+  }
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
 }

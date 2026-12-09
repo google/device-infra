@@ -37,6 +37,60 @@ export interface BaseMockScenario {
 }
 
 /**
+ * Stands for the signed-in user in mock owners and executors. The mock
+ * eligibility check replaces it with the caller's LDAP.
+ */
+export const MOCK_CALLER = 'user1';
+
+/** Groups the mock caller is a member of. */
+export const MOCK_CALLER_GROUPS: readonly string[] = ['group1', 'group2'];
+
+/**
+ * Owners or executors that let the caller run as themselves or as one of
+ * their groups.
+ */
+export const MOCK_CALLER_IDENTITIES: readonly string[] = [
+  MOCK_CALLER,
+  ...MOCK_CALLER_GROUPS,
+];
+
+/**
+ * Lab data the BFF reads to check remote control eligibility that a host's
+ * device summary does not carry. A field left out takes its value from
+ * `DEFAULT_MOCK_REMOTE_CONTROL_LAB_DATA`.
+ *
+ * Status, types, required dimensions and sub-devices come from the device
+ * summary. A Device Detail scenario has no profile: its overview carries all
+ * of this.
+ */
+export interface MockRemoteControlEligibilityProfile {
+  /** Drivers of the device. Remote control needs `AcidRemoteDriver`. */
+  readonly drivers?: readonly string[];
+  /**
+   * Supported dimensions of the device by name, such as `communication_type`
+   * and `sdk_version`. Several values of one dimension are comma separated,
+   * such as `USB,ADB`.
+   */
+  readonly dimensions?: Readonly<Record<string, string>>;
+  /**
+   * Owners of the device, then its executors. Use `MOCK_CALLER` for the
+   * signed-in user. Empty means the device has neither.
+   */
+  readonly ownersAndExecutors?: readonly string[];
+}
+
+/**
+ * Lab data of a mock host device that states none: an Android phone on ADB
+ * that the caller may use as themselves or as one of their groups.
+ */
+export const DEFAULT_MOCK_REMOTE_CONTROL_LAB_DATA: Required<MockRemoteControlEligibilityProfile> =
+  {
+    drivers: ['AcidRemoteDriver'],
+    dimensions: {'communication_type': 'ADB', 'sdk_version': '34'},
+    ownersAndExecutors: MOCK_CALLER_IDENTITIES,
+  };
+
+/**
  * Defines the complete data set for a single mock device scenario.
  * This includes its overview data (for the device detail page) and its
  * configuration data (for the configuration modal).
@@ -79,6 +133,9 @@ export interface MockHostScenario extends BaseMockScenario {
   readonly actions: HostActions;
   readonly releaseResponse?: PreflightLabServerReleaseResponse;
   readonly troubleshootScriptsResponse?: ListTroubleshootScriptsResponse;
+  readonly remoteControlEligibility?: Readonly<
+    Record<string, MockRemoteControlEligibilityProfile>
+  >;
 }
 
 /**

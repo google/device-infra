@@ -1,0 +1,61 @@
+@if (options().length > 0) {
+  <div class="identity-select-row">
+    <span [id]="inputId() + '-label'" class="identity-select-label">
+      {{ label() }}
+    </span>
+    <mat-select
+      [id]="inputId()"
+      [value]="value()"
+      (selectionChange)="valueChange.emit($event.value)"
+      class="gm3-select identity-select"
+      [class.is-uniform-width]="uniformWidth()"
+      [panelClass]="panelClass()"
+      [aria-labelledby]="inputId() + '-label'"
+      hideSingleSelectionIndicator
+      [matTooltip]="selectedTooltip()"
+    >
+      <mat-select-trigger>
+        <span class="gm3-select-value">
+          <span class="gm3-select-value-name">{{ value() || 'Default' }}</span>
+        </span>
+      </mat-select-trigger>
+      <mat-option value="" class="gm3-option" aria-label="Default">
+        <span class="gm3-option-row">
+          <mat-icon class="gm3-option-check" fontIcon="check" aria-hidden="true" />
+          <span class="gm3-option-text">
+            <span class="gm3-option-name">Default</span>
+            <span class="gm3-option-description">
+              ACID picks from the device owners
+            </span>
+          </span>
+        </span>
+      </mat-option>
+      @for (opt of options(); track opt.name) {
+        <mat-option
+          [value]="opt.name"
+          class="gm3-option"
+          [attr.aria-label]="opt.tooltip"
+        >
+          <span class="gm3-option-row">
+            <mat-icon class="gm3-option-check" fontIcon="check" aria-hidden="true" />
+            @if (candidateIcons[opt.type]; as icon) {
+              <mat-icon
+                class="gm3-option-icon"
+                [fontIcon]="icon"
+                aria-hidden="true"
+              />
+            }
+            <span class="gm3-option-text">
+              <span class="gm3-option-name">{{ opt.name }}</span>
+            </span>
+          </span>
+        </mat-option>
+      }
+    </mat-select>
+  </div>
+} @else {
+  <div class="identity-static-row">
+    <span class="identity-label">{{ label() }}</span>
+    <span class="gm3-identity-readonly">Default</span>
+  </div>
+}

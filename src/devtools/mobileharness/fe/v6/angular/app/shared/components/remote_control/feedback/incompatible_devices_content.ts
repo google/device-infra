@@ -1,19 +1,15 @@
-import {CommonModule} from '@angular/common';
-import {ChangeDetectionStrategy, Component, Input} from '@angular/core';
-import {MatIconModule} from '@angular/material/icon';
+import {ChangeDetectionStrategy, Component, input} from '@angular/core';
 
 /**
  * Component to display incompatible devices info.
  */
 @Component({
   selector: 'app-incompatible-devices-content',
-  standalone: true,
-  imports: [CommonModule, MatIconModule],
   templateUrl: './incompatible_devices_content.ng.html',
-  styleUrls: ['./incompatible_devices_content.scss'],
+  styleUrl: './incompatible_devices_content.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class IncompatibleDevicesContent {
-  @Input() invalidDevices: Array<{id: string; reason: string}> = [];
-  @Input() isSingleDevice = false;
+  readonly invalidDevices = input<Array<{id: string; reason: string}>>([]);
+  readonly isSingleDevice = input(false);
 }
