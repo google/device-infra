@@ -145,6 +145,13 @@ final class NewMultiCommandRequestHandler {
 
   private static final String SLATE_JOB_PROP = "slate-job";
 
+  /** Flag that ATS appends to every command line; it isn't passed to the slate binary. */
+  private static final String SLATE_ATS_INVOCATION_DATA_FLAG = "--invocation-data";
+
+  /** Slate flags that SlateDriver sets itself, so users can't pass them in the command line. */
+  private static final ImmutableSet<String> SLATE_DRIVER_RESERVED_FLAGS =
+      ImmutableSet.of("--device", "--d", "--config", "--output_base_dir");
+
   @VisibleForTesting
   static final String REQUEST_ERROR_MESSAGE_FOR_TRADEFED_INVOCATION_ERROR =
       "Tradefed invocation had an error.";
@@ -419,7 +426,9 @@ final class NewMultiCommandRequestHandler {
           e);
     }
     ImmutableList<String> targets = ImmutableList.of();
-    for (int i = 0; i < tokens.size(); i++) {
+    ImmutableList.Builder<String> extraArgs = ImmutableList.builder();
+    // tokens[0] is the "slate" command itself.
+    for (int i = 1; i < tokens.size(); i++) {
       String token = tokens.get(i);
       // Keep the last target to align with the behavior of the slate binary.
       if (token.startsWith("--target=") || token.startsWith("-t=")) {
@@ -429,15 +438,36 @@ final class NewMultiCommandRequestHandler {
       }
       if (token.equals("--target") || token.equals("-t")) {
         ImmutableList.Builder<String> builder = ImmutableList.builder();
-        for (int j = i + 1; j < tokens.size(); j++) {
-          String nextToken = tokens.get(j);
-          if (nextToken.startsWith("-")) {
-            break;
-          }
-          builder.add(nextToken);
+        while (i + 1 < tokens.size() && !tokens.get(i + 1).startsWith("-")) {
+          builder.add(tokens.get(++i));
         }
         targets = builder.build();
+        continue;
       }
+      // Added by ATS to every command; not a slate flag.
+      if (token.equals(SLATE_ATS_INVOCATION_DATA_FLAG)) {
+        i++;
+        continue;
+      }
+      String flagName = token.contains("=") ? token.substring(0, token.indexOf('=')) : token;
+      if (SLATE_DRIVER_RESERVED_FLAGS.contains(flagName)) {
+        throw MobileHarnessExceptionFactory.createUserFacingException(
+            InfraErrorId.ATS_SERVER_INVALID_REQUEST_ERROR,
+            String.format(
+                "Invalid command line: %s, %s is set by ATS and can't be passed to slate.",
+                commandLine, flagName),
+            null);
+      }
+      if (token.contains(",")) {
+        throw MobileHarnessExceptionFactory.createUserFacingException(
+            InfraErrorId.ATS_SERVER_INVALID_REQUEST_ERROR,
+            String.format(
+                "Invalid command line: %s, slate arguments can't contain ',': %s",
+                commandLine, token),
+            null);
+      }
+      // Any other argument is passed to the slate binary as is.
+      extraArgs.add(token);
     }
     if (targets.isEmpty()) {
       throw MobileHarnessExceptionFactory.createUserFacingException(
@@ -449,6 +479,10 @@ final class NewMultiCommandRequestHandler {
 
     String targetParam = String.join(",", targets);
     params.put("target", targetParam);
+    ImmutableList<String> extraArgList = extraArgs.build();
+    if (!extraArgList.isEmpty()) {
+      params.put("extra_arg", String.join(",", extraArgList));
+    }
 
     Duration jobTimeout = toJavaDuration(request.getTestEnvironment().getInvocationTimeout());
     if (jobTimeout.isZero()) {
