@@ -309,17 +309,23 @@ public class AndroidAccountDecorator extends LifecycleDecorator
       }
       addAccountsFallback(
           testInfo, toListOfAccountArgs(newAccounts, newPasswords, credentialTypes, accountTypes));
-    } else { // cannot fall back, throw exception
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_ACCOUNT_DECORATOR_LOGIN_WITH_TAS_FAILURE,
-          String.format(
-              "Failed to login with Tas Credentials for accounts %s on device %s. \n"
-                  + "originalMessage: %s",
-              String.join(",", newAccounts),
-              getDevice().getDeviceId(),
-              (oldException == null ? "" : oldException.getMessage())),
-          oldException);
+      return;
     }
+    if (oldException != null
+        && Objects.equals(
+            oldException.getErrorId(), AndroidErrorId.ANDROID_ACCOUNT_DECORATOR_INVALID_PARAMS)) {
+      throw oldException;
+    }
+    // cannot fall back, throw exception
+    throw new MobileHarnessException(
+        AndroidErrorId.ANDROID_ACCOUNT_DECORATOR_LOGIN_WITH_TAS_FAILURE,
+        String.format(
+            "Failed to login with Tas Credentials for accounts %s on device %s. \n"
+                + "originalMessage: %s",
+            String.join(",", newAccounts),
+            getDevice().getDeviceId(),
+            (oldException == null ? "" : oldException.getMessage())),
+        oldException);
   }
 
   /**
@@ -597,6 +603,9 @@ public class AndroidAccountDecorator extends LifecycleDecorator
     try {
       addAccounts(testInfo, accountsArgs);
     } catch (MobileHarnessException e) {
+      if (Objects.equals(e.getErrorId(), AndroidErrorId.ANDROID_ACCOUNT_DECORATOR_INVALID_PARAMS)) {
+        throw e;
+      }
       // Moscar/AET services will always skip the check before they rebuild with client api.
       String androidAccountPreCheck =
           testInfo.jobInfo().properties().get(JOB_PROPERTY_ANDROID_ACCOUNT_PRE_CHECK_ERROR);
@@ -646,24 +655,35 @@ public class AndroidAccountDecorator extends LifecycleDecorator
               "Successfully added Google account %s with credential type %s",
               email, accountArgs.accountSetting().credentialType());
     } catch (MobileHarnessException e) {
+      AndroidErrorId mappedErrorId = mapAddAccountErrorId(e.getErrorId());
       MobileHarnessException newException =
           new MobileHarnessException(
-              AndroidErrorId.ANDROID_ACCOUNT_MANAGER_ACCOUNT_WRONG_PASSWORD.equals(e.getErrorId())
-                  ? AndroidErrorId.ANDROID_ACCOUNT_DECORATOR_ACCOUNT_WRONG_PASSWORD
-                  : AndroidErrorId.ANDROID_ACCOUNT_DECORATOR_ADD_ACCOUNT_ERROR,
+              mappedErrorId,
               String.format("Failed to add Google account %s on device %s.", email, deviceId),
               e);
-      if (ignoreLoginError) {
-        testInfo.warnings().addAndLog(newException, logger);
-        testInfo
-            .log()
-            .atInfo()
-            .alsoTo(logger)
-            .log("PARAM_SKIP_LOGIN_ERROR is true. Skip login error and continue the test.");
-      } else {
+      // Invalid arguments are caller configuration errors rather than login failures, so do not
+      // suppress them with ignoreLoginError.
+      if (mappedErrorId.equals(AndroidErrorId.ANDROID_ACCOUNT_DECORATOR_INVALID_PARAMS)
+          || !ignoreLoginError) {
         throw newException;
       }
+      testInfo.warnings().addAndLog(newException, logger);
+      testInfo
+          .log()
+          .atInfo()
+          .alsoTo(logger)
+          .log("PARAM_SKIP_LOGIN_ERROR is true. Skip login error and continue the test.");
     }
+  }
+
+  private static AndroidErrorId mapAddAccountErrorId(ErrorId errorId) {
+    if (Objects.equals(errorId, AndroidErrorId.ANDROID_ACCOUNT_MANAGER_ACCOUNT_WRONG_PASSWORD)) {
+      return AndroidErrorId.ANDROID_ACCOUNT_DECORATOR_ACCOUNT_WRONG_PASSWORD;
+    }
+    if (Objects.equals(errorId, AndroidErrorId.ANDROID_ACCOUNT_MANAGER_INVALID_ARGS)) {
+      return AndroidErrorId.ANDROID_ACCOUNT_DECORATOR_INVALID_PARAMS;
+    }
+    return AndroidErrorId.ANDROID_ACCOUNT_DECORATOR_ADD_ACCOUNT_ERROR;
   }
 
   private boolean isCredentialTypesSupported(
