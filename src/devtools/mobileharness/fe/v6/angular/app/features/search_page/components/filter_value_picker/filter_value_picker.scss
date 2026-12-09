@@ -402,11 +402,30 @@
     }
   }
 
-  .vp-pinned-divider {
+  .vp-pinned-divider,
+  .vp-exclusive-divider {
     height: 1px;
     background: #c4c7c5;
     margin: 4px 16px;
     flex-shrink: 0;
+  }
+
+  .vp-exclusive-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 16px;
+    flex-shrink: 0;
+    font-size: 0.75rem;
+    color: #444746;
+
+    &::before,
+    &::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: #c4c7c5;
+    }
   }
 
   .vp-item {
