@@ -18,28 +18,37 @@ package com.google.devtools.mobileharness.shared.util.file.local;
 
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static java.util.stream.Collectors.joining;
 import static org.junit.Assert.assertThrows;
 
+import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.shared.util.command.CommandExecutor;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.IOException;
+import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.jar.Attributes;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -174,6 +183,32 @@ public final class LocalFileUtilTest {
   }
 
   @Test
+  public void isZipFileValid_validZip_returnsTrueAndClosesFile() throws Exception {
+    Path zip = writeZipFile(tempDir().resolve("valid.zip"), "entry.txt", "content");
+
+    boolean valid = fileUtil.isZipFileValid(zip.toString());
+
+    assertThat(valid).isTrue();
+    assertThat(hasOpenFdFor(zip)).isFalse();
+  }
+
+  @Test
+  public void isZipFileValid_invalidZip_returnsFalse() throws Exception {
+    Path file = writeFile(tempDir().resolve("not_a_zip.txt"), "not a zip");
+
+    boolean valid = fileUtil.isZipFileValid(file.toString());
+
+    assertThat(valid).isFalse();
+  }
+
+  @Test
+  public void isZipFileValid_missingFile_returnsFalse() {
+    boolean valid = fileUtil.isZipFileValid(tempDir().resolve("missing.zip").toString());
+
+    assertThat(valid).isFalse();
+  }
+
+  @Test
   public void linkFileOrDir_newLink_createsSymlinkToTarget() throws Exception {
     Path target = writeFile(tempDir().resolve("target.txt"), "content");
     Path link = tempDir().resolve("link");
@@ -300,6 +335,16 @@ public final class LocalFileUtilTest {
   }
 
   @Test
+  public void readFile_existingFile_returnsContentAndClosesFile() throws Exception {
+    Path file = writeFile(tempDir().resolve("file.txt"), "hello\nworld");
+
+    String content = fileUtil.readFile(file.toString());
+
+    assertThat(content).isEqualTo("hello\nworld");
+    assertThat(hasOpenFdFor(file)).isFalse();
+  }
+
+  @Test
   public void readFileHead_fileLongerThanTenLines_returnsFirstTenLines() throws Exception {
     Path file = writeFile(tempDir().resolve("file.txt"), "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n");
 
@@ -316,6 +361,54 @@ public final class LocalFileUtilTest {
     String head = fileUtil.readFileHead(file.toString());
 
     assertThat(head).isEqualTo("a\nb");
+  }
+
+  @Test
+  public void readLineListFromFile_existingFile_returnsLinesAndClosesFile() throws Exception {
+    Path file = writeFile(tempDir().resolve("lines.txt"), "first\nsecond\nfirst\n");
+
+    List<String> lines = fileUtil.readLineListFromFile(file.toString());
+
+    assertThat(lines).containsExactly("first", "second", "first").inOrder();
+    assertThat(hasOpenFdFor(file)).isFalse();
+  }
+
+  @Test
+  public void readLineListFromFile_missingFile_throwsReadLinesError() {
+    String missing = tempDir().resolve("missing.txt").toString();
+
+    MobileHarnessException thrown =
+        assertThrows(MobileHarnessException.class, () -> fileUtil.readLineListFromFile(missing));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_READ_LINES_FROM_FILE);
+  }
+
+  @Test
+  public void readLineSetFromFiles_multipleFiles_returnsUniqueLinesAndClosesFiles()
+      throws Exception {
+    Path first = writeFile(tempDir().resolve("first.txt"), "a\nb\n");
+    Path second = writeFile(tempDir().resolve("second.txt"), "b\nc\n");
+
+    Set<String> lines =
+        fileUtil.readLineSetFromFiles(ImmutableList.of(first.toString(), second.toString()));
+
+    assertThat(lines).containsExactly("a", "b", "c");
+    assertThat(hasOpenFdFor(first)).isFalse();
+    assertThat(hasOpenFdFor(second)).isFalse();
+  }
+
+  @Test
+  public void readLineSetFromFiles_missingFile_throwsReadLinesSetErrorAndClosesPriorFiles()
+      throws Exception {
+    Path existing = writeFile(tempDir().resolve("existing.txt"), "a\n");
+    ImmutableList<String> files =
+        ImmutableList.of(existing.toString(), tempDir().resolve("missing.txt").toString());
+
+    MobileHarnessException thrown =
+        assertThrows(MobileHarnessException.class, () -> fileUtil.readLineSetFromFiles(files));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_READ_LINES_FROM_FILE_SET);
+    assertThat(hasOpenFdFor(existing)).isFalse();
   }
 
   @Test
@@ -438,6 +531,84 @@ public final class LocalFileUtilTest {
     assertThat(localFileUtil.isFileExistInPath("nonexistent_adb_binary_xyz")).isFalse();
   }
 
+  @Test
+  public void writeToFileWithBufferedWriter_nullWriter_createsAndWritesFile() throws Exception {
+    Path file = tempDir().resolve("out.txt");
+
+    try (BufferedWriter writer =
+        fileUtil.writeToFileWithBufferedWriter(null, file.toString(), "hello", false)) {
+      fileUtil.writeToFileWithBufferedWriter(writer, file.toString(), " world", true);
+    }
+
+    assertThat(Files.readString(file)).isEqualTo("hello world");
+  }
+
+  @Test
+  public void writeToFileWithBufferedWriter_nullWriterAndWriteFails_closesCreatedWriter() {
+    AtomicBoolean closed = new AtomicBoolean(false);
+    BufferedWriter failingWriter = failingBufferedWriter(closed);
+    String outPath = tempDir().resolve("out.txt").toString();
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () ->
+                LocalFileUtil.writeToFileWithBufferedWriter(
+                    null, outPath, "data", () -> failingWriter));
+
+    assertThat(thrown.getErrorId())
+        .isEqualTo(BasicErrorId.LOCAL_FILE_WRITE_STREAM_WITH_BUFFER_ERROR);
+    assertThat(closed.get()).isTrue();
+  }
+
+  @Test
+  public void writeToFileWithBufferedWriter_nullWriterAndRuntimeException_closesCreatedWriter() {
+    AtomicBoolean closed = new AtomicBoolean(false);
+    String outPath = tempDir().resolve("out.txt").toString();
+    BufferedWriter failingWriter =
+        new BufferedWriter(
+            new Writer() {
+              @Override
+              public void write(char[] cbuf, int off, int len) {
+                throw new IllegalStateException("unexpected failure");
+              }
+
+              @Override
+              public void flush() {
+                throw new IllegalStateException("unexpected failure");
+              }
+
+              @Override
+              public void close() {
+                closed.set(true);
+              }
+            });
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            LocalFileUtil.writeToFileWithBufferedWriter(
+                null, outPath, "data", () -> failingWriter));
+
+    assertThat(closed.get()).isTrue();
+  }
+
+  @Test
+  public void writeToFileWithBufferedWriter_callerWriterAndWriteFails_doesNotCloseCallerWriter() {
+    AtomicBoolean closed = new AtomicBoolean(false);
+    BufferedWriter failingWriter = failingBufferedWriter(closed);
+    String outPath = tempDir().resolve("out.txt").toString();
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> fileUtil.writeToFileWithBufferedWriter(failingWriter, outPath, "data", false));
+
+    assertThat(thrown.getErrorId())
+        .isEqualTo(BasicErrorId.LOCAL_FILE_WRITE_STREAM_WITH_BUFFER_ERROR);
+    assertThat(closed.get()).isFalse();
+  }
+
   private Path tempDir() {
     return tempFolder.getRoot().toPath();
   }
@@ -447,6 +618,59 @@ public final class LocalFileUtilTest {
   private static Path writeFile(Path file, String content) throws IOException {
     Files.createDirectories(file.getParent());
     return Files.writeString(file, content);
+  }
+
+  @CanIgnoreReturnValue
+  private static Path writeZipFile(Path zipFile, String entryName, String content)
+      throws IOException {
+    Files.createDirectories(zipFile.getParent());
+    try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(zipFile))) {
+      out.putNextEntry(new ZipEntry(entryName));
+      out.write(content.getBytes(UTF_8));
+      out.closeEntry();
+    }
+    return zipFile;
+  }
+
+  // Checks /proc/self/fd on Linux; returns false where procfs is unavailable.
+  private static boolean hasOpenFdFor(Path target) throws IOException {
+    Path procFd = Path.of("/proc/self/fd");
+    if (!Files.isDirectory(procFd)) {
+      return false;
+    }
+    Path realTarget = target.toRealPath();
+    try (Stream<Path> fds = Files.list(procFd)) {
+      for (Path fd : fds.toList()) {
+        try {
+          if (Files.readSymbolicLink(fd).equals(realTarget)) {
+            return true;
+          }
+        } catch (IOException ignored) {
+          // Concurrent threads may close unrelated file descriptors while scanning /proc/self/fd.
+        }
+      }
+    }
+    return false;
+  }
+
+  private static BufferedWriter failingBufferedWriter(AtomicBoolean closed) {
+    return new BufferedWriter(
+        new Writer() {
+          @Override
+          public void write(char[] cbuf, int off, int len) throws IOException {
+            throw new IOException("write failed");
+          }
+
+          @Override
+          public void flush() throws IOException {
+            throw new IOException("flush failed");
+          }
+
+          @Override
+          public void close() {
+            closed.set(true);
+          }
+        });
   }
 
   private ChildResult runRemoveEmptyPathInDir(Path workDir)

@@ -59,7 +59,6 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.Reader;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.CopyOption;
@@ -921,8 +920,7 @@ public class LocalFileUtil {
 
   /** Returns true only if it is a valid zip file. */
   public boolean isZipFileValid(String filePath) {
-    try {
-      ZipFile zipFile = new ZipFile(filePath);
+    try (ZipFile zipFile = new ZipFile(filePath)) {
       logger.atInfo().log("Zip file %s is valid.", zipFile.getName());
       return true;
     } catch (IOException e) {
@@ -1670,24 +1668,17 @@ public class LocalFileUtil {
    *     to read the file
    */
   public String readFile(String filePath) throws MobileHarnessException {
-    try {
-      return readFile(Files.newBufferedReader(checkFile(filePath).toPath(), UTF_8));
+    StringBuilder content = new StringBuilder();
+    try (BufferedReader reader = Files.newBufferedReader(checkFile(filePath).toPath(), UTF_8)) {
+      char[] buffer = new char[BUFFER_SIZE];
+      for (int len = reader.read(buffer); len > 0; len = reader.read(buffer)) {
+        content.append(buffer, 0, len);
+      }
     } catch (IOException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_READ_STRING_ERROR,
           "Failed to read content of file " + filePath,
           e);
-    }
-  }
-
-  /** Reads the reader and returns the content. */
-  private static String readFile(Reader reader) throws IOException {
-    StringBuilder content = new StringBuilder();
-    try (BufferedReader ignored = new BufferedReader(reader)) {
-      char[] buffer = new char[BUFFER_SIZE];
-      for (int len = reader.read(buffer); len > 0; len = reader.read(buffer)) {
-        content.append(buffer, 0, len);
-      }
     }
     return content.toString();
   }
@@ -1785,8 +1776,7 @@ public class LocalFileUtil {
       throws MobileHarnessException {
     Set<String> lines = new HashSet<>();
     for (String filePath : filePaths) {
-      try {
-        BufferedReader in = com.google.common.io.Files.newReader(new File(filePath), UTF_8);
+      try (BufferedReader in = com.google.common.io.Files.newReader(new File(filePath), UTF_8)) {
         String line;
         while ((line = in.readLine()) != null) {
           lines.add(line);
@@ -1809,8 +1799,7 @@ public class LocalFileUtil {
   public List<String> readLineListFromFile(String filePath) throws MobileHarnessException {
     List<String> lines = new ArrayList<>();
 
-    try {
-      BufferedReader in = com.google.common.io.Files.newReader(new File(filePath), UTF_8);
+    try (BufferedReader in = com.google.common.io.Files.newReader(new File(filePath), UTF_8)) {
       String line;
       while ((line = in.readLine()) != null) {
         lines.add(line);
@@ -2320,16 +2309,31 @@ public class LocalFileUtil {
   }
 
   /**
-   * Write data with input BufferedWriter.
+   * Writes data with {@code bufferedWriter}, creating a new writer for {@code filePath} when {@code
+   * bufferedWriter} is {@code null}. The caller is responsible for closing the returned {@link
+   * BufferedWriter}.
    *
    * @throws MobileHarnessException if an I/O error occurs when writing data to file.
    */
   public BufferedWriter writeToFileWithBufferedWriter(
       @Nullable BufferedWriter bufferedWriter, String filePath, String data, boolean append)
       throws MobileHarnessException {
+    return writeToFileWithBufferedWriter(
+        bufferedWriter, filePath, data, () -> createBufferedWriter(filePath, append));
+  }
+
+  @VisibleForTesting
+  static BufferedWriter writeToFileWithBufferedWriter(
+      @Nullable BufferedWriter bufferedWriter,
+      String filePath,
+      String data,
+      BufferedWriterSupplier writerSupplier)
+      throws MobileHarnessException {
+    BufferedWriter createdWriter = null;
     if (bufferedWriter == null) {
       try {
-        bufferedWriter = createBufferedWriter(filePath, append);
+        createdWriter = writerSupplier.get();
+        bufferedWriter = createdWriter;
       } catch (IOException e) {
         throw new MobileHarnessException(
             BasicErrorId.LOCAL_FILE_WRITE_STREAM_CREATE_BUFFER_ERROR,
@@ -2340,13 +2344,38 @@ public class LocalFileUtil {
     try {
       bufferedWriter.write(data);
       bufferedWriter.flush();
+      return bufferedWriter;
     } catch (IOException e) {
-      throw new MobileHarnessException(
-          BasicErrorId.LOCAL_FILE_WRITE_STREAM_WITH_BUFFER_ERROR,
-          "Failed to write content to file " + filePath,
-          e);
+      MobileHarnessException wrapped =
+          new MobileHarnessException(
+              BasicErrorId.LOCAL_FILE_WRITE_STREAM_WITH_BUFFER_ERROR,
+              "Failed to write content to file " + filePath,
+              e);
+      closeAndSuppress(createdWriter, wrapped);
+      throw wrapped;
+    } catch (RuntimeException | Error e) {
+      closeAndSuppress(createdWriter, e);
+      throw e;
     }
-    return bufferedWriter;
+  }
+
+  @FunctionalInterface
+  @VisibleForTesting
+  interface BufferedWriterSupplier {
+    BufferedWriter get() throws MobileHarnessException, IOException;
+  }
+
+  private static void closeAndSuppress(@Nullable BufferedWriter createdWriter, Throwable failure) {
+    if (createdWriter == null) {
+      return;
+    }
+    try {
+      createdWriter.close();
+    } catch (Throwable closeException) {
+      if (!closeException.equals(failure)) {
+        failure.addSuppressed(closeException);
+      }
+    }
   }
 
   /**
