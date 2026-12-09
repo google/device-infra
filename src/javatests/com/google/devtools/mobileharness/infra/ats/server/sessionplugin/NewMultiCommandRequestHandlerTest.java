@@ -17,6 +17,7 @@
 package com.google.devtools.mobileharness.infra.ats.server.sessionplugin;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 import static com.google.devtools.mobileharness.infra.ats.server.sessionplugin.NewMultiCommandRequestHandler.OUTPUT_MANIFEST_FILE_NAME;
 import static com.google.devtools.mobileharness.shared.util.time.TimeUtils.toJavaDuration;
 import static com.google.devtools.mobileharness.shared.util.time.TimeUtils.toProtoDuration;
@@ -2909,6 +2910,212 @@ public final class NewMultiCommandRequestHandlerTest {
     assertThat(createJobsResult.jobInfos()).hasSize(1);
     JobInfo slateJob = createJobsResult.jobInfos().get(0);
     assertThat(slateJob.subDeviceSpecs().getAllSubDevices()).hasSize(2);
+  }
+
+  @Test
+  public void createSlateJobs_extraArgs_passedThrough() throws Exception {
+    when(sessionRequestHandlerUtil.createJobGenDir(anyString())).thenReturn(Path.of("/tmp/gen"));
+    when(sessionRequestHandlerUtil.createJobTmpDir(anyString())).thenReturn(Path.of("/tmp/tmp"));
+
+    CommandInfo slateCommandInfo =
+        CommandInfo.newBuilder()
+            .setName("command")
+            .setCommandLine(
+                "slate --enable_auto_mode --target target1 target2 --runs 2"
+                    + " --invocation-data mtt=1")
+            .addDeviceDimensions(
+                CommandInfo.DeviceDimension.newBuilder()
+                    .setName("device_serial")
+                    .setValue(DEVICE_ID_1)
+                    .build())
+            .build();
+
+    NewMultiCommandRequest slateRequest =
+        NewMultiCommandRequest.newBuilder()
+            .setUserId("user_id")
+            .addCommands(slateCommandInfo)
+            .addTestResources(
+                TestResource.newBuilder()
+                    .setUrl("file:///path/to/slate_binary")
+                    .setName("slate_binary")
+                    .build())
+            .build();
+
+    CreateJobsResult createJobsResult =
+        newMultiCommandRequestHandler.createSlateJobs(slateRequest, sessionInfo);
+
+    assertThat(createJobsResult.jobInfos()).hasSize(1);
+    JobInfo slateJob = createJobsResult.jobInfos().get(0);
+    assertThat(slateJob.params().get("target")).isEqualTo("target1,target2");
+    assertThat(slateJob.params().get("extra_args")).isEqualTo("--enable_auto_mode,--runs,2");
+  }
+
+  @Test
+  public void createSlateJobs_noExtraArgs_noExtraArgParam() throws Exception {
+    when(sessionRequestHandlerUtil.createJobGenDir(anyString())).thenReturn(Path.of("/tmp/gen"));
+    when(sessionRequestHandlerUtil.createJobTmpDir(anyString())).thenReturn(Path.of("/tmp/tmp"));
+
+    CommandInfo slateCommandInfo =
+        CommandInfo.newBuilder()
+            .setName("command")
+            .setCommandLine("slate --target target1 --invocation-data mtt=1")
+            .addDeviceDimensions(
+                CommandInfo.DeviceDimension.newBuilder()
+                    .setName("device_serial")
+                    .setValue(DEVICE_ID_1)
+                    .build())
+            .build();
+
+    NewMultiCommandRequest slateRequest =
+        NewMultiCommandRequest.newBuilder()
+            .setUserId("user_id")
+            .addCommands(slateCommandInfo)
+            .addTestResources(
+                TestResource.newBuilder()
+                    .setUrl("file:///path/to/slate_binary")
+                    .setName("slate_binary")
+                    .build())
+            .build();
+
+    CreateJobsResult createJobsResult =
+        newMultiCommandRequestHandler.createSlateJobs(slateRequest, sessionInfo);
+
+    JobInfo slateJob = createJobsResult.jobInfos().get(0);
+    assertThat(slateJob.params().get("target")).isEqualTo("target1");
+    assertThat(slateJob.params().has("extra_args")).isFalse();
+  }
+
+  @Test
+  public void createSlateJobs_invocationDataWithComma_success() throws Exception {
+    when(sessionRequestHandlerUtil.createJobGenDir(anyString())).thenReturn(Path.of("/tmp/gen"));
+    when(sessionRequestHandlerUtil.createJobTmpDir(anyString())).thenReturn(Path.of("/tmp/tmp"));
+
+    CommandInfo slateCommandInfo =
+        CommandInfo.newBuilder()
+            .setName("command")
+            .setCommandLine("slate --target target1 --invocation-data tags=a,b --runs 2")
+            .addDeviceDimensions(
+                CommandInfo.DeviceDimension.newBuilder()
+                    .setName("device_serial")
+                    .setValue(DEVICE_ID_1)
+                    .build())
+            .build();
+
+    NewMultiCommandRequest slateRequest =
+        NewMultiCommandRequest.newBuilder()
+            .setUserId("user_id")
+            .addCommands(slateCommandInfo)
+            .addTestResources(
+                TestResource.newBuilder()
+                    .setUrl("file:///path/to/slate_binary")
+                    .setName("slate_binary")
+                    .build())
+            .build();
+
+    CreateJobsResult createJobsResult =
+        newMultiCommandRequestHandler.createSlateJobs(slateRequest, sessionInfo);
+
+    JobInfo slateJob = createJobsResult.jobInfos().get(0);
+    assertThat(slateJob.params().get("target")).isEqualTo("target1");
+    assertThat(slateJob.params().get("extra_args")).isEqualTo("--runs,2");
+  }
+
+  @Test
+  public void createSlateJobs_emptyOrPaddedTargetEquals_errorResult() throws Exception {
+    for (String commandLine :
+        ImmutableList.of("slate --target=", "slate --target=\" foo\"", "slate -t=\"foo \"")) {
+      CommandInfo slateCommandInfo =
+          CommandInfo.newBuilder()
+              .setName("command")
+              .setCommandLine(commandLine)
+              .addDeviceDimensions(
+                  CommandInfo.DeviceDimension.newBuilder()
+                      .setName("device_serial")
+                      .setValue(DEVICE_ID_1)
+                      .build())
+              .build();
+
+      NewMultiCommandRequest slateRequest =
+          NewMultiCommandRequest.newBuilder()
+              .setUserId("user_id")
+              .addCommands(slateCommandInfo)
+              .addTestResources(
+                  TestResource.newBuilder()
+                      .setUrl("file:///path/to/slate_binary")
+                      .setName("slate_binary")
+                      .build())
+              .build();
+
+      CreateJobsResult createJobsResult =
+          newMultiCommandRequestHandler.createSlateJobs(slateRequest, sessionInfo);
+
+      assertWithMessage(commandLine).that(createJobsResult.state()).isEqualTo(RequestState.ERROR);
+      assertWithMessage(commandLine)
+          .that(createJobsResult.errorReason())
+          .hasValue(ErrorReason.INVALID_REQUEST);
+    }
+  }
+
+  @Test
+  public void createSlateJobs_whitespacePaddedArg_errorResult() throws Exception {
+    CommandInfo slateCommandInfo =
+        CommandInfo.newBuilder()
+            .setName("command")
+            .setCommandLine("slate --target target1 \" --device\" other_serial")
+            .addDeviceDimensions(
+                CommandInfo.DeviceDimension.newBuilder()
+                    .setName("device_serial")
+                    .setValue(DEVICE_ID_1)
+                    .build())
+            .build();
+
+    NewMultiCommandRequest slateRequest =
+        NewMultiCommandRequest.newBuilder()
+            .setUserId("user_id")
+            .addCommands(slateCommandInfo)
+            .addTestResources(
+                TestResource.newBuilder()
+                    .setUrl("file:///path/to/slate_binary")
+                    .setName("slate_binary")
+                    .build())
+            .build();
+
+    CreateJobsResult createJobsResult =
+        newMultiCommandRequestHandler.createSlateJobs(slateRequest, sessionInfo);
+
+    assertThat(createJobsResult.state()).isEqualTo(RequestState.ERROR);
+    assertThat(createJobsResult.errorReason()).hasValue(ErrorReason.INVALID_REQUEST);
+  }
+
+  @Test
+  public void createSlateJobs_emptyCommandLine_errorResult() throws Exception {
+    CommandInfo slateCommandInfo =
+        CommandInfo.newBuilder()
+            .setName("command")
+            .setCommandLine("")
+            .addDeviceDimensions(
+                CommandInfo.DeviceDimension.newBuilder()
+                    .setName("device_serial")
+                    .setValue(DEVICE_ID_1)
+                    .build())
+            .build();
+
+    NewMultiCommandRequest slateRequest =
+        NewMultiCommandRequest.newBuilder()
+            .setUserId("user_id")
+            .addCommands(slateCommandInfo)
+            .addTestResources(
+                TestResource.newBuilder()
+                    .setUrl("file:///path/to/slate_binary")
+                    .setName("slate_binary")
+                    .build())
+            .build();
+
+    CreateJobsResult createJobsResult =
+        newMultiCommandRequestHandler.createSlateJobs(slateRequest, sessionInfo);
+
+    assertThat(createJobsResult.state()).isEqualTo(RequestState.ERROR);
+    assertThat(createJobsResult.errorReason()).hasValue(ErrorReason.INVALID_REQUEST);
   }
 
   @Test
