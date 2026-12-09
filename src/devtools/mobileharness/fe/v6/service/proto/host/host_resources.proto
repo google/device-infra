@@ -393,12 +393,21 @@ enum DeviceProxyType {
 // Reason code for a device being ineligible for remote control.
 enum IneligibilityReasonCode {
   INELIGIBILITY_REASON_CODE_UNSPECIFIED = 0;
-  // User lacks permission for the device.
+  // User lacks permission for the device. Not set at present: a device stays
+  // eligible when the caller has no Run as candidate for it, and the lab server
+  // authorizes the session when it starts.
   PERMISSION_DENIED = 1;
   // Device state is not IDLE (e.g., BUSY, MISSING).
   DEVICE_NOT_IDLE = 2;
-  // Device type is not supported (e.g., FailedDevice, AbnormalTestbedDevice, or
-  // non-AndroidRealDevice in multi-selection mode).
+  // Device type is not supported. Either the device can never be controlled
+  // (e.g., FailedDevice, AbnormalTestbedDevice), or it could be controlled on
+  // its own but cannot start together with the other eligible devices of the
+  // request. Devices start together only when they are AndroidRealDevice and
+  // not testbeds. When the request has two or more eligible devices, every
+  // other eligible device (testbed, testbed sub-device, non-AndroidRealDevice)
+  // gets this code. When none of the eligible devices can start together, all
+  // of them get this code, nothing starts, and the user has to select a single
+  // device.
   DEVICE_TYPE_NOT_SUPPORTED = 3;
   // Host OS is not supported.
   HOST_OS_NOT_SUPPORTED = 4;
@@ -408,39 +417,66 @@ enum IneligibilityReasonCode {
   DEVICE_NOT_FOUND = 6;
 }
 
-// Options for creating a remote control session.
+// An identity that the caller can run a remote control session as.
+message RunAsCandidate {
+  // Who a Run as candidate is. The frontend uses it to pick an icon.
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    // The caller's own account.
+    USER = 1;
+    // A group that the caller belongs to.
+    GROUP = 2;
+  }
+  // The identity, for example "jdoe" or "my-team". The frontend shows it and
+  // sends it back as `run_as`.
+  string name = 1;
+  // The text of the tooltip, for example "jdoe" or "my-team (MDB group)".
+  string tooltip = 2;
+  Type type = 3;
+}
+
+// Options for creating a remote control session. They are computed over the
+// eligible devices only; ineligible (skipped) devices do not affect them.
 message SessionOptions {
-  // The common proxy types for all devices.
+  // The proxy types supported by every eligible device.
   repeated DeviceProxyType common_proxy_types = 1;
-  // The common run as candidates for all devices.
-  repeated string common_run_as_candidates = 2;
-  // The max duration hours for all devices.
-  // If the dimension pool value is shared then the value is 3 hours else 12
-  // hours.
+  // Deprecated: replaced by `common_run_as_options`. Kept temporarily for
+  // backward compatibility during frontend rollout.
+  repeated string common_run_as_candidates = 2 [deprecated = true];
+  // The max session duration in hours: 3 if any eligible device is in a shared
+  // pool (its "pool" dimension contains "shared"), otherwise 12.
   int32 max_duration_hours = 3;
+  // The run as options shared by every eligible device, in the order of the
+  // first eligible device. With one eligible device, these are that device's
+  // own `run_as_options`. Empty when the eligible devices share none.
+  repeated RunAsCandidate common_run_as_options = 4;
 }
 
 // The overall verdict dictating the frontend flow.
 enum EligibilityStatus {
   // Default value.
   ELIGIBILITY_STATUS_UNSPECIFIED = 0;
-  // All devices are eligible and have a common proxy.
-  // If the user has partial permission, the dialog will show the permission
-  // denied device card and allow the user to proceed.
+  // At least one selected device is eligible and all eligible devices share a
+  // common proxy. Any ineligible devices are returned in `results` so the
+  // dialog can show them as skipped while starting sessions on eligible ones.
   READY = 1;
-  // Some selected devices are not eligible (e.g. status is busy, missing; no
-  // acid support; etc).
+  // None of the selected devices are eligible (e.g. status is busy, missing; no
+  // acid support; etc). This includes a selection whose devices could each
+  // start alone but cannot start together, such as two testbeds.
   BLOCK_DEVICES_INELIGIBLE = 2;
-  // All devices are eligible individually, but for multiple devices, they
-  // share no common proxy type, or for a single device, it has no supported
-  // proxy type.
+  // At least one selected device is eligible, but for multiple eligible
+  // devices, they share no common proxy type, or for a single eligible device,
+  // it has no supported proxy type.
   BLOCK_NO_COMMON_PROXY = 3;
-  // Permission is denied for all selected devices.
+  // The request has no authenticated user, so no device is checked.
   BLOCK_ALL_PERMISSION_DENIED = 4;
 }
 
 // The eligibility result for a single device.
 message DeviceEligibilityResult {
+  // The ID of the checked target. For a sub-device target this is the
+  // sub-device ID once the sub-device is found, and the parent device ID when
+  // the parent device or the sub-device is not found.
   string device_id = 1;
   // Whether this specific device can be remotely controlled.
   bool is_eligible = 2;
@@ -455,8 +491,9 @@ message DeviceEligibilityResult {
   // Supported proxy types for this device.
   repeated DeviceProxyType supported_proxy_types = 4;
 
-  // Candidates for 'Run As' for this device.
-  repeated string run_as_candidates = 5;
+  // Deprecated: replaced by `run_as_options`. Kept temporarily for
+  // backward compatibility during frontend rollout.
+  repeated string run_as_candidates = 5 [deprecated = true];
 
   message SubDeviceEligibilityResult {
     string device_id = 1;
@@ -466,6 +503,10 @@ message DeviceEligibilityResult {
   // If the device is a composite device (e.g. testbed), this field contains
   // eligibility details for its sub-devices.
   repeated SubDeviceEligibilityResult sub_device_results = 6;
+
+  // Options for 'Run As' for this device: the caller first when present,
+  // then the groups that the caller belongs to. Empty for an ineligible device.
+  repeated RunAsCandidate run_as_options = 7;
 }
 
 // Flash options for remote control.

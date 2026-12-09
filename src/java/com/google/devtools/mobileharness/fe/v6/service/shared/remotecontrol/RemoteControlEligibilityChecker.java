@@ -17,6 +17,7 @@
 package com.google.devtools.mobileharness.fe.v6.service.shared.remotecontrol;
 
 import static com.google.common.util.concurrent.Futures.immediateFuture;
+import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 
 import com.google.common.base.Ascii;
 import com.google.common.collect.ImmutableList;
@@ -25,15 +26,14 @@ import com.google.common.collect.ImmutableMultimap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
-import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceStatus;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.DeviceProxyType;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.IneligibilityReasonCode;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.RunAsCandidate;
 import com.google.devtools.mobileharness.fe.v6.service.shared.auth.DeviceAccessResolver;
 import java.util.EnumSet;
-import java.util.Locale;
+import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
@@ -47,13 +47,10 @@ import javax.inject.Singleton;
 public class RemoteControlEligibilityChecker {
 
   private final DeviceAccessResolver deviceAccessResolver;
-  private final ListeningExecutorService executor;
 
   @Inject
-  RemoteControlEligibilityChecker(
-      DeviceAccessResolver deviceAccessResolver, ListeningExecutorService executor) {
+  RemoteControlEligibilityChecker(DeviceAccessResolver deviceAccessResolver) {
     this.deviceAccessResolver = deviceAccessResolver;
-    this.executor = executor;
   }
 
   private static final int ACID_MIN_SDK_VERSION = 21;
@@ -76,6 +73,9 @@ public class RemoteControlEligibilityChecker {
   private static final String DIMENSION_SDK_VERSION = "sdk_version";
   private static final String DIMENSION_DEVICE_SUPPORTS_MORETO = "device_supports_moreto";
 
+  // Run as candidates
+  private static final String GROUP_TOOLTIP_SUFFIX = " (MDB group)";
+
   /** Static mapping for device types to their default supported proxy types. */
   private static final ImmutableMultimap<String, DeviceProxyType> TYPE_TO_PROXIES =
       ImmutableMultimap.<String, DeviceProxyType>builder()
@@ -89,34 +89,38 @@ public class RemoteControlEligibilityChecker {
           .put(TYPE_VIDEO_DEVICE, DeviceProxyType.VIDEO)
           .build();
 
+  /**
+   * Runs technical eligibility checks and, if eligible, resolves supported proxy types and async
+   * Run as candidates for {@code context.username()}.
+   */
   public ListenableFuture<RemoteControlEligibilityResult> checkEligibility(
       RemoteControlEligibilityContext context) {
     RemoteControlEligibilityResult technicalResult = checkTechnicalEligibility(context);
-
-    // 1. If the username is empty, we return the technical result directly. This is used for cases
-    // like GetDeviceHeaderInfo and GetHostDeviceSummaries.
-    // 2. If the technical result is ineligible, return it directly.
-    if (context.username().isEmpty() || !technicalResult.isEligible()) {
+    if (!technicalResult.isEligible()) {
       return immediateFuture(technicalResult);
     }
 
-    // Calculate supported proxy types.
-    RemoteControlEligibilityResult resultWithProxies =
-        technicalResult.toBuilder()
-            .setSupportedProxyTypes(
-                calculateSupportedProxies(context.types(), context.dimensions()))
-            .build();
-
-    // Candidate Calculation (Async).
+    ImmutableList<DeviceProxyType> supportedProxies =
+        calculateSupportedProxies(context.types(), context.dimensions());
+    String username = context.username();
     // Candidates are populated as hints/suggestions for the caller. If no candidates
     // match, the device remains eligible and downstream (e.g. XCID / MH Lab Server)
     // performs final lease authorization.
     return Futures.transform(
-        calculateRunAsCandidates(context),
-        candidates -> resultWithProxies.toBuilder().setRunAsCandidates(candidates).build(),
-        executor);
+        deviceAccessResolver.calculateRunAsCandidates(username, context.ownersAndExecutors()),
+        names ->
+            RemoteControlEligibilityResult.builder()
+                .setIsEligible(true)
+                .setSupportedProxyTypes(supportedProxies)
+                .setRunAsCandidates(describeRunAsCandidates(names, username))
+                .build(),
+        directExecutor());
   }
 
+  /**
+   * Runs synchronous technical eligibility checks only (status, AcidRemoteDriver, unsupported
+   * device types, and Acid dimensions) without resolving proxies or Run as candidates.
+   */
   public RemoteControlEligibilityResult checkTechnicalEligibility(
       RemoteControlEligibilityContext context) {
     RemoteControlEligibilityResult.Builder resultBuilder =
@@ -142,19 +146,8 @@ public class RemoteControlEligibilityChecker {
 
     ImmutableSet<String> types = context.types();
 
-    // 3. Multiple selection constraints.
-    if (context.isMultipleSelection()
-        && (!types.contains(TYPE_ANDROID_REAL_DEVICE) || types.contains(TYPE_TESTBED_DEVICE))) {
-      return resultBuilder
-          .setIsEligible(false)
-          .setReasonCode(IneligibilityReasonCode.DEVICE_TYPE_NOT_SUPPORTED)
-          .setReasonMessage("Not AndroidRealDevice")
-          .build();
-    }
-
-    // 4. Ineligible types check.
-    if (!context.isMultipleSelection()
-        && (types.contains(TYPE_ABNORMAL_TESTBED_DEVICE) || types.contains(TYPE_FAILED_DEVICE))) {
+    // 3. Ineligible types check.
+    if (types.contains(TYPE_ABNORMAL_TESTBED_DEVICE) || types.contains(TYPE_FAILED_DEVICE)) {
       return resultBuilder
           .setIsEligible(false)
           .setReasonCode(IneligibilityReasonCode.DEVICE_TYPE_NOT_SUPPORTED)
@@ -162,7 +155,7 @@ public class RemoteControlEligibilityChecker {
           .build();
     }
 
-    // 5. Generic Acid support check.
+    // 4. Generic Acid support check.
     if (!hasEligibleAcidDimension(context)) {
       return resultBuilder
           .setIsEligible(false)
@@ -174,7 +167,7 @@ public class RemoteControlEligibilityChecker {
     return resultBuilder.build();
   }
 
-  private boolean hasEligibleAcidDimension(RemoteControlEligibilityContext context) {
+  private static boolean hasEligibleAcidDimension(RemoteControlEligibilityContext context) {
     ImmutableSet<String> types = context.types();
     ImmutableMap<String, String> dimensions = context.dimensions();
 
@@ -193,15 +186,12 @@ public class RemoteControlEligibilityChecker {
     return dimensions.containsKey(DIMENSION_COMMUNICATION_TYPE);
   }
 
-  private ImmutableList<DeviceProxyType> calculateSupportedProxies(
+  private static ImmutableList<DeviceProxyType> calculateSupportedProxies(
       ImmutableSet<String> deviceTypes, Map<String, String> dimensions) {
     EnumSet<DeviceProxyType> proxies = EnumSet.noneOf(DeviceProxyType.class);
 
     // 1. Process Device Types using the lookup table (Functional style).
-    deviceTypes.stream()
-        .map(TYPE_TO_PROXIES::get)
-        .filter(Objects::nonNull)
-        .forEach(proxies::addAll);
+    deviceTypes.stream().map(TYPE_TO_PROXIES::get).forEach(proxies::addAll);
 
     // 2. sdk_version dimension check.
     boolean sdkSupported = isSdkVersionSupported(dimensions);
@@ -209,8 +199,7 @@ public class RemoteControlEligibilityChecker {
       proxies.add(DeviceProxyType.ADB_AND_VIDEO);
     }
 
-    String commType =
-        dimensions.getOrDefault(DIMENSION_COMMUNICATION_TYPE, "").toUpperCase(Locale.ROOT);
+    String commType = Ascii.toUpperCase(dimensions.getOrDefault(DIMENSION_COMMUNICATION_TYPE, ""));
 
     // 3. Communication type dimension check.
     if (commType.contains("ADB")) {
@@ -230,7 +219,7 @@ public class RemoteControlEligibilityChecker {
     return ImmutableList.copyOf(proxies);
   }
 
-  private boolean isSdkVersionSupported(Map<String, String> dimensions) {
+  private static boolean isSdkVersionSupported(Map<String, String> dimensions) {
     String sdkVersionStr = dimensions.get(DIMENSION_SDK_VERSION);
     if (sdkVersionStr == null) {
       return false;
@@ -242,9 +231,35 @@ public class RemoteControlEligibilityChecker {
     }
   }
 
-  private ListenableFuture<ImmutableList<String>> calculateRunAsCandidates(
-      RemoteControlEligibilityContext context) {
-    return deviceAccessResolver.calculateRunAsCandidates(
-        context.username(), context.ownersAndExecutors());
+  /**
+   * Describes the Run as candidates, so that the frontend only displays them.
+   *
+   * <p>The caller comes first. Every other candidate is a group that the caller belongs to, and
+   * keeps its place among the other groups.
+   *
+   * @param names the names of the candidates, without duplicates
+   * @param username the caller
+   */
+  private static ImmutableList<RunAsCandidate> describeRunAsCandidates(
+      List<String> names, String username) {
+    ImmutableList.Builder<RunAsCandidate> candidates = ImmutableList.builder();
+    if (names.contains(username)) {
+      candidates.add(
+          RunAsCandidate.newBuilder()
+              .setName(username)
+              .setTooltip(username)
+              .setType(RunAsCandidate.Type.USER)
+              .build());
+    }
+    names.stream()
+        .filter(name -> !name.equals(username))
+        .map(name ->
+            RunAsCandidate.newBuilder()
+                .setName(name)
+                .setTooltip(name + GROUP_TOOLTIP_SUFFIX)
+                .setType(RunAsCandidate.Type.GROUP)
+                .build())
+        .forEach(candidates::add);
+    return candidates.build();
   }
 }

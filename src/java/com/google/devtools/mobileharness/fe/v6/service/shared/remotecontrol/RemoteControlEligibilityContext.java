@@ -26,8 +26,6 @@ import com.google.devtools.mobileharness.api.model.proto.Device.DeviceStatus;
 @AutoValue
 public abstract class RemoteControlEligibilityContext {
 
-  public abstract boolean isMultipleSelection();
-
   public abstract boolean isSubDevice();
 
   public abstract boolean hasCommSubDevice();
@@ -46,7 +44,6 @@ public abstract class RemoteControlEligibilityContext {
 
   public static Builder builder() {
     return new AutoValue_RemoteControlEligibilityContext.Builder()
-        .setIsMultipleSelection(false)
         .setIsSubDevice(false)
         .setHasCommSubDevice(false)
         .setDeviceStatus(DeviceStatus.IDLE)
@@ -60,8 +57,6 @@ public abstract class RemoteControlEligibilityContext {
   /** Builder for {@link RemoteControlEligibilityContext}. */
   @AutoValue.Builder
   public abstract static class Builder {
-    public abstract Builder setIsMultipleSelection(boolean isMultipleSelection);
-
     public abstract Builder setIsSubDevice(boolean isSubDevice);
 
     public abstract Builder setHasCommSubDevice(boolean hasCommSubDevice);

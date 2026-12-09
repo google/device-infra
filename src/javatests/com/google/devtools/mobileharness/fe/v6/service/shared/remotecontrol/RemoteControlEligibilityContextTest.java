@@ -31,7 +31,6 @@ public final class RemoteControlEligibilityContextTest {
     RemoteControlEligibilityContext context = RemoteControlEligibilityContext.builder().build();
 
     assertThat(context.hasCommSubDevice()).isFalse();
-    assertThat(context.isMultipleSelection()).isFalse();
     assertThat(context.isSubDevice()).isFalse();
     assertThat(context.deviceStatus()).isEqualTo(DeviceStatus.IDLE);
     assertThat(context.drivers()).isEmpty();
