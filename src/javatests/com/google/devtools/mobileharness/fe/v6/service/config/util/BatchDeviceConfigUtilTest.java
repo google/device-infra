@@ -62,18 +62,24 @@ public final class BatchDeviceConfigUtilTest {
             ConfigurableDimension.newBuilder()
                 .setDimensionName("recovery")
                 .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
+                .setDescription("Recovery action between tests, such as wipe or test_harness")
                 .build(),
             ConfigurableDimension.newBuilder()
                 .setDimensionName("skip_suw_app")
                 .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
+                .setDescription("Setup wizard packages disabled on the device during preparation")
                 .build(),
             ConfigurableDimension.newBuilder()
                 .setDimensionName("pool")
                 .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
+                .setDescription("Restricts the device to jobs that request this pool")
                 .build(),
             ConfigurableDimension.newBuilder()
                 .setDimensionName("persist_test_harness")
                 .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
+                .setDescription(
+                    "Only accepts jobs that keep persistent test harness mode off (value must be"
+                        + " false)")
                 .build())
         .inOrder();
     assertThat(OSS_POLICY.getDefaultConfigurableKeys(DimensionList.DIMENSION_LIST_SUPPORTED))
@@ -88,6 +94,11 @@ public final class BatchDeviceConfigUtilTest {
     assertThat(OSS_POLICY.getSortedSystemDetectedDimensionNames()).isInOrder();
     assertThat(OSS_POLICY.getSortedSystemDetectedDimensionNames())
         .hasSize(OSS_POLICY.getSystemDetectedDimensionNames().size());
+    assertThat(OSS_POLICY.getSortedBlockedDimensionNames()).isInOrder();
+    assertThat(OSS_POLICY.getSortedBlockedDimensionNames())
+        .containsAtLeast("model", "subdevice_dimensions");
+    assertThat(OSS_POLICY.getSortedBlockedDimensionNames())
+        .hasSize(OSS_POLICY.getSystemDetectedDimensionNames().size() + 1);
   }
 
   @Test

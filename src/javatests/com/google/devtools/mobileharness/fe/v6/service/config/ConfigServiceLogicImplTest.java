@@ -69,6 +69,9 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceConfig
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceWifi;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionList;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsResponse.DimensionKeySuggestion;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsRequest;
@@ -291,6 +294,30 @@ public final class ConfigServiceLogicImplTest {
 
     assertThat(
             configServiceLogicImpl
+                .getBatchConfigOptions(GetBatchConfigOptionsRequest.getDefaultInstance())
+                .get()
+                .getDimensions(0)
+                .getDimensionName())
+        .isEqualTo("pool");
+
+    assertThat(
+            configServiceLogicImpl
+                .getBatchConfigDimensionKeySuggestions(
+                    GetBatchConfigDimensionKeySuggestionsRequest.newBuilder()
+                        .addDevices(DEV1_TARGET)
+                        .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
+                        .build())
+                .get()
+                .getSuggestions(0))
+        .isEqualTo(
+            DimensionKeySuggestion.newBuilder()
+                .setDimensionName("team")
+                .setSelectedDeviceCount(1)
+                .setFleetDeviceCount(1)
+                .build());
+
+    assertThat(
+            configServiceLogicImpl
                 .getConfigurableDimensions(GetConfigurableDimensionsRequest.getDefaultInstance())
                 .get()
                 .getDimensions(0)
@@ -417,6 +444,12 @@ public final class ConfigServiceLogicImplTest {
 
     assertThat(
             configServiceLogicImpl
+                .getBatchConfigOptions(GetBatchConfigOptionsRequest.getDefaultInstance())
+                .get()
+                .getEnabled())
+        .isFalse();
+    assertThat(
+            configServiceLogicImpl
                 .getConfigurableDimensions(GetConfigurableDimensionsRequest.getDefaultInstance())
                 .get()
                 .getEnabled())
@@ -427,6 +460,13 @@ public final class ConfigServiceLogicImplTest {
                 .get()
                 .getCandidateWifisList())
         .isEmpty();
+    assertFeStatusCode(
+        Status.Code.FAILED_PRECONDITION,
+        () ->
+            configServiceLogicImpl
+                .getBatchConfigDimensionKeySuggestions(
+                    GetBatchConfigDimensionKeySuggestionsRequest.getDefaultInstance())
+                .get());
     assertFeStatusCode(
         Status.Code.FAILED_PRECONDITION,
         () ->

@@ -79,6 +79,7 @@ java_library(
     srcs = ["BatchDeviceConfigPolicy.java"],
     deps = [
         "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
+        "//src/java/com/google/wireless/qa/mobileharness/shared/api/spec:testbed_device_spec",
         "@maven//:com_google_guava_guava",
     ],
 )
@@ -93,6 +94,7 @@ java_library(
         "//src/devtools/mobileharness/api/query/proto:lab_query_java_proto",
         "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
         "//src/devtools/mobileharness/shared/labinfo/proto:lab_info_service_java_proto",
+        "//src/java/com/google/wireless/qa/mobileharness/shared/api/spec:testbed_device_spec",
         "@maven//:com_google_guava_guava",
     ],
 )
@@ -104,6 +106,7 @@ java_library(
         ":batch_device_config_policy",
         ":batch_device_config_util",
         "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
+        "//src/java/com/google/wireless/qa/mobileharness/shared/api/spec:testbed_device_spec",
         "@maven//:com_google_guava_guava",
         "@maven//:javax_inject_jsr330_api",
     ],

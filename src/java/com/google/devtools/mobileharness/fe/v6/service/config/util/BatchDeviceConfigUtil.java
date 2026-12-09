@@ -27,6 +27,7 @@ import com.google.devtools.mobileharness.api.model.proto.Device.DeviceDimension;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionList;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoResponse;
+import com.google.wireless.qa.mobileharness.shared.api.spec.TestbedDeviceSpec;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -265,7 +266,7 @@ public final class BatchDeviceConfigUtil {
     return !dimensionName.isEmpty()
         && VALID_DIMENSION_NAME_PATTERN.matcher(dimensionName).matches()
         && !isSystemDetectedDimension(dimensionName, policy)
-        && !dimensionName.equals("subdevice_dimensions");
+        && !dimensionName.equals(TestbedDeviceSpec.SUBDEVICE_DIMENSIONS_KEY);
   }
 
   /**

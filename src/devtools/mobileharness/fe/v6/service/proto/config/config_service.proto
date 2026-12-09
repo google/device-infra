@@ -104,18 +104,48 @@ service ConfigService {
     };
   }
 
+  // Retrieves batch configuration availability, curated dimension shortcuts,
+  // and custom-dimension policy for the selection toolbar menu.
+  //
+  // Deployment scope: 1P and ATS.
+  rpc GetBatchConfigOptions(GetBatchConfigOptionsRequest)
+      returns (GetBatchConfigOptionsResponse) {
+    option (google.api.http) = {
+      get: "/v6/configs/batch:options"
+    };
+  }
+
+  // Retrieves dimension key suggestions for Step 1 of custom batch dimension
+  // configuration (ranked by presence on the selected devices and across the
+  // fleet) along with dimension names that operators cannot edit manually.
+  //
+  // Deployment scope: 1P and ATS.
+  rpc GetBatchConfigDimensionKeySuggestions(
+      GetBatchConfigDimensionKeySuggestionsRequest)
+      returns (GetBatchConfigDimensionKeySuggestionsResponse) {
+    option (google.api.http) = {
+      post: "/v6/configs/dimensions:keySuggestions"
+      body: "*"
+    };
+  }
+
   // Retrieves curated dimensions available for batch configuration in the
   // selection toolbar.
+  //
+  // Deprecated: use GetBatchConfigOptions instead.
   rpc GetConfigurableDimensions(GetConfigurableDimensionsRequest)
       returns (GetConfigurableDimensionsResponse) {
     option (google.api.http) = {
       get: "/v6/configs/dimensions:configurable"
     };
+    option deprecated = true;
   }
 
   // Retrieves existing configurable dimension keys from DeviceConfig (for the
   // selected devices and across the fleet) along with the system-detected
   // dimension blocklist for Step 1 of custom dimension configuration.
+  //
+  // Deprecated: use GetBatchConfigDimensionKeySuggestions instead.
   rpc BatchGetConfigurableDimensionKeys(
       BatchGetConfigurableDimensionKeysRequest)
       returns (BatchGetConfigurableDimensionKeysResponse) {
@@ -123,6 +153,7 @@ service ConfigService {
       post: "/v6/devices:batchGetConfigurableDimensionKeys"
       body: "*"
     };
+    option deprecated = true;
   }
 
   // Retrieves fleet-wide candidate value-sets for a specific (dimension_name,
@@ -367,15 +398,35 @@ message ConfigurableDimension {
 
   // Which dimension list in composite_dimension this entry configures.
   DimensionList dimension_list = 3;
+
+  // Short operator-facing description of what this dimension controls.
+  string description = 4;
+}
+
+// Request for GetBatchConfigOptions.
+message GetBatchConfigOptionsRequest {}
+
+// Response for GetBatchConfigOptions.
+message GetBatchConfigOptionsResponse {
+  // Whether batch device configuration is enabled on this deployment.
+  bool enabled = 1;
+
+  // Curated dimensions offered directly in the batch Configure menu.
+  repeated ConfigurableDimension dimensions = 2;
+
+  // Whether operators are permitted to configure custom dimensions.
+  bool allow_custom_dimensions = 3;
 }
 
 // Request for GetConfigurableDimensions.
+// Deprecated: use GetBatchConfigOptionsRequest instead.
 message GetConfigurableDimensionsRequest {
   reserved 1, 2;
   reserved "universe", "fleet";
 }
 
 // Response for GetConfigurableDimensions.
+// Deprecated: use GetBatchConfigOptionsResponse instead.
 message GetConfigurableDimensionsResponse {
   // Whether batch device configuration is enabled on this deployment.
   bool enabled = 1;
@@ -384,7 +435,6 @@ message GetConfigurableDimensionsResponse {
   repeated ConfigurableDimension dimensions = 2;
 
   // Whether operators are permitted to configure custom dimensions.
-  // False in ATS and OSS builds; true in 1P internal builds.
   bool allow_custom_dimensions = 3;
 }
 
@@ -399,7 +449,47 @@ message DeviceTarget {
   string host_name = 2;
 }
 
+// Request for GetBatchConfigDimensionKeySuggestions.
+message GetBatchConfigDimensionKeySuggestionsRequest {
+  // Explicit devices selected by the operator.
+  repeated DeviceTarget devices = 1;
+
+  // Which dimension list in composite_dimension to inspect.
+  DimensionList dimension_list = 2;
+}
+
+// Response for GetBatchConfigDimensionKeySuggestions.
+message GetBatchConfigDimensionKeySuggestionsResponse {
+  // A suggested dimension key available for batch configuration.
+  message DimensionKeySuggestion {
+    // Dimension key name in DeviceConfig (e.g. "pool", "label", "cluster").
+    string dimension_name = 1;
+
+    // Number of selected devices (from request.devices) that currently
+    // have this dimension_name configured in the target dimension_list.
+    int32 selected_device_count = 2;
+
+    // Total number of devices across the fleet that have this
+    // dimension_name configured in DeviceConfig in the target dimension_list.
+    int32 fleet_device_count = 3;
+
+    // Operator-facing description when this key is a curated dimension.
+    string description = 4;
+  }
+
+  // Suggested dimension keys ranked with keys present on the selected devices
+  // first (by selected_device_count descending, then fleet_device_count
+  // descending), followed by fleet-wide keys (by fleet_device_count
+  // descending).
+  repeated DimensionKeySuggestion suggestions = 1;
+
+  // Dimension key names that operators are not permitted to configure
+  // manually.
+  repeated string blocked_dimension_names = 2;
+}
+
 // Request for BatchGetConfigurableDimensionKeys.
+// Deprecated: use GetBatchConfigDimensionKeySuggestionsRequest instead.
 message BatchGetConfigurableDimensionKeysRequest {
   reserved 3, 4;
   reserved "universe", "fleet";
@@ -412,6 +502,7 @@ message BatchGetConfigurableDimensionKeysRequest {
 }
 
 // Response for BatchGetConfigurableDimensionKeys.
+// Deprecated: use GetBatchConfigDimensionKeySuggestionsResponse instead.
 message BatchGetConfigurableDimensionKeysResponse {
   // A configurable dimension key present in DeviceConfig (excluding
   // OmniLab system-detected dimensions).

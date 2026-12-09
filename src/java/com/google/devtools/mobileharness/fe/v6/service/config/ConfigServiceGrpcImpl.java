@@ -35,6 +35,10 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceC
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigServiceGrpc;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
@@ -190,6 +194,34 @@ public final class ConfigServiceGrpcImpl extends ConfigServiceGrpc.ConfigService
   }
 
   @Override
+  public void getBatchConfigOptions(
+      GetBatchConfigOptionsRequest request,
+      StreamObserver<GetBatchConfigOptionsResponse> responseObserver) {
+    FeGrpcInvoker.invokeAsync(
+        request,
+        responseObserver,
+        logic::getBatchConfigOptions,
+        executor,
+        ConfigServiceGrpc.getServiceDescriptor(),
+        ConfigServiceGrpc.getGetBatchConfigOptionsMethod());
+  }
+
+  @Override
+  public void getBatchConfigDimensionKeySuggestions(
+      GetBatchConfigDimensionKeySuggestionsRequest request,
+      StreamObserver<GetBatchConfigDimensionKeySuggestionsResponse> responseObserver) {
+    FeGrpcInvoker.invokeAsync(
+        request,
+        responseObserver,
+        logic::getBatchConfigDimensionKeySuggestions,
+        executor,
+        ConfigServiceGrpc.getServiceDescriptor(),
+        ConfigServiceGrpc.getGetBatchConfigDimensionKeySuggestionsMethod());
+  }
+
+  @Override
+  // Retained for zero-downtime migration until Angular switches to GetBatchConfigOptions.
+  @SuppressWarnings("deprecation")
   public void getConfigurableDimensions(
       GetConfigurableDimensionsRequest request,
       StreamObserver<GetConfigurableDimensionsResponse> responseObserver) {
@@ -203,6 +235,9 @@ public final class ConfigServiceGrpcImpl extends ConfigServiceGrpc.ConfigService
   }
 
   @Override
+  // Retained for zero-downtime migration until Angular switches to
+  // GetBatchConfigDimensionKeySuggestions.
+  @SuppressWarnings("deprecation")
   public void batchGetConfigurableDimensionKeys(
       BatchGetConfigurableDimensionKeysRequest request,
       StreamObserver<BatchGetConfigurableDimensionKeysResponse> responseObserver) {

@@ -17,18 +17,22 @@
 package com.google.devtools.mobileharness.fe.v6.service.config.handlers;
 
 import static com.google.common.util.concurrent.Futures.immediateFuture;
+import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 
 import com.google.common.flogger.FluentLogger;
+import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceConfigPolicy;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
-/** Handler for the GetConfigurableDimensions RPC. */
+/** Handler for the GetBatchConfigOptions and deprecated GetConfigurableDimensions RPCs. */
 @Singleton
 public final class GetConfigurableDimensionsHandler {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
@@ -44,20 +48,37 @@ public final class GetConfigurableDimensionsHandler {
     this.policy = policy;
   }
 
+  public ListenableFuture<GetBatchConfigOptionsResponse> getBatchConfigOptions(
+      GetBatchConfigOptionsRequest request) {
+    logger.atInfo().log("GetBatchConfigOptionsRequest: %s", request);
+    return resolveBatchConfigOptions();
+  }
+
   public ListenableFuture<GetConfigurableDimensionsResponse> getConfigurableDimensions(
       GetConfigurableDimensionsRequest request) {
     logger.atInfo().log("GetConfigurableDimensionsRequest: %s", request);
+    return Futures.transform(
+        resolveBatchConfigOptions(),
+        options ->
+            GetConfigurableDimensionsResponse.newBuilder()
+                .setEnabled(options.getEnabled())
+                .addAllDimensions(options.getDimensionsList())
+                .setAllowCustomDimensions(options.getAllowCustomDimensions())
+                .build(),
+        directExecutor());
+  }
 
+  private ListenableFuture<GetBatchConfigOptionsResponse> resolveBatchConfigOptions() {
     if (!configServiceCapabilityFactory.create(UniverseScope.SELF).isConfigServiceAvailable()) {
       return immediateFuture(
-          GetConfigurableDimensionsResponse.newBuilder()
+          GetBatchConfigOptionsResponse.newBuilder()
               .setEnabled(false)
               .setAllowCustomDimensions(false)
               .build());
     }
 
     return immediateFuture(
-        GetConfigurableDimensionsResponse.newBuilder()
+        GetBatchConfigOptionsResponse.newBuilder()
             .setEnabled(true)
             .addAllDimensions(policy.getCuratedDimensions())
             .setAllowCustomDimensions(policy.allowCustomDimensions())

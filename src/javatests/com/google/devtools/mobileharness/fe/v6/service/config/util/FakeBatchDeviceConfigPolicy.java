@@ -38,14 +38,17 @@ public final class FakeBatchDeviceConfigPolicy implements BatchDeviceConfigPolic
           ConfigurableDimension.newBuilder()
               .setDimensionName("pool")
               .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
+              .setDescription("Restricts the device to jobs that request this pool")
               .build(),
           ConfigurableDimension.newBuilder()
               .setDimensionName("label")
               .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
+              .setDescription("Tags the device for test selection and grouping")
               .build(),
           ConfigurableDimension.newBuilder()
               .setDimensionName("cluster")
               .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
+              .setDescription("Identifies the cluster the device belongs to")
               .build());
 
   private final Set<String> extraSystemDetectedDimensions = new HashSet<>();

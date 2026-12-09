@@ -64,6 +64,11 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceConfig
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionList;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionValueList;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsResponse.DimensionKeySuggestion;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsRequest;
@@ -168,6 +173,145 @@ public final class BatchDimensionConfigHandlersTest {
     when(environment.isGoogleInternal()).thenReturn(false);
     when(environment.isAts()).thenReturn(true);
     switchablePolicy.useOssPolicy();
+  }
+
+  @Test
+  public void getBatchConfigOptions_returnsCuratedWithDescriptionsAndGatesDisabledServer()
+      throws Exception {
+    GetBatchConfigOptionsResponse internalResponse =
+        getConfigurableDimensionsHandler
+            .getBatchConfigOptions(GetBatchConfigOptionsRequest.getDefaultInstance())
+            .get();
+
+    assertThat(internalResponse.getEnabled()).isTrue();
+    assertThat(internalResponse.getAllowCustomDimensions()).isTrue();
+    assertThat(internalResponse.getDimensionsList()).hasSize(3);
+    assertThat(internalResponse.getDimensions(0).getDimensionName()).isEqualTo("pool");
+    assertThat(internalResponse.getDimensions(0).getDescription())
+        .isEqualTo("Restricts the device to jobs that request this pool");
+    assertThat(internalResponse.getDimensions(1).getDimensionName()).isEqualTo("label");
+    assertThat(internalResponse.getDimensions(1).getDescription()).isNotEmpty();
+
+    enterAtsMode();
+    GetBatchConfigOptionsResponse atsResponse =
+        getConfigurableDimensionsHandler
+            .getBatchConfigOptions(GetBatchConfigOptionsRequest.getDefaultInstance())
+            .get();
+
+    assertThat(atsResponse.getEnabled()).isTrue();
+    assertThat(atsResponse.getAllowCustomDimensions()).isTrue();
+    assertThat(atsResponse.getDimensionsList()).hasSize(4);
+    assertThat(atsResponse.getDimensions(0).getDimensionName()).isEqualTo("recovery");
+    assertThat(atsResponse.getDimensions(0).getDescription())
+        .isEqualTo("Recovery action between tests, such as wipe or test_harness");
+    assertThat(atsResponse.getDimensions(3).getDimensionName()).isEqualTo("persist_test_harness");
+    assertThat(atsResponse.getDimensions(3).getDescription())
+        .isEqualTo(
+            "Only accepts jobs that keep persistent test harness mode off (value must be false)");
+
+    flags.set("fe_connect_to_config_server", "false");
+    GetBatchConfigOptionsResponse disabledResponse =
+        getConfigurableDimensionsHandler
+            .getBatchConfigOptions(GetBatchConfigOptionsRequest.getDefaultInstance())
+            .get();
+    assertThat(disabledResponse.getEnabled()).isFalse();
+    assertThat(disabledResponse.getDimensionsList()).isEmpty();
+    assertThat(disabledResponse.getAllowCustomDimensions()).isFalse();
+  }
+
+  @Test
+  public void getBatchConfigDimensionKeySuggestions_returnsDescriptionsAndBlockedNames()
+      throws Exception {
+    dimensionCatalogStore.setDimensionCounts(
+        Fleet.FLEET_SELF, ImmutableMap.of("label", 4, "custom_team_tag", 2, "model", 100));
+    fleet
+        .install()
+        .addDevice(
+            "dev1",
+            "host1",
+            Optional.of(
+                DeviceConfig.newBuilder()
+                    .setUuid("dev1")
+                    .setBasicConfig(
+                        BasicDeviceConfig.newBuilder()
+                            .setCompositeDimension(
+                                DeviceCompositeDimension.newBuilder()
+                                    .addSupportedDimension(
+                                        DeviceDimension.newBuilder()
+                                            .setName("custom_team_tag")
+                                            .setValue("team_a"))
+                                    .addSupportedDimension(
+                                        DeviceDimension.newBuilder()
+                                            .setName("pool")
+                                            .setValue("custom_pool"))))
+                    .build()));
+
+    GetBatchConfigDimensionKeySuggestionsResponse response =
+        batchGetConfigurableDimensionKeysHandler
+            .getBatchConfigDimensionKeySuggestions(
+                GetBatchConfigDimensionKeySuggestionsRequest.newBuilder()
+                    .addDevices(target("dev1", "host1"))
+                    .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
+                    .build())
+            .get();
+
+    assertThat(response.getBlockedDimensionNamesList())
+        .containsAtLeast("model", "subdevice_dimensions");
+    assertThat(response.getBlockedDimensionNamesList()).isInOrder();
+    assertThat(response.getSuggestionsList())
+        .containsExactly(
+            DimensionKeySuggestion.newBuilder()
+                .setDimensionName("custom_team_tag")
+                .setSelectedDeviceCount(1)
+                .setFleetDeviceCount(2)
+                .build(),
+            // "pool" is curated only in DIMENSION_LIST_REQUIRED, so it carries no description here.
+            DimensionKeySuggestion.newBuilder()
+                .setDimensionName("pool")
+                .setSelectedDeviceCount(1)
+                .setFleetDeviceCount(1)
+                .build(),
+            DimensionKeySuggestion.newBuilder()
+                .setDimensionName("label")
+                .setSelectedDeviceCount(0)
+                .setFleetDeviceCount(4)
+                .setDescription("Tags the device for test selection and grouping")
+                .build(),
+            DimensionKeySuggestion.newBuilder()
+                .setDimensionName("cluster")
+                .setSelectedDeviceCount(0)
+                .setFleetDeviceCount(0)
+                .setDescription("Identifies the cluster the device belongs to")
+                .build())
+        .inOrder();
+
+    enterAtsMode();
+    when(labInfoProvider.getLabInfoAsync(any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateFuture(GetLabInfoResponse.getDefaultInstance()));
+    GetBatchConfigDimensionKeySuggestionsResponse atsResponse =
+        batchGetConfigurableDimensionKeysHandler
+            .getBatchConfigDimensionKeySuggestions(
+                GetBatchConfigDimensionKeySuggestionsRequest.newBuilder()
+                    .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
+                    .build())
+            .get();
+    assertThat(atsResponse.getBlockedDimensionNamesList())
+        .containsAtLeast("model", "subdevice_dimensions");
+    assertThat(atsResponse.getSuggestionsList())
+        .containsExactly(
+            DimensionKeySuggestion.newBuilder()
+                .setDimensionName("recovery")
+                .setSelectedDeviceCount(0)
+                .setFleetDeviceCount(0)
+                .setDescription("Recovery action between tests, such as wipe or test_harness")
+                .build(),
+            DimensionKeySuggestion.newBuilder()
+                .setDimensionName("skip_suw_app")
+                .setSelectedDeviceCount(0)
+                .setFleetDeviceCount(0)
+                .setDescription("Setup wizard packages disabled on the device during preparation")
+                .build())
+        .inOrder();
   }
 
   @Test
