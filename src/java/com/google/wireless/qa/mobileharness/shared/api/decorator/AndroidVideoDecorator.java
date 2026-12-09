@@ -264,9 +264,6 @@ public class AndroidVideoDecorator extends LifecycleDecorator
    *   <li>Physical device with {@code use_low_spec_video=true} dimension: STITCHED_SCREENSHOTS.
    *   <li>Physical device with SDK >= 34: HD_SCREEN_RECORD (native screenrecord without time
    *       limit).
-   *   <li>Physical device with a supported 32-bit ARM SDK in [{@code
-   *       Videocat.MIN_SUPPORTED_SDK_VERSION}, {@code Videocat.MAX_SUPPORTED_SDK_VERSION}]:
-   *       VIDEOCAT.
    *   <li>Otherwise: STITCHED_SCREENSHOTS.
    * </ul>
    */
