@@ -1,8 +1,6 @@
 import {InjectionToken} from '@angular/core';
 import {Observable} from 'rxjs';
 import {
-  BatchGetConfigurableDimensionKeysRequest,
-  BatchGetConfigurableDimensionKeysResponse,
   BatchGetDeviceDimensionConfigsRequest,
   BatchGetDeviceDimensionConfigsResponse,
   BatchGetDeviceWifiConfigsRequest,
@@ -13,8 +11,10 @@ import {
   BatchUpdateDeviceWifiConfigsResponse,
   CheckDeviceConfigPermissionResult,
   DeviceConfig,
-  GetConfigurableDimensionsRequest,
-  GetConfigurableDimensionsResponse,
+  GetBatchConfigDimensionKeySuggestionsRequest,
+  GetBatchConfigDimensionKeySuggestionsResponse,
+  GetBatchConfigOptionsRequest,
+  GetBatchConfigOptionsResponse,
   GetDeviceConfigResult,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
@@ -114,23 +114,24 @@ export abstract class ConfigService {
   ): Observable<BatchUpdateDeviceWifiConfigsResponse>;
 
   /**
-   * Retrieves dimensions available for batch configuration.
+   * Retrieves batch configuration availability, curated dimension shortcuts,
+   * and custom-dimension policy for the selection toolbar menu.
    * @param request Optional request object.
-   * @return An Observable emitting the configurable dimensions response.
+   * @return An Observable emitting the batch configuration options response.
    */
-  abstract getConfigurableDimensions(
-    request?: GetConfigurableDimensionsRequest,
-  ): Observable<GetConfigurableDimensionsResponse>;
+  abstract getBatchConfigOptions(
+    request?: GetBatchConfigOptionsRequest,
+  ): Observable<GetBatchConfigOptionsResponse>;
 
   /**
-   * Retrieves existing configurable dimension keys from DeviceConfig along with
-   * system-detected dimension blocklist.
-   * @param request The batch configurable dimension keys request.
-   * @return An Observable emitting candidate keys and system dimension names.
+   * Retrieves dimension key suggestions for Step 1 of custom batch dimension
+   * configuration along with dimension names blocked from manual editing.
+   * @param request The batch dimension key suggestions request.
+   * @return An Observable emitting suggested keys and blocked dimension names.
    */
-  abstract batchGetConfigurableDimensionKeys(
-    request: BatchGetConfigurableDimensionKeysRequest,
-  ): Observable<BatchGetConfigurableDimensionKeysResponse>;
+  abstract getBatchConfigDimensionKeySuggestions(
+    request: GetBatchConfigDimensionKeySuggestionsRequest,
+  ): Observable<GetBatchConfigDimensionKeySuggestionsResponse>;
 
   /**
    * Retrieves fleet-wide candidate value-sets for a specific dimension target.

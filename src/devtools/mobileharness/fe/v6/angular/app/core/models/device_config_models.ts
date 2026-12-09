@@ -374,50 +374,53 @@ export declare interface ConfigurableDimension {
   dimensionName: string;
   /** Which dimension list in composite_dimension this entry configures. */
   dimensionList: DimensionList;
+  /** Operator-facing description rendered in dimension pickers. */
+  description?: string;
 }
 
 /**
- * Request for GetConfigurableDimensions.
- * Aligns with config_service.proto GetConfigurableDimensionsRequest.
+ * Request for GetBatchConfigOptions.
+ * Aligns with config_service.proto GetBatchConfigOptionsRequest.
  */
-export declare interface GetConfigurableDimensionsRequest {}
+export declare interface GetBatchConfigOptionsRequest {}
 
 /**
- * Response for GetConfigurableDimensions.
- * Aligns with config_service.proto GetConfigurableDimensionsResponse.
+ * Response for GetBatchConfigOptions.
+ * Aligns with config_service.proto GetBatchConfigOptionsResponse.
  */
-export declare interface GetConfigurableDimensionsResponse {
+export declare interface GetBatchConfigOptionsResponse {
   enabled?: boolean;
   dimensions: ConfigurableDimension[];
   allowCustomDimensions: boolean;
 }
 
 /**
- * A configurable dimension key present in DeviceConfig.
- * Aligns with config_service.proto BatchGetConfigurableDimensionKeysResponse.CandidateDimensionKey.
+ * A suggested dimension key available for batch configuration.
+ * Aligns with config_service.proto GetBatchConfigDimensionKeySuggestionsResponse.DimensionKeySuggestion.
  */
-export declare interface CandidateDimensionKey {
+export declare interface DimensionKeySuggestion {
   dimensionName: string;
   selectedDeviceCount: number;
   fleetDeviceCount: number;
+  description?: string;
 }
 
 /**
- * Request for BatchGetConfigurableDimensionKeys.
- * Aligns with config_service.proto BatchGetConfigurableDimensionKeysRequest.
+ * Request for GetBatchConfigDimensionKeySuggestions.
+ * Aligns with config_service.proto GetBatchConfigDimensionKeySuggestionsRequest.
  */
-export declare interface BatchGetConfigurableDimensionKeysRequest {
+export declare interface GetBatchConfigDimensionKeySuggestionsRequest {
   devices: DeviceTarget[];
   dimensionList: DimensionList;
 }
 
 /**
- * Response for BatchGetConfigurableDimensionKeys.
- * Aligns with config_service.proto BatchGetConfigurableDimensionKeysResponse.
+ * Response for GetBatchConfigDimensionKeySuggestions.
+ * Aligns with config_service.proto GetBatchConfigDimensionKeySuggestionsResponse.
  */
-export declare interface BatchGetConfigurableDimensionKeysResponse {
-  candidateKeys?: CandidateDimensionKey[];
-  systemDimensionNames?: string[];
+export declare interface GetBatchConfigDimensionKeySuggestionsResponse {
+  suggestions?: DimensionKeySuggestion[];
+  blockedDimensionNames?: string[];
 }
 
 /**

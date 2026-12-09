@@ -473,29 +473,32 @@ describe('FakeConfigService', () => {
     });
   });
 
-  it('should retrieve configurable dimensions', (done) => {
-    service.getConfigurableDimensions().subscribe((res) => {
+  it('should retrieve batch config options', (done) => {
+    service.getBatchConfigOptions().subscribe((res) => {
       expect(res).toBeDefined();
       expect(res.dimensions.length).toBeGreaterThan(0);
       expect(res.dimensions[0].dimensionName).toBe('recovery');
       expect(res.dimensions[0].dimensionList).toBe(
         DimensionList.DIMENSION_LIST_SUPPORTED,
       );
+      expect(res.dimensions[0].description).toBeTruthy();
       expect(res.allowCustomDimensions).toBeTrue();
       done();
     });
   });
 
-  it('should retrieve configurable dimension keys and system dimension names', (done) => {
+  it('should retrieve batch config dimension key suggestions and blocked names', (done) => {
     service
-      .batchGetConfigurableDimensionKeys({
+      .getBatchConfigDimensionKeySuggestions({
         devices: [{deviceId: 'dev-1'}, {deviceId: 'dev-2'}],
         dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
       })
       .subscribe((res) => {
         expect(res).toBeDefined();
-        expect(res.candidateKeys!.length).toBeGreaterThan(0);
-        expect(res.systemDimensionNames).toContain('model');
+        expect(res.suggestions!.length).toBeGreaterThan(0);
+        expect(res.suggestions![0].description).toBeTruthy();
+        expect(res.blockedDimensionNames).toContain('model');
+        expect(res.blockedDimensionNames).toContain('subdevice_dimensions');
         done();
       });
   });

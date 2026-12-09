@@ -10,7 +10,7 @@ import {of} from 'rxjs';
 import {
   ConfigurableDimension,
   DimensionList,
-  GetConfigurableDimensionsResponse,
+  GetBatchConfigOptionsResponse,
 } from '../../../../core/models/device_config_models';
 import {CONFIG_SERVICE} from '../../../../core/services/config/config_service';
 import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
@@ -71,13 +71,13 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
   });
 
   const dimensionsResource = rxResource<
-    GetConfigurableDimensionsResponse | null,
+    GetBatchConfigOptionsResponse | null,
     boolean
   >({
     params: shouldLoadDimensions,
     stream: ({params: shouldLoad}) =>
       shouldLoad && configService
-        ? configService.getConfigurableDimensions()
+        ? configService.getBatchConfigOptions()
         : of(null),
   });
 

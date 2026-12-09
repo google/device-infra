@@ -9,11 +9,11 @@ import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {of, Subject, throwError} from 'rxjs';
 
 import {
-  BatchGetConfigurableDimensionKeysResponse,
   BatchGetDeviceDimensionConfigsResponse,
   BatchUpdateDeviceDimensionConfigsResponse,
   DeviceConfigChangeStatus,
   DimensionList,
+  GetBatchConfigDimensionKeySuggestionsResponse,
   GetDimensionValueSuggestionsResponse,
 } from '../../../../../core/models/device_config_models';
 import {
@@ -84,38 +84,45 @@ describe('BulkConfigDimensionDialog', () => {
     ],
   };
 
-  const mockCandidateKeysResponse: BatchGetConfigurableDimensionKeysResponse = {
-    candidateKeys: [
-      {
-        dimensionName: 'recovery',
-        selectedDeviceCount: 3,
-        fleetDeviceCount: 8420,
-      },
-      {
-        dimensionName: 'skip_suw_app',
-        selectedDeviceCount: 1,
-        fleetDeviceCount: 6150,
-      },
-      {
-        dimensionName: 'pool',
-        selectedDeviceCount: 0,
-        fleetDeviceCount: 5280,
-      },
-    ],
-    systemDimensionNames: [
-      'model',
-      'sdk_version',
-      'battery_level',
-      'status',
-      'extra_system_prop',
-    ],
-  };
+  const mockKeySuggestionsResponse: GetBatchConfigDimensionKeySuggestionsResponse =
+    {
+      suggestions: [
+        {
+          dimensionName: 'recovery',
+          selectedDeviceCount: 3,
+          fleetDeviceCount: 8420,
+          description:
+            'Recovery action between tests, such as wipe or test_harness',
+        },
+        {
+          dimensionName: 'skip_suw_app',
+          selectedDeviceCount: 1,
+          fleetDeviceCount: 6150,
+          description:
+            'Setup wizard packages disabled on the device during preparation',
+        },
+        {
+          dimensionName: 'pool',
+          selectedDeviceCount: 0,
+          fleetDeviceCount: 5280,
+          description: 'Restricts the device to jobs that request this pool',
+        },
+      ],
+      blockedDimensionNames: [
+        'model',
+        'sdk_version',
+        'battery_level',
+        'status',
+        'extra_system_prop',
+        'subdevice_dimensions',
+      ],
+    };
 
   beforeEach(async () => {
     mockConfigService = jasmine.createSpyObj('ConfigService', [
       'batchGetDeviceDimensionConfigs',
       'getDimensionValueSuggestions',
-      'batchGetConfigurableDimensionKeys',
+      'getBatchConfigDimensionKeySuggestions',
       'batchUpdateDeviceDimensionConfigs',
     ]);
     mockConfigService.batchGetDeviceDimensionConfigs.and.returnValue(
@@ -124,8 +131,8 @@ describe('BulkConfigDimensionDialog', () => {
     mockConfigService.getDimensionValueSuggestions.and.returnValue(
       of(mockValueSuggestions),
     );
-    mockConfigService.batchGetConfigurableDimensionKeys.and.returnValue(
-      of(mockCandidateKeysResponse),
+    mockConfigService.getBatchConfigDimensionKeySuggestions.and.returnValue(
+      of(mockKeySuggestionsResponse),
     );
     mockConfigService.batchUpdateDeviceDimensionConfigs.and.returnValue(
       of({errors: {}}),
@@ -722,7 +729,7 @@ describe('BulkConfigDimensionDialog', () => {
       expect(customComponent.supportText()).toContain('Step 1 of 3');
 
       expect(
-        mockConfigService.batchGetConfigurableDimensionKeys,
+        mockConfigService.getBatchConfigDimensionKeySuggestions,
       ).toHaveBeenCalledWith(
         jasmine.objectContaining({
           devices: mockCustomDialogData.devices,
@@ -811,9 +818,10 @@ describe('BulkConfigDimensionDialog', () => {
       );
     });
 
-    it('keeps key step interactive while batchGetConfigurableDimensionKeys is loading or fails, and suppresses isNewKey until loaded', () => {
-      const keys$ = new Subject<BatchGetConfigurableDimensionKeysResponse>();
-      mockConfigService.batchGetConfigurableDimensionKeys.and.returnValue(
+    it('keeps key step interactive while getBatchConfigDimensionKeySuggestions is loading or fails, and suppresses isNewKey until loaded', () => {
+      const keys$ =
+        new Subject<GetBatchConfigDimensionKeySuggestionsResponse>();
+      mockConfigService.getBatchConfigDimensionKeySuggestions.and.returnValue(
         keys$,
       );
 
