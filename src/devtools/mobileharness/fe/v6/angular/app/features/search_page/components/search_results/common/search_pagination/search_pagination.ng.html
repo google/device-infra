@@ -10,6 +10,7 @@
       (valueChange)="pageSizeChange.emit($event)"
       class="rt-page-size"
       panelClass="rt-page-size-panel"
+      [panelWidth]="null"
       hideSingleSelectionIndicator
     >
       @for (opt of pageSizeOptions(); track opt) {
