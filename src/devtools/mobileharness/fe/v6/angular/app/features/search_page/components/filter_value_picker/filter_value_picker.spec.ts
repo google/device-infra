@@ -155,6 +155,82 @@ describe('FilterValuePicker', () => {
     expect(component.selectedSet().has('IDLE')).toBeFalse();
   });
 
+  describe('with exclusiveValues', () => {
+    beforeEach(() => {
+      mockStore.pickerConfig.set({
+        key: 'status',
+        title: 'Device Status',
+        type: 'list',
+        exclusiveValues: ['DYING'],
+      });
+      fixture.detectChanges();
+    });
+
+    it('lists exclusive values after a divider', () => {
+      expect(component.displayList().map((i) => i.value)).not.toContain(
+        'DYING',
+      );
+      expect(component.exclusiveList().map((i) => i.value)).toEqual(['DYING']);
+      expect(
+        overlayContainerElement.querySelector('.vp-exclusive-divider'),
+      ).not.toBeNull();
+      expect(
+        overlayContainerElement.querySelector('.vp-exclusive-section')
+          ?.textContent,
+      ).toContain('Dying');
+    });
+
+    it('unchecks the other values when an exclusive value is checked', () => {
+      component.toggleValue({value: 'BUSY', displayLabel: 'Busy'});
+
+      component.toggleValue({value: 'DYING', displayLabel: 'Dying'});
+
+      expect(Array.from(component.selectedSet())).toEqual(['DYING']);
+    });
+
+    it('unchecks an exclusive value when another value is checked', () => {
+      component.toggleValue({value: 'DYING', displayLabel: 'Dying'});
+
+      component.toggleValue({value: 'BUSY', displayLabel: 'Busy'});
+
+      expect(Array.from(component.selectedSet())).toEqual(['BUSY']);
+    });
+
+    it('shows only exclusive matches without the divider', () => {
+      component.searchQuery.set('dy');
+      fixture.detectChanges();
+
+      expect(component.displayList()).toEqual([]);
+      expect(overlayContainerElement.querySelector('.vp-empty')).toBeNull();
+      expect(
+        overlayContainerElement.querySelector('.vp-exclusive-divider'),
+      ).toBeNull();
+      expect(
+        overlayContainerElement.querySelector('.vp-exclusive-section'),
+      ).not.toBeNull();
+    });
+
+    it('labels the divider with exclusiveLabel', () => {
+      mockStore.pickerConfig.set({
+        key: 'status',
+        title: 'Device Status',
+        type: 'list',
+        exclusiveValues: ['DYING'],
+        exclusiveLabel: 'Only alone',
+      });
+      fixture.detectChanges();
+
+      expect(
+        overlayContainerElement.querySelector('.vp-exclusive-divider'),
+      ).toBeNull();
+      expect(
+        overlayContainerElement
+          .querySelector('.vp-exclusive-label')
+          ?.textContent?.trim(),
+      ).toBe('Only alone');
+    });
+  });
+
   it('should handle selectOnlyValue', () => {
     component.selectedSet.set(new Set(['IDLE', 'BUSY', 'INIT']));
     component.selectOnlyValue('INIT');
