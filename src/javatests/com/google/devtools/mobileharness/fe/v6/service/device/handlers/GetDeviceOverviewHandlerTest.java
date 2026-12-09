@@ -26,6 +26,8 @@ import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -34,6 +36,9 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.common.util.concurrent.ListeningScheduledExecutorService;
+import com.google.common.util.concurrent.SettableFuture;
+import com.google.common.util.concurrent.testing.TestingExecutors;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
@@ -58,6 +63,7 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryR
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapability;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
 import com.google.devtools.mobileharness.fe.v6.service.device.provider.RunningTestInfoProvider;
+import com.google.devtools.mobileharness.fe.v6.service.device.provider.RunningTestInfoProvider.RunningTestInfo;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.DeviceHeaderInfo;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.DeviceOverview;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.DeviceOverviewPageData;
@@ -164,6 +170,10 @@ public final class GetDeviceOverviewHandlerTest {
   @Bind @Mock private Environment environment;
   @Bind @Mock private RunningTestInfoProvider runningTestInfoProvider;
 
+  @Bind
+  private final ListeningScheduledExecutorService scheduledExecutor =
+      TestingExecutors.noOpScheduledExecutor();
+
   @Bind private ListeningExecutorService executorService = newDirectExecutorService();
   @Bind private InstantSource instantSource = InstantSource.fixed(NOW);
 
@@ -176,6 +186,7 @@ public final class GetDeviceOverviewHandlerTest {
     // Default mock behaviors
     when(labInfoProvider.getLabInfoAsync(any(GetLabInfoRequest.class), any(UniverseScope.class)))
         .thenReturn(immediateFuture(DEFAULT_LAB_INFO_RESPONSE));
+    when(runningTestInfoProvider.captureContext()).thenReturn(runningTestInfoProvider);
     when(runningTestInfoProvider.getRunningTest(anyString()))
         .thenReturn(immediateFuture(Optional.empty()));
     when(configurationProvider.getDeviceConfig(anyString(), any(UniverseScope.class)))
@@ -642,6 +653,145 @@ public final class GetDeviceOverviewHandlerTest {
     assertThat(info.getUiState()).isEqualTo(UiState.BUSY);
     assertThat(info.getState()).isEqualTo(HealthState.IN_SERVICE_BUSY);
     assertThat(info.getCurrentTask().getType()).isEqualTo("Test");
+  }
+
+  @Test
+  public void getDeviceOverview_busyDeviceCacheHit_looksUpRunningTestPerRequest() throws Exception {
+    mockDeviceInfo(DEFAULT_DEVICE_INFO.toBuilder().setDeviceStatus(DeviceStatus.BUSY).build());
+    when(runningTestInfoProvider.getRunningTest(DEVICE_ID))
+        .thenReturn(
+            immediateFuture(Optional.of(new RunningTestInfo("test-1", "job-1"))),
+            immediateFuture(Optional.empty()));
+
+    HealthAndActivityInfo firstCall = getHealthAndActivity();
+    HealthAndActivityInfo secondCall = getHealthAndActivity();
+
+    // Device metadata is cached, while running-test info is resolved separately for each caller.
+    verify(labInfoProvider).getLabInfoAsync(any(GetLabInfoRequest.class), eq(SELF_UNIVERSE));
+    verify(runningTestInfoProvider, times(2)).getRunningTest(DEVICE_ID);
+    assertThat(firstCall.getCurrentTask().getType()).isEqualTo("Test");
+    assertThat(firstCall.getCurrentTask().getTaskId()).isEqualTo("test-1");
+    assertThat(firstCall.getCurrentTask().getJobId()).isEqualTo("job-1");
+    assertThat(secondCall.getCurrentTask().getType()).isEqualTo("Test");
+    assertThat(secondCall.getCurrentTask().getTaskId()).isEmpty();
+    assertThat(secondCall.getCurrentTask().getJobId()).isEmpty();
+  }
+
+  @Test
+  public void getDeviceOverview_busyDevice_usesCapturedRunningTestContext() throws Exception {
+    DeviceInfo busyDevice =
+        DEFAULT_DEVICE_INFO.toBuilder().setDeviceStatus(DeviceStatus.BUSY).build();
+    SettableFuture<GetLabInfoResponse> labInfoFuture = SettableFuture.create();
+    when(labInfoProvider.getLabInfoAsync(any(GetLabInfoRequest.class), any(UniverseScope.class)))
+        .thenReturn(labInfoFuture);
+    RunningTestInfoProvider capturedProvider = mock(RunningTestInfoProvider.class);
+    when(runningTestInfoProvider.captureContext()).thenReturn(capturedProvider);
+    when(capturedProvider.getRunningTest(DEVICE_ID))
+        .thenReturn(immediateFuture(Optional.of(new RunningTestInfo("test-2", "job-2"))));
+
+    ListenableFuture<DeviceOverviewPageData> responseFuture =
+        getDeviceOverviewHandler.getDeviceOverview(DEFAULT_REQUEST, SELF_UNIVERSE);
+    // Context must be captured on the calling thread before the async load finishes.
+    verify(runningTestInfoProvider).captureContext();
+    verify(capturedProvider, never()).getRunningTest(anyString());
+
+    labInfoFuture.set(
+        GetLabInfoResponse.newBuilder()
+            .setLabQueryResult(
+                LabQueryResult.newBuilder()
+                    .setDeviceView(
+                        DeviceView.newBuilder()
+                            .setGroupedDevices(
+                                GroupedDevices.newBuilder()
+                                    .setDeviceList(
+                                        DeviceList.newBuilder().addDeviceInfo(busyDevice)))))
+            .build());
+    HealthAndActivityInfo info = responseFuture.get().getOverview().getHealthAndActivity();
+
+    verify(capturedProvider).getRunningTest(DEVICE_ID);
+    verify(runningTestInfoProvider, never()).getRunningTest(anyString());
+    assertThat(info.getCurrentTask().getTaskId()).isEqualTo("test-2");
+    assertThat(info.getCurrentTask().getJobId()).isEqualTo("job-2");
+  }
+
+  @Test
+  public void getDeviceOverview_busyDevice_runningTestLookupFails_omitsTaskIds() throws Exception {
+    mockDeviceInfo(DEFAULT_DEVICE_INFO.toBuilder().setDeviceStatus(DeviceStatus.BUSY).build());
+    when(runningTestInfoProvider.getRunningTest(DEVICE_ID))
+        .thenReturn(immediateFailedFuture(new RuntimeException("lookup failed")));
+
+    HealthAndActivityInfo info = getHealthAndActivity();
+
+    assertThat(info.getCurrentTask().getType()).isEqualTo("Test");
+    assertThat(info.getCurrentTask().getTaskId()).isEmpty();
+    assertThat(info.getCurrentTask().getJobId()).isEmpty();
+  }
+
+  @Test
+  public void getDeviceOverview_busyDevice_usesCanonicalDeviceIdForRunningTestLookup()
+      throws Exception {
+    mockDeviceInfo(DEFAULT_DEVICE_INFO.toBuilder().setDeviceStatus(DeviceStatus.BUSY).build());
+    when(runningTestInfoProvider.getRunningTest(DEVICE_ID))
+        .thenReturn(immediateFuture(Optional.of(new RunningTestInfo("test-case", "job-case"))));
+    GetDeviceOverviewRequest upperCaseRequest =
+        DEFAULT_REQUEST.toBuilder().setId("TEST_DEVICE_ID").build();
+
+    HealthAndActivityInfo info =
+        getDeviceOverviewHandler
+            .getDeviceOverview(upperCaseRequest, SELF_UNIVERSE)
+            .get()
+            .getOverview()
+            .getHealthAndActivity();
+
+    verify(runningTestInfoProvider).getRunningTest(DEVICE_ID);
+    verify(runningTestInfoProvider, never()).getRunningTest("TEST_DEVICE_ID");
+    assertThat(info.getCurrentTask().getTaskId()).isEqualTo("test-case");
+    assertThat(info.getCurrentTask().getJobId()).isEqualTo("job-case");
+  }
+
+  @Test
+  public void getDeviceOverview_busyDeviceConcurrentCacheJoin_resolvesRunningTestPerCaller()
+      throws Exception {
+    DeviceInfo busyDevice =
+        DEFAULT_DEVICE_INFO.toBuilder().setDeviceStatus(DeviceStatus.BUSY).build();
+    SettableFuture<GetLabInfoResponse> labInfoFuture = SettableFuture.create();
+    when(labInfoProvider.getLabInfoAsync(any(GetLabInfoRequest.class), any(UniverseScope.class)))
+        .thenReturn(labInfoFuture);
+    RunningTestInfoProvider callerAProvider = mock(RunningTestInfoProvider.class);
+    RunningTestInfoProvider callerBProvider = mock(RunningTestInfoProvider.class);
+    when(runningTestInfoProvider.captureContext()).thenReturn(callerAProvider, callerBProvider);
+    when(callerAProvider.getRunningTest(DEVICE_ID))
+        .thenReturn(immediateFuture(Optional.of(new RunningTestInfo("test-a", "job-a"))));
+    when(callerBProvider.getRunningTest(DEVICE_ID)).thenReturn(immediateFuture(Optional.empty()));
+
+    ListenableFuture<DeviceOverviewPageData> callerAFuture =
+        getDeviceOverviewHandler.getDeviceOverview(DEFAULT_REQUEST, SELF_UNIVERSE);
+    ListenableFuture<DeviceOverviewPageData> callerBFuture =
+        getDeviceOverviewHandler.getDeviceOverview(DEFAULT_REQUEST, SELF_UNIVERSE);
+
+    labInfoFuture.set(
+        GetLabInfoResponse.newBuilder()
+            .setLabQueryResult(
+                LabQueryResult.newBuilder()
+                    .setDeviceView(
+                        DeviceView.newBuilder()
+                            .setGroupedDevices(
+                                GroupedDevices.newBuilder()
+                                    .setDeviceList(
+                                        DeviceList.newBuilder().addDeviceInfo(busyDevice)))))
+            .build());
+    HealthAndActivityInfo callerAInfo = callerAFuture.get().getOverview().getHealthAndActivity();
+    HealthAndActivityInfo callerBInfo = callerBFuture.get().getOverview().getHealthAndActivity();
+
+    verify(labInfoProvider).getLabInfoAsync(any(GetLabInfoRequest.class), eq(SELF_UNIVERSE));
+    verify(callerAProvider).getRunningTest(DEVICE_ID);
+    verify(callerBProvider).getRunningTest(DEVICE_ID);
+    assertThat(callerAInfo.getCurrentTask().getType()).isEqualTo("Test");
+    assertThat(callerAInfo.getCurrentTask().getTaskId()).isEqualTo("test-a");
+    assertThat(callerAInfo.getCurrentTask().getJobId()).isEqualTo("job-a");
+    assertThat(callerBInfo.getCurrentTask().getType()).isEqualTo("Test");
+    assertThat(callerBInfo.getCurrentTask().getTaskId()).isEmpty();
+    assertThat(callerBInfo.getCurrentTask().getJobId()).isEmpty();
   }
 
   @Test

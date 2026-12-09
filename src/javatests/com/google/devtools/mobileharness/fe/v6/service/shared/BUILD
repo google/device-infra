@@ -21,9 +21,22 @@ package(
 )
 
 java_library(
+    name = "manual_scheduled_executor",
+    testonly = 1,
+    srcs = ["ManualScheduledExecutor.java"],
+    visibility = [
+        "//src/javatests/com/google/devtools/mobileharness/fe/v6:__subpackages__",
+    ],
+    deps = ["@maven//:com_google_guava_guava"],
+)
+
+java_library(
     name = "tests",
     testonly = 1,
-    srcs = glob(["*.java"]),
+    srcs = glob(
+        ["*.java"],
+        exclude = ["ManualScheduledExecutor.java"],
+    ),
     deps = [
         "//src/devtools/mobileharness/api/deviceconfig/proto:basic_java_proto",
         "//src/devtools/mobileharness/api/deviceconfig/proto:device_java_proto",

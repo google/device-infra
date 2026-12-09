@@ -26,8 +26,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.common.util.concurrent.ListeningScheduledExecutorService;
+import com.google.common.util.concurrent.testing.TestingExecutors;
 import com.google.devtools.mobileharness.fe.v6.service.device.provider.DeviceOpsStubProvider;
-import com.google.devtools.mobileharness.fe.v6.service.device.provider.RunningTestInfoProvider;
 import com.google.devtools.mobileharness.fe.v6.service.host.builder.RemoteControlUrlBuilder;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.PreflightLabServerLifecycleActionHelper;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.PreflightLabServerReleaseActionHelper;
@@ -88,12 +89,16 @@ public final class HostServiceLogicImplTest {
   @Rule public final MockitoRule mocks = MockitoJUnit.rule();
 
   @Bind @Mock private LabInfoProvider labInfoProvider;
-  @Bind @Mock private RunningTestInfoProvider runningTestInfoProvider;
   @Bind @Mock private HostAuxiliaryInfoProvider hostAuxiliaryInfoProvider;
   @Bind @Mock private HostLatestVersionProvider hostLatestVersionProvider;
   @Bind @Mock private SubDeviceInfoListFactory subDeviceInfoListFactory;
   @Bind @Mock private RemoteControlEligibilityChecker remoteControlEligibilityChecker;
   @Bind @Mock private RemoteControlUrlBuilder remoteControlUrlBuilder;
+
+  @Bind
+  private final ListeningScheduledExecutorService scheduledExecutor =
+      TestingExecutors.noOpScheduledExecutor();
+
   @Bind private final ListeningExecutorService executor = newDirectExecutorService();
   @Bind @Mock private UniverseFactory universeFactory;
   @Bind @Mock private InstantSource instantSource;
@@ -126,8 +131,6 @@ public final class HostServiceLogicImplTest {
     when(hostAuxiliaryInfoProvider.getHostReleaseInfo(anyString(), any()))
         .thenReturn(immediateFuture(Optional.empty()));
     when(deviceOpsStubProvider.createStub(anyString(), any())).thenReturn(deviceOpsStub);
-    when(runningTestInfoProvider.getRunningTest(anyString()))
-        .thenReturn(immediateFuture(Optional.empty()));
     when(environment.isAts()).thenReturn(false);
     hostServiceLogicImpl =
         Guice.createInjector(BoundFieldModule.of(this)).getInstance(HostServiceLogicImpl.class);

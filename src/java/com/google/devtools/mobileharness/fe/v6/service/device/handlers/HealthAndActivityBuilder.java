@@ -17,11 +17,17 @@
 package com.google.devtools.mobileharness.fe.v6.service.device.handlers;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
+import static com.google.common.util.concurrent.Futures.immediateFuture;
+import static com.google.common.util.concurrent.Futures.submitAsync;
+import static com.google.common.util.concurrent.Futures.withTimeout;
+import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 import static com.google.devtools.mobileharness.shared.util.device.DeviceHealthUtil.UNHEALTHY_DEVICE_TYPES;
-import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.stream.Collectors.joining;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.util.concurrent.FluentFuture;
+import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.ListeningScheduledExecutorService;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceStatus;
 import com.google.devtools.mobileharness.api.model.proto.Device.HealthCategory;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
@@ -39,8 +45,7 @@ import com.google.protobuf.util.Timestamps;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.Executor;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.inject.Inject;
@@ -66,32 +71,20 @@ public final class HealthAndActivityBuilder {
   /** Timeout for the MOSS running-test lookup (best-effort, non-blocking for the page). */
   private static final Duration MOSS_LOOKUP_TIMEOUT = Duration.ofSeconds(5);
 
-  private final RunningTestInfoProvider runningTestInfoProvider;
+  private final ListeningScheduledExecutorService scheduledExecutor;
 
   @Inject
-  HealthAndActivityBuilder(RunningTestInfoProvider runningTestInfoProvider) {
-    this.runningTestInfoProvider = runningTestInfoProvider;
-  }
-
-  /**
-   * Builds {@link HealthAndActivityInfo}, querying {@link RunningTestInfoProvider} for {@code BUSY}
-   * devices to populate {@code current_task}.
-   */
-  public HealthAndActivityInfo buildHealthAndActivityInfo(DeviceInfo deviceInfo) {
-    return build(deviceInfo, /* includeRunningTest= */ true);
+  HealthAndActivityBuilder(ListeningScheduledExecutorService scheduledExecutor) {
+    this.scheduledExecutor = scheduledExecutor;
   }
 
   /**
    * Builds {@link HealthAndActivityInfo} using only {@code deviceInfo}, skipping the {@link
    * RunningTestInfoProvider} lookup and omitting {@code current_task}.
    */
-  public HealthAndActivityInfo buildHealthAndActivityInfoWithoutRunningTest(DeviceInfo deviceInfo) {
-    return build(deviceInfo, /* includeRunningTest= */ false);
-  }
-
   @SuppressWarnings("deprecation") // Intentional dual-write of the deprecated state field during
   // the frontend/backend release transition. Removed by the follow-up cleanup CL.
-  private HealthAndActivityInfo build(DeviceInfo deviceInfo, boolean includeRunningTest) {
+  public HealthAndActivityInfo buildHealthAndActivityInfoWithoutRunningTest(DeviceInfo deviceInfo) {
     HealthAndActivityInfo.Builder builder = HealthAndActivityInfo.newBuilder();
 
     String status = deviceInfo.getDeviceStatus().toString();
@@ -109,12 +102,6 @@ public final class HealthAndActivityBuilder {
             .collect(toImmutableList());
     builder.addAllDeviceTypes(feDeviceTypes);
     boolean hasAbnormalTypes = feDeviceTypes.stream().anyMatch(DeviceType::getIsAbnormal);
-
-    // Look up the running test for BUSY devices (populates current_task with test/job id).
-    Optional<RunningTestInfo> runningTest = Optional.empty();
-    if (includeRunningTest && status.equals(DeviceStatus.BUSY.name())) {
-      runningTest = lookUpRunningTest(deviceInfo);
-    }
 
     DeviceHealth health = DeviceHealth.of(deviceInfo);
     builder.setTitle(health.title());
@@ -193,15 +180,61 @@ public final class HealthAndActivityBuilder {
       builder.setLastInServiceTime(lastInServiceTime);
     }
 
-    if (includeRunningTest && status.equals(DeviceStatus.BUSY.name())) {
-      boolean isRecovering = health.category() == HealthCategory.HEALTH_CATEGORY_IN_AUTO_RECOVERY;
-      CurrentTask.Builder currentTask =
-          CurrentTask.newBuilder().setType(isRecovering ? "Recovery Task" : "Test");
-      runningTest.ifPresent(info -> currentTask.setTaskId(info.testId()).setJobId(info.jobId()));
-      builder.setCurrentTask(currentTask);
-    }
-
     return builder.setHasDeviceError(deviceInfo.getDeviceCondition().getHasDeviceError()).build();
+  }
+
+  /** Returns whether {@code deviceInfo} is classified as running an automated recovery task. */
+  public static boolean isAutoRecovering(DeviceInfo deviceInfo) {
+    return DeviceHealth.of(deviceInfo).category()
+        == HealthCategory.HEALTH_CATEGORY_IN_AUTO_RECOVERY;
+  }
+
+  /**
+   * Returns {@code healthAndActivity} with {@code current_task} populated asynchronously for a
+   * {@code BUSY} device using {@code provider}, or {@code healthAndActivity} unchanged for
+   * non-{@code BUSY} devices.
+   */
+  public ListenableFuture<HealthAndActivityInfo> populateRunningTestAsync(
+      HealthAndActivityInfo healthAndActivity,
+      String deviceId,
+      boolean isRecovering,
+      RunningTestInfoProvider provider,
+      Executor executor) {
+    if (!healthAndActivity.getDeviceStatus().getStatus().equals(DeviceStatus.BUSY.name())) {
+      return immediateFuture(healthAndActivity);
+    }
+    return FluentFuture.from(
+            withTimeout(
+                submitAsync(() -> provider.getRunningTest(deviceId), directExecutor()),
+                MOSS_LOOKUP_TIMEOUT,
+                scheduledExecutor))
+        .catching(
+            Exception.class,
+            e -> {
+              logger.log(
+                  Level.WARNING, "Failed to look up running test for BUSY device " + deviceId, e);
+              return Optional.empty();
+            },
+            executor)
+        .transform(
+            runningTest -> withCurrentTask(healthAndActivity, isRecovering, runningTest), executor);
+  }
+
+  private static HealthAndActivityInfo withCurrentTask(
+      HealthAndActivityInfo healthAndActivity,
+      boolean isRecovering,
+      Optional<RunningTestInfo> runningTest) {
+    return healthAndActivity.toBuilder()
+        .setCurrentTask(buildCurrentTask(isRecovering, runningTest))
+        .build();
+  }
+
+  private static CurrentTask buildCurrentTask(
+      boolean isRecovering, Optional<RunningTestInfo> runningTest) {
+    CurrentTask.Builder currentTask =
+        CurrentTask.newBuilder().setType(isRecovering ? "Recovery Task" : "Test");
+    runningTest.ifPresent(info -> currentTask.setTaskId(info.testId()).setJobId(info.jobId()));
+    return currentTask.build();
   }
 
   private static String transitionSubtitle(String status) {
@@ -278,22 +311,5 @@ public final class HealthAndActivityBuilder {
       diagnosticsBuilder.setSuggestedAction(actionBuilder.toString().trim());
     }
     return diagnosticsBuilder.build();
-  }
-
-  private Optional<RunningTestInfo> lookUpRunningTest(DeviceInfo deviceInfo) {
-    String deviceId = deviceInfo.getDeviceLocator().getId();
-    try {
-      return runningTestInfoProvider
-          .getRunningTest(deviceId)
-          .get(MOSS_LOOKUP_TIMEOUT.toMillis(), MILLISECONDS);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      logger.log(
-          Level.WARNING, "Interrupted looking up running test for BUSY device " + deviceId, e);
-    } catch (ExecutionException | TimeoutException e) {
-      // Best-effort: log and continue so the device detail page still renders.
-      logger.log(Level.WARNING, "Failed to look up running test for BUSY device " + deviceId, e);
-    }
-    return Optional.empty();
   }
 }
