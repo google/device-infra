@@ -16,6 +16,7 @@ import {
   ElementRef,
   inject,
   linkedSignal,
+  Signal,
   viewChild,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
@@ -259,8 +260,13 @@ export class FilterValuePicker {
     ),
   );
 
-  /** Filtered and sorted candidate value items for list view. */
-  readonly displayList = computed(() =>
+  /** Values that can't be combined with others, from the picker config. */
+  private readonly exclusiveValues = computed(
+    () => new Set(this.config()?.exclusiveValues ?? []),
+  );
+
+  /** Filtered and sorted candidate value items, exclusive ones included. */
+  private readonly filteredValues = computed(() =>
     computeFilteredAndSortedValues({
       items: this.baseDisplayValues(),
       query: this.searchQuery(),
@@ -269,6 +275,16 @@ export class FilterValuePicker {
       isPlain: this.isPlain(),
       key: this.config()?.key,
     }),
+  );
+
+  /** Filtered and sorted candidate value items for list view. */
+  readonly displayList: Signal<PickerValueItem[]> = computed(() =>
+    this.filteredValues().filter((i) => !this.exclusiveValues().has(i.value)),
+  );
+
+  /** Exclusive candidate value items, listed below the others after a divider. */
+  readonly exclusiveList: Signal<PickerValueItem[]> = computed(() =>
+    this.filteredValues().filter((i) => this.exclusiveValues().has(i.value)),
   );
 
   /** Dynamic height for virtual scroll viewport based on item count and pinned state. */
@@ -346,6 +362,15 @@ export class FilterValuePicker {
     if (next.has(item.value)) {
       next.delete(item.value);
     } else {
+      // An exclusive value replaces the selection; other values drop it.
+      const exclusive = this.exclusiveValues();
+      if (exclusive.has(item.value)) {
+        next.clear();
+      } else {
+        for (const value of exclusive) {
+          next.delete(value);
+        }
+      }
       next.add(item.value);
     }
     this.selectedSet.set(next);
