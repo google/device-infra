@@ -29,7 +29,12 @@ import java.util.Set;
  */
 public interface PortServiceDevice extends Device {
 
-  /** Sets the names of local ports registered in {@code PortRegistry} for this device. */
+  /**
+   * Sets the names of local ports registered in {@code PortRegistry} for this device.
+   *
+   * @throws UnsupportedOperationException if the device manages its port names itself, for example
+   *     through {@link #onAllocated} and {@link #onDeallocated}
+   */
   void setRegisteredPortNames(Set<String> portNames);
 
   /** Returns the names of local ports registered in {@code PortRegistry} for this device. */
