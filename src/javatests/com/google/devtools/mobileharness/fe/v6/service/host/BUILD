@@ -46,6 +46,7 @@ java_library(
         "//src/javatests/com/google/devtools/mobileharness/builddefs:truth",
         "@grpc-java//stub",
         "@maven//:com_google_guava_guava",
+        "@maven//:com_google_guava_guava_testlib",
         "@maven//:com_google_inject_extensions_guice_testlib",
         "@maven//:com_google_inject_guice",
         "@maven//:junit_junit",

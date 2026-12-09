@@ -36,10 +36,19 @@ public interface RunningTestInfoProvider {
   record RunningTestInfo(String testId, String jobId) {}
 
   /**
-   * Looks up the currently running test on the given device.
+   * Looks up the currently running test on the given device using the caller context active on the
+   * current thread.
    *
    * @param deviceSerial the device UUID/serial
    * @return a future resolving to the running test info, or empty if none found or unavailable
    */
   ListenableFuture<Optional<RunningTestInfo>> getRunningTest(String deviceSerial);
+
+  /**
+   * Captures caller context from the current thread and returns a provider that invokes {@link
+   * #getRunningTest(String)} under that captured context when called later on another thread.
+   */
+  default RunningTestInfoProvider captureContext() {
+    return this;
+  }
 }

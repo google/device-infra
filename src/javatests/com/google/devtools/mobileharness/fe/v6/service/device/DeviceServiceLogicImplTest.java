@@ -25,6 +25,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
 import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.common.util.concurrent.ListeningScheduledExecutorService;
+import com.google.common.util.concurrent.testing.TestingExecutors;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceList;
@@ -95,6 +97,11 @@ public final class DeviceServiceLogicImplTest {
   @Bind @Mock private UniverseFactory universeFactory;
   @Bind @Mock private JobSyncStub jobSyncStub;
   @Bind @Mock private GroupMembershipProvider groupMembershipProvider;
+
+  @Bind
+  private final ListeningScheduledExecutorService scheduledExecutor =
+      TestingExecutors.noOpScheduledExecutor();
+
   @Bind private final ListeningExecutorService executor = newDirectExecutorService();
 
   private DeviceServiceLogicImpl deviceServiceLogicImpl;
@@ -102,6 +109,7 @@ public final class DeviceServiceLogicImplTest {
   @Before
   public void setUp() {
     when(universeFactory.create(anyString())).thenReturn(new UniverseScope.SelfUniverse());
+    when(runningTestInfoProvider.captureContext()).thenReturn(runningTestInfoProvider);
     when(runningTestInfoProvider.getRunningTest(anyString()))
         .thenReturn(immediateFuture(Optional.empty()));
     deviceServiceLogicImpl =

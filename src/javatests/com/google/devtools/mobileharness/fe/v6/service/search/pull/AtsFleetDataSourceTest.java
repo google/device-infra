@@ -16,22 +16,15 @@
 
 package com.google.devtools.mobileharness.fe.v6.service.search.pull;
 
-import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorService;
-import static java.util.concurrent.TimeUnit.NANOSECONDS;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
-import com.google.common.util.concurrent.ForwardingListenableFuture;
-import com.google.common.util.concurrent.ForwardingListeningExecutorService;
 import com.google.common.util.concurrent.ListenableFuture;
-import com.google.common.util.concurrent.ListenableScheduledFuture;
-import com.google.common.util.concurrent.ListeningExecutorService;
-import com.google.common.util.concurrent.ListeningScheduledExecutorService;
 import com.google.common.util.concurrent.SettableFuture;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig;
@@ -53,6 +46,7 @@ import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKe
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeyRegistry;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
+import com.google.devtools.mobileharness.fe.v6.service.shared.ManualScheduledExecutor;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigResult;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigurationProvider;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.LabInfoProvider;
@@ -62,15 +56,11 @@ import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProt
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetAllDeviceDimensionsResponse;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoRequest;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoResponse;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.Callable;
-import java.util.concurrent.Delayed;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -448,85 +438,6 @@ public final class AtsFleetDataSourceTest {
     public ListenableFuture<Void> updateLabConfig(
         String hostName, LabConfig labConfig, UniverseScope universe) {
       throw new UnsupportedOperationException();
-    }
-  }
-
-  /**
-   * Deterministic {@link ListeningScheduledExecutorService} that captures scheduled timeout tasks
-   * so tests can fire per-RPC and overall timeouts independently without sleeping.
-   */
-  private static final class ManualScheduledExecutor extends ForwardingListeningExecutorService
-      implements ListeningScheduledExecutorService {
-    private final ListeningExecutorService delegate = newDirectExecutorService();
-    private final List<ScheduledTask> scheduledTasks = new ArrayList<>();
-
-    private record ScheduledTask(Runnable command, Duration delay, SettableFuture<Void> future) {}
-
-    @Override
-    protected ListeningExecutorService delegate() {
-      return delegate;
-    }
-
-    ImmutableList<Duration> scheduledDelays() {
-      return scheduledTasks.stream().map(ScheduledTask::delay).collect(toImmutableList());
-    }
-
-    void fireMatching(Duration delay) {
-      ImmutableList<ScheduledTask> matching =
-          scheduledTasks.stream()
-              .filter(task -> task.delay().equals(delay) && !task.future().isCancelled())
-              .collect(toImmutableList());
-      for (ScheduledTask task : matching) {
-        task.command().run();
-        task.future().set(null);
-      }
-    }
-
-    @Override
-    public ListenableScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
-      Duration duration = Duration.ofNanos(unit.toNanos(delay));
-      SettableFuture<Void> future = SettableFuture.create();
-      scheduledTasks.add(new ScheduledTask(command, duration, future));
-      return new ManualScheduledFuture(future, duration);
-    }
-
-    @Override
-    public <V> ListenableScheduledFuture<V> schedule(
-        Callable<V> callable, long delay, TimeUnit unit) {
-      throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public ListenableScheduledFuture<?> scheduleAtFixedRate(
-        Runnable command, long initialDelay, long period, TimeUnit unit) {
-      throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public ListenableScheduledFuture<?> scheduleWithFixedDelay(
-        Runnable command, long initialDelay, long delay, TimeUnit unit) {
-      throw new UnsupportedOperationException();
-    }
-  }
-
-  private static final class ManualScheduledFuture
-      extends ForwardingListenableFuture.SimpleForwardingListenableFuture<Void>
-      implements ListenableScheduledFuture<Void> {
-    private final Duration delay;
-
-    ManualScheduledFuture(SettableFuture<Void> delegate, Duration delay) {
-      super(delegate);
-      this.delay = delay;
-    }
-
-    @Override
-    public long getDelay(TimeUnit unit) {
-      return unit.convert(delay);
-    }
-
-    @Override
-    public int compareTo(Delayed other) {
-      return Long.compare(getDelay(NANOSECONDS), other.getDelay(NANOSECONDS));
     }
   }
 }

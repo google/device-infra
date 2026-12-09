@@ -21,6 +21,7 @@ import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
+import static com.google.devtools.mobileharness.fe.v6.service.util.FutureAdapters.toListenableFuture;
 import static java.util.Comparator.comparingInt;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 
@@ -33,7 +34,6 @@ import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
-import com.google.common.util.concurrent.SettableFuture;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.query.proto.FilterProto.DeviceFilter;
 import com.google.devtools.mobileharness.api.query.proto.FilterProto.DeviceFilter.DeviceMatchCondition;
@@ -68,7 +68,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
@@ -406,22 +405,6 @@ public final class GetDimensionValueSuggestionsHandler {
           }
         },
         directExecutor());
-    return result;
-  }
-
-  /** Adapts a cache future, failing with the cause of a wrapping {@link CompletionException}. */
-  @SuppressWarnings("FutureReturnValueIgnored") // The callback relays the outcome to `result`.
-  private static <T> ListenableFuture<T> toListenableFuture(CompletableFuture<T> future) {
-    SettableFuture<T> result = SettableFuture.create();
-    future.whenComplete((value, error) -> {
-      if (error == null) {
-        result.set(value);
-      } else if (error instanceof CompletionException && error.getCause() != null) {
-        result.setException(error.getCause());
-      } else {
-        result.setException(error);
-      }
-    });
     return result;
   }
 }
