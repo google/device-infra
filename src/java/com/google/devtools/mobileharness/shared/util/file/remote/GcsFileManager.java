@@ -89,6 +89,34 @@ public class GcsFileManager {
     NOT_COPIED,
   }
 
+  /** What {@link #uploadFromStream} did. */
+  public enum StreamUploadOutcome {
+    /** The source bytes were streamed directly to the object. */
+    UPLOADED,
+    /**
+     * The object was already fresh once other transfers of it finished, so nothing was streamed.
+     */
+    REUSED,
+    /**
+     * The source was not eligible for streaming, so the caller should fall back to normal upload.
+     */
+    NOT_UPLOADED,
+  }
+
+  /** Resolved source ready to be streamed to GCS by {@link #uploadFromStream}. */
+  public record PreparedStreamSource(
+      String sourceInfo, long fileSize, GcsUtil.RangeStreamOpener opener) {}
+
+  /** Resolves a streamable source once the transfer lock confirms the destination is not fresh. */
+  @FunctionalInterface
+  public interface StreamSourcePreparer {
+    /**
+     * Returns the streamable source, or empty if the source is ineligible and the caller should
+     * fall back to normal staging.
+     */
+    Optional<PreparedStreamSource> prepare() throws MobileHarnessException, InterruptedException;
+  }
+
   /**
    * Whether a transfer queries GCS for a fresh destination object when it acquires the transfer
    * lock without waiting for another thread.
@@ -623,6 +651,52 @@ public class GcsFileManager {
       }
       logger.atInfo().log("Did not copy %s to %s on the server: %s", source, gcsFile, result);
       return ServerCopyOutcome.NOT_COPIED;
+    } finally {
+      releaseTransferLock(gcsFile, lock);
+    }
+  }
+
+  /**
+   * Streams bytes from {@code sourcePreparer} directly into {@code gcsFile} without writing them to
+   * local disk. Shares the per-object transfer lock with {@link #uploadFile} and {@link
+   * #copyFromGcs} so concurrent transfers of the same object deduplicate cleanly.
+   *
+   * <p>{@code sourcePreparer} runs only after the lock is held and {@code gcsFile} is still not
+   * fresh, avoiding remote metadata queries on contended cache hits.
+   */
+  public StreamUploadOutcome uploadFromStream(
+      Path gcsFile,
+      FreshnessCheck freshnessCheck,
+      int maxConcurrentShards,
+      Executor shardExecutor,
+      StreamSourcePreparer sourcePreparer)
+      throws MobileHarnessException, InterruptedException {
+    TransferLock lock = acquireTransferLock(gcsFile);
+    try {
+      if (isFreshUnderTransferLock(gcsFile, lock, freshnessCheck)) {
+        return StreamUploadOutcome.REUSED;
+      }
+      Optional<PreparedStreamSource> prepared = sourcePreparer.prepare();
+      if (prepared.isEmpty()) {
+        return StreamUploadOutcome.NOT_UPLOADED;
+      }
+      PreparedStreamSource source = prepared.get();
+      if (uploadShardSize.isPresent()) {
+        gcsUtil.copyStreamToCloudInParallel(
+            source.sourceInfo(),
+            source.fileSize(),
+            source.opener(),
+            gcsFile,
+            uploadShardSize.get(),
+            maxConcurrentShards,
+            shardExecutor,
+            FILE_CONTENT_TYPE);
+      } else {
+        gcsUtil.copyStreamToCloud(
+            source.sourceInfo(), source.fileSize(), source.opener(), gcsFile, FILE_CONTENT_TYPE);
+      }
+      freshnessCache.recordFresh(gcsFile);
+      return StreamUploadOutcome.UPLOADED;
     } finally {
       releaseTransferLock(gcsFile, lock);
     }

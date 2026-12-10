@@ -16,6 +16,7 @@
 
 package com.google.devtools.mobileharness.shared.util.file.remote;
 
+import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -65,7 +66,11 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nullable;
 
 /** Utility class for operating with files using Google Cloud Storage. */
@@ -78,6 +83,46 @@ public abstract class GcsUtil {
    * https://cloud.google.com/storage/docs/gsutil/commands/compose}.
    */
   protected static final int MAX_SHARD_COUNT = 32;
+
+  /** Largest shard size used when auto-sizing a file to fit {@link #MAX_SHARD_COUNT} shards. */
+  private static final long MAX_AUTO_SHARD_SIZE_BYTES = 2000L << 20;
+
+  /** Receives a content stream of an exact byte length to upload to a GCS object or shard. */
+  @FunctionalInterface
+  public interface StreamSink {
+    void accept(InputStream stream, long length) throws MobileHarnessException;
+  }
+
+  /** Opens a source stream (full object or byte range) and passes it to a {@link StreamSink}. */
+  @FunctionalInterface
+  public interface RangeStreamOpener {
+    /**
+     * Opens the byte range {@code [offset, offset + length)} of a {@code totalLength}-byte source
+     * and passes its {@link InputStream} to {@code sink}.
+     *
+     * <p>When {@code offset == 0 && length == totalLength}, the implementation may open a full
+     * stream without a byte-range header. Implementations must be safe to call concurrently for
+     * disjoint ranges and repeatedly on retry, and must propagate {@link MobileHarnessException}
+     * thrown by {@code sink} unchanged unless replacing it with a source read error so GCS retry
+     * logic only retries genuine GCS sink failures.
+     */
+    void openRange(long offset, long length, long totalLength, StreamSink sink)
+        throws MobileHarnessException, InterruptedException;
+  }
+
+  /** Carries a non-GCS {@link RangeStreamOpener} failure past GCS quota/network retry logic. */
+  private static final class OpenerFailureException extends RuntimeException {
+    private final MobileHarnessException cause;
+
+    OpenerFailureException(MobileHarnessException cause) {
+      super(cause);
+      this.cause = cause;
+    }
+
+    MobileHarnessException cause() {
+      return cause;
+    }
+  }
 
   /** Maximum attempts while meet network issue. */
   protected static final int MAX_ATTEMPTS = 5;
@@ -1076,15 +1121,343 @@ public abstract class GcsUtil {
     }
   }
 
-  // Interrupts shard upload tasks submitted by copyFileToCloudInParallel on failure or abort.
+  /**
+   * Streams {@code fileSize} bytes from {@code opener} to Google Cloud Storage object {@code
+   * gcsFile} in a single stream.
+   */
+  public void copyStreamToCloud(
+      String sourceInfo, long fileSize, RangeStreamOpener opener, Path gcsFile, String contentType)
+      throws MobileHarnessException, InterruptedException {
+    MobileHarnessExceptions.check(
+        fileSize > 0,
+        BasicErrorId.GCS_ILLEGAL_SIZE,
+        () -> "size " + fileSize + " must be positive.");
+    uploadRangeStream(
+        sourceInfo, /* offset= */ 0L, fileSize, fileSize, opener, gcsFile, contentType);
+  }
+
+  /**
+   * Streams {@code fileSize} bytes from {@code opener} to Google Cloud Storage object {@code
+   * gcsFile} in shards of up to {@code shardSize} bytes, uploading at most {@code
+   * maxConcurrentShards} shards at once on {@code executor} and composing them into {@code
+   * gcsFile}.
+   */
+  // TODO: Consolidate copyFileToCloudInParallel onto copyStreamToCloudInParallel
+  // with a local-file RangeStreamOpener once direct streaming stabilizes.
+  @SuppressWarnings("Interruption")
+  public void copyStreamToCloudInParallel(
+      String sourceInfo,
+      long fileSize,
+      RangeStreamOpener opener,
+      Path gcsFile,
+      long shardSize,
+      int maxConcurrentShards,
+      Executor executor,
+      String contentType)
+      throws MobileHarnessException, InterruptedException {
+    MobileHarnessExceptions.check(
+        fileSize > 0,
+        BasicErrorId.GCS_ILLEGAL_SIZE,
+        () -> "size " + fileSize + " must be positive.");
+    checkArgument(
+        maxConcurrentShards > 0, "maxConcurrentShards must be positive: %s", maxConcurrentShards);
+    if (Thread.interrupted()) {
+      throw new InterruptedException("Interrupted before streaming " + sourceInfo);
+    }
+    if (shardSize <= 0) {
+      logger.atWarning().log(
+          "The shard size %s should be positive. Streaming with a single stream", shardSize);
+      uploadRangeStream(
+          sourceInfo, /* offset= */ 0L, fileSize, fileSize, opener, gcsFile, contentType);
+      return;
+    }
+    if (fileSize <= shardSize) {
+      uploadRangeStream(
+          sourceInfo, /* offset= */ 0L, fileSize, fileSize, opener, gcsFile, contentType);
+      return;
+    }
+
+    long shardCountLong = (fileSize - 1) / shardSize + 1;
+    if (shardCountLong > MAX_SHARD_COUNT) {
+      long adjustedShardSize = (fileSize - 1) / MAX_SHARD_COUNT + 1;
+      if (adjustedShardSize <= MAX_AUTO_SHARD_SIZE_BYTES) {
+        logger.atWarning().log(
+            "Shard count %s is larger than requirements, increasing the shard size to %s",
+            shardCountLong, adjustedShardSize);
+        shardSize = adjustedShardSize;
+        shardCountLong = (fileSize - 1) / shardSize + 1;
+      } else {
+        throw new MobileHarnessException(
+            BasicErrorId.GCS_UPLOAD_FILE_ERROR,
+            String.format(
+                "File size %s is too large, please try to reduce the file size", fileSize));
+      }
+    }
+    int shardCount = (int) shardCountLong;
+    logger.atInfo().log(
+        "Streaming %s (%d bytes) to gs://%s/%s in %d shards (max %d concurrent)",
+        sourceInfo,
+        fileSize,
+        storageParams.bucketName,
+        gcsFile,
+        shardCount,
+        Math.min(maxConcurrentShards, shardCount));
+    Instant startTime = currentTime();
+    String gcsShardNamePrefix =
+        String.format(".%s.%s", gcsFile.getFileName(), Long.toUnsignedString(random.nextLong()));
+
+    List<Path> gcsShards = new ArrayList<>(shardCount);
+    for (int i = 0; i < shardCount; i++) {
+      gcsShards.add(gcsFile.resolveSibling(String.format("%s.%s", gcsShardNamePrefix, i)));
+    }
+    List<Future<Void>> submittedFutures = new ArrayList<>(shardCount);
+    Set<Path> startedShards = ConcurrentHashMap.newKeySet();
+    AtomicBoolean cancelled = new AtomicBoolean();
+    ExecutorCompletionService<Void> completionService = new ExecutorCompletionService<>(executor);
+    boolean shardsUploaded = false;
+    try {
+      int nextShardToSubmit = 0;
+      int initialBatch = Math.min(maxConcurrentShards, shardCount);
+      while (nextShardToSubmit < initialBatch) {
+        submittedFutures.add(
+            submitStreamShard(
+                completionService,
+                sourceInfo,
+                fileSize,
+                shardSize,
+                shardCount,
+                nextShardToSubmit,
+                gcsShards.get(nextShardToSubmit),
+                opener,
+                startedShards,
+                cancelled));
+        nextShardToSubmit++;
+      }
+
+      for (int completed = 0; completed < shardCount; completed++) {
+        Future<Void> finished = completionService.take();
+        finished.get();
+        if (nextShardToSubmit < shardCount) {
+          submittedFutures.add(
+              submitStreamShard(
+                  completionService,
+                  sourceInfo,
+                  fileSize,
+                  shardSize,
+                  shardCount,
+                  nextShardToSubmit,
+                  gcsShards.get(nextShardToSubmit),
+                  opener,
+                  startedShards,
+                  cancelled));
+          nextShardToSubmit++;
+        }
+      }
+      shardsUploaded = true;
+
+      compose(gcsFile, true, gcsShards, contentType);
+      logger.atInfo().log(
+          "Streamed %s to gs://%s/%s in %d shards in %s",
+          sourceInfo,
+          storageParams.bucketName,
+          gcsFile,
+          shardCount,
+          Duration.between(startTime, currentTime()));
+    } catch (InterruptedException e) {
+      if (!shardsUploaded) {
+        cancelAndCleanupShards(submittedFutures, gcsShards, startedShards, cancelled);
+      }
+      throw e;
+    } catch (ExecutionException e) {
+      if (!shardsUploaded) {
+        cancelAndCleanupShards(submittedFutures, gcsShards, startedShards, cancelled);
+      }
+      if (e.getCause() instanceof Error) {
+        throw (Error) e.getCause();
+      }
+      if (e.getCause() instanceof InterruptedException) {
+        throw (InterruptedException) e.getCause();
+      }
+      if (e.getCause() instanceof MobileHarnessException) {
+        MobileHarnessException mhe = (MobileHarnessException) e.getCause();
+        throw new MobileHarnessException(
+            mhe.getErrorId(),
+            String.format(
+                "Failed to stream %s to GCS file gs://%s/%s in %d shards after %s",
+                sourceInfo,
+                storageParams.bucketName,
+                gcsFile,
+                shardCount,
+                Duration.between(startTime, currentTime())),
+            mhe);
+      }
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_UPLOAD_FILE_ERROR,
+          String.format(
+              "Failed to stream %s to GCS file gs://%s/%s in %d shards after %s",
+              sourceInfo,
+              storageParams.bucketName,
+              gcsFile,
+              shardCount,
+              Duration.between(startTime, currentTime())),
+          e.getCause());
+    } catch (MobileHarnessException | RuntimeException e) {
+      if (!shardsUploaded) {
+        cancelAndCleanupShards(submittedFutures, gcsShards, startedShards, cancelled);
+      }
+      throw new MobileHarnessException(
+          e instanceof MobileHarnessException mobileHarnessException
+              ? mobileHarnessException.getErrorId()
+              : BasicErrorId.GCS_UPLOAD_FILE_ERROR,
+          String.format(
+              "Failed to stream %s to GCS file gs://%s/%s in %d shards after %s",
+              sourceInfo,
+              storageParams.bucketName,
+              gcsFile,
+              shardCount,
+              Duration.between(startTime, currentTime())),
+          e);
+    } catch (Error e) {
+      if (!shardsUploaded) {
+        cancelAndCleanupShards(submittedFutures, gcsShards, startedShards, cancelled);
+      }
+      throw e;
+    }
+  }
+
+  private Future<Void> submitStreamShard(
+      ExecutorCompletionService<Void> completionService,
+      String sourceInfo,
+      long fileSize,
+      long shardSize,
+      int shardCount,
+      int shardIndex,
+      Path gcsShard,
+      RangeStreamOpener opener,
+      Set<Path> startedShards,
+      AtomicBoolean cancelled) {
+    long from = (long) shardIndex * shardSize;
+    long size = shardIndex < shardCount - 1 ? shardSize : fileSize - from;
+    return completionService.submit(() -> {
+      if (cancelled.get()) {
+        return null;
+      }
+      if (Thread.interrupted()) {
+        throw new InterruptedException("Interrupted before streaming shard " + gcsShard);
+      }
+      startedShards.add(gcsShard);
+      boolean interrupted = false;
+      try {
+        if (cancelled.get()) {
+          return null;
+        }
+        uploadRangeStream(
+            sourceInfo, from, size, fileSize, opener, gcsShard, /* contentType= */ null);
+      } catch (InterruptedException e) {
+        interrupted = true;
+        throw e;
+      } finally {
+        // Blocking I/O in uploadRangeStream may finish after cancellation interrupts the worker
+        // thread, so clean up any shard finalized late.
+        if (cancelled.get() || interrupted || Thread.currentThread().isInterrupted()) {
+          tryDeleteCloudFile(gcsShard);
+        }
+      }
+      return null;
+    });
+  }
+
+  private void uploadRangeStream(
+      String sourceInfo,
+      long offset,
+      long length,
+      long totalLength,
+      RangeStreamOpener opener,
+      Path gcsFile,
+      @Nullable String contentType)
+      throws MobileHarnessException, InterruptedException {
+    String rangeInfo =
+        offset == 0 && length == totalLength
+            ? String.format("%s to gs://%s/%s", sourceInfo, storageParams.bucketName, gcsFile)
+            : String.format(
+                "%s [%d, %d) to gs://%s/%s",
+                sourceInfo, offset, offset + length, storageParams.bucketName, gcsFile);
+    Instant startTime = currentTime();
+    logger.atInfo().log("Streaming %s", rangeInfo);
+    try {
+      retryIfMeetQuotaOrNetworkIssue(
+          () -> {
+            AtomicReference<MobileHarnessException> sinkFailure = new AtomicReference<>();
+            AtomicBoolean sinkCompleted = new AtomicBoolean(false);
+            try {
+              opener.openRange(
+                  offset,
+                  length,
+                  totalLength,
+                  (in, streamLength) -> {
+                    sinkFailure.set(null);
+                    StorageObject metadata = new StorageObject().setName(gcsFile.toString());
+                    if (contentType != null) {
+                      metadata.setContentType(contentType);
+                    }
+                    InputStreamContent contentStream =
+                        new InputStreamContent(
+                            contentType != null ? contentType : "text/plain", in);
+                    contentStream.setLength(streamLength);
+                    try {
+                      copyContentStreamToCloud(contentStream, metadata);
+                    } catch (MobileHarnessException e) {
+                      sinkFailure.set(e);
+                      throw e;
+                    }
+                    sinkCompleted.set(true);
+                  });
+            } catch (MobileHarnessException e) {
+              // Only retry genuine GCS sink failures here; opener errors (such as signed-URL RPC
+              // quota or HTTP stream IOErrors) already applied their own retry policies and must
+              // preserve their original ErrorId.
+              MobileHarnessException recordedSinkFailure = sinkFailure.get();
+              if (!isOrCausedBy(e, recordedSinkFailure)) {
+                throw new OpenerFailureException(e);
+              }
+              throw recordedSinkFailure;
+            }
+            if (!sinkCompleted.get()) {
+              throw new OpenerFailureException(
+                  new MobileHarnessException(
+                      BasicErrorId.GCS_UPLOAD_FILE_ERROR,
+                      "Stream opener returned without writing " + rangeInfo));
+            }
+            return null;
+          },
+          "stream " + rangeInfo);
+    } catch (OpenerFailureException e) {
+      throw e.cause();
+    }
+    logger.atInfo().log("Streamed %s in %s", rangeInfo, Duration.between(startTime, currentTime()));
+  }
+
+  private static boolean isOrCausedBy(Throwable thrown, @Nullable Throwable target) {
+    if (target == null) {
+      return false;
+    }
+    for (Throwable current = thrown; current != null; current = current.getCause()) {
+      if (current.equals(target)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Interrupts shard upload tasks submitted by parallel upload methods on failure or abort.
   @SuppressWarnings("Interruption")
   private void cancelAndCleanupShards(
-      List<ListenableFuture<?>> results,
+      List<? extends Future<?>> results,
       List<Path> gcsShards,
       Set<Path> startedShards,
       AtomicBoolean cancelled) {
     cancelled.set(true);
-    for (ListenableFuture<?> res : results) {
+    for (Future<?> res : results) {
       res.cancel(true);
     }
     for (Path gcsShard : gcsShards) {
@@ -1269,7 +1642,7 @@ public abstract class GcsUtil {
   }
 
   interface GcsMethod<R> {
-    R call() throws MobileHarnessException;
+    R call() throws MobileHarnessException, InterruptedException;
   }
 
   /**
