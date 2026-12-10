@@ -73,12 +73,14 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigura
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsResponse.CandidateDimensionValue;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfigSection;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.TargetDimensionValues;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateError;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Fleet;
 import com.google.devtools.mobileharness.fe.v6.service.search.refresh.DimensionCatalogStore;
 import com.google.devtools.mobileharness.fe.v6.service.shared.auth.IamPermissionChecker;
+import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigResult;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigurationProvider;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.LabInfoProvider;
 import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
@@ -857,6 +859,85 @@ public final class BatchDimensionConfigHandlersTest {
   }
 
   @Test
+  public void getDimensionValueSuggestions_ats_targetDeviceLeavesItsOwnValuesOut()
+      throws Exception {
+    enterAtsMode();
+    fleet
+        .install()
+        .addDevice("dev0", "host1", Optional.of(poolConfig("dev0", "shared")))
+        .addDevice("dev1", "host1", Optional.of(poolConfig("dev1", "shared")))
+        .addDevice("dev2", "host1", Optional.of(poolConfig("dev2", "dedicated")))
+        .setFleetQueryResponse(fleetWithRequiredPools("shared", "shared", "dedicated"));
+
+    assertThat(
+            getDimensionValueSuggestionsHandler
+                .getDimensionValueSuggestions(
+                    POOL_SUGGESTIONS.toBuilder().setTargetDeviceId("dev2").build())
+                .get()
+                .getCandidateValuesList())
+        .containsExactly(candidate(2, 2, "shared"));
+    assertThat(
+            getDimensionValueSuggestionsHandler
+                .getDimensionValueSuggestions(
+                    POOL_SUGGESTIONS.toBuilder().setTargetDeviceId("dev0").build())
+                .get()
+                .getCandidateValuesList())
+        .containsExactly(candidate(1, 1, "dedicated"), candidate(2, 1, "shared"))
+        .inOrder();
+    assertThat(
+            getDimensionValueSuggestionsHandler
+                .getDimensionValueSuggestions(POOL_SUGGESTIONS)
+                .get()
+                .getCandidateValuesList())
+        .containsExactly(candidate(2, 2, "shared"), candidate(1, 1, "dedicated"))
+        .inOrder();
+  }
+
+  @Test
+  public void getDimensionValueSuggestions_internal_targetDeviceLeavesItsOwnValuesOut()
+      throws Exception {
+    fleet.install().setFleetQueryResponse(fleetWithRequiredPools("shared", "shared", "dedicated"));
+    when(configurationProvider.getDeviceConfig("dev2", SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(ConfigResult.available(Optional.of(poolConfig("dev2", "dedicated")))));
+
+    assertThat(
+            getDimensionValueSuggestionsHandler
+                .getDimensionValueSuggestions(
+                    POOL_SUGGESTIONS.toBuilder().setTargetDeviceId("dev2").build())
+                .get()
+                .getCandidateValuesList())
+        .containsExactly(candidate(2, 2, "shared"));
+  }
+
+  @Test
+  public void getDimensionValueSuggestions_internal_invalidOrFailingTargetDevice_returnsUnfiltered()
+      throws Exception {
+    fleet.install().setFleetQueryResponse(fleetWithRequiredPools("shared", "shared", "dedicated"));
+    when(configurationProvider.getDeviceConfig("dev-err", SELF_UNIVERSE))
+        .thenReturn(immediateFailedFuture(new IllegalStateException("backend unavailable")));
+
+    assertThat(
+            getDimensionValueSuggestionsHandler
+                .getDimensionValueSuggestions(
+                    POOL_SUGGESTIONS.toBuilder().setTargetDeviceId("invalid device id").build())
+                .get()
+                .getCandidateValuesList())
+        .containsExactly(candidate(2, 2, "shared"), candidate(1, 1, "dedicated"))
+        .inOrder();
+    verify(configurationProvider, never()).getDeviceConfig(eq("invalid device id"), any());
+
+    assertThat(
+            getDimensionValueSuggestionsHandler
+                .getDimensionValueSuggestions(
+                    POOL_SUGGESTIONS.toBuilder().setTargetDeviceId("dev-err").build())
+                .get()
+                .getCandidateValuesList())
+        .containsExactly(candidate(2, 2, "shared"), candidate(1, 1, "dedicated"))
+        .inOrder();
+  }
+
+  @Test
   public void getDimensionValueSuggestions_internal_servesRepeatedRequestsFromCache()
       throws Exception {
     fleet.install().setFleetQueryResponse(fleetWithRequiredPools("shared", "shared", "dedicated"));
@@ -1471,6 +1552,15 @@ public final class BatchDimensionConfigHandlersTest {
 
   private static DeviceTarget target(String deviceId, String hostName) {
     return DeviceTarget.newBuilder().setDeviceId(deviceId).setHostName(hostName).build();
+  }
+
+  private static CandidateDimensionValue candidate(
+      int deviceCount, int usedOnOtherDevicesCount, String... values) {
+    return CandidateDimensionValue.newBuilder()
+        .addAllValues(ImmutableList.copyOf(values))
+        .setDeviceCount(deviceCount)
+        .setUsedOnOtherDevicesCount(usedOnOtherDevicesCount)
+        .build();
   }
 
   private static DeviceConfig poolConfig(String deviceId, String poolValue) {

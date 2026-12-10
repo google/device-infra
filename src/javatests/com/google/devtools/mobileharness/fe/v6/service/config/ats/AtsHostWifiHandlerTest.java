@@ -1,0 +1,535 @@
+/*
+ * Copyright 2022 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.google.devtools.mobileharness.fe.v6.service.config.ats;
+
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
+import static com.google.common.util.concurrent.Futures.immediateVoidFuture;
+import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorService;
+import static org.junit.Assert.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
+import com.google.devtools.mobileharness.api.model.proto.Lab.LabLocator;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabData;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabInfo;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult.LabView;
+import com.google.devtools.mobileharness.fe.v6.service.config.handlers.FakeBatchFleet;
+import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigPusherHelper;
+import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapability;
+import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
+import com.google.devtools.mobileharness.fe.v6.service.config.util.NoOpConfigPusherHelper;
+import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetHostWifiConfigsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetHostWifiConfigsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateHostWifiConfigsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateHostWifiConfigsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.CandidateHostWifi;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ClearDeviceWifi;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceWifi;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostWifiConfigRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostWifiConfigResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostWifiGroup;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchHostWifiConfigUpdateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchHostWifiConfigUpdateResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ReadOnlyHost;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.TargetDeviceWifi;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostWifiConfigRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostWifiConfigResponse;
+import com.google.devtools.mobileharness.fe.v6.service.shared.auth.IamPermissionChecker;
+import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigurationProvider;
+import com.google.devtools.mobileharness.fe.v6.service.shared.providers.LabInfoProvider;
+import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
+import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoResponse;
+import com.google.inject.Guice;
+import com.google.inject.testing.fieldbinder.Bind;
+import com.google.inject.testing.fieldbinder.BoundFieldModule;
+import io.grpc.Status;
+import java.util.Arrays;
+import java.util.concurrent.ExecutionException;
+import javax.inject.Inject;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.function.ThrowingRunnable;
+import org.junit.runner.RunWith;
+import org.junit.runners.JUnit4;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.MockitoJUnit;
+import org.mockito.junit.MockitoRule;
+
+@RunWith(JUnit4.class)
+public final class AtsHostWifiHandlerTest {
+
+  private static final DeviceWifi LAB_A =
+      DeviceWifi.newBuilder().setSsid("LabA").setPsk("p1").build();
+  private static final DeviceWifi LAB_B =
+      DeviceWifi.newBuilder().setSsid("LabB").setScanSsid(true).build();
+
+  @Rule public final MockitoRule mocks = MockitoJUnit.rule();
+
+  @Bind @Mock private LabInfoProvider labInfoProvider;
+  @Bind @Mock private ConfigurationProvider configurationProvider;
+  @Bind @Mock private ConfigServiceCapabilityFactory configServiceCapabilityFactory;
+  @Bind @Mock private IamPermissionChecker iamPermissionChecker;
+  @Mock private ConfigServiceCapability configServiceCapability;
+
+  @Bind private final ConfigPusherHelper configPusherHelper = new NoOpConfigPusherHelper();
+  @Bind private final ListeningExecutorService executor = newDirectExecutorService();
+
+  @Inject private AtsHostWifiHandler handler;
+
+  private FakeBatchFleet fleet;
+
+  @Before
+  public void setUp() {
+    when(configServiceCapabilityFactory.create(any(UniverseScope.class)))
+        .thenReturn(configServiceCapability);
+    when(configurationProvider.updateLabConfig(any(), any(), eq(UniverseScope.SELF)))
+        .thenReturn(immediateVoidFuture());
+
+    fleet =
+        new FakeBatchFleet(
+                labInfoProvider, configurationProvider, iamPermissionChecker, UniverseScope.SELF)
+            .install();
+
+    Guice.createInjector(BoundFieldModule.of(this)).injectMembers(this);
+  }
+
+  @Test
+  public void getHostWifiConfig_returnsCurrentWifiAndNetworksOnOtherHosts() throws Exception {
+    fleet.setFleetQueryResponse(
+        labViewResponse("host-1", "host-2", "host-3", "host-4", "host-fail"));
+    fleet.setLabConfig("host-1", labConfigWithWifi("host-1", LAB_A));
+    fleet.setLabConfig("host-2", labConfigWithWifi("host-2", LAB_A));
+    fleet.setLabConfig("host-3", labConfigWithWifi("host-3", LAB_B));
+    // host-4 has only the legacy default_device_config.default_wifi, not LabConfig.wifi_config.
+    fleet.setLabConfig(
+        "host-4",
+        LabConfig.newBuilder()
+            .setHostName("host-4")
+            .setDefaultDeviceConfig(
+                BasicDeviceConfig.newBuilder()
+                    .setDefaultWifi(WifiConfig.newBuilder().setSsid("LegacyOnly")))
+            .build());
+    fleet.failLabConfig("host-fail");
+
+    GetHostWifiConfigResponse host1 =
+        handler
+            .getHostWifiConfig(GetHostWifiConfigRequest.newBuilder().setHostName("host-1").build())
+            .get();
+    assertThat(host1)
+        .isEqualTo(
+            GetHostWifiConfigResponse.newBuilder()
+                .setHostName("host-1")
+                .setCurrentWifi(LAB_A)
+                .setEditable(true)
+                .addCandidateWifis(candidate(LAB_A, 1))
+                .addCandidateWifis(candidate(LAB_B, 1))
+                .build());
+
+    GetHostWifiConfigResponse host4 =
+        handler
+            .getHostWifiConfig(
+                GetHostWifiConfigRequest.newBuilder().setHostName(" host-4 ").build())
+            .get();
+    assertThat(host4.getCurrentWifi()).isEqualTo(DeviceWifi.getDefaultInstance());
+    assertThat(host4.getEditable()).isTrue();
+    assertThat(host4.getCandidateWifisList())
+        .containsExactly(candidate(LAB_A, 2), candidate(LAB_B, 1))
+        .inOrder();
+
+    GetHostWifiConfigResponse failed =
+        handler
+            .getHostWifiConfig(
+                GetHostWifiConfigRequest.newBuilder().setHostName("host-fail").build())
+            .get();
+    assertThat(failed.getEditable()).isFalse();
+    assertThat(failed.getReadOnlyReason()).isEqualTo("Failed to load host configuration");
+  }
+
+  @Test
+  public void getHostWifiConfig_unknownOrEmptyHostOrUnavailableService_fails() {
+    fleet.setFleetQueryResponse(labViewResponse("host-1"));
+
+    assertCode(
+        Status.Code.NOT_FOUND,
+        () ->
+            handler
+                .getHostWifiConfig(
+                    GetHostWifiConfigRequest.newBuilder().setHostName("host-missing").build())
+                .get());
+    assertCode(
+        Status.Code.INVALID_ARGUMENT,
+        () -> handler.getHostWifiConfig(GetHostWifiConfigRequest.getDefaultInstance()).get());
+
+    doThrow(new UnsupportedOperationException("Config unavailable"))
+        .when(configServiceCapability)
+        .checkConfigServiceAvailability();
+    assertCode(
+        Status.Code.FAILED_PRECONDITION,
+        () ->
+            handler
+                .getHostWifiConfig(
+                    GetHostWifiConfigRequest.newBuilder().setHostName("host-1").build())
+                .get());
+  }
+
+  @Test
+  public void batchGetHostWifiConfigs_groupsSelectedHostsAndListsNetworksOutsideSelection()
+      throws Exception {
+    fleet.setFleetQueryResponse(labViewResponse("host-1", "host-2", "host-3", "host-4", "host-5"));
+    fleet.setLabConfig("host-1", labConfigWithWifi("host-1", LAB_A));
+    fleet.setLabConfig("host-2", LabConfig.newBuilder().setHostName("host-2").build());
+    fleet.setLabConfig("host-3", labConfigWithWifi("host-3", LAB_A));
+    fleet.setLabConfig("host-4", labConfigWithWifi("host-4", LAB_B));
+    fleet.failLabConfig("host-5");
+
+    BatchGetHostWifiConfigsResponse response =
+        handler
+            .batchGetHostWifiConfigs(
+                BatchGetHostWifiConfigsRequest.newBuilder()
+                    .addHostNames("host-2")
+                    .addHostNames("host-1")
+                    .addHostNames("host-3")
+                    .addHostNames("host-5")
+                    .addHostNames("host-missing")
+                    .addHostNames("host-1")
+                    .build())
+            .get();
+
+    assertThat(response.getGroupsList())
+        .containsExactly(
+            group(LAB_A, "host-1", "host-3"), group(DeviceWifi.getDefaultInstance(), "host-2"))
+        .inOrder();
+    assertThat(response.getReadOnlyHostsList())
+        .containsExactly(
+            readOnly("host-5", "Failed to load host configuration"),
+            readOnly("host-missing", "Host not found"))
+        .inOrder();
+    assertThat(response.getCandidateWifisList()).containsExactly(candidate(LAB_B, 1));
+  }
+
+  @Test
+  public void batchGetHostWifiConfigs_hostListUnavailable_marksHostsReadOnly() throws Exception {
+    fleet.failLabInfo();
+
+    BatchGetHostWifiConfigsResponse response =
+        handler
+            .batchGetHostWifiConfigs(
+                BatchGetHostWifiConfigsRequest.newBuilder().addHostNames("host-1").build())
+            .get();
+
+    assertThat(response.getGroupsList()).isEmpty();
+    assertThat(response.getReadOnlyHostsList())
+        .containsExactly(readOnly("host-1", "Failed to load host information"));
+    assertThat(response.getCandidateWifisList()).isEmpty();
+    assertThat(
+            handler
+                .batchGetHostWifiConfigs(BatchGetHostWifiConfigsRequest.getDefaultInstance())
+                .get())
+        .isEqualTo(BatchGetHostWifiConfigsResponse.getDefaultInstance());
+  }
+
+  @Test
+  public void previewBatchHostWifiConfigUpdate_groupsChangingHostsByCurrentWifi() throws Exception {
+    fleet.setFleetQueryResponse(labViewResponse("host-1", "host-2", "host-3", "host-4", "host-5"));
+    fleet.setLabConfig("host-1", labConfigWithWifi("host-1", LAB_A));
+    fleet.setLabConfig("host-2", LabConfig.newBuilder().setHostName("host-2").build());
+    fleet.setLabConfig("host-3", labConfigWithWifi("host-3", LAB_A));
+    fleet.setLabConfig("host-4", labConfigWithWifi("host-4", LAB_B));
+    fleet.failLabConfig("host-5");
+
+    PreviewBatchHostWifiConfigUpdateResponse setLabA =
+        handler
+            .previewBatchHostWifiConfigUpdate(
+                PreviewBatchHostWifiConfigUpdateRequest.newBuilder()
+                    .addHostNames("host-1")
+                    .addHostNames("host-2")
+                    .addHostNames("host-3")
+                    .addHostNames("host-4")
+                    .addHostNames("host-5")
+                    .setTarget(TargetDeviceWifi.newBuilder().setWifi(LAB_A))
+                    .build())
+            .get();
+    assertThat(setLabA)
+        .isEqualTo(
+            PreviewBatchHostWifiConfigUpdateResponse.newBuilder()
+                .addGroups(group(DeviceWifi.getDefaultInstance(), "host-2"))
+                .addGroups(group(LAB_B, "host-4"))
+                .setAlreadyMatchesCount(2)
+                .addReadOnlyHosts(readOnly("host-5", "Failed to load host configuration"))
+                .build());
+
+    PreviewBatchHostWifiConfigUpdateResponse clear =
+        handler
+            .previewBatchHostWifiConfigUpdate(
+                PreviewBatchHostWifiConfigUpdateRequest.newBuilder()
+                    .addHostNames("host-1")
+                    .addHostNames("host-2")
+                    .addHostNames("host-3")
+                    .setTarget(
+                        TargetDeviceWifi.newBuilder()
+                            .setClearWifi(ClearDeviceWifi.getDefaultInstance()))
+                    .build())
+            .get();
+    assertThat(clear.getGroupsList()).containsExactly(group(LAB_A, "host-1", "host-3"));
+    assertThat(clear.getAlreadyMatchesCount()).isEqualTo(1);
+    assertThat(clear.getReadOnlyHostsList()).isEmpty();
+  }
+
+  @Test
+  // Verifies legacy default_wifi is preserved when updating LabConfig.wifi_config.
+  @SuppressWarnings("deprecation")
+  public void updateHostWifiConfig_setsAndClearsWifiWhilePreservingOtherFields() throws Exception {
+    fleet.setFleetQueryResponse(labViewResponse("host-1"));
+    LabConfig original =
+        LabConfig.newBuilder()
+            .setHostName("host-1")
+            .addOverTcpIp("10.0.0.1")
+            .setDefaultDeviceConfig(
+                BasicDeviceConfig.newBuilder()
+                    .setDefaultWifi(WifiConfig.newBuilder().setSsid("LegacyDeviceDefault")))
+            .build();
+    fleet.setLabConfig("host-1", original);
+    DeviceWifi newWifi =
+        DeviceWifi.newBuilder().setSsid("NewLabWifi").setPsk("secret").setScanSsid(true).build();
+
+    UpdateHostWifiConfigResponse setResponse =
+        handler
+            .updateHostWifiConfig(
+                UpdateHostWifiConfigRequest.newBuilder()
+                    .setHostName("host-1")
+                    .setTarget(
+                        TargetDeviceWifi.newBuilder()
+                            .setWifi(newWifi.toBuilder().setSsid(" NewLabWifi ")))
+                    .build())
+            .get();
+
+    assertThat(setResponse.getCurrentWifi()).isEqualTo(newWifi);
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq("host-1"), captor.capture(), eq(UniverseScope.SELF));
+    LabConfig written = captor.getValue();
+    assertThat(written.getOverTcpIpList()).containsExactly("10.0.0.1");
+    assertThat(written.getDefaultDeviceConfig().getDefaultWifi().getSsid())
+        .isEqualTo("LegacyDeviceDefault");
+    assertThat(written.getWifiConfig())
+        .isEqualTo(
+            WifiConfig.newBuilder()
+                .setSsid("NewLabWifi")
+                .setPsk("secret")
+                .setScanSsid(true)
+                .build());
+
+    fleet.setLabConfig("host-1", written);
+    UpdateHostWifiConfigResponse clearResponse =
+        handler
+            .updateHostWifiConfig(
+                UpdateHostWifiConfigRequest.newBuilder()
+                    .setHostName("host-1")
+                    .setTarget(
+                        TargetDeviceWifi.newBuilder()
+                            .setClearWifi(ClearDeviceWifi.getDefaultInstance()))
+                    .build())
+            .get();
+
+    assertThat(clearResponse.getCurrentWifi()).isEqualTo(DeviceWifi.getDefaultInstance());
+    ArgumentCaptor<LabConfig> clearCaptor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider, times(2))
+        .updateLabConfig(eq("host-1"), clearCaptor.capture(), eq(UniverseScope.SELF));
+    assertThat(clearCaptor.getValue().hasWifiConfig()).isFalse();
+    assertThat(clearCaptor.getValue().getOverTcpIpList()).containsExactly("10.0.0.1");
+  }
+
+  @Test
+  public void updateHostWifiConfig_readOnlyHostsAndWriteFailures_failTheRpc() {
+    fleet.setFleetQueryResponse(labViewResponse("host-1", "host-fail"));
+    fleet.setLabConfig("host-1", labConfigWithWifi("host-1", LAB_A));
+    fleet.failLabConfig("host-fail");
+    when(configurationProvider.updateLabConfig(eq("host-1"), any(), eq(UniverseScope.SELF)))
+        .thenReturn(immediateFailedFuture(new IllegalStateException("disk full")));
+    TargetDeviceWifi target = TargetDeviceWifi.newBuilder().setWifi(LAB_B).build();
+
+    assertCode(
+        Status.Code.NOT_FOUND,
+        () ->
+            handler
+                .updateHostWifiConfig(
+                    UpdateHostWifiConfigRequest.newBuilder()
+                        .setHostName("host-missing")
+                        .setTarget(target)
+                        .build())
+                .get());
+    assertCode(
+        Status.Code.INTERNAL,
+        () ->
+            handler
+                .updateHostWifiConfig(
+                    UpdateHostWifiConfigRequest.newBuilder()
+                        .setHostName("host-fail")
+                        .setTarget(target)
+                        .build())
+                .get());
+    ExecutionException writeFailure =
+        assertThrows(
+            ExecutionException.class,
+            () ->
+                handler
+                    .updateHostWifiConfig(
+                        UpdateHostWifiConfigRequest.newBuilder()
+                            .setHostName("host-1")
+                            .setTarget(target)
+                            .build())
+                    .get());
+    assertThat(writeFailure).hasCauseThat().hasMessageThat().isEqualTo("disk full");
+  }
+
+  @Test
+  public void batchUpdateHostWifiConfigs_returnsUpdatedHostsAndErrorsByHost() throws Exception {
+    fleet.setFleetQueryResponse(labViewResponse("host-1", "host-2"));
+    fleet.setLabConfig("host-1", LabConfig.newBuilder().setHostName("host-1").build());
+    fleet.setLabConfig("host-2", labConfigWithWifi("host-2", LAB_B));
+    when(configurationProvider.updateLabConfig(eq("host-2"), any(), eq(UniverseScope.SELF)))
+        .thenReturn(immediateFailedFuture(new IllegalStateException("disk full")));
+
+    BatchUpdateHostWifiConfigsResponse response =
+        handler
+            .batchUpdateHostWifiConfigs(
+                BatchUpdateHostWifiConfigsRequest.newBuilder()
+                    .addHostNames("host-1")
+                    .addHostNames("host-2")
+                    .addHostNames("unknown-host")
+                    .setTarget(TargetDeviceWifi.newBuilder().setWifi(LAB_A))
+                    .build())
+            .get();
+
+    assertThat(response.getUpdatedHostNamesList()).containsExactly("host-1");
+    assertThat(response.getErrorsMap().keySet()).containsExactly("unknown-host", "host-2");
+    assertThat(response.getErrorsMap().get("host-2").getMessage()).isEqualTo("disk full");
+    assertThat(response.getErrorsMap().get("unknown-host").getMessage())
+        .isEqualTo("Host not found");
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq("host-1"), captor.capture(), eq(UniverseScope.SELF));
+    assertThat(captor.getValue().getWifiConfig())
+        .isEqualTo(WifiConfig.newBuilder().setSsid("LabA").setPsk("p1").build());
+  }
+
+  @Test
+  public void hostWifiWrites_rejectUnsetOrBlankTargets() {
+    assertCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            handler
+                .batchUpdateHostWifiConfigs(
+                    BatchUpdateHostWifiConfigsRequest.newBuilder().addHostNames("host-1").build())
+                .get());
+    assertCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            handler
+                .batchUpdateHostWifiConfigs(
+                    BatchUpdateHostWifiConfigsRequest.newBuilder()
+                        .addHostNames("host-1")
+                        .setTarget(
+                            TargetDeviceWifi.newBuilder()
+                                .setWifi(DeviceWifi.newBuilder().setSsid("   ")))
+                        .build())
+                .get());
+    assertCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            handler
+                .previewBatchHostWifiConfigUpdate(
+                    PreviewBatchHostWifiConfigUpdateRequest.newBuilder()
+                        .addHostNames("host-1")
+                        .build())
+                .get());
+    assertCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            handler
+                .updateHostWifiConfig(
+                    UpdateHostWifiConfigRequest.newBuilder().setHostName("host-1").build())
+                .get());
+    verify(configurationProvider, never()).updateLabConfig(any(), any(), any());
+  }
+
+  private static void assertCode(Status.Code code, ThrowingRunnable runnable) {
+    ExecutionException thrown = assertThrows(ExecutionException.class, runnable);
+    assertThat(((FeServiceException) thrown.getCause()).getCode()).isEqualTo(code);
+  }
+
+  private static LabConfig labConfigWithWifi(String hostName, DeviceWifi wifi) {
+    return LabConfig.newBuilder()
+        .setHostName(hostName)
+        .setWifiConfig(
+            WifiConfig.newBuilder()
+                .setSsid(wifi.getSsid())
+                .setPsk(wifi.getPsk())
+                .setScanSsid(wifi.getScanSsid()))
+        .build();
+  }
+
+  private static CandidateHostWifi candidate(DeviceWifi wifi, int usedOnOtherHostsCount) {
+    return CandidateHostWifi.newBuilder()
+        .setWifi(wifi)
+        .setUsedOnOtherHostsCount(usedOnOtherHostsCount)
+        .build();
+  }
+
+  private static HostWifiGroup group(DeviceWifi currentWifi, String... hostNames) {
+    return HostWifiGroup.newBuilder()
+        .setCurrentWifi(currentWifi)
+        .addAllHostNames(Arrays.asList(hostNames))
+        .build();
+  }
+
+  /** A read-only host whose Wi-Fi is not set or could not be read. */
+  private static ReadOnlyHost readOnly(String hostName, String reason) {
+    return ReadOnlyHost.newBuilder()
+        .setHostName(hostName)
+        .setCurrentWifi(DeviceWifi.getDefaultInstance())
+        .setReadOnlyReason(reason)
+        .build();
+  }
+
+  private static GetLabInfoResponse labViewResponse(String... hostNames) {
+    LabView.Builder view = LabView.newBuilder();
+    for (String host : hostNames) {
+      view.addLabData(
+          LabData.newBuilder()
+              .setLabInfo(
+                  LabInfo.newBuilder().setLabLocator(LabLocator.newBuilder().setHostName(host))));
+    }
+    return GetLabInfoResponse.newBuilder()
+        .setLabQueryResult(LabQueryResult.newBuilder().setLabView(view))
+        .build();
+  }
+}
