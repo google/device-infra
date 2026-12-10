@@ -2609,7 +2609,7 @@ public abstract class AndroidRealDeviceDelegate {
 
     List<Integer> existingUsers = null;
     try {
-      existingUsers = androidUserUtil.listUsers(serial, sdkVersion);
+      existingUsers = androidUserUtil.listUsers(serial);
       if (existingUsers.size() == 1) {
         logger.atInfo().log(
             "Ignoring clear multi-user on device %s as it is already running single user", serial);

@@ -228,7 +228,6 @@ public class InstallApkStep implements InstallApkStepConstants {
                 disablePackages(
                     testInfo,
                     deviceId,
-                    deviceSdkVersion,
                     finalSpec.getPackagesToDisableBeforeInstallList(),
                     disabledPackageUsers);
                 for (PackageToInstall pkg : coordinator.getAllPackages()) {
@@ -263,14 +262,13 @@ public class InstallApkStep implements InstallApkStepConstants {
   private void disablePackages(
       TestInfo testInfo,
       String deviceId,
-      int deviceSdkVersion,
       List<String> packageNames,
       ListMultimap<String, Integer> disabledPackageUsers)
       throws MobileHarnessException, InterruptedException {
     if (packageNames.isEmpty()) {
       return;
     }
-    List<Integer> userIds = androidUserUtil.listUsers(deviceId, deviceSdkVersion);
+    List<Integer> userIds = androidUserUtil.listUsers(deviceId);
     for (String packageName : packageNames) {
       for (int userId : userIds) {
         UtilArgs utilArgs =

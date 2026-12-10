@@ -346,7 +346,7 @@ public class AndroidUserUtil {
    * @return list of user ids. There should be at least one, user 0, the primary user.
    * @throws MobileHarnessException if failed to list users.
    */
-  public List<Integer> listUsers(String serial, int unusedSdkVersion)
+  public List<Integer> listUsers(String serial)
       throws MobileHarnessException, InterruptedException {
     List<AndroidUserInfo> userInfoList = listUsersInfo(serial);
     List<Integer> results = new ArrayList<>();
@@ -483,7 +483,7 @@ public class AndroidUserUtil {
           "am start-user -w support require min api 29.");
     }
 
-    checkUserExistOnDevice(serial, sdkVersion, userId);
+    checkUserExistOnDevice(serial, userId);
 
     String output = "";
     Exception exception = null;
@@ -529,7 +529,7 @@ public class AndroidUserUtil {
           "Multi user support require min api 17.");
     }
 
-    checkUserExistOnDevice(serial, sdkVersion, userId);
+    checkUserExistOnDevice(serial, userId);
 
     Exception exception = null;
     String switchCommand =
@@ -627,9 +627,9 @@ public class AndroidUserUtil {
   }
 
   /** Helper function to check if a userId exist on device. */
-  private void checkUserExistOnDevice(String serial, int sdkVersion, int userId)
+  private void checkUserExistOnDevice(String serial, int userId)
       throws MobileHarnessException, InterruptedException {
-    List<Integer> userList = listUsers(serial, sdkVersion);
+    List<Integer> userList = listUsers(serial);
     if (!userList.contains(userId)) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_USER_UTIL_USER_NOT_EXIST,

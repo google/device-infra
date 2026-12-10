@@ -380,7 +380,7 @@ public class AndroidCleanAppsDecorator extends SetupOnlyDecorator implements And
     List<Integer> userIds = ImmutableList.of(0);
     if (deviceSdkVersion >= 17) {
       try {
-        List<Integer> users = androidUserUtil.listUsers(deviceId, deviceSdkVersion);
+        List<Integer> users = androidUserUtil.listUsers(deviceId);
         if (!users.isEmpty()) {
           userIds = users;
         }

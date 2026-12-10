@@ -255,7 +255,7 @@ public final class AndroidUserUtilTest {
   public void listUsers() throws Exception {
     mockListUser("0", "12");
 
-    assertThat(userUtil.listUsers(SERIAL, 17)).containsExactly(0, 12);
+    assertThat(userUtil.listUsers(SERIAL)).containsExactly(0, 12);
   }
 
   @Test
