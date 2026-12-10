@@ -212,18 +212,13 @@ public class AndroidUserUtil {
   }
 
   /**
-   * Creates work profile and return user id if success.
+   * Creates a work profile and returns its user id.
    *
-   * <p>Minimal API requires 21 for both root and non-root device. Root is not required.
+   * <p>Root is not required.
+   *
+   * @throws MobileHarnessException if failed to create the work profile.
    */
-  public int createWorkProfile(String serial, int sdkVersion)
-      throws MobileHarnessException, InterruptedException {
-    if (sdkVersion < AndroidVersion.LOLLIPOP.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
-          "pm create-user --profileOf requires API 21 or above");
-    }
-
+  public int createWorkProfile(String serial) throws MobileHarnessException, InterruptedException {
     try {
       return createUser(
           serial,

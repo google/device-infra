@@ -126,7 +126,7 @@ public final class AndroidUserUtilTest {
   public void createWorkProfile_success() throws Exception {
     mockCreateUserCommandOutput("Success: created user id 10");
 
-    int userId = userUtil.createWorkProfile(SERIAL, 21);
+    int userId = userUtil.createWorkProfile(SERIAL);
 
     assertThat(userId).isEqualTo(10);
     verify(adb)
@@ -139,17 +139,9 @@ public final class AndroidUserUtilTest {
     mockCreateUserCommandOutput("Error: couldn't create User.");
 
     assertThat(
-            assertThrows(MobileHarnessException.class, () -> userUtil.createWorkProfile(SERIAL, 21))
+            assertThrows(MobileHarnessException.class, () -> userUtil.createWorkProfile(SERIAL))
                 .getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_CREATE_WORK_PROFILE_ERROR);
-  }
-
-  @Test
-  public void createWorkProfile_belowApi21() throws Exception {
-    assertThat(
-            assertThrows(MobileHarnessException.class, () -> userUtil.createWorkProfile(SERIAL, 20))
-                .getErrorId())
-        .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT);
   }
 
   @Test
