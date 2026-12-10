@@ -696,6 +696,7 @@ public abstract class AndroidRealDeviceDelegate {
           brandNames.contains("google")
               || brandNames.contains("alps")
               || brandNames.contains("android")
+              || brandNames.contains("android_automotive_os")
               || brandNames.contains("androidxr")
               || brandNames.contains("qti")
               || brandNames.contains("exynos")
