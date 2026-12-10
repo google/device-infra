@@ -27,6 +27,8 @@ import com.google.errorprone.annotations.CheckReturnValue;
 import com.google.errorprone.annotations.CompileTimeConstant;
 import com.google.errorprone.annotations.FormatMethod;
 import com.google.errorprone.annotations.FormatString;
+import com.google.protobuf.DebugFormat;
+import com.google.protobuf.MessageOrBuilder;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.logging.Level;
@@ -185,13 +187,21 @@ public abstract class LogContext<Api extends LoggingApi<Api>, Data extends LogDa
 
   @FormatMethod
   private String formatMessage(@FormatString String message, Object... args) {
+    Object[] formattedArgs = new Object[args.length];
+    for (int i = 0; i < args.length; i++) {
+      Object arg = args[i];
+      formattedArgs[i] =
+          arg instanceof MessageOrBuilder messageOrBuilder
+              ? DebugFormat.multiline().toString(messageOrBuilder)
+              : arg;
+    }
     try {
-      return String.format(message, args);
+      return String.format(message, formattedArgs);
     } catch (RuntimeException e) {
       return "Logging error, message=<"
           + message
           + ">, args="
-          + Arrays.toString(args)
+          + Arrays.toString(formattedArgs)
           + ", error="
           + e;
     }
