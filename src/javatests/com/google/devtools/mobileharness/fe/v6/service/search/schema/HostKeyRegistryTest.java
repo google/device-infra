@@ -46,7 +46,7 @@ public final class HostKeyRegistryTest {
     assertThat(registry.getKey("host_config::wifi_ssid").get().isLongTail()).isFalse();
     assertThat(registry.getKey("host_config::wifi_ssid").get().isHostProperty()).isFalse();
     assertThat(registry.getKey("host_config::wifi_ssid").get().isHostField()).isTrue();
-    assertThat(registry.displayName("host_config::wifi_ssid")).hasValue("WiFi SSID");
+    assertThat(registry.displayName("host_config::wifi_ssid")).hasValue("Configured Wi-Fi SSID");
     assertThat(HostKeys.DEVICE_COUNT.isIntComparable()).isTrue();
     assertThat(HostKeys.HOST_NAME.isIntComparable()).isFalse();
     assertThat(registry.getKey("host_property::rack").get().isIntComparable()).isFalse();

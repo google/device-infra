@@ -97,7 +97,7 @@ public final class HostSearchConfigProviderTest {
     // Names present in the host index render their built-in display names.
     assertThat(defaults.get(0).getDisplayName()).isEqualTo("Host Name");
     assertThat(defaults.get(2).getDisplayName()).isEqualTo("Device Count");
-    assertThat(defaults.get(4).getDisplayName()).isEqualTo("WiFi SSID");
+    assertThat(defaults.get(4).getDisplayName()).isEqualTo("Configured Wi-Fi SSID");
   }
 
   @Test
