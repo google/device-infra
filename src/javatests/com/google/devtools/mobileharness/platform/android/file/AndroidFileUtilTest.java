@@ -833,8 +833,7 @@ public final class AndroidFileUtilTest {
 
   @Test
   public void md5() throws Exception {
-    int sdkVersion = 18;
-    when(adb.runShellWithRetry(SERIAL, AndroidFileUtil.ADB_SHELL_MD5 + " " + APK_PATH))
+    when(adb.runShellWithRetry(SERIAL, AndroidFileUtil.ADB_SHELL_MD5SUM + " " + APK_PATH))
         .thenReturn("9130e3195c42b557e8cf4b532bb92671 " + APK_PATH)
         .thenReturn("No such file or directory")
         .thenReturn("some other error message")
@@ -843,21 +842,16 @@ public final class AndroidFileUtilTest {
                 AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_FAILURE, "Error"));
 
     // Get md5 successfully.
-    assertThat(androidFileUtil.md5(SERIAL, sdkVersion, APK_PATH))
-        .isEqualTo("9130e3195c42b557e8cf4b532bb92671");
+    assertThat(androidFileUtil.md5(SERIAL, APK_PATH)).isEqualTo("9130e3195c42b557e8cf4b532bb92671");
     // Return empty string if APK_PATH doesn't exist.
-    assertThat(androidFileUtil.md5(SERIAL, sdkVersion, APK_PATH)).isEmpty();
+    assertThat(androidFileUtil.md5(SERIAL, APK_PATH)).isEmpty();
     // Throw exception.
     assertThat(
-            assertThrows(
-                    MobileHarnessException.class,
-                    () -> androidFileUtil.md5(SERIAL, sdkVersion, APK_PATH))
+            assertThrows(MobileHarnessException.class, () -> androidFileUtil.md5(SERIAL, APK_PATH))
                 .getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_FILE_UTIL_INVALID_MD5_OUTPUT);
     assertThat(
-            assertThrows(
-                    MobileHarnessException.class,
-                    () -> androidFileUtil.md5(SERIAL, sdkVersion, APK_PATH))
+            assertThrows(MobileHarnessException.class, () -> androidFileUtil.md5(SERIAL, APK_PATH))
                 .getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_FILE_UTIL_GET_FILE_MD5_ERROR);
   }

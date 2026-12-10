@@ -117,6 +117,8 @@ public class AndroidFileUtil {
       Pattern.compile(
           "^(?<fileOrDirAttr>[\\s\\S]{10})[\\s\\S]*\\d{2}:\\d{2}\\s+(?<fileOrDirName>[\\s\\S]*)");
 
+  private static final Pattern MD5_OUTPUT_PATTERN = Pattern.compile("^([0-9a-fA-F]{32}) .*");
+
   /** ADB shell command to make the file executable. */
   @VisibleForTesting static final String ADB_SHELL_MAKE_FILE_EXECUTABLE = "chmod 777 %s";
 
@@ -124,10 +126,7 @@ public class AndroidFileUtil {
   @VisibleForTesting
   static final String ADB_SHELL_MAKE_FILE_EXECUTABLE_READABLE_NON_WRITEABLE = "chmod 555 %s";
 
-  /** ADB shell for calculating md5 in device with (sdk >= 16 && sdk <= 22). */
-  @VisibleForTesting static final String ADB_SHELL_MD5 = "md5";
-
-  /** ADB shell for calculating md5 in device with sdk >= 22. */
+  /** ADB shell command for calculating md5 on the device. */
   @VisibleForTesting static final String ADB_SHELL_MD5SUM = "md5sum";
 
   /** ADB shell command to rename file/dir. Should be followed with the src & des paths. */
@@ -820,30 +819,36 @@ public class AndroidFileUtil {
   }
 
   /**
-   * Gets md5 of file {@code path} in device whose serial is {@code serial}. Requires API >= 16.
+   * Gets md5 of file {@code path} in device whose serial is {@code serial}.
    *
-   * @param serial serial number of the device
-   * @param sdkVersion SDK version of device
-   * @param path path in device
-   * @return a 32 hexadecimal digit string. If file doesn't exist, return an empty string.
+   * @deprecated Use {@link #md5(String, String)} instead.
    */
+  @Deprecated
   public String md5(String serial, int sdkVersion, String path)
       throws MobileHarnessException, InterruptedException {
-    if (sdkVersion < AndroidVersion.JELLY_BEAN.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_FILE_UTIL_SDK_VERSION_NOT_SUPPORT, "Doesn't support md5");
-    }
-    String md5Cmd =
-        sdkVersion <= AndroidVersion.LOLLIPOP.getEndSdkVersion() ? ADB_SHELL_MD5 : ADB_SHELL_MD5SUM;
-    String output = "";
-    String shellCmd = String.format("%s %s", md5Cmd, path);
+    return md5(serial, path);
+  }
+
+  /**
+   * Gets md5 of file {@code path} in device whose serial is {@code serial}.
+   *
+   * @param serial serial number of the device
+   * @param path path in device
+   * @return a 32 hexadecimal digit string. If file doesn't exist, return an empty string.
+   * @throws MobileHarnessException if failed to run the command or the command output is invalid
+   * @throws InterruptedException if the thread executing the commands is interrupted
+   */
+  public String md5(String serial, String path)
+      throws MobileHarnessException, InterruptedException {
+    String output;
+    String shellCmd = String.format("%s %s", ADB_SHELL_MD5SUM, path);
     try {
       output = adb.runShellWithRetry(serial, shellCmd).trim();
     } catch (MobileHarnessException e) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_FILE_UTIL_GET_FILE_MD5_ERROR, e.getMessage(), e);
     }
-    Matcher matcher = Pattern.compile("^([0-9a-fA-F]{32}) .*").matcher(output);
+    Matcher matcher = MD5_OUTPUT_PATTERN.matcher(output);
     if (!matcher.find()) {
       if (output.contains(OUTPUT_NO_FILE_OR_DIR)) {
         return "";

@@ -850,7 +850,7 @@ public class ApkInstaller {
         String apkInstalledPathOnDevice =
             androidPackageManagerUtil.getInstalledPath(
                 buildUtilArgs(deviceId, userId, sdkVersion), packageName);
-        installedApkMd5 = androidFileUtil.md5(deviceId, sdkVersion, apkInstalledPathOnDevice);
+        installedApkMd5 = androidFileUtil.md5(deviceId, apkInstalledPathOnDevice);
         SharedLogUtil.logMsg(
             logger,
             log,
