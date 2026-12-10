@@ -40,7 +40,11 @@ go_library(
 
 go_test(
     name = "transport_test",
-    srcs = ["transport_test.go"],
+    srcs = [
+        "race_disabled_test.go",
+        "race_enabled_test.go",
+        "transport_test.go",
+    ],
     embed = [":transport"],
     deps = [
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/nettest",
