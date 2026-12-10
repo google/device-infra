@@ -16,9 +16,8 @@
 
 package com.google.devtools.mobileharness.platform.android.accountmanager;
 
-import static java.nio.charset.StandardCharsets.UTF_8;
-
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Utf8;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
@@ -138,58 +137,15 @@ public class AndroidAccountManagerUtil {
   public void addGoogleAccount(
       String serial, AndroidAccountSetting accountSetting, int attempts, @Nullable Integer userId)
       throws MobileHarnessException, InterruptedException {
+    AddAccountCommands commands = validateAndBuildAddGoogleAccountCommands(accountSetting, userId);
     String email = accountSetting.email();
     String password = accountSetting.password();
-    if (password.indexOf('\n') >= 0 || password.indexOf('\r') >= 0 || password.indexOf('\0') >= 0) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_ACCOUNT_MNGR_UTIL_INVALID_CREDENTIAL,
-          String.format(
-              "Failed to add Google account %s: credential must not contain newline or NUL"
-                  + " characters.",
-              email));
-    }
     String accountUtilOutput = "";
-    String instrumentCommand =
-        userId == null ? ADB_SHELL_INSTRUMENT : String.format("am instrument --user %d", userId);
-    // Escape special chars in email if needed.
-    String escapedEmail = ShellUtils.shellEscape(email);
-    String accountUtilCommand =
-        String.format(
-            ADB_SHELL_TEMPLATE_ADD_GOOGLE_ACCOUNT,
-            instrumentCommand,
-            escapedEmail,
-            accountSetting.credentialType().getValue(),
-            accountSetting.accountType().getName(),
-            accountSetting.autoSync(),
-            "accountutil");
-    String accountManagerCommand =
-        String.format(
-            ADB_SHELL_TEMPLATE_ADD_GOOGLE_ACCOUNT,
-            instrumentCommand,
-            escapedEmail,
-            accountSetting.credentialType().getValue(),
-            accountSetting.accountType().getName(),
-            accountSetting.autoSync(),
-            "accountmanager");
-    int maxCommandLength =
-        accountSetting.credentialType() == AccountCredentialType.PASSWORD
-            ? Math.max(
-                accountUtilCommand.getBytes(UTF_8).length,
-                accountManagerCommand.getBytes(UTF_8).length)
-            : accountUtilCommand.getBytes(UTF_8).length;
-    if (maxCommandLength > Adb.MAX_ADB_SHELL_COMMAND_SIZE) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_ACCOUNT_MNGR_UTIL_INVALID_ARGS,
-          String.format(
-              "Failed to add Google account: formatted ADB shell command length (%d UTF-8 bytes)"
-                  + " exceeds maximum %d UTF-8 bytes.",
-              maxCommandLength, Adb.MAX_ADB_SHELL_COMMAND_SIZE));
-    }
     for (int i = 1; i <= attempts; i++) {
       try {
         accountUtilOutput =
             adb.runShellWithSensitiveStdin(
-                serial, accountUtilCommand, password, Duration.ofSeconds(20));
+                serial, commands.accountUtilCommand(), password, Duration.ofSeconds(20));
         if (accountUtilOutput.contains(OUTPUT_INSTRUMENTATION_RESULT_OK)) {
           return;
         }
@@ -218,7 +174,7 @@ public class AndroidAccountManagerUtil {
       try {
         accountManagerOutput =
             adb.runShellWithSensitiveStdin(
-                serial, accountManagerCommand, password, Duration.ofSeconds(20));
+                serial, commands.accountManagerCommand(), password, Duration.ofSeconds(20));
         if (accountManagerOutput.contains(OUTPUT_INSTRUMENTATION_RESULT_OK)) {
           logger.atInfo().log(
               "Account %s added to device %s%n%s", email, serial, accountManagerOutput);
@@ -430,4 +386,80 @@ public class AndroidAccountManagerUtil {
     }
     throw exception;
   }
+
+  /**
+   * Validates arguments for {@link #addGoogleAccount(String, AndroidAccountSetting, int)} before
+   * invoking ADB commands.
+   *
+   * @throws MobileHarnessException with {@link
+   *     AndroidErrorId#ANDROID_ACCOUNT_MNGR_UTIL_INVALID_CREDENTIAL} if the credential contains
+   *     characters rejected by {@link Adb#isValidSensitiveStdin}, or {@link
+   *     AndroidErrorId#ANDROID_ACCOUNT_MNGR_UTIL_INVALID_ARGS} if the formatted ADB shell command
+   *     cannot be encoded as UTF-8 or exceeds {@link Adb#MAX_ADB_SHELL_COMMAND_SIZE}
+   */
+  public static void validateAddGoogleAccountArgs(AndroidAccountSetting accountSetting)
+      throws MobileHarnessException {
+    var unused = validateAndBuildAddGoogleAccountCommands(accountSetting, /* userId= */ null);
+  }
+
+  private static AddAccountCommands validateAndBuildAddGoogleAccountCommands(
+      AndroidAccountSetting accountSetting, @Nullable Integer userId)
+      throws MobileHarnessException {
+    String email = accountSetting.email();
+    String password = accountSetting.password();
+    if (!Adb.isValidSensitiveStdin(password)) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_ACCOUNT_MNGR_UTIL_INVALID_CREDENTIAL,
+          String.format(
+              "Failed to add Google account %s: credential must not contain newline or NUL"
+                  + " characters.",
+              email));
+    }
+    String instrumentCommand =
+        userId == null ? ADB_SHELL_INSTRUMENT : String.format("am instrument --user %d", userId);
+    // Escape special chars in email if needed.
+    String escapedEmail = ShellUtils.shellEscape(email);
+    String accountUtilCommand =
+        String.format(
+            ADB_SHELL_TEMPLATE_ADD_GOOGLE_ACCOUNT,
+            instrumentCommand,
+            escapedEmail,
+            accountSetting.credentialType().getValue(),
+            accountSetting.accountType().getName(),
+            accountSetting.autoSync(),
+            "accountutil");
+    String accountManagerCommand =
+        String.format(
+            ADB_SHELL_TEMPLATE_ADD_GOOGLE_ACCOUNT,
+            instrumentCommand,
+            escapedEmail,
+            accountSetting.credentialType().getValue(),
+            accountSetting.accountType().getName(),
+            accountSetting.autoSync(),
+            "accountmanager");
+    int maxCommandLength;
+    try {
+      int accountUtilLength = Utf8.encodedLength(accountUtilCommand);
+      maxCommandLength =
+          accountSetting.credentialType() == AccountCredentialType.PASSWORD
+              ? Math.max(accountUtilLength, Utf8.encodedLength(accountManagerCommand))
+              : accountUtilLength;
+    } catch (IllegalArgumentException e) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_ACCOUNT_MNGR_UTIL_INVALID_ARGS,
+          "Failed to add Google account: formatted ADB shell command cannot be encoded as UTF-8.",
+          e);
+    }
+    if (maxCommandLength > Adb.MAX_ADB_SHELL_COMMAND_SIZE) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_ACCOUNT_MNGR_UTIL_INVALID_ARGS,
+          String.format(
+              "Failed to add Google account: formatted ADB shell command length (%d UTF-8 bytes)"
+                  + " exceeds maximum %d UTF-8 bytes.",
+              maxCommandLength, Adb.MAX_ADB_SHELL_COMMAND_SIZE));
+    }
+    return new AddAccountCommands(accountUtilCommand, accountManagerCommand);
+  }
+
+  private record AddAccountCommands(String accountUtilCommand, String accountManagerCommand) {}
 }

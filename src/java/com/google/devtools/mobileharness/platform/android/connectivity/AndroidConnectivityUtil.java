@@ -334,10 +334,7 @@ public class AndroidConnectivityUtil {
     Duration waitTimeout = args.waitTimeout().orElse(DEFAULT_CONNECT_SSID_TIMEOUT);
     boolean forceTryConnect = args.forceTryConnect().orElse(false);
 
-    if (!Strings.isNullOrEmpty(wifiPsk)
-        && (wifiPsk.indexOf('\n') >= 0
-            || wifiPsk.indexOf('\r') >= 0
-            || wifiPsk.indexOf('\0') >= 0)) {
+    if (!Strings.isNullOrEmpty(wifiPsk) && !Adb.isValidSensitiveStdin(wifiPsk)) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_CONNECTIVITY_FAIL_CONNECT_TO_WIFI,
           "Failed to connect to Wifi: password must not contain newline or NUL characters");

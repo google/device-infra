@@ -20,6 +20,7 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.StandardSystemProperty.JAVA_IO_TMPDIR;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.CharMatcher;
 import com.google.common.base.Joiner;
 import com.google.common.base.Strings;
 import com.google.common.base.Suppliers;
@@ -92,6 +93,8 @@ public class Adb {
    */
   public static final int MAX_ADB_SHELL_COMMAND_SIZE = 4090;
 
+  private static final CharMatcher INVALID_SENSITIVE_STDIN_CHARS = CharMatcher.anyOf("\n\r\0");
+
   /** Shell binary on Android device. */
   private static final String SHELL_BINARY = "/system/bin/sh";
 
@@ -102,6 +105,14 @@ public class Adb {
   private static final String DEVICE_TEMP_DIR = "/data/local/tmp/";
 
   private static final Pattern ADB_VERSION_PATTERN = Pattern.compile("Version\\s+([^\\s]+)");
+
+  /**
+   * Returns whether {@code stdinInput} is valid for {@link #runShellWithSensitiveStdin} (contains
+   * no newline ({@code \n}), carriage return ({@code \r}), or NUL ({@code \0}) characters).
+   */
+  public static boolean isValidSensitiveStdin(String stdinInput) {
+    return INVALID_SENSITIVE_STDIN_CHARS.matchesNoneOf(stdinInput);
+  }
 
   private final Supplier<AdbParam> adbParamSupplier;
 
@@ -740,10 +751,7 @@ public class Adb {
       String serial, String command, String stdinInput, @Nullable Duration timeout)
       throws MobileHarnessException, InterruptedException {
     checkArgument(
-        stdinInput.indexOf('\n') < 0
-            && stdinInput.indexOf('\r') < 0
-            && stdinInput.indexOf('\0') < 0,
-        "stdinInput must not contain newline or NUL characters");
+        isValidSensitiveStdin(stdinInput), "stdinInput must not contain newline or NUL characters");
     if (StrUtil.isEmptyOrWhitespace(command)) {
       return "";
     }

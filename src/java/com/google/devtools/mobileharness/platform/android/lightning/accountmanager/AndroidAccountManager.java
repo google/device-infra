@@ -189,17 +189,17 @@ public class AndroidAccountManager {
       throws MobileHarnessException, InterruptedException {
     String deviceId = deviceInfo.deviceId().controlId();
     String email = accountArgs.accountSetting().email();
-    String password = accountArgs.accountSetting().password();
     int maxAttempts = accountArgs.maxAttempts().orElse(DEFAULT_ADD_ACCOUNT_ATTEMPTS);
     boolean ignoreLoginError = accountArgs.ignoreLoginError().orElse(false);
 
-    if (password.indexOf('\n') >= 0 || password.indexOf('\r') >= 0 || password.indexOf('\0') >= 0) {
+    try {
+      AndroidAccountManagerUtil.validateAddGoogleAccountArgs(accountArgs.accountSetting());
+    } catch (MobileHarnessException e) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_ACCOUNT_MANAGER_INVALID_ARGS,
           String.format(
-              "Failed to add Google account %s on device %s: credential must not contain newline"
-                  + " or NUL characters.",
-              email, deviceId));
+              "Invalid arguments to add Google account on device %s: %s", deviceId, e.getMessage()),
+          e);
     }
 
     if (accountArgs.accountSetting().credentialType() == AccountCredentialType.LOGIN_SCOPED_TOKEN) {
