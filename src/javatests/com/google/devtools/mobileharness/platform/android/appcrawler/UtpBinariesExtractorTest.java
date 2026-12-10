@@ -73,4 +73,17 @@ public class UtpBinariesExtractorTest {
     assertThat(exception.getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_ROBO_TEST_MH_ROBO_DEPS_EXTRACTION_ERROR);
   }
+
+  @Test
+  public void extractCrawlerApk_extractsFromResources() throws Exception {
+    when(resourcesUtil.getExternalResourceFile(
+            "/com/google/android/apps/mtaas/crawler/crawler_app.apk"))
+        .thenReturn(Optional.empty());
+    when(resourcesUtil.getResourceFile(
+            UtpBinariesExtractor.class, "/com/google/android/apps/mtaas/crawler/crawler_app.apk"))
+        .thenReturn("extracted_crawler.apk");
+
+    assertThat(new UtpBinariesExtractor(resourcesUtil).extractCrawlerApk())
+        .isEqualTo("extracted_crawler.apk");
+  }
 }

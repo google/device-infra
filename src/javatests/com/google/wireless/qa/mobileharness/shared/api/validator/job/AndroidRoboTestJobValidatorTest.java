@@ -55,6 +55,20 @@ public class AndroidRoboTestJobValidatorTest {
   }
 
   @Test
+  public void validate_noCrawlerApk_hasNoErrorMessages() throws Exception {
+    JobInfo jobInfo = setUpJobInfo();
+    AndroidRoboTestSpec spec =
+        AndroidRoboTestSpec.newBuilder()
+            .setAppPackageId("com.some.app")
+            .setCrawlTimeoutSecs(60)
+            .setControllerEndpoint(ControllerEndpoint.AUTOPUSH)
+            .build();
+    jobInfo.scopedSpecs().add("AndroidRoboTestSpec", spec);
+
+    assertThat(validator.validate(jobInfo)).isEmpty();
+  }
+
+  @Test
   public void validate_noAppPackageId_hasErrorMessages() throws Exception {
     JobInfo jobInfo = setUpJobInfo();
     AndroidRoboTestSpec spec =

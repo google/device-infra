@@ -21,6 +21,7 @@ import static com.google.wireless.qa.mobileharness.shared.constant.PropertyName.
 import static com.google.wireless.qa.mobileharness.shared.constant.PropertyName.Test.AndroidRoboTest.ANDROID_ROBO_TEST_TEST_START_EPOCH_MS;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -128,7 +129,8 @@ public class AndroidRoboTestTest {
     when(commandProcess.await(any())).thenReturn(FakeCommandResult.of("", "", 0));
 
     roboTest.run(testInfo);
-    verify(preProcessor).installApks(testInfo, device, spec, "stubapp.apk");
+    verify(utpBinariesExtractor, never()).extractCrawlerApk();
+    verify(preProcessor).installApks(testInfo, device, spec, "/path/to/crawler.apk", "stubapp.apk");
 
     assertThat(testInfo.properties().get(ANDROID_ROBO_TEST_TEST_START_EPOCH_MS)).isEqualTo("2");
 
@@ -143,6 +145,27 @@ public class AndroidRoboTestTest {
     assertThat(testInfo.properties().get(ANDROID_ROBO_TEST_TEST_END_EPOCH_MS)).isEqualTo("3");
     assertThat(testInfo.resultWithCause().get().type()).isEqualTo(TestResult.PASS);
     verify(postProcessor).uninstallApks(testInfo, device, spec);
+  }
+
+  @Test
+  public void run_noCrawlerApk_usesDefaultCrawlerApk() throws Exception {
+    AndroidRoboTestSpec spec =
+        AndroidRoboTestSpec.newBuilder()
+            .setAppPackageId("com.some.app")
+            .setControllerEndpoint(ControllerEndpoint.AUTOPUSH)
+            .setCrawlTimeoutSecs(60)
+            .build();
+    jobInfo.scopedSpecs().add("AndroidRoboTestSpec", spec);
+    TestInfo testInfo = jobInfo.tests().add("fake test");
+    AndroidRoboTest roboTest = createAndroidRoboTest(testInfo);
+    when(utpBinariesExtractor.extractCrawlerApk()).thenReturn("default_crawler.apk");
+    when(commandExecutor.start(any())).thenReturn(commandProcess);
+    when(commandProcess.await(any())).thenReturn(FakeCommandResult.of("", "", 0));
+
+    roboTest.run(testInfo);
+
+    verify(preProcessor).installApks(testInfo, device, spec, "default_crawler.apk", "stubapp.apk");
+    assertThat(testInfo.resultWithCause().get().type()).isEqualTo(TestResult.PASS);
   }
 
   @Test

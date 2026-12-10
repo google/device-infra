@@ -30,8 +30,8 @@ message AndroidRoboTestSpec {
   }
 
   optional string crawler_apk = 2 [(file_detail) = {
-    is_required: true
-    help: "The crawler apk, which contains the base crawler apk."
+    help: "The crawler apk, which contains the base crawler apk. "
+          "Uses the bundled default crawler apk if omitted."
   }];
 
   optional string crawler_stub_apk = 3 [(file_detail) = {

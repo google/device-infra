@@ -40,6 +40,8 @@ public class UtpBinariesExtractor {
       "/com/google/testing/helium/utp/android/driver/robo/android_robo_driver_deploy.jar";
   private static final String STUB_APP_RESOURCE_PATH =
       "/androidx/test/tools/crawler/stubapp/crawler_stubapp_androidx.apk";
+  private static final String CRAWLER_APP_RESOURCE_PATH =
+      "/com/google/android/apps/mtaas/crawler/crawler_app.apk";
 
   private final ResUtil resourcesUtil;
 
@@ -60,6 +62,11 @@ public class UtpBinariesExtractor {
 
     return UtpBinaries.create(
         cliPath, launcherPath, mainPath, providerPath, driverPath, stubAppPath);
+  }
+
+  /** Extracts the bundled default crawler APK. */
+  public String extractCrawlerApk() throws MobileHarnessException {
+    return getResourceFile(CRAWLER_APP_RESOURCE_PATH);
   }
 
   private String getResourceFile(String resPath) throws MobileHarnessException {

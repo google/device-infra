@@ -50,9 +50,6 @@ public class AndroidRoboTestJobValidator
       }
       return errorsBuilder.build();
     }
-    if (spec.getCrawlerApk().isEmpty()) {
-      errorsBuilder.add("Crawler apk cannot be empty.");
-    }
     // If the test is from DDP, don't check for the app package ID. The app package ID is
     // populated in the spec in the DDP plugin after this validator runs.
     if (spec.getAppPackageId().isEmpty() && !isFromDdp) {

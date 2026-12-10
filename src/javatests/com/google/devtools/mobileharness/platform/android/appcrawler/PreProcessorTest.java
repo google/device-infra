@@ -67,12 +67,11 @@ public class PreProcessorTest {
   public void installApks_completesForApiLevel28() throws Exception {
     TestInfo testInfo = setUpJobInfo().tests().add("some test");
     when(device.getSdkVersion()).thenReturn(28);
-    AndroidRoboTestSpec spec = AndroidRoboTestSpec.newBuilder().setCrawlerApk(crawlerPath).build();
+    AndroidRoboTestSpec spec = AndroidRoboTestSpec.getDefaultInstance();
 
-    preProcessor.installApks(testInfo, device, spec, stubPath);
+    preProcessor.installApks(testInfo, device, spec, crawlerPath, stubPath);
 
-    verify(apkInstaller)
-        .installApk(device, setupInstallable(spec.getCrawlerApk(), true), testInfo.log());
+    verify(apkInstaller).installApk(device, setupInstallable(crawlerPath, true), testInfo.log());
     verify(apkInstaller).installApk(device, setupInstallable(stubPath, true), testInfo.log());
     verify(adb).runShell("device_id", "dumpsys deviceidle whitelist +androidx.test.tools.crawler");
   }
@@ -81,9 +80,9 @@ public class PreProcessorTest {
   public void installApks_completesForApiLevel27() throws Exception {
     TestInfo testInfo = setUpJobInfo().tests().add("some test");
     when(device.getSdkVersion()).thenReturn(27);
-    AndroidRoboTestSpec spec = AndroidRoboTestSpec.newBuilder().setCrawlerApk(crawlerPath).build();
+    AndroidRoboTestSpec spec = AndroidRoboTestSpec.getDefaultInstance();
 
-    preProcessor.installApks(testInfo, device, spec, stubPath);
+    preProcessor.installApks(testInfo, device, spec, crawlerPath, stubPath);
 
     verifyNoInteractions(adb);
   }
@@ -93,9 +92,9 @@ public class PreProcessorTest {
     TestInfo testInfo = setUpJobInfo().tests().add("some test");
     when(device.getSdkVersion()).thenReturn(null);
     when(systemSettingUtil.getDeviceSdkVersion("device_id")).thenReturn(35);
-    AndroidRoboTestSpec spec = AndroidRoboTestSpec.newBuilder().setCrawlerApk(crawlerPath).build();
+    AndroidRoboTestSpec spec = AndroidRoboTestSpec.getDefaultInstance();
 
-    preProcessor.installApks(testInfo, device, spec, stubPath);
+    preProcessor.installApks(testInfo, device, spec, crawlerPath, stubPath);
 
     verify(apkInstaller).installApk(device, setupInstallable(stubPath, true), testInfo.log());
     verify(adb).runShell("device_id", "dumpsys deviceidle whitelist +androidx.test.tools.crawler");
