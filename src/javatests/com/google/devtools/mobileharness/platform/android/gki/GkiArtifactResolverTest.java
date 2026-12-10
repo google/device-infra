@@ -175,6 +175,9 @@ public final class GkiArtifactResolverTest {
             "\\\\abs\\\\path.img",
             "sub/../../escape.img",
             "sub/../escape.img",
+            "sub\\..\\secret.img",
+            "..\\secret.img",
+            "sub\\..",
             "./boot.img",
             "sub/./boot.img",
             "",
@@ -559,6 +562,18 @@ public final class GkiArtifactResolverTest {
             () -> realResolver.resolveExactFileInDir(baseDir, "../escape", diagnosticSource));
 
     assertThat(exception.getErrorId()).isEqualTo(AndroidErrorId.ANDROID_GKI_ARTIFACT_INVALID_NAME);
+  }
+
+  @Test
+  public void getRequestedFile_regexWithEscapedDotsAndDigits_resolves(
+      @TestParameter({"boot-\\d+\\.\\d+\\.img", "boot-6\\..*\\.img"}) String regexFileName)
+      throws Exception {
+    Path baseDir = tempFolder.newFolder("base_dir_regex_escapes").toPath();
+    Path validFile = Files.writeString(baseDir.resolve("boot-6.12.img"), "valid-boot");
+
+    File result = realResolver.getRequestedFile(tmpDir, regexFileName, baseDir.toFile());
+
+    assertThat(result).isEqualTo(validFile.toFile());
   }
 
   private void assertGetRequestedFileError(
