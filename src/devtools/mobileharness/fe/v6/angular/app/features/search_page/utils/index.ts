@@ -2,7 +2,6 @@
  * @fileoverview Barrel file re-exporting pure utility functions and BFF adapters for the search page.
  */
 
-export * from './bulk_config_utils';
 export * from './column_selector_utils';
 export * from './fleet_column_class_pipe';
 export * from './fleet_export_utils';

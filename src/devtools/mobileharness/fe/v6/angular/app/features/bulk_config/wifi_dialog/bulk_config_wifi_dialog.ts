@@ -21,17 +21,9 @@ import {
   DeviceWifi,
   DeviceWifiConfigEntry,
   TargetDeviceWifi,
-} from '../../../../../core/models/device_config_models';
-import {CONFIG_SERVICE} from '../../../../../core/services/config/config_service';
-import {Dialog} from '../../../../../shared/components/dialog/dialog';
-import {BulkConfigDialogData} from '../../../models';
-import {
-  filterCandidateWifiOptions,
-  formatDeviceCount,
-  formatNothingToUpdateMessage,
-  formatWizardHeadline,
-  formatWizardSupportText,
-} from '../../../utils';
+} from '../../../core/models/device_config_models';
+import {CONFIG_SERVICE} from '../../../core/services/config/config_service';
+import {Dialog} from '../../../shared/components/dialog/dialog';
 import {BulkClearBanner} from '../common/bulk_clear_banner';
 import {BulkPanelStatus} from '../common/bulk_panel_status';
 import {BulkReviewHeaderBanner} from '../common/bulk_review_header_banner';
@@ -42,6 +34,14 @@ import {
   useInlineTask,
 } from '../common/bulk_wizard_session';
 import {BulkWizardStatusView} from '../common/bulk_wizard_status_view';
+import {BulkConfigDialogData} from '../models/bulk_config_models';
+import {
+  filterCandidateWifiOptions,
+  formatDeviceCount,
+  formatNothingToUpdateMessage,
+  formatWizardHeadline,
+  formatWizardSupportText,
+} from '../utils/bulk_config_utils';
 import {WifiDetailChip} from './wifi_detail_chip';
 
 /**

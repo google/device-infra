@@ -12,7 +12,10 @@ import {MatIconModule} from '@angular/material/icon';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {MatTableModule} from '@angular/material/table';
 
-import {formatDeviceCount, formatSuccessSupportText} from '../../../utils';
+import {
+  formatDeviceCount,
+  formatSuccessSupportText,
+} from '../utils/bulk_config_utils';
 import {BulkWizardSession} from './bulk_wizard_session';
 
 /**

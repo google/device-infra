@@ -15,12 +15,12 @@ import {
   DeviceConfigChangeStatus,
   DimensionList,
   GetDimensionValueSuggestionsResponse,
-} from '../../../../../core/models/device_config_models';
+} from '../../../core/models/device_config_models';
 import {
   CONFIG_SERVICE,
   ConfigService,
-} from '../../../../../core/services/config/config_service';
-import {BulkConfigDialogData} from '../../../models';
+} from '../../../core/services/config/config_service';
+import {BulkConfigDialogData} from '../models/bulk_config_models';
 import {BulkConfigDimensionDialog} from './bulk_config_dimension_dialog';
 
 describe('BulkConfigDimensionDialog', () => {

@@ -19,6 +19,7 @@ import {MatInputModule} from '@angular/material/input';
 
 import type {DeviceConfig} from '../../../../../core/models/device_config_models';
 import {CONFIG_SERVICE} from '../../../../../core/services/config/config_service';
+import {Footer} from '../../../../../shared/components/config_common/footer/footer';
 import {Dialog} from '../../../../../shared/components/dialog/dialog';
 import {NavLink} from '../../../../../shared/components/nav_link/nav_link';
 
@@ -45,6 +46,7 @@ import {NavLink} from '../../../../../shared/components/nav_link/nav_link';
     MatFormFieldModule,
     NavLink,
     Dialog,
+    Footer,
   ],
 })
 export class DeviceEmpty implements OnInit {

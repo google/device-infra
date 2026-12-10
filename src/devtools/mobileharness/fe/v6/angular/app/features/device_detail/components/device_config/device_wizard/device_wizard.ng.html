@@ -43,8 +43,7 @@
     dialogTitle="Review Configuration"
     subtitle="For device: {{ data.deviceId }}"
     width="72rem"
-    [param]="{deviceId: data.deviceId, hostName: '', universe: data.universe}"
-    (onPermissionChange)="applyChangesDisabled.set(!$event.hasPermission)"
+    footerType="none"
   >
     <main class="step-content">
       <app-review-table
@@ -54,20 +53,27 @@
         [dataSource]="dataSource"
       ></app-review-table>
     </main>
-    <ng-template #actionsTemplate>
-      <button mat-dialog-close class="cancel-button"> Cancel </button>
-      <button
-        class="apply-button"
-        [disabled]="applyChangesDisabled() || verifying()"
-        (click)="submit()"
-      >
-        @if (verifying()) {
-          <mat-spinner [diameter]="20" class="shared-button-spinner"></mat-spinner>
-          Verifying...
-        } @else {
-          Apply Changes
-        }
-      </button>
-    </ng-template>
+    <app-footer
+      dialog-footer
+      type="device"
+      [param]="{deviceId: data.deviceId, hostName: '', universe: data.universe}"
+      (onPermissionChange)="applyChangesDisabled.set(!$event.hasPermission)"
+    >
+      <ng-container footer-buttons>
+        <button mat-dialog-close class="cancel-button"> Cancel </button>
+        <button
+          class="apply-button"
+          [disabled]="applyChangesDisabled() || verifying()"
+          (click)="submit()"
+        >
+          @if (verifying()) {
+            <mat-spinner [diameter]="20" class="shared-button-spinner"></mat-spinner>
+            Verifying...
+          } @else {
+            Apply Changes
+          }
+        </button>
+      </ng-container>
+    </app-footer>
   </app-dialog>
 }
