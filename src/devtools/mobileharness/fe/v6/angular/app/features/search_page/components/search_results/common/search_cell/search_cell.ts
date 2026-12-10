@@ -1,5 +1,5 @@
 /**
- * @fileoverview Generic search table cell renderer dispatching on protobuf `Cell` `oneof` variants (`text`, `link`, `status`, `chips`, `multiLink`).
+ * @fileoverview Generic search table cell renderer dispatching on protobuf `Cell` `oneof` variants (`text`, `link`, `status`, `chips`, `multiLink`, `utilization`).
  */
 
 import {
@@ -22,8 +22,13 @@ import {
 } from '../../../../../../shared/components/nav_link/nav_link';
 import {OverflowChipListComponent} from '../../../../../../shared/components/overflow_chip_list/overflow_chip_list';
 import {TooltipIfTruncatedDirective} from '../../../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
+import {UtilizationBar} from '../../../../../home/components/utilization_bar';
 import {CellKind} from '../../../../models';
-import {computeCellKind, getStatusClass} from '../../../../utils';
+import {
+  computeCellKind,
+  getStatusClass,
+  toDeviceUtilization,
+} from '../../../../utils';
 
 /** Standalone component for rendering a single search table cell generically based on Proto Cell type. */
 @Component({
@@ -37,6 +42,7 @@ import {computeCellKind, getStatusClass} from '../../../../utils';
     MatTooltipModule,
     TooltipIfTruncatedDirective,
     OverflowChipListComponent,
+    UtilizationBar,
   ],
 })
 export class SearchCellComponent {
@@ -54,6 +60,11 @@ export class SearchCellComponent {
   /** Pre-resolved CSS status dot class for StatusCell variant. */
   readonly statusDotClass = computed(() =>
     getStatusClass(this.cell()?.status?.indicator),
+  );
+
+  /** Pre-resolved utilization bar input for UtilizationCell variant. */
+  readonly utilization = computed(() =>
+    toDeviceUtilization(this.cell()?.utilization),
   );
 
   /** Pre-resolved entries with nav link configs for MultiLinkCell variant. */

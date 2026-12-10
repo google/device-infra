@@ -297,6 +297,13 @@ mat-card.results-area.grouped-mode,
   max-width: 280px;
 }
 
+// The preferred width of the utilization bar's column. The bar keeps its own
+// minimum width (search_cell.scss).
+[class*='col-'][class*='utilization'] {
+  width: 280px;
+  max-width: 320px;
+}
+
 .rt-btn-text.hidden {
   display: none;
 }

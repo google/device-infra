@@ -1,12 +1,52 @@
 import {Indicator} from '../../../core/models/search';
 import {
+  computeCellKind,
   formatPaginationRange,
+  formatUtilizationText,
   getRowsSelectionState,
   getStatusClass,
   isRowSelected,
+  toDeviceUtilization,
 } from './search_cell_utils';
 
 describe('search_cell_utils', () => {
+  describe('computeCellKind', () => {
+    it('classifies utilization cells, also with all counts omitted', () => {
+      const cell = {utilization: {busy: 1, idle: 0, others: 2}};
+      expect(computeCellKind(cell)).toBe('utilization');
+      // ESF omits zero counts, so a host without devices arrives as `{}`.
+      expect(computeCellKind({utilization: {}})).toBe('utilization');
+    });
+  });
+
+  describe('toDeviceUtilization', () => {
+    it('maps printed and omitted zeros alike, with no drill-downs', () => {
+      const expected = {
+        busy: {count: 7},
+        idle: {count: 0},
+        others: {count: 0},
+      };
+      // Envoy prints zero counts; ESF omits them.
+      expect(toDeviceUtilization({busy: 7, idle: 0, others: 0})).toEqual(
+        expected,
+      );
+      expect(toDeviceUtilization({busy: 7})).toEqual(expected);
+      expect(toDeviceUtilization(undefined)).toBeUndefined();
+    });
+  });
+
+  describe('formatUtilizationText', () => {
+    it('formats the counts with the percentages of the home page', () => {
+      // The others percentage is the rest: 100 - 58 - 33.
+      expect(formatUtilizationText({busy: 7, idle: 4, others: 1})).toBe(
+        'Busy 7 (58%), Idle 4 (33%), Others 1 (9%)',
+      );
+      expect(formatUtilizationText({})).toBe(
+        'Busy 0 (0%), Idle 0 (0%), Others 0 (0%)',
+      );
+    });
+  });
+
   describe('getStatusClass', () => {
     it('evaluates status class from protobuf Indicator enum or number', () => {
       expect(getStatusClass(Indicator.INDICATOR_OK)).toBe('status-ok');

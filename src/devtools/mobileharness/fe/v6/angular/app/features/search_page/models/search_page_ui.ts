@@ -123,4 +123,5 @@ export type CellKind =
   | 'status'
   | 'chips'
   | 'multiLink'
+  | 'utilization'
   | 'empty';

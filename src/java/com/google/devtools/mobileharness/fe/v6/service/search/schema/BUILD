@@ -94,6 +94,7 @@ java_library(
     deps = [
         ":host_keys",
         ":key_descriptor",
+        ":lab_info_source",
         "@maven//:com_google_guava_guava",
     ],
 )

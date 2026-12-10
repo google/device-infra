@@ -61,6 +61,12 @@ public abstract class HostEnrichment {
    */
   public abstract ImmutableMap<String, ImmutableList<String>> hostFields();
 
+  /**
+   * The host's devices by utilization, for the deployments that show it. Not indexed: the shared
+   * {@link FleetIndexBuilder} only carries it to the host's {@link HostRecord}.
+   */
+  public abstract Optional<DeviceUtilizationCounts> deviceUtilization();
+
   /** Creates a new builder. */
   public static Builder builder() {
     return new AutoValue_HostEnrichment.Builder()
@@ -71,7 +77,8 @@ public abstract class HostEnrichment {
         .setLabServerVersion(Optional.empty())
         .setAtsLabDisplayName(Optional.empty())
         .setAtsControllerId(Optional.empty())
-        .setHostFields(ImmutableMap.of());
+        .setHostFields(ImmutableMap.of())
+        .setDeviceUtilization(Optional.empty());
   }
 
   /** Returns a builder initialized with this enrichment's values. */
@@ -95,6 +102,9 @@ public abstract class HostEnrichment {
     public abstract Builder setAtsControllerId(Optional<String> atsControllerId);
 
     public abstract Builder setHostFields(ImmutableMap<String, ImmutableList<String>> hostFields);
+
+    public abstract Builder setDeviceUtilization(
+        Optional<DeviceUtilizationCounts> deviceUtilization);
 
     public abstract HostEnrichment build();
   }

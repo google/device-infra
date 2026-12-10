@@ -44,6 +44,16 @@ describe('fleet_export_utils', () => {
       expect(extractCellText({})).toBe('');
       expect(extractCellText(undefined)).toBe('');
     });
+
+    it('extracts the counts and percentages of a utilization cell', () => {
+      expect(
+        extractCellText({utilization: {busy: 0, idle: 6, others: 0}}),
+      ).toBe('Busy 0 (0%), Idle 6 (100%), Others 0 (0%)');
+      // ESF omits zero counts.
+      expect(extractCellText({utilization: {idle: 6}})).toBe(
+        'Busy 0 (0%), Idle 6 (100%), Others 0 (0%)',
+      );
+    });
   });
 
   describe('escapeCsvField', () => {

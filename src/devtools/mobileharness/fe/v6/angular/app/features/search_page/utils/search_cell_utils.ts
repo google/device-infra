@@ -2,13 +2,16 @@
  * @fileoverview Pure helpers for table cell variant classification, row selection state, pagination range formatting, and group utilization metrics.
  */
 
+import type {DeviceUtilization} from '../../../core/models/home';
 import {
   Cell,
   Column,
   FleetGroup,
   Indicator,
   Row,
+  UtilizationCell,
 } from '../../../core/models/search';
+import {calcUtilizationMetrics} from '../../home/utils';
 import {CellKind, SelectableRowItem, UtilizationViewModel} from '../models';
 import {getDeviceTargetKey} from './bulk_config_utils';
 
@@ -17,12 +20,42 @@ export function computeCellKind(c?: Cell | null): CellKind {
   if (!c) return 'empty';
   if (c.link) return 'link';
   if (c.status) return 'status';
+  // A set message is present under both JSON printers (`{}` when all zero).
+  if (c.utilization) return 'utilization';
   if (c.chips?.values && c.chips.values.length > 0) return 'chips';
   if (c.multiLink?.entries && c.multiLink.entries.length > 0) {
     return 'multiLink';
   }
   if (c.text?.value) return 'text';
   return 'empty';
+}
+
+/**
+ * Converts a UtilizationCell into the DeviceUtilization that the home page's
+ * utilization bar renders, with no drill-downs. An absent count is 0.
+ */
+export function toDeviceUtilization(
+  cell?: UtilizationCell,
+): DeviceUtilization | undefined {
+  if (!cell) return undefined;
+  return {
+    busy: {count: cell.busy ?? 0},
+    idle: {count: cell.idle ?? 0},
+    others: {count: cell.others ?? 0},
+  };
+}
+
+/**
+ * Formats a UtilizationCell as plain text with the percentages of the home
+ * page's utilization bar, e.g. `Busy 7 (58%), Idle 4 (33%), Others 1 (9%)`.
+ */
+export function formatUtilizationText(cell: UtilizationCell): string {
+  const metrics = calcUtilizationMetrics(toDeviceUtilization(cell));
+  return [
+    `Busy ${cell.busy ?? 0} (${metrics.busyPct}%)`,
+    `Idle ${cell.idle ?? 0} (${metrics.idlePct}%)`,
+    `Others ${cell.others ?? 0} (${metrics.othersPct}%)`,
+  ].join(', ');
 }
 
 /** Mapping of protobuf Indicator enum values to CSS status classes. */

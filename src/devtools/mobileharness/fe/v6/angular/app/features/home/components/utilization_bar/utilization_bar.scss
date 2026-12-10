@@ -207,6 +207,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  // The legend row's color, like the full mode's legend, rather than the
+  // app's global link color.
+  color: inherit;
   white-space: nowrap;
   flex-shrink: 0;
   transition: color 0.15s ease;

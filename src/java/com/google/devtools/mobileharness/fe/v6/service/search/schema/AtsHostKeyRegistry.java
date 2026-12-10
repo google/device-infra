@@ -19,7 +19,8 @@ package com.google.devtools.mobileharness.fe.v6.service.search.schema;
 /**
  * Host-search key registry for the standalone ATS (OSS) deployment.
  *
- * <p>Composes Group 1 (universal common host keys) with Group 2 (Standalone ATS WiFi SSID).
+ * <p>Composes Group 1 (universal common host keys) with Group 2 (Standalone ATS WiFi SSID and the
+ * ATS legacy host list's columns that no common key covers).
  */
 public final class AtsHostKeyRegistry extends HostKeyRegistry {
 

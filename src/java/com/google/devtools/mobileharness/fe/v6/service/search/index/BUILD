@@ -42,9 +42,15 @@ java_library(
     name = "host_record",
     srcs = ["HostRecord.java"],
     deps = [
+        ":device_utilization_counts",
         "//src/java/com/google/devtools/mobileharness/shared/util/auto:auto_value",
         "@maven//:com_google_guava_guava",
     ],
+)
+
+java_library(
+    name = "device_utilization_counts",
+    srcs = ["DeviceUtilizationCounts.java"],
 )
 
 java_library(
@@ -60,6 +66,7 @@ java_library(
     name = "host_enrichment",
     srcs = ["HostEnrichment.java"],
     deps = [
+        ":device_utilization_counts",
         "//src/java/com/google/devtools/mobileharness/shared/util/auto:auto_value",
         "@maven//:com_google_guava_guava",
     ],
@@ -162,6 +169,7 @@ java_library(
         "//src/devtools/mobileharness/api/query/proto:lab_query_java_proto",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/host/util:host_connectivity_statuses",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/pull:dimension_overlay_raw",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:ats_host_keys",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:device_keys",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:host_keys",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:key_descriptor",

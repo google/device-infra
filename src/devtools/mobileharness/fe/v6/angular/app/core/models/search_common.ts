@@ -43,6 +43,7 @@ export declare interface Cell {
   status?: StatusCell;
   chips?: ChipsCell;
   multiLink?: MultiLinkCell;
+  utilization?: UtilizationCell;
 }
 
 /** Plain text cell. */
@@ -76,6 +77,16 @@ export declare interface MultiLinkCell {
 export declare interface LinkEntry {
   text: string;
   target?: NavTarget;
+}
+
+/**
+ * A device utilization cell: how many of an entity's devices are busy, idle,
+ * or out of service. Zero counts may be absent (proto3 JSON).
+ */
+export declare interface UtilizationCell {
+  busy?: number;
+  idle?: number;
+  others?: number;
 }
 
 /** Semantic navigation identity for a link. */

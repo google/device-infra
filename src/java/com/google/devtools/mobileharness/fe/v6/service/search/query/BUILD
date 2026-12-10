@@ -164,9 +164,11 @@ java_library(
     srcs = ["HostCellMapper.java"],
     deps = [
         "//src/devtools/mobileharness/fe/v6/service/proto/search:search_common_java_proto",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:device_utilization_counts",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:fleet_index_builder",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:fleet_snapshot",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:host_record",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:ats_host_keys",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:host_keys",
         "@maven//:com_google_guava_guava",
         "@maven//:javax_inject_jsr330_api",

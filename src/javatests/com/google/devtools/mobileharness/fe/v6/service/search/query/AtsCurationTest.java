@@ -103,20 +103,30 @@ public final class AtsCurationTest {
   public void hostFilterByRow_isAtsList() {
     assertThat(curation.hostFilterByRow())
         .containsExactly(
-            HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT, AtsHostKeys.WIFI_SSID)
+            HostKeys.HOST_NAME,
+            AtsHostKeys.HOST_GROUP,
+            HostKeys.CONNECTIVITY,
+            HostKeys.DEVICE_COUNT,
+            AtsHostKeys.WIFI_SSID)
         .inOrder();
   }
 
   @Test
   public void hostGroupByRow_isAtsList() {
-    assertThat(curation.hostGroupByRow()).containsExactly(AtsHostKeys.WIFI_SSID);
+    assertThat(curation.hostGroupByRow())
+        .containsExactly(AtsHostKeys.HOST_GROUP, AtsHostKeys.WIFI_SSID)
+        .inOrder();
   }
 
   @Test
   public void hostGroupByCandidates_isAtsList() {
     assertThat(curation.hostGroupByCandidates())
         .containsExactly(
-            HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT, AtsHostKeys.WIFI_SSID)
+            AtsHostKeys.HOST_GROUP,
+            HostKeys.HOST_NAME,
+            HostKeys.CONNECTIVITY,
+            HostKeys.DEVICE_COUNT,
+            AtsHostKeys.WIFI_SSID)
         .inOrder();
   }
 
@@ -125,8 +135,13 @@ public final class AtsCurationTest {
     assertThat(curation.hostDefaultColumns())
         .containsExactly(
             HostKeys.HOST_NAME,
+            AtsHostKeys.HOST_GROUP,
             HostKeys.CONNECTIVITY,
+            AtsHostKeys.RUN_TARGETS,
+            AtsHostKeys.POOLS,
+            AtsHostKeys.LAB,
             HostKeys.DEVICE_COUNT,
+            AtsHostKeys.DEVICE_UTILIZATION,
             HostKeys.HOST_OS,
             AtsHostKeys.WIFI_SSID)
         .inOrder();

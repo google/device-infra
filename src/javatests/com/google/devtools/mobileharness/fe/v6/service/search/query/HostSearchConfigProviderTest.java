@@ -79,8 +79,13 @@ public final class HostSearchConfigProviderTest {
     assertThat(keys)
         .containsExactly(
             "host_field::host_name",
+            "host_property::host_group",
             "host_field::connectivity",
+            "host_field::run_targets",
+            "host_field::pools",
+            "host_property::lab_location",
             "host_field::device_count",
+            "host_field::device_utilization",
             "host_property::host_os",
             "host_config::wifi_ssid")
         .inOrder();
@@ -96,8 +101,10 @@ public final class HostSearchConfigProviderTest {
 
     // Names present in the host index render their built-in display names.
     assertThat(defaults.get(0).getDisplayName()).isEqualTo("Host Name");
-    assertThat(defaults.get(2).getDisplayName()).isEqualTo("Device Count");
-    assertThat(defaults.get(4).getDisplayName()).isEqualTo("Configured Wi-Fi SSID");
+    assertThat(defaults.get(1).getDisplayName()).isEqualTo("Host Group");
+    assertThat(defaults.get(6).getDisplayName()).isEqualTo("Device Count");
+    assertThat(defaults.get(7).getDisplayName()).isEqualTo("Device Utilization");
+    assertThat(defaults.get(9).getDisplayName()).isEqualTo("Configured Wi-Fi SSID");
   }
 
   @Test

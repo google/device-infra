@@ -101,8 +101,8 @@ message Row {
 //
 // The backend decides which cell type to use for each column (e.g. the Status
 // column uses StatusCell, the Test ID column uses LinkCell). The frontend
-// renders generically: switch(cell.kind) → Text/Link/Status/Chips/MultiLink.
-// No column-specific rendering logic in the frontend.
+// renders generically: switch(cell.kind) → Text/Link/Status/Chips/MultiLink/
+// Utilization. No column-specific rendering logic in the frontend.
 message Cell {
   oneof kind {
     TextCell text = 1;
@@ -110,6 +110,7 @@ message Cell {
     StatusCell status = 3;
     ChipsCell chips = 4;
     MultiLinkCell multi_link = 5;
+    UtilizationCell utilization = 6;
   }
 }
 
@@ -178,6 +179,24 @@ message LinkEntry {
 
   // Semantic navigation target.
   NavTarget target = 2;
+}
+
+// A device utilization cell: how many of an entity's devices are busy, idle,
+// or out of service.
+//
+// Rendered like the device utilization of the home page summary (a stacked
+// bar with a count and percentage legend). Percentages are derived by the
+// frontend from the counts, which add up to the entity's device count. Used
+// for the Device Utilization column of host search.
+message UtilizationCell {
+  // In service and running a customer's test.
+  int32 busy = 1;
+
+  // In service, healthy, and available for tests.
+  int32 idle = 2;
+
+  // Everything else: offline, in maintenance, error, quarantined, etc.
+  int32 others = 3;
 }
 
 // Semantic navigation identity for a link.

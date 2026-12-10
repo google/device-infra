@@ -37,6 +37,7 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
 import com.google.devtools.mobileharness.fe.v6.service.host.util.HostConnectivityStatuses;
 import com.google.devtools.mobileharness.fe.v6.service.search.pull.DimensionOverlayRaw.DeviceKey;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.HostKeys;
@@ -69,6 +70,14 @@ public final class FleetIndexBuilder {
 
   /** Host property that carries the lab server version, when present. */
   private static final String HOST_VERSION_PROPERTY = "host_version";
+
+  /** Host keys of host search alone, so they are not projected onto the host's devices. */
+  private static final ImmutableSet<String> HOST_ONLY_KEY_IDS =
+      ImmutableSet.of(
+          HostKeys.DEVICE_COUNT.id(),
+          AtsHostKeys.RUN_TARGETS.id(),
+          AtsHostKeys.POOLS.id(),
+          AtsHostKeys.DEVICE_UTILIZATION.id());
 
   // Standard 1P canonical key IDs used during forward values synthesis.
   public static final String DEVICE_FIELD_OWNER = DeviceKeys.PREFIX_DEVICE_FIELD + "owner";
@@ -297,7 +306,11 @@ public final class FleetIndexBuilder {
           HostKeys.PREFIX_HOST_PROPERTY + entry.getKey(), ImmutableList.of(entry.getValue()));
     }
 
-    return HostRecord.create(hostName, values.buildKeepingLast(), deviceList.getDeviceInfoCount());
+    return HostRecord.create(
+        hostName,
+        values.buildKeepingLast(),
+        deviceList.getDeviceInfoCount(),
+        enrichment.flatMap(HostEnrichment::deviceUtilization));
   }
 
   private static DeviceRecord buildDeviceRecord(
@@ -358,9 +371,8 @@ public final class FleetIndexBuilder {
     // Host attributes projected onto device.
     for (Map.Entry<String, ImmutableList<String>> entry : host.values().entrySet()) {
       String keyId = entry.getKey();
-      // Host-only keys (device count and host_config::*) are not projected onto devices.
-      if (keyId.equals(HostKeys.DEVICE_COUNT.id())
-          || keyId.startsWith(HostKeys.PREFIX_HOST_CONFIG)) {
+      // Host-only keys (HOST_ONLY_KEY_IDS and host_config::*) are not projected onto devices.
+      if (HOST_ONLY_KEY_IDS.contains(keyId) || keyId.startsWith(HostKeys.PREFIX_HOST_CONFIG)) {
         continue;
       }
       values.put(keyId, entry.getValue());

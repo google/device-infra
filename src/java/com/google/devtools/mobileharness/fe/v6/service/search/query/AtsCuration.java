@@ -37,9 +37,10 @@ import javax.inject.Inject;
  * <p>This is the {@link Fleet#FLEET_SELF} curation in the OSS build. It promotes and defaults the
  * host WiFi SSID key ({@code host_config::wifi_ssid}) that ats enriches hosts with from {@code
  * LabConfig.wifi_config}, and omits the partner-ats-only controller axis. Its default device
- * columns start with those of the ats legacy device list. Its {@link #keyPriority} delegates to the
- * shared {@link FleetKeyPriority}, so the ats versus internal distinction stays here in the
- * build-specific impl rather than in a fleet switch.
+ * columns start with those of the ats legacy device list, and its default host columns with those
+ * of the ats legacy host list. Its {@link #keyPriority} delegates to the shared {@link
+ * FleetKeyPriority}, so the ats versus internal distinction stays here in the build-specific impl
+ * rather than in a fleet switch.
  */
 public final class AtsCuration implements ScenarioCuration {
 
@@ -121,32 +122,49 @@ public final class AtsCuration implements ScenarioCuration {
 
   // ---- Host-entity curation ----
   //
-  // Ported from the prototype's ats-one HOST_* lists (suggest_engine.py). ATS configures Wi-Fi at
-  // the host level, so WiFi SSID is promoted across host filter, group-by, and columns.
+  // Ported from the prototype's ats-one HOST_* lists (suggest_engine.py), plus the host group of
+  // the ATS legacy host list, which is also promoted into the host "Group by:" row. ATS configures
+  // Wi-Fi at the host level, so WiFi SSID is promoted across host filter, group-by, and columns.
 
   @Override
   public ImmutableList<HostKeyDescriptor> hostFilterByRow() {
     return ImmutableList.of(
-        HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT, AtsHostKeys.WIFI_SSID);
+        HostKeys.HOST_NAME,
+        AtsHostKeys.HOST_GROUP,
+        HostKeys.CONNECTIVITY,
+        HostKeys.DEVICE_COUNT,
+        AtsHostKeys.WIFI_SSID);
   }
 
   @Override
   public ImmutableList<HostKeyDescriptor> hostGroupByRow() {
-    return ImmutableList.of(AtsHostKeys.WIFI_SSID);
+    return ImmutableList.of(AtsHostKeys.HOST_GROUP, AtsHostKeys.WIFI_SSID);
   }
 
   @Override
   public ImmutableList<HostKeyDescriptor> hostGroupByCandidates() {
     return ImmutableList.of(
-        HostKeys.HOST_NAME, HostKeys.CONNECTIVITY, HostKeys.DEVICE_COUNT, AtsHostKeys.WIFI_SSID);
+        AtsHostKeys.HOST_GROUP,
+        HostKeys.HOST_NAME,
+        HostKeys.CONNECTIVITY,
+        HostKeys.DEVICE_COUNT,
+        AtsHostKeys.WIFI_SSID);
   }
 
   @Override
   public ImmutableList<HostKeyDescriptor> hostDefaultColumns() {
+    // The ATS legacy host list's columns in its order, with the summary page's device utilization
+    // in place of its device counts, then the other host search defaults. Its test harness and
+    // update state (constants) and its test harness version have no column.
     return ImmutableList.of(
         HostKeys.HOST_NAME,
+        AtsHostKeys.HOST_GROUP,
         HostKeys.CONNECTIVITY,
+        AtsHostKeys.RUN_TARGETS,
+        AtsHostKeys.POOLS,
+        AtsHostKeys.LAB,
         HostKeys.DEVICE_COUNT,
+        AtsHostKeys.DEVICE_UTILIZATION,
         HostKeys.HOST_OS,
         AtsHostKeys.WIFI_SSID);
   }

@@ -17,6 +17,7 @@
 package com.google.devtools.mobileharness.fe.v6.service.search.pull;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
+import static com.google.common.collect.Iterables.getOnlyElement;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
@@ -38,10 +39,17 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCompositeDimension;
+import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCondition;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceDimension;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceFeature;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceLocator;
+import com.google.devtools.mobileharness.api.model.proto.Device.DeviceStatus;
+import com.google.devtools.mobileharness.api.model.proto.Device.TempDimension;
+import com.google.devtools.mobileharness.api.model.proto.Lab.HostProperties;
+import com.google.devtools.mobileharness.api.model.proto.Lab.HostProperty;
 import com.google.devtools.mobileharness.api.model.proto.Lab.LabLocator;
+import com.google.devtools.mobileharness.api.model.proto.Lab.LabServerFeature;
+import com.google.devtools.mobileharness.api.model.proto.Lab.LabStatus;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceList;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabData;
@@ -49,6 +57,11 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Fleet;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.CoreFleetRawData;
+import com.google.devtools.mobileharness.fe.v6.service.search.index.DeviceUtilizationCounts;
+import com.google.devtools.mobileharness.fe.v6.service.search.index.FleetIndexBuilder;
+import com.google.devtools.mobileharness.fe.v6.service.search.index.FleetSnapshot;
+import com.google.devtools.mobileharness.fe.v6.service.search.index.HostEnrichment;
+import com.google.devtools.mobileharness.fe.v6.service.search.index.HostRecord;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeyRegistry;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeyRegistry;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
@@ -62,7 +75,9 @@ import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProt
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetAllDeviceDimensionsResponse;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoRequest;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoResponse;
+import com.google.inject.Guice;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -82,6 +97,11 @@ public final class AtsFleetDataSourceTest {
 
   private static final LabQueryResult TWO_HOST_RESULT = labQueryResult("host-0", "host-1");
 
+  private static final ImmutableList<String> ANDROID =
+      ImmutableList.of("AndroidRealDevice", "AndroidDevice");
+
+  private static final Instant BUILD_TIME = Instant.ofEpochSecond(1_700_000_000L);
+
   private final FakeLabInfoProvider labInfoProvider = new FakeLabInfoProvider();
   private final FakeConfigurationProvider configurationProvider = new FakeConfigurationProvider();
   private final ManualScheduledExecutor scheduledExecutor = new ManualScheduledExecutor();
@@ -92,7 +112,8 @@ public final class AtsFleetDataSourceTest {
           new AtsHostKeyRegistry(),
           configurationProvider,
           newDirectExecutorService(),
-          scheduledExecutor);
+          scheduledExecutor,
+          new DeviceUtilizationCountsBuilder());
 
   @Test
   public void fleet_isSelf() {
@@ -109,11 +130,7 @@ public final class AtsFleetDataSourceTest {
 
     assertThat(rawData.labData()).isEqualTo(TWO_HOST_RESULT);
     assertThat(rawData.deviceEnrichments()).isEmpty();
-    assertThat(rawData.hostEnrichments().keySet()).containsExactly("host-0", "host-1");
-    assertThat(rawData.hostEnrichments().get("host-0").hostFields())
-        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("guest-net"));
-    assertThat(rawData.hostEnrichments().get("host-1").hostFields())
-        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("lab-net"));
+    assertThat(wifiSsids(rawData)).containsExactly("host-0", "guest-net", "host-1", "lab-net");
   }
 
   @Test
@@ -132,18 +149,20 @@ public final class AtsFleetDataSourceTest {
 
     CoreFleetRawData rawData = source.pull().get();
 
-    assertThat(rawData.hostEnrichments().keySet()).containsExactly("host-0");
+    assertThat(wifiSsids(rawData).keySet()).containsExactly("host-0");
   }
 
   @Test
-  public void pull_configUnavailable_returnsLabDataWithNoEnrichment() throws Exception {
+  public void pull_configUnavailable_returnsLabDataWithNoWifiEnrichment() throws Exception {
     labInfoProvider.setResult(TWO_HOST_RESULT);
     configurationProvider.setAvailable(false);
 
     CoreFleetRawData rawData = source.pull().get();
 
     assertThat(rawData.labData()).isEqualTo(TWO_HOST_RESULT);
-    assertThat(rawData.hostEnrichments()).isEmpty();
+    assertThat(wifiSsids(rawData)).isEmpty();
+    // The standalone ATS host fields come from the lab data alone.
+    assertThat(rawData.hostEnrichments().keySet()).containsExactly("host-0", "host-1");
     assertThat(rawData.deviceEnrichments()).isEmpty();
   }
 
@@ -155,9 +174,7 @@ public final class AtsFleetDataSourceTest {
 
     CoreFleetRawData rawData = source.pull().get();
 
-    assertThat(rawData.hostEnrichments().keySet()).containsExactly("host-0");
-    assertThat(rawData.hostEnrichments().get("host-0").hostFields())
-        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("guest-net"));
+    assertThat(wifiSsids(rawData)).containsExactly("host-0", "guest-net");
   }
 
   @Test
@@ -171,9 +188,7 @@ public final class AtsFleetDataSourceTest {
     CoreFleetRawData rawData = source.pull().get();
 
     assertThat(rawData.labData()).isEqualTo(TWO_HOST_RESULT);
-    assertThat(rawData.hostEnrichments().keySet()).containsExactly("host-0");
-    assertThat(rawData.hostEnrichments().get("host-0").hostFields())
-        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("guest-net"));
+    assertThat(wifiSsids(rawData)).containsExactly("host-0", "guest-net");
   }
 
   @Test
@@ -193,14 +208,13 @@ public final class AtsFleetDataSourceTest {
     CoreFleetRawData rawData = pullFuture.get();
 
     assertThat(rawData.labData()).isEqualTo(TWO_HOST_RESULT);
-    assertThat(rawData.hostEnrichments().keySet()).containsExactly("host-0");
-    assertThat(rawData.hostEnrichments().get("host-0").hostFields())
-        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("guest-net"));
+    assertThat(wifiSsids(rawData)).containsExactly("host-0", "guest-net");
     assertThat(pendingHost1.isCancelled()).isTrue();
   }
 
   @Test
-  public void pull_overallWifiEnrichmentTimeout_returnsLabDataWithoutEnrichment() throws Exception {
+  public void pull_overallWifiEnrichmentTimeout_returnsLabDataWithoutWifiEnrichment()
+      throws Exception {
     labInfoProvider.setResult(TWO_HOST_RESULT);
     configurationProvider.putLabConfig("host-0", labConfigWithWifi("host-0", "guest-net"));
     SettableFuture<ConfigResult<LabConfig>> pendingHost1 = configurationProvider.hangHost("host-1");
@@ -212,7 +226,7 @@ public final class AtsFleetDataSourceTest {
     CoreFleetRawData rawData = pullFuture.get();
 
     assertThat(rawData.labData()).isEqualTo(TWO_HOST_RESULT);
-    assertThat(rawData.hostEnrichments()).isEmpty();
+    assertThat(wifiSsids(rawData)).isEmpty();
     assertThat(pendingHost1.isCancelled()).isTrue();
   }
 
@@ -235,13 +249,11 @@ public final class AtsFleetDataSourceTest {
     CoreFleetRawData rawData = pullFuture.get();
 
     assertThat(rawData.labData()).isEqualTo(multiWaveResult);
-    assertThat(rawData.hostEnrichments()).hasSize(16);
-    assertThat(rawData.hostEnrichments().get("host-0").hostFields())
-        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("wifi-0"));
-    assertThat(rawData.hostEnrichments().get("host-15").hostFields())
-        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("wifi-15"));
-    assertThat(rawData.hostEnrichments()).doesNotContainKey("host-16");
-    assertThat(rawData.hostEnrichments()).doesNotContainKey("host-17");
+    assertThat(wifiSsids(rawData)).hasSize(16);
+    assertThat(wifiSsids(rawData)).containsEntry("host-0", "wifi-0");
+    assertThat(wifiSsids(rawData)).containsEntry("host-15", "wifi-15");
+    assertThat(wifiSsids(rawData)).doesNotContainKey("host-16");
+    assertThat(wifiSsids(rawData)).doesNotContainKey("host-17");
     assertThat(pendingHost17.isCancelled()).isTrue();
   }
 
@@ -266,11 +278,9 @@ public final class AtsFleetDataSourceTest {
 
     CoreFleetRawData rawData = source.pull().get();
 
-    assertThat(rawData.hostEnrichments()).hasSize(20);
-    assertThat(rawData.hostEnrichments().get("host-0").hostFields())
-        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("wifi-0"));
-    assertThat(rawData.hostEnrichments().get("host-19").hostFields())
-        .containsExactly(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of("wifi-19"));
+    assertThat(wifiSsids(rawData)).hasSize(20);
+    assertThat(wifiSsids(rawData)).containsEntry("host-0", "wifi-0");
+    assertThat(wifiSsids(rawData)).containsEntry("host-19", "wifi-19");
   }
 
   @Test
@@ -323,6 +333,131 @@ public final class AtsFleetDataSourceTest {
         .containsExactly("device-0", ImmutableList.of("Verizon"));
     assertThat(batch.get("dimension::os_version").uuidToValues())
         .containsExactly("device-0", ImmutableList.of("16"));
+  }
+
+  @Test
+  public void pull_populatesAtsHostFields_bucketsDevicesByHealthAndMirrorsHostGroup()
+      throws Exception {
+    DeviceInfo quarantined =
+        deviceWithStatus("quarantined", DeviceStatus.IDLE, ANDROID).toBuilder()
+            .setDeviceCondition(
+                DeviceCondition.newBuilder()
+                    .addTempDimension(
+                        TempDimension.newBuilder()
+                            .setDimension(
+                                DeviceDimension.newBuilder()
+                                    .setName("quarantined")
+                                    .setValue("true"))))
+            .build();
+    ImmutableList<DeviceInfo> devices =
+        ImmutableList.of(
+            // In service: idle, and busy.
+            deviceWithStatus("idle", DeviceStatus.IDLE, ANDROID, "corot"),
+            deviceWithStatus("busy", DeviceStatus.BUSY, ANDROID, "Corot", "oriole"),
+            // Out of service: in transition, missing, failed, in auto recovery, quarantined, or
+            // with no type.
+            deviceWithStatus("dirty", DeviceStatus.DIRTY, ANDROID),
+            deviceWithStatus("init", DeviceStatus.INIT, ANDROID),
+            deviceWithStatus("missing", DeviceStatus.MISSING, ANDROID),
+            deviceWithStatus("failed", DeviceStatus.IDLE, ImmutableList.of("FailedDevice")),
+            deviceWithStatus(
+                "recovering",
+                DeviceStatus.BUSY,
+                ImmutableList.of("AndroidRealDevice", "DisconnectedDevice")),
+            quarantined,
+            deviceWithStatus("untyped", DeviceStatus.IDLE, ImmutableList.of()));
+    labInfoProvider.setResult(
+        LabQueryResult.newBuilder()
+            .setLabView(
+                LabQueryResult.LabView.newBuilder()
+                    .setLabTotalCount(2)
+                    .addLabData(
+                        labData(
+                            "lab1",
+                            HostProperties.newBuilder()
+                                .addHostProperty(
+                                    HostProperty.newBuilder()
+                                        .setKey("host_group")
+                                        .setValue("group-a"))
+                                .build(),
+                            devices.toArray(new DeviceInfo[0])))
+                    .addLabData(labData("lab2", HostProperties.getDefaultInstance())))
+            .build());
+    configurationProvider.putLabConfig("lab1", labConfigWithWifi("lab1", "lab-net"));
+
+    CoreFleetRawData rawData = source.pull().get();
+
+    // Added to the host's WiFi enrichment, if any.
+    HostEnrichment lab1Enrichment = rawData.hostEnrichments().get("lab1");
+    assertThat(lab1Enrichment.hostFields())
+        .containsExactly(
+            "host_config::wifi_ssid", ImmutableList.of("lab-net"),
+            "host_field::run_targets", ImmutableList.of("corot", "oriole"),
+            "host_field::device_utilization", ImmutableList.of("11"),
+            "host_field::pools", ImmutableList.of("group-a"));
+    assertThat(lab1Enrichment.deviceUtilization())
+        .hasValue(new DeviceUtilizationCounts(/* busy= */ 1, /* idle= */ 1, /* others= */ 7));
+    HostEnrichment lab2Enrichment = rawData.hostEnrichments().get("lab2");
+    assertThat(lab2Enrichment.hostFields())
+        .containsExactly("host_field::device_utilization", ImmutableList.of("0"));
+    assertThat(lab2Enrichment.deviceUtilization()).hasValue(new DeviceUtilizationCounts(0, 0, 0));
+
+    // End-to-end with FleetIndexBuilder: indexed on the host and not projected onto its devices.
+    FleetSnapshot snapshot =
+        Guice.createInjector().getInstance(FleetIndexBuilder.class).build(rawData, BUILD_TIME);
+    HostRecord lab1 = snapshot.hosts().get(0);
+    assertThat(lab1.values("host_field::run_targets")).containsExactly("corot", "oriole").inOrder();
+    // 1 of 9 devices busy is 11.1%.
+    assertThat(lab1.values("host_field::device_utilization")).containsExactly("11");
+    assertThat(lab1.values("host_field::pools")).containsExactly("group-a");
+    assertThat(lab1.deviceUtilization()).hasValue(new DeviceUtilizationCounts(1, 1, 7));
+    assertThat(snapshot.devices().get(0).values("host_field::run_targets")).isEmpty();
+    assertThat(snapshot.devices().get(0).values("host_field::device_utilization")).isEmpty();
+    assertThat(snapshot.devices().get(0).values("host_field::pools")).isEmpty();
+  }
+
+  /** The WiFi SSID that the pull enriched each host with, by host name. */
+  private static ImmutableMap<String, String> wifiSsids(CoreFleetRawData rawData) {
+    ImmutableMap.Builder<String, String> wifiSsids = ImmutableMap.builder();
+    for (Map.Entry<String, HostEnrichment> host : rawData.hostEnrichments().entrySet()) {
+      ImmutableList<String> ssids = host.getValue().hostFields().get(AtsHostKeys.WIFI_SSID.id());
+      if (ssids != null) {
+        wifiSsids.put(host.getKey(), getOnlyElement(ssids));
+      }
+    }
+    return wifiSsids.buildOrThrow();
+  }
+
+  private static DeviceInfo deviceWithStatus(
+      String id, DeviceStatus status, ImmutableList<String> types, String... productBoards) {
+    DeviceCompositeDimension.Builder dimensions = DeviceCompositeDimension.newBuilder();
+    for (String productBoard : productBoards) {
+      dimensions.addSupportedDimension(
+          DeviceDimension.newBuilder().setName("product_board").setValue(productBoard));
+    }
+    return DeviceInfo.newBuilder()
+        .setDeviceLocator(DeviceLocator.newBuilder().setId(id))
+        .setDeviceStatus(status)
+        .setDeviceFeature(
+            DeviceFeature.newBuilder().addAllType(types).setCompositeDimension(dimensions))
+        .build();
+  }
+
+  private static LabData labData(
+      String hostName, HostProperties hostProperties, DeviceInfo... devices) {
+    DeviceList.Builder deviceList = DeviceList.newBuilder().setDeviceTotalCount(devices.length);
+    for (DeviceInfo device : devices) {
+      deviceList.addDeviceInfo(device);
+    }
+    return LabData.newBuilder()
+        .setLabInfo(
+            LabInfo.newBuilder()
+                .setLabLocator(LabLocator.newBuilder().setHostName(hostName))
+                .setLabStatus(LabStatus.LAB_RUNNING)
+                .setLabServerFeature(
+                    LabServerFeature.newBuilder().setHostProperties(hostProperties)))
+        .setDeviceList(deviceList)
+        .build();
   }
 
   private static LabConfig labConfigWithWifi(String hostName, String ssid) {

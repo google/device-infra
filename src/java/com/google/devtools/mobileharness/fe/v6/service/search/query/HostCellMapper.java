@@ -18,6 +18,7 @@ package com.google.devtools.mobileharness.fe.v6.service.search.query;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Ascii;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -30,9 +31,12 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.search.LinkCell;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.NavTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.StatusCell;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.TextCell;
+import com.google.devtools.mobileharness.fe.v6.service.proto.search.UtilizationCell;
+import com.google.devtools.mobileharness.fe.v6.service.search.index.DeviceUtilizationCounts;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.FleetIndexBuilder;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.FleetSnapshot;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.HostRecord;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.HostKeys;
 import javax.inject.Inject;
 
@@ -44,6 +48,8 @@ import javax.inject.Inject;
  * <ul>
  *   <li>{@code host_field::host_name} as a {@link LinkCell} to the host page;
  *   <li>{@code host_field::connectivity} as a {@link StatusCell} with semantic color indicator;
+ *   <li>the standalone ATS device utilization as a {@link UtilizationCell} of the host's busy, idle
+ *       and other device counts, which the frontend renders like the summary page's;
  *   <li>all remaining host fields and host properties as comma-joined {@link TextCell}s.
  * </ul>
  */
@@ -71,7 +77,24 @@ public final class HostCellMapper {
       String connectivity = firstValue(host.values(HostKeys.CONNECTIVITY.id()));
       return Cell.newBuilder().setStatus(statusCell(connectivity)).build();
     }
+    if (keyId.equals(AtsHostKeys.DEVICE_UTILIZATION.id())) {
+      return Cell.newBuilder().setUtilization(utilizationCell(host)).build();
+    }
     return Cell.newBuilder().setText(textCell(displayValues(host, keyId, snapshot))).build();
+  }
+
+  /** The host's busy, idle and other device counts, for its device utilization bar. */
+  @VisibleForTesting
+  static UtilizationCell utilizationCell(HostRecord host) {
+    if (host.deviceUtilization().isEmpty()) {
+      return UtilizationCell.getDefaultInstance();
+    }
+    DeviceUtilizationCounts counts = host.deviceUtilization().get();
+    return UtilizationCell.newBuilder()
+        .setBusy(counts.busy())
+        .setIdle(counts.idle())
+        .setOthers(counts.others())
+        .build();
   }
 
   private static LinkCell hostLink(HostRecord host) {

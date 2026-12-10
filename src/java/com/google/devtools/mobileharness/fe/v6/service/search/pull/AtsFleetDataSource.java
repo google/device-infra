@@ -16,11 +16,13 @@
 
 package com.google.devtools.mobileharness.fe.v6.service.search.pull;
 
+import static com.google.common.base.Strings.isNullOrEmpty;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Ascii;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
@@ -30,19 +32,27 @@ import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.common.util.concurrent.ListeningScheduledExecutorService;
+import com.google.devtools.mobileharness.api.model.proto.Lab.HostProperty;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
+import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabData;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Fleet;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.CoreFleetRawData;
+import com.google.devtools.mobileharness.fe.v6.service.search.index.DeviceUtilizationCounts;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.HostEnrichment;
 import com.google.devtools.mobileharness.fe.v6.service.search.refresh.FleetRefreshExecutor;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeyRegistry;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeyRegistry;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceInfoSource;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigurationProvider;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -50,14 +60,16 @@ import javax.inject.Inject;
 
 /**
  * The standalone ATS fleet data source: the local ATS controller's own fleet, enriched with host
- * WiFi SSIDs from {@code LabConfig.wifi_config} in the config service.
+ * WiFi SSIDs from {@code LabConfig.wifi_config} in the config service and standalone ATS host
+ * fields derived from lab data.
  *
  * <p>This is the {@link Fleet#FLEET_SELF} source in the OSS build. It pulls the core fleet from
  * {@code LabInfoService} using masks derived from {@link AtsDeviceKeyRegistry} and {@link
  * AtsHostKeyRegistry}, then asks the config service for the {@code LabConfig} of every host it saw
  * in bounded concurrent waves. When the config service is unavailable, times out, or a host lookup
  * fails, affected hosts are left without WiFi enrichment and the fleet is served from lab data
- * alone.
+ * alone. Either way every host gets the standalone ATS fields derived from the lab data: its run
+ * targets, pools and device utilization.
  *
  * <p>The config lookup depends on the host names from the lab data, so the two reads chain rather
  * than run in parallel; the chain is composed asynchronously ({@link #pull()} never blocks).
@@ -83,12 +95,15 @@ public final class AtsFleetDataSource implements FleetDataSource {
    */
   @VisibleForTesting static final Duration OVERALL_WIFI_ENRICHMENT_TIMEOUT = Duration.ofSeconds(30);
 
+  private static final String HOST_GROUP_PROPERTY = "host_group";
+
   private final LabInfoFleetPuller labInfoFleetPuller;
   private final AtsDeviceKeyRegistry deviceKeyRegistry;
   private final AtsHostKeyRegistry hostKeyRegistry;
   private final ConfigurationProvider configurationProvider;
   private final ListeningExecutorService refreshExecutor;
   private final ListeningScheduledExecutorService scheduledExecutor;
+  private final DeviceUtilizationCountsBuilder deviceUtilizationCountsBuilder;
 
   @Inject
   AtsFleetDataSource(
@@ -97,13 +112,15 @@ public final class AtsFleetDataSource implements FleetDataSource {
       AtsHostKeyRegistry hostKeyRegistry,
       ConfigurationProvider configurationProvider,
       @FleetRefreshExecutor ListeningExecutorService refreshExecutor,
-      ListeningScheduledExecutorService scheduledExecutor) {
+      ListeningScheduledExecutorService scheduledExecutor,
+      DeviceUtilizationCountsBuilder deviceUtilizationCountsBuilder) {
     this.labInfoFleetPuller = labInfoFleetPuller;
     this.deviceKeyRegistry = deviceKeyRegistry;
     this.hostKeyRegistry = hostKeyRegistry;
     this.configurationProvider = configurationProvider;
     this.refreshExecutor = refreshExecutor;
     this.scheduledExecutor = scheduledExecutor;
+    this.deviceUtilizationCountsBuilder = deviceUtilizationCountsBuilder;
   }
 
   @Override
@@ -122,7 +139,7 @@ public final class AtsFleetDataSource implements FleetDataSource {
                 hostEnrichments ->
                     CoreFleetRawData.builder()
                         .setLabData(labData)
-                        .setHostEnrichments(hostEnrichments)
+                        .setHostEnrichments(withAtsHostFields(labData, hostEnrichments))
                         .build(),
                 refreshExecutor),
         refreshExecutor);
@@ -243,6 +260,77 @@ public final class AtsFleetDataSource implements FleetDataSource {
                         ImmutableMap.of(AtsHostKeys.WIFI_SSID.id(), ImmutableList.of(entry.ssid())))
                     .build()));
     return merged.buildKeepingLast();
+  }
+
+  /**
+   * Adds the standalone ATS fields of every named host in {@code labData} to the host's WiFi
+   * enrichment, if any: its run targets, pools and device utilization.
+   */
+  private ImmutableMap<String, HostEnrichment> withAtsHostFields(
+      LabQueryResult labData, ImmutableMap<String, HostEnrichment> hostEnrichments) {
+    if (!labData.hasLabView()) {
+      return hostEnrichments;
+    }
+    Map<String, HostEnrichment> enrichments = new LinkedHashMap<>(hostEnrichments);
+    for (LabData lab : labData.getLabView().getLabDataList()) {
+      String hostName = lab.getLabInfo().getLabLocator().getHostName();
+      if (hostName.isEmpty()) {
+        continue;
+      }
+      DeviceUtilizationCounts deviceUtilization =
+          deviceUtilizationCountsBuilder.build(lab.getDeviceList().getDeviceInfoList());
+      HostEnrichment hostEnrichment =
+          hostEnrichments.getOrDefault(hostName, HostEnrichment.builder().build());
+      enrichments.put(
+          hostName,
+          hostEnrichment.toBuilder()
+              .setHostFields(
+                  ImmutableMap.<String, ImmutableList<String>>builder()
+                      .putAll(hostEnrichment.hostFields())
+                      .putAll(atsHostFields(lab, deviceUtilization))
+                      .buildKeepingLast())
+              .setDeviceUtilization(Optional.of(deviceUtilization))
+              .build());
+    }
+    return ImmutableMap.copyOf(enrichments);
+  }
+
+  /**
+   * Computes a host's run targets, like the ATS legacy host list
+   * (multitest_transport/api/host_api.py), its pools (its {@code host_group} property), and the
+   * busy percentage of its devices, by which its device utilization sorts.
+   */
+  private static ImmutableMap<String, ImmutableList<String>> atsHostFields(
+      LabData lab, DeviceUtilizationCounts deviceUtilization) {
+    ImmutableMap.Builder<String, ImmutableList<String>> fields = ImmutableMap.builder();
+    Map<String, String> runTargetsByLowerCase = new LinkedHashMap<>();
+    for (DeviceInfo device : lab.getDeviceList().getDeviceInfoList()) {
+      for (DeviceInfoSource source : AtsDeviceKeys.PRODUCT.deviceInfoSources()) {
+        for (String product : source.extract(device)) {
+          if (!product.isEmpty()) {
+            runTargetsByLowerCase.putIfAbsent(Ascii.toLowerCase(product), product);
+          }
+        }
+      }
+    }
+    if (!runTargetsByLowerCase.isEmpty()) {
+      fields.put(
+          AtsHostKeys.RUN_TARGETS.id(), ImmutableList.copyOf(runTargetsByLowerCase.values()));
+    }
+    fields.put(
+        AtsHostKeys.DEVICE_UTILIZATION.id(),
+        ImmutableList.of(String.valueOf(deviceUtilization.busyPercent())));
+    String hostGroup = null;
+    for (HostProperty property :
+        lab.getLabInfo().getLabServerFeature().getHostProperties().getHostPropertyList()) {
+      if (property.getKey().equals(HOST_GROUP_PROPERTY)) {
+        hostGroup = property.getValue();
+      }
+    }
+    if (!isNullOrEmpty(hostGroup)) {
+      fields.put(AtsHostKeys.POOLS.id(), ImmutableList.of(hostGroup));
+    }
+    return fields.buildOrThrow();
   }
 
   private record HostWifiEntry(String hostName, String ssid) {}

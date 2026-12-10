@@ -23,6 +23,7 @@ import com.google.common.base.Ascii;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import java.util.Optional;
 
 /**
  * One host's indexed fields in the forward store.
@@ -68,8 +69,20 @@ public abstract class HostRecord {
   /** Number of devices on this host. Computed from LabInfo device list. */
   public abstract int deviceCount();
 
+  /** The host's devices by utilization, when its data source counts them; not indexed. */
+  public abstract Optional<DeviceUtilizationCounts> deviceUtilization();
+
   public static HostRecord create(
       String hostName, ImmutableMap<String, ImmutableList<String>> values, int deviceCount) {
-    return new AutoValue_HostRecord(hostName, values, deviceCount);
+    return create(hostName, values, deviceCount, Optional.empty());
+  }
+
+  /** Creates a host record that carries the host's device utilization. */
+  public static HostRecord create(
+      String hostName,
+      ImmutableMap<String, ImmutableList<String>> values,
+      int deviceCount,
+      Optional<DeviceUtilizationCounts> deviceUtilization) {
+    return new AutoValue_HostRecord(hostName, values, deviceCount, deviceUtilization);
   }
 }

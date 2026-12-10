@@ -63,18 +63,35 @@ java_library(
 )
 
 java_library(
+    name = "device_utilization_counts_builder",
+    srcs = ["DeviceUtilizationCountsBuilder.java"],
+    deps = [
+        "//src/devtools/mobileharness/api/query/proto:lab_query_java_proto",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/device/util:device_health",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:device_utilization_counts",
+        "@maven//:com_google_guava_guava",
+        "@maven//:javax_inject_jsr330_api",
+    ],
+)
+
+java_library(
     name = "ats_fleet_data_source",
     srcs = ["AtsFleetDataSource.java"],
     deps = [
+        ":device_utilization_counts_builder",
         ":dimension_overlay_raw",
         ":fleet_data_source",
         ":lab_info_fleet_puller",
+        "//src/devtools/mobileharness/api/model/proto:lab_java_proto",
         "//src/devtools/mobileharness/api/query/proto:lab_query_java_proto",
         "//src/devtools/mobileharness/fe/v6/service/proto/search:search_fleet_java_proto",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:core_fleet_raw_data",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:device_utilization_counts",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:host_enrichment",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/refresh:fleet_refresh_executor",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:ats_device_keys",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:ats_host_keys",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:device_info_source",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:key_descriptor",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:key_registry",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/shared/providers:configuration_provider",

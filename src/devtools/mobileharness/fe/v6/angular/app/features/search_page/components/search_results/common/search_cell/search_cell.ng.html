@@ -56,6 +56,13 @@
       {{ cell()!.text!.value || '-' }}
     </span>
   }
+  @case ('utilization') {
+    <app-utilization-bar
+      class="utilization-cell"
+      mode="mini"
+      [utilization]="utilization()"
+    />
+  }
   @default {
     <span class="rt-empty">-</span>
   }

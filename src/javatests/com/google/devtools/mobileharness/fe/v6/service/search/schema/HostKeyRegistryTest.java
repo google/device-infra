@@ -70,6 +70,33 @@ public final class HostKeyRegistryTest {
   }
 
   @Test
+  public void atsDeviceAggregates_areBuiltInHostFields() {
+    assertThat(registry.getKey("host_field::run_targets")).hasValue(AtsHostKeys.RUN_TARGETS);
+    assertThat(registry.getKey("host_field::device_utilization"))
+        .hasValue(AtsHostKeys.DEVICE_UTILIZATION);
+    assertThat(registry.displayName("host_field::run_targets")).hasValue("Run Targets");
+    // The name of the summary page's device utilization.
+    assertThat(registry.displayName("host_field::device_utilization"))
+        .hasValue("Device Utilization");
+    assertThat(AtsHostKeys.RUN_TARGETS.isIntComparable()).isFalse();
+    // The device utilization compares by its busy percentage.
+    assertThat(AtsHostKeys.DEVICE_UTILIZATION.isIntComparable()).isTrue();
+  }
+
+  @Test
+  public void atsLegacyHostListProperties_areBuiltInKeysWithLegacyNames() {
+    assertThat(registry.hostPropertyKey("host_group")).hasValue(AtsHostKeys.HOST_GROUP);
+    assertThat(registry.hostPropertyKey("lab_location")).hasValue(AtsHostKeys.LAB);
+    assertThat(AtsHostKeys.HOST_GROUP.isLongTail()).isFalse();
+    assertThat(AtsHostKeys.LAB.isLongTail()).isFalse();
+    assertThat(registry.displayName("host_property::host_group")).hasValue("Host Group");
+    assertThat(registry.displayName("host_property::lab_location")).hasValue("Lab");
+    // The pools are a synthesized host field.
+    assertThat(registry.getKey("host_field::pools")).hasValue(AtsHostKeys.POOLS);
+    assertThat(registry.displayName("host_field::pools")).hasValue("Pools");
+  }
+
+  @Test
   public void mintsLongTailHostProperty() {
     Optional<HostKeyDescriptor> prop = registry.getKey("host_property::rack");
     assertThat(prop).isPresent();

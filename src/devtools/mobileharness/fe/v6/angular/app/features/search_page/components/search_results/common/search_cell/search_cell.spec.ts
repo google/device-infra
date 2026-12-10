@@ -134,6 +134,52 @@ describe('SearchCellComponent', () => {
     expect(chipList).toBeTruthy();
   });
 
+  it('should render utilization cell as the mini utilization bar', () => {
+    host.cell = {utilization: {busy: 7, idle: 4, others: 1}};
+    host.column = {
+      key: 'host_field::device_utilization',
+      displayName: 'Device Utilization',
+    };
+    fixture.detectChanges();
+
+    const bar = fixture.nativeElement.querySelector(
+      'app-utilization-bar.utilization-cell',
+    ) as HTMLElement;
+    expect(bar).toBeTruthy();
+    expect(bar.querySelector('.progress-container.mini-bar')).toBeTruthy();
+    const items = Array.from(bar.querySelectorAll('.util-legend-item'));
+    expect(items.map((item) => item.textContent?.trim())).toEqual([
+      '7 (58%)',
+      '4 (33%)',
+      '1 (9%)',
+    ]);
+    // No drill-downs, so the counts are plain text.
+    expect(
+      items.every((item) => item.classList.contains('not-drillable')),
+    ).toBeTrue();
+  });
+
+  it('should render utilization cell with omitted zero counts as zeros', () => {
+    // ESF omits zero counts, so a host without devices arrives as `{}`.
+    host.cell = {utilization: {}};
+    host.column = {
+      key: 'host_field::device_utilization',
+      displayName: 'Device Utilization',
+    };
+    fixture.detectChanges();
+
+    const items = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll(
+        'app-utilization-bar .util-legend-item',
+      ),
+    );
+    expect(items.map((item) => item.textContent?.trim())).toEqual([
+      '0 (0%)',
+      '0 (0%)',
+      '0 (0%)',
+    ]);
+  });
+
   it('should render multilink cell as multilink-list with individual links', () => {
     host.cell = {
       multiLink: {

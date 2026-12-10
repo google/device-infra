@@ -51,7 +51,9 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.search.FleetValueLi
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Indicator;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Row;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.SimpleMatch;
+import com.google.devtools.mobileharness.fe.v6.service.proto.search.UtilizationCell;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.CoreFleetRawData;
+import com.google.devtools.mobileharness.fe.v6.service.search.index.DeviceUtilizationCounts;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.FleetIndexBuilder;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.FleetSnapshot;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.HostEnrichment;
@@ -158,6 +160,47 @@ public final class HostSearchTest {
     // host_os is a TextCell from the host property.
     assertThat(row.getCells(4).hasText()).isTrue();
     assertThat(row.getCells(4).getText().getValue()).isEqualTo("debian");
+  }
+
+  @Test
+  public void flat_deviceUtilizationColumn_rendersUtilizationCellsSortedByBusyPercentage() {
+    HostCorpus enrichedCorpus = deviceUtilizationCorpus();
+    ImmutableList<String> columns =
+        ImmutableList.of("host_field::host_name", "host_field::device_utilization");
+
+    FleetFlatResults descending =
+        flatSearcher.searchFlat(
+            enrichedCorpus,
+            ImmutableList.of(),
+            columns,
+            FleetColumnSort.newBuilder()
+                .setKey("host_field::device_utilization")
+                .setAscending(false)
+                .build(),
+            FleetPageRequest.getDefaultInstance());
+    FleetFlatResults ascending =
+        flatSearcher.searchFlat(
+            enrichedCorpus,
+            ImmutableList.of(),
+            columns,
+            FleetColumnSort.newBuilder()
+                .setKey("host_field::device_utilization")
+                .setAscending(true)
+                .build(),
+            FleetPageRequest.getDefaultInstance());
+
+    // Sorted by the busy percentage, with lab-c last either way.
+    assertThat(rowIds(descending)).containsExactly("lab-b", "lab-a", "lab-c").inOrder();
+    assertThat(rowIds(ascending)).containsExactly("lab-a", "lab-b", "lab-c").inOrder();
+    assertThat(descending.getColumns(1).getDisplayName()).isEqualTo("Device Utilization");
+    assertThat(descending.getRows(0).getCells(1).getUtilization())
+        .isEqualTo(UtilizationCell.newBuilder().setBusy(1).build());
+    assertThat(descending.getRows(1).getCells(1).getUtilization())
+        .isEqualTo(UtilizationCell.newBuilder().setOthers(2).build());
+    // A host without device counts still gets a utilization cell, one without devices.
+    Cell labC = descending.getRows(2).getCells(1);
+    assertThat(labC.getKindCase()).isEqualTo(Cell.KindCase.UTILIZATION);
+    assertThat(labC.getUtilization()).isEqualTo(UtilizationCell.getDefaultInstance());
   }
 
   @Test
@@ -519,6 +562,43 @@ public final class HostSearchTest {
     assertThat(deviceCount.getCoverage().getDisplayCase()).isEqualTo(DisplayCase.NOT_SHOWN);
   }
 
+  @Test
+  public void columnCatalog_listsDeviceUtilizationButNotTheDeviceCountsBehindIt() {
+    FleetColumnCatalogResponse response =
+        columnCataloger.getColumnCatalog(
+            deviceUtilizationCorpus(), FleetColumnCatalogRequest.getDefaultInstance());
+
+    ImmutableList.Builder<String> keys = ImmutableList.builder();
+    for (FleetColumnCatalogSection section : response.getSectionsList()) {
+      for (FleetColumnCatalogEntry entry : section.getEntriesList()) {
+        keys.add(entry.getKey());
+      }
+    }
+    assertThat(keys.build()).contains("host_field::device_utilization");
+    // The device counts behind it are not host fields, so they are not columns either.
+    assertThat(keys.build())
+        .containsNoneOf(
+            "host_field::busy_device_count",
+            "host_field::idle_device_count",
+            "host_field::other_device_count");
+  }
+
+  @Test
+  public void grouped_byIdThatIsNotAKey_isDropped() {
+    // The device counts behind the device utilization are not indexed, so grouping by one of their
+    // former IDs is dropped like any unknown key instead of failing.
+    FleetGroupedResults results =
+        groupSearcher.searchGrouped(
+            deviceUtilizationCorpus(),
+            ImmutableList.of(),
+            ImmutableList.of("host_field::busy_device_count"),
+            FleetGroupSort.getDefaultInstance(),
+            FleetPageRequest.getDefaultInstance());
+
+    assertThat(results.getGroupByKeysList()).isEmpty();
+    assertThat(results.getGroupsList()).isEmpty();
+  }
+
   // --- Helpers ---
 
   private static ImmutableList<String> rowIds(FleetFlatResults results) {
@@ -527,6 +607,38 @@ public final class HostSearchTest {
       ids.add(row.getId());
     }
     return ids.build();
+  }
+
+  /**
+   * The host corpus with the ATS data source's device utilization: lab-a's two devices are out of
+   * service, lab-b's one device is busy, and lab-c has no device utilization.
+   */
+  private static HostCorpus deviceUtilizationCorpus() {
+    CoreFleetRawData raw =
+        CoreFleetRawData.builder()
+            .setLabData(fleet())
+            .setHostEnrichments(
+                ImmutableMap.of(
+                    "lab-a",
+                    deviceUtilization(
+                        /* busyPercent= */ 0, /* busy= */ 0, /* idle= */ 0, /* others= */ 2),
+                    "lab-b",
+                    deviceUtilization(
+                        /* busyPercent= */ 100, /* busy= */ 1, /* idle= */ 0, /* others= */ 0)))
+            .build();
+    FleetSnapshot enriched =
+        Guice.createInjector().getInstance(FleetIndexBuilder.class).build(raw, BUILD_TIME);
+    return new HostCorpus(enriched, LazyPostings.forHosts(enriched.hosts()), null);
+  }
+
+  /** The device utilization that the ATS data source enriches a host with. */
+  private static HostEnrichment deviceUtilization(int busyPercent, int busy, int idle, int others) {
+    return HostEnrichment.builder()
+        .setHostFields(
+            ImmutableMap.of(
+                "host_field::device_utilization", ImmutableList.of(String.valueOf(busyPercent))))
+        .setDeviceUtilization(Optional.of(new DeviceUtilizationCounts(busy, idle, others)))
+        .build();
   }
 
   private static ImmutableList<String> columnKeys(FleetFlatResults results) {

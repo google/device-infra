@@ -84,6 +84,15 @@
   color: var(--mat-sys-outline, #9aa0a6);
 }
 
+// The home page's utilization bar in mini mode. The vertical padding keeps a
+// hovered segment, which grows to 1.6 times its height, clear of the host's
+// `overflow: hidden`. The minimum width keeps its legend at full size, however
+// narrow the table makes the column, as in the home page's breakdown table.
+.utilization-cell {
+  padding: 2px 0;
+  min-width: 260px;
+}
+
 .tjs-list-item {
   white-space: nowrap;
 }

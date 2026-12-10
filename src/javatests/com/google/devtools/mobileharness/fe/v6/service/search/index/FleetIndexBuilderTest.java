@@ -728,6 +728,67 @@ public final class FleetIndexBuilderTest {
   }
 
   @Test
+  public void build_atsHostOnlyKeysInHostFields_indexedOnHostAndNotProjectedOntoDevices() {
+    LabQueryResult labResult =
+        LabQueryResult.newBuilder()
+            .setLabView(
+                LabQueryResult.LabView.newBuilder()
+                    .setLabTotalCount(2)
+                    .addLabData(
+                        labData(
+                            "lab1",
+                            "1.1.1.1",
+                            LabStatus.LAB_RUNNING,
+                            HostProperties.getDefaultInstance(),
+                            device0()))
+                    .addLabData(
+                        labData(
+                            "lab2",
+                            "2.2.2.2",
+                            LabStatus.LAB_RUNNING,
+                            HostProperties.getDefaultInstance(),
+                            device1())))
+            .build();
+    CoreFleetRawData raw =
+        CoreFleetRawData.builder()
+            .setLabData(labResult)
+            .setHostEnrichments(
+                ImmutableMap.of(
+                    "lab1",
+                    HostEnrichment.builder()
+                        .setHostFields(
+                            ImmutableMap.of(
+                                "host_field::ate", ImmutableList.of("Yes"),
+                                "host_field::run_targets", ImmutableList.of("corot", "oriole"),
+                                "host_field::pools", ImmutableList.of("group-a"),
+                                "host_field::device_utilization", ImmutableList.of("17")))
+                        .setDeviceUtilization(Optional.of(new DeviceUtilizationCounts(1, 2, 3)))
+                        .build()))
+            .build();
+
+    FleetSnapshot snapshot = builder.build(raw, BUILD_TIME);
+
+    HostRecord lab1 = snapshot.hosts().get(0);
+    assertThat(lab1.values("host_field::ate")).containsExactly("Yes");
+    assertThat(lab1.values("host_field::run_targets")).containsExactly("corot", "oriole").inOrder();
+    assertThat(lab1.values("host_field::pools")).containsExactly("group-a");
+    assertThat(lab1.values("host_field::device_utilization")).containsExactly("17");
+    // The counts behind the device utilization are carried as they are, outside the indexed values.
+    assertThat(lab1.deviceUtilization()).hasValue(new DeviceUtilizationCounts(1, 2, 3));
+
+    // Regular hostFields are projected onto devices; ATS host-only keys are not.
+    DeviceRecord d0 = snapshot.devices().get(0);
+    assertThat(d0.values("host_field::ate")).containsExactly("Yes");
+    assertThat(d0.values("host_field::run_targets")).isEmpty();
+    assertThat(d0.values("host_field::pools")).isEmpty();
+    assertThat(d0.values("host_field::device_utilization")).isEmpty();
+
+    // Unenriched hosts get no ATS host fields.
+    assertThat(snapshot.hosts().get(1).values("host_field::run_targets")).isEmpty();
+    assertThat(snapshot.hosts().get(1).deviceUtilization()).isEmpty();
+  }
+
+  @Test
   public void build_computesKeyStatsOnDeviceAndHostIndices() {
     DeviceInfo d0 =
         DeviceInfo.newBuilder()
