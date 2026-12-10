@@ -39,6 +39,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/ats/common:session_handler_helper",
         "//src/java/com/google/devtools/mobileharness/platform/android/dropbox",
         "//src/java/com/google/devtools/mobileharness/platform/android/file:android_file_util",
+        "//src/java/com/google/devtools/mobileharness/platform/android/gki:gki_avb_footer_signer",
         "//src/java/com/google/devtools/mobileharness/platform/android/instrumentation:android_instrumentation_util",
         "//src/java/com/google/devtools/mobileharness/platform/android/lightning/apkinstaller",
         "//src/java/com/google/devtools/mobileharness/platform/android/lightning/bundletool",

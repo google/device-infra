@@ -16,12 +16,12 @@
 
 package com.google.wireless.qa.mobileharness.shared.api.decorator;
 
-import static com.google.common.base.Strings.isNullOrEmpty;
 import static java.util.stream.Collectors.toCollection;
 
 import com.google.auto.value.AutoValue;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.deviceinfra.platform.android.sdk.fastboot.Enums.FastbootProperty;
@@ -32,6 +32,8 @@ import com.google.devtools.mobileharness.api.testrunner.device.cache.DeviceCache
 import com.google.devtools.mobileharness.api.testrunner.step.android.DeviceInitializationStep;
 import com.google.devtools.mobileharness.api.testrunner.step.android.InitializationArgs;
 import com.google.devtools.mobileharness.platform.android.gki.GkiArtifactResolver;
+import com.google.devtools.mobileharness.platform.android.gki.GkiAvbFooterSigner;
+import com.google.devtools.mobileharness.platform.android.gki.GkiAvbFooterSigner.AvbSigningConfig;
 import com.google.devtools.mobileharness.platform.android.lightning.apkinstaller.ApkInstaller;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidAdbUtil;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidProperty;
@@ -70,7 +72,9 @@ import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -105,6 +109,8 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
       return new AutoValue_AndroidFlashGkiDecorator_FlashImages.Builder();
     }
 
+    abstract Builder toBuilder();
+
     @AutoValue.Builder
     abstract static class Builder {
       abstract Builder setVendorBootImage(File value);
@@ -131,9 +137,13 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
 
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
-  private static final String AVBTOOL = "bin/avbtool";
-  private static final String AVB_OPENSSL = "bin/avb_openssl";
   private static final String MKBOOTIMG = "bin/mkbootimg";
+  private static final String PARTITION_BOOT = "boot";
+  private static final String PARTITION_VENDOR_BOOT = "vendor_boot";
+  private static final String PARTITION_VENDOR_KERNEL_BOOT = "vendor_kernel_boot";
+  private static final String PARTITION_DTBO = "dtbo";
+  private static final String PARTITION_SYSTEM_DLKM = "system_dlkm";
+  private static final String PARTITION_VENDOR_DLKM = "vendor_dlkm";
   // Wait time for device state to stabilize in millisecond
   private static final Duration STATE_STABILIZATION_WAIT_TIME = Duration.ofSeconds(10);
   private static final Pattern ADDRESS_PATTERN = Pattern.compile("^fastboot://localhost:(\\d+)$");
@@ -233,10 +243,10 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
             .map(String::trim)
             .collect(toCollection(ArrayList::new));
     FlashImages flashImages = prepareFlashImages(testInfo, spec);
-    if (spec.getAddHashFooter()) {
-      addHashFooter(testInfo, spec, deviceId, flashImages.gkiBootImage());
-    }
     validateKernelVersion(testInfo, spec, deviceId, flashImages);
+    if (spec.getUpdateHashFooters()) {
+      flashImages = addHashFooters(testInfo, spec, flashImages);
+    }
     flashGki(testInfo, spec, flashImages);
     return SetupResult.continueDecorated();
   }
@@ -356,96 +366,64 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
     return gkiBootImage;
   }
 
-  private void addHashFooter(
-      TestInfo testInfo, AndroidFlashGkiDecoratorSpec spec, String deviceId, File gkiBootImage)
-      throws MobileHarnessException, InterruptedException {
-    if (gkiBootImage == null) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND,
-          "gki_boot_image is not provided. Can not add hash footer to it.");
+  @VisibleForTesting
+  static AvbSigningConfig createAvbSigningConfig(AndroidFlashGkiDecoratorSpec spec) {
+    File otaToolsZip = Path.of(spec.getOtatoolsZip()).toFile();
+    AvbSigningConfig.Builder builder = AvbSigningConfig.builder().setOtaToolsZip(otaToolsZip);
+    if (!spec.getImageKeyFile().isEmpty()) {
+      builder.setImageKeyFile(Path.of(spec.getImageKeyFile()).toFile());
     }
-    String otatoolsZipPath = spec.getOtatoolsZip();
-    if (otatoolsZipPath.isEmpty()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND,
-          "otatools_zip is not provided. Can not add hash footer to GKI boot.img.");
+    if (!spec.getMiscInfoTxt().isEmpty()) {
+      builder.setMiscInfoFile(Path.of(spec.getMiscInfoTxt()).toFile());
     }
-    File avbtool = extractAvbtool(testInfo, Path.of(otatoolsZipPath).toFile());
-    File bootImgKey =
-        artifactResolver.getRequestedFile(
-            Path.of(testInfo.getTmpFileDir()),
-            spec.getBootImageKeyPath(),
-            Path.of(otatoolsZipPath).toFile());
-
-    String androidVersion =
-        androidAdbUtil.getProperty(deviceId, ImmutableList.of("ro.build.version.release")).trim();
-    if (isNullOrEmpty(androidVersion)) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_GET_ANDROID_PROPERTY_ERROR,
-          "Can not get android version from property ro.build.version.release.");
+    if (!spec.getDeviceImage().isEmpty()) {
+      builder.setDeviceImage(Path.of(spec.getDeviceImage()).toFile());
     }
-    String securityPatchLevel = spec.getSecurityPatchLevel();
-    if (isNullOrEmpty(securityPatchLevel)) {
-      securityPatchLevel =
-          androidAdbUtil
-              .getProperty(deviceId, ImmutableList.of("ro.build.version.security_patch"))
-              .trim();
-      if (isNullOrEmpty(securityPatchLevel)) {
-        throw new MobileHarnessException(
-            AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_GET_ANDROID_PROPERTY_ERROR,
-            "--security-patch-level is not provided. Can not get security patch version"
-                + " from property ro.build.version.security_patch.");
-      }
+    // Guard proto2 default values so unset overrides do not mask misc_info.txt or device_image.
+    if (spec.hasBootImageKeyPath() && !spec.getBootImageKeyPath().isEmpty()) {
+      builder.setBootImgKeyPath(spec.getBootImageKeyPath());
     }
-
-    String partitionSize = String.valueOf(localFileUtil.getFileSize(gkiBootImage.toPath()));
-    testInfo.log().atInfo().alsoTo(logger).log("Boot image partition size: %s", partitionSize);
-    executeHostCommand(
-        testInfo,
-        avbtool.getPath(),
-        "add_hash_footer",
-        "--image",
-        gkiBootImage.getPath(),
-        "--partition_size",
-        partitionSize,
-        "--algorithm",
-        spec.getBootImageAlgorithm(),
-        "--key",
-        bootImgKey.getPath(),
-        "--partition_name",
-        "boot",
-        "--prop",
-        "com.android.build.boot.os_version:" + androidVersion,
-        "--prop",
-        "com.android.build.boot.security_patch:" + securityPatchLevel);
+    if (spec.hasBootImageAlgorithm() && !spec.getBootImageAlgorithm().isEmpty()) {
+      builder.setBootImgAlgorithm(spec.getBootImageAlgorithm());
+    }
+    return builder.build();
   }
 
-  @VisibleForTesting
-  File extractAvbtool(TestInfo testInfo, File otaToolsZip)
+  private FlashImages addHashFooters(
+      TestInfo testInfo, AndroidFlashGkiDecoratorSpec spec, FlashImages flashImages)
       throws MobileHarnessException, InterruptedException {
-    Path tmpDir = Path.of(testInfo.getTmpFileDir());
-    File avbtool = artifactResolver.getRequestedFile(tmpDir, AVBTOOL, otaToolsZip);
-    avbtool.setExecutable(/* executable= */ true, /* ownerOnly= */ false);
-    Optional<Path> otaToolsDir = artifactResolver.resolveSourceDir(tmpDir, otaToolsZip);
-    if (otaToolsDir.isEmpty()) {
-      return avbtool;
-    }
-    // avbtool invokes bin/avb_openssl when present, whereas older otatools.zip archives omit
-    // it. Only inspect that exact path; escaping or broken symlinks fail hard.
-    Optional<Path> avbOpensslPath =
-        artifactResolver.resolveExactFileInDir(otaToolsDir.get(), AVB_OPENSSL, otaToolsZip);
-    if (avbOpensslPath.isPresent()) {
-      avbOpensslPath.get().toFile().setExecutable(/* executable= */ true, /* ownerOnly= */ false);
-    } else {
+    if (spec.getOtatoolsZip().isEmpty()) {
       testInfo
           .log()
           .atWarning()
           .alsoTo(logger)
-          .log(
-              "Could not find %s in %s; avbtool will fall back to system openssl.",
-              AVB_OPENSSL, otaToolsZip.getName());
+          .log("otatools_zip is not provided. Can not add hash footer to GKI images.");
+      return flashImages;
     }
-    return avbtool;
+    GkiAvbFooterSigner signer =
+        new GkiAvbFooterSigner(
+            commandExecutor, localFileUtil, artifactResolver, createAvbSigningConfig(spec));
+    Map<String, File> partitionImages = new LinkedHashMap<>();
+    partitionImages.put(PARTITION_BOOT, flashImages.gkiBootImage());
+    flashImages.vendorBootImage().ifPresent(img -> partitionImages.put(PARTITION_VENDOR_BOOT, img));
+    flashImages
+        .vendorKernelBootImage()
+        .ifPresent(img -> partitionImages.put(PARTITION_VENDOR_KERNEL_BOOT, img));
+    flashImages.dtboImage().ifPresent(img -> partitionImages.put(PARTITION_DTBO, img));
+    flashImages.systemDlkmImage().ifPresent(img -> partitionImages.put(PARTITION_SYSTEM_DLKM, img));
+    flashImages.vendorDlkmImage().ifPresent(img -> partitionImages.put(PARTITION_VENDOR_DLKM, img));
+
+    ImmutableMap<String, File> updated =
+        signer.addHashFooters(Path.of(testInfo.getTmpFileDir()), partitionImages, testInfo.log());
+    FlashImages.Builder builder =
+        flashImages.toBuilder().setGkiBootImage(updated.get(PARTITION_BOOT));
+    Optional.ofNullable(updated.get(PARTITION_VENDOR_BOOT)).ifPresent(builder::setVendorBootImage);
+    Optional.ofNullable(updated.get(PARTITION_VENDOR_KERNEL_BOOT))
+        .ifPresent(builder::setVendorKernelBootImage);
+    Optional.ofNullable(updated.get(PARTITION_DTBO)).ifPresent(builder::setDtboImage);
+    Optional.ofNullable(updated.get(PARTITION_SYSTEM_DLKM)).ifPresent(builder::setSystemDlkmImage);
+    Optional.ofNullable(updated.get(PARTITION_VENDOR_DLKM)).ifPresent(builder::setVendorDlkmImage);
+    return builder.build();
   }
 
   private void validateKernelVersion(
