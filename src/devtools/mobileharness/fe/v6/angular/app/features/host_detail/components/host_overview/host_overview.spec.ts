@@ -1329,6 +1329,111 @@ describe('HostOverview Component', () => {
     });
   });
 
+  describe('ATS legacy device columns', () => {
+    const reportingDevice = {
+      id: 'localhost:43311',
+      healthState: {
+        health: 'IN_SERVICE_IDLE',
+        title: 'In Service (Idle)',
+        tooltip: 'Healthy',
+      },
+      deviceStatus: {status: 'IDLE', isCritical: false},
+      model: 'pixel 7',
+      version: '17',
+      runTarget: 'panther',
+      buildAlias: 'panther-userdebug dev main 15805373 dev-keys',
+      sdkVersion: '37',
+      batteryLevel: 0,
+    } as unknown as DeviceSummary;
+    // Reports none of them: the OSS printer prints the empty strings (as here
+    // for the run target), the internal one omits them.
+    const silentDevice = {
+      id: 'NoOpDevice-0',
+      healthState: {
+        health: 'IN_SERVICE_IDLE',
+        title: 'In Service (Idle)',
+        tooltip: 'Healthy',
+      },
+      deviceStatus: {status: 'IDLE', isCritical: false},
+      runTarget: '',
+    } as unknown as DeviceSummary;
+
+    /**
+     * Re-creates the component under a spied `isAts()`, which the component
+     * reads only once at construction, and renders `devices`.
+     */
+    function renderDevices(isAts: boolean, devices: DeviceSummary[]) {
+      spyOn(TestBed.inject(EnvUniverseService), 'isAts').and.returnValue(isAts);
+      fixture = TestBed.createComponent(HostOverviewPage);
+      component = fixture.componentInstance;
+      fixture.componentRef.setInput('host', mockHost);
+      fixture.detectChanges();
+      component.isDeviceLoading.set(false);
+      component.deviceDataSource.data = devices;
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    }
+
+    function headerTexts(compiled: HTMLElement): string[] {
+      return Array.from(
+        compiled.querySelectorAll(
+          '.device-table-container > table > thead th.mat-mdc-header-cell',
+        ),
+        (el) => el.textContent?.trim() ?? '',
+      );
+    }
+
+    function cellTexts(compiled: HTMLElement, column: string): string[] {
+      return Array.from(
+        compiled.querySelectorAll(`td.mat-column-${column}`),
+        (el) => el.textContent?.trim() ?? '',
+      );
+    }
+
+    it('places them like the legacy page in ATS', () => {
+      const headers = headerTexts(renderDevices(true, [reportingDevice]));
+
+      const idIndex = headers.indexOf('ID');
+      expect(headers[idIndex + 1]).toBe('Run Target');
+      const versionIndex = headers.findIndex((h) => h.startsWith('Version'));
+      expect(headers.slice(versionIndex + 1, versionIndex + 4)).toEqual([
+        'Build Alias',
+        'SDK',
+        'Battery',
+      ]);
+    });
+
+    it('renders the reported values, including a 0% battery', () => {
+      const compiled = renderDevices(true, [reportingDevice]);
+
+      expect(cellTexts(compiled, 'runTarget')).toEqual(['panther']);
+      expect(cellTexts(compiled, 'buildAlias')).toEqual([
+        'panther-userdebug dev main 15805373 dev-keys',
+      ]);
+      expect(cellTexts(compiled, 'sdkVersion')).toEqual(['37']);
+      expect(cellTexts(compiled, 'batteryLevel')).toEqual(['0%']);
+    });
+
+    it('renders a dash for values that are not reported', () => {
+      const compiled = renderDevices(true, [silentDevice]);
+
+      expect(cellTexts(compiled, 'runTarget')).toEqual(['—']);
+      expect(cellTexts(compiled, 'buildAlias')).toEqual(['—']);
+      expect(cellTexts(compiled, 'sdkVersion')).toEqual(['—']);
+      expect(cellTexts(compiled, 'batteryLevel')).toEqual(['—']);
+    });
+
+    it('does not show them outside ATS', () => {
+      const headers = headerTexts(renderDevices(false, [reportingDevice]));
+
+      expect(headers).toContain('ID');
+      expect(headers).not.toContain('Run Target');
+      expect(headers).not.toContain('Build Alias');
+      expect(headers).not.toContain('SDK');
+      expect(headers).not.toContain('Battery');
+    });
+  });
+
   describe('bulk device configuration', () => {
     const mockDevice1 = {
       id: 'device-1',

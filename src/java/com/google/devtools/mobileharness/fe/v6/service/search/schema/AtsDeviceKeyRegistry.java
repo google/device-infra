@@ -16,17 +16,15 @@
 
 package com.google.devtools.mobileharness.fe.v6.service.search.schema;
 
-import com.google.common.collect.ImmutableList;
-
 /**
  * Device-search key registry for the standalone ATS (OSS) deployment.
  *
- * <p>Holds Group 1 (universal common device keys and projected common host keys); standalone ATS
- * adds no extra device keys.
+ * <p>Composes Group 1 (universal common device keys and projected common host keys) with Group 2
+ * (the ATS legacy device list's columns).
  */
 public final class AtsDeviceKeyRegistry extends DeviceKeyRegistry {
 
   public AtsDeviceKeyRegistry() {
-    super(ImmutableList.of());
+    super(AtsDeviceKeys.ATS_DEVICE_KEYS);
   }
 }

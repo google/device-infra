@@ -29,6 +29,7 @@ import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.fe.v6.service.device.provider.DeviceOpsStubProvider;
 import com.google.devtools.mobileharness.fe.v6.service.device.provider.RunningTestInfoProvider;
 import com.google.devtools.mobileharness.fe.v6.service.host.builder.RemoteControlUrlBuilder;
+import com.google.devtools.mobileharness.fe.v6.service.host.handlers.DeviceSummaryCustomizer;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.PreflightLabServerLifecycleActionHelper;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.PreflightLabServerReleaseActionHelper;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.ReleaseLabServerActionHelper;
@@ -112,6 +113,7 @@ public final class HostServiceLogicImplTest {
   @Bind @Mock private UpdatePassThroughFlagsActionHelper updatePassThroughFlagsActionHelper;
   @Bind @Mock private TroubleshootScriptHandler troubleshootScriptHandler;
   @Bind @Mock private DeviceOpsStubProvider deviceOpsStubProvider;
+  @Bind @Mock private DeviceSummaryCustomizer deviceSummaryCustomizer;
   @Mock private DeviceOpsStub deviceOpsStub;
   @Mock private FeatureManager featureManager;
 

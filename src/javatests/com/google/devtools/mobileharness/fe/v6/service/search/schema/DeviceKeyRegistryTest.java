@@ -111,6 +111,27 @@ public final class DeviceKeyRegistryTest {
   }
 
   @Test
+  public void atsLegacyDeviceListDimensions_areBuiltInKeysWithLegacyNames() {
+    assertThat(registry.getKey("dimension::product_board")).hasValue(AtsDeviceKeys.PRODUCT);
+    assertThat(registry.getKey("dimension::device")).hasValue(AtsDeviceKeys.VARIANT);
+    assertThat(registry.getKey("dimension::type")).hasValue(AtsDeviceKeys.PRODUCT_NAME);
+    assertThat(registry.getKey("dimension::build")).hasValue(AtsDeviceKeys.BUILD);
+    assertThat(registry.getKey("dimension::sim_state")).hasValue(AtsDeviceKeys.SIM_STATE);
+    assertThat(registry.displayName("dimension::product_board")).hasValue("Product");
+    assertThat(registry.displayName("dimension::device")).hasValue("Variant");
+    assertThat(registry.displayName("dimension::type")).hasValue("Product Name");
+    assertThat(registry.displayName("dimension::build")).hasValue("Build");
+    assertThat(registry.displayName("dimension::sim_state")).hasValue("SIM State");
+    // Pulled with the core snapshot rather than on demand.
+    DeviceKeyDescriptor build = registry.getKey("dimension::build").get();
+    assertThat(build.isLongTail()).isFalse();
+    assertThat(build.inCoreMask()).isTrue();
+    assertThat(build.isOverlay()).isFalse();
+    assertThat(registry.deriveDeviceInfoMask().getSupportedDimensionsMask().getDimensionNamesList())
+        .containsAtLeast("product_board", "device", "type", "build", "sim_state");
+  }
+
+  @Test
   public void dimensionsInCoreMask_stayLongTailForPresentation_butAreNotOverlays() {
     // release_version is fetched in the core mask by DeviceKeys.VERSION: it remains a long-tail
     // dimension for UI display/catalog curation, but isOverlay() is false so it never triggers an

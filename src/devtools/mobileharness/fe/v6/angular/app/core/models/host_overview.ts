@@ -179,6 +179,21 @@ export declare interface DeviceSummary {
   readonly subDevices?: SubDeviceInfo[];
   /** Whether the lab server reported any errors for the device. */
   readonly hasDeviceError?: boolean;
+
+  // The columns of the ATS legacy host page's device list that no field above
+  // covers. As there, each is the last value of a supported dimension.
+
+  /** Run target: the product_board dimension, e.g. "panther". */
+  readonly runTarget?: string;
+  /** Build alias: the build dimension, e.g. "up1a.230905.011". */
+  readonly buildAlias?: string;
+  /** SDK version: the sdk_version dimension, e.g. "34". */
+  readonly sdkVersion?: string;
+  /**
+   * Battery level percentage: the battery_level dimension. Absent if the device
+   * does not report a valid battery level.
+   */
+  readonly batteryLevel?: number | null;
 }
 
 /**

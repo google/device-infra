@@ -22,6 +22,7 @@ import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorService;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -137,6 +138,7 @@ public final class GetHostDeviceSummariesHandlerTest {
 
   @Bind @Mock private RemoteControlEligibilityChecker remoteControlEligibilityChecker;
   @Bind @Mock private DeviceActionsBuilder deviceActionsBuilder;
+  @Bind @Mock private DeviceSummaryCustomizer deviceSummaryCustomizer;
   @Bind @Mock private RunningTestInfoProvider runningTestInfoProvider;
   @Bind private InstantSource instantSource = InstantSource.fixed(NOW);
 
@@ -450,5 +452,24 @@ public final class GetHostDeviceSummariesHandlerTest {
     assertThat(labQuery.getMask().getLabInfoMask().hasFieldMask()).isTrue();
     assertThat(labQuery.getMask().getLabInfoMask().getFieldMask().getPathsList()).isEmpty();
     assertThat(labQuery.getMask().hasDeviceInfoMask()).isFalse();
+  }
+
+  @Test
+  public void getHostDeviceSummaries_appliesTheDeploymentCustomizer() throws Exception {
+    doAnswer(invocation -> {
+          DeviceSummary.Builder deviceSummary = invocation.getArgument(1);
+          deviceSummary.setRunTarget("corot");
+          return null;
+        })
+        .when(deviceSummaryCustomizer)
+        .customize(any(), any());
+    when(labInfoProvider.getLabInfoAsync(any(), any(UniverseScope.class)))
+        .thenReturn(immediateFuture(LAB_INFO_RESPONSE));
+
+    GetHostDeviceSummariesResponse response =
+        getHostDeviceSummariesHandler.getHostDeviceSummaries(REQUEST, UNIVERSE).get();
+
+    verify(deviceSummaryCustomizer).customize(eq(DEVICE_INFO), any());
+    assertThat(response.getDeviceSummaries(0).getRunTarget()).isEqualTo("corot");
   }
 }

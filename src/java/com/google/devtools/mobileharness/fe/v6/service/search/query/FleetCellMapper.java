@@ -21,7 +21,9 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import com.google.common.base.Ascii;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
+import com.google.common.primitives.Ints;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Cell;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Column;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.DeviceRef;
@@ -38,6 +40,7 @@ import com.google.devtools.mobileharness.fe.v6.service.search.index.FleetSnapsho
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.HostKeys;
 import java.util.List;
+import java.util.stream.Stream;
 import javax.inject.Inject;
 
 /** Turns indexed device records into result-table {@link Column}s and typed {@link Cell}s. */
@@ -53,6 +56,31 @@ public final class FleetCellMapper {
           .put("FAILED", Indicator.INDICATOR_ERROR)
           .put("ERROR", Indicator.INDICATOR_ERROR)
           .buildOrThrow();
+
+  /** How the values of a key are displayed, e.g. a battery level of "100" as "100%". */
+  private enum ValueFormat {
+    /** A whole percentage from 0 to 100 gets "%"; other values, like a "-1", show as they are. */
+    PERCENT {
+      @Override
+      String format(String value) {
+        Integer percent = Ints.tryParse(value);
+        return percent != null && percent >= 0 && percent <= 100 ? value + "%" : value;
+      }
+    };
+
+    abstract String format(String value);
+  }
+
+  /** The display formats of the keys whose values do not show as they are. */
+  private static final ImmutableMap<String, ValueFormat> VALUE_FORMATS =
+      ImmutableMap.of(DeviceKeys.BATTERY_LEVEL.id(), ValueFormat.PERCENT);
+
+  /**
+   * The keys whose repeated values show once, like the build, which Android devices report as is
+   * and lowercased.
+   */
+  private static final ImmutableSet<String> DEDUPED_KEY_IDS =
+      ImmutableSet.of(DeviceKeys.PREFIX_DIMENSION + "build");
 
   @Inject
   FleetCellMapper() {}
@@ -78,7 +106,21 @@ public final class FleetCellMapper {
       String status = firstValue(device.values(DeviceKeys.STATUS.id()));
       return Cell.newBuilder().setStatus(statusCell(status)).build();
     }
-    return Cell.newBuilder().setText(textCell(displayValues(device, keyId, snapshot))).build();
+    return Cell.newBuilder()
+        .setText(textCell(withUnit(keyId, displayValues(device, keyId, snapshot))))
+        .build();
+  }
+
+  /**
+   * Formats each display value with the key's {@link ValueFormat}, if it has one, e.g. appends "%"
+   * to a battery level. The values of other keys show as they are.
+   */
+  static ImmutableList<String> withUnit(String keyId, List<String> displayValues) {
+    ValueFormat format = VALUE_FORMATS.get(keyId);
+    if (format == null) {
+      return ImmutableList.copyOf(displayValues);
+    }
+    return displayValues.stream().map(format::format).collect(toImmutableList());
   }
 
   private static LinkCell deviceLink(DeviceRecord device) {
@@ -123,7 +165,7 @@ public final class FleetCellMapper {
   /**
    * The device's display-cased values for a key, in the same key-namespace scheme the index builder
    * uses. A single-valued key yields a one-element list (or an empty list when the value is
-   * absent); a multi-valued key yields all its values.
+   * absent); a multi-valued key yields all its values, once each for {@link #DEDUPED_KEY_IDS}.
    */
   private static ImmutableList<String> displayValues(
       DeviceRecord device, String keyId, FleetSnapshot snapshot) {
@@ -135,9 +177,12 @@ public final class FleetCellMapper {
     if (displays.isEmpty()) {
       return values;
     }
-    return values.stream()
-        .map(val -> displays.getOrDefault(Ascii.toLowerCase(val), val))
-        .collect(toImmutableList());
+    Stream<String> shown =
+        values.stream().map(val -> displays.getOrDefault(Ascii.toLowerCase(val), val));
+    if (DEDUPED_KEY_IDS.contains(keyId)) {
+      shown = shown.distinct();
+    }
+    return shown.collect(toImmutableList());
   }
 
   private static String firstValue(ImmutableList<String> list) {

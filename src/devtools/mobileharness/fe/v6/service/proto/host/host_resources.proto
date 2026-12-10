@@ -341,6 +341,20 @@ message DeviceSummary {
   device.DeviceActions actions = 10;
   // Whether the device has any errors reported by the lab server.
   bool has_device_error = 11;
+
+  // The fields below are the columns of the ATS legacy host page's device list
+  // that no field above covers. As there, each is the last value of a supported
+  // dimension.
+
+  // Run target: the product_board dimension, e.g. "panther".
+  string run_target = 12;
+  // Build alias: the build dimension, e.g. "up1a.230905.011".
+  string build_alias = 13;
+  // SDK version: the sdk_version dimension, e.g. "34".
+  string sdk_version = 14;
+  // Battery level percentage: the battery_level dimension. Unset if the device
+  // does not report a valid battery level.
+  optional int32 battery_level = 15;
 }
 
 // How many of a host's devices are in each health category, for the Device

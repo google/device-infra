@@ -18,6 +18,7 @@ package com.google.devtools.mobileharness.fe.v6.service.search.query;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.HostKeys;
@@ -45,7 +46,21 @@ public final class AtsCurationTest {
 
   @Test
   public void deviceGroupByRow_isAtsList() {
-    assertThat(curation.deviceGroupByRow()).containsExactly(DeviceKeys.HOST_NAME);
+    assertThat(curation.deviceGroupByRow())
+        .containsExactly(DeviceKeys.HOST_NAME, AtsDeviceKeys.PRODUCT)
+        .inOrder();
+  }
+
+  @Test
+  public void deviceGroupByCandidates_isAtsList() {
+    assertThat(curation.deviceGroupByCandidates())
+        .containsExactly(
+            DeviceKeys.STATUS,
+            DeviceKeys.MODEL,
+            AtsDeviceKeys.PRODUCT,
+            DeviceKeys.TYPE,
+            DeviceKeys.HOST_NAME)
+        .inOrder();
   }
 
   @Test
@@ -55,9 +70,19 @@ public final class AtsCurationTest {
             DeviceKeys.UUID,
             DeviceKeys.HOST_NAME,
             DeviceKeys.STATUS,
+            AtsDeviceKeys.PRODUCT,
+            AtsDeviceKeys.VARIANT,
+            AtsDeviceKeys.BUILD,
+            AtsDeviceKeys.SIM_STATE,
+            DeviceKeys.BATTERY_LEVEL,
             DeviceKeys.MODEL,
             DeviceKeys.OS)
         .inOrder();
+  }
+
+  @Test
+  public void deviceDefaultColumns_leavesOutProductName_likeTheLegacyList() {
+    assertThat(curation.deviceDefaultColumns()).doesNotContain(AtsDeviceKeys.PRODUCT_NAME);
   }
 
   @Test

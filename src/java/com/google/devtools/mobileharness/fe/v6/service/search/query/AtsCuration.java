@@ -20,6 +20,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Fleet;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.FleetTryCategory;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeyRegistry;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsDeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeyRegistry;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
@@ -35,9 +36,10 @@ import javax.inject.Inject;
  *
  * <p>This is the {@link Fleet#FLEET_SELF} curation in the OSS build. It promotes and defaults the
  * host WiFi SSID key ({@code host_config::wifi_ssid}) that ats enriches hosts with from {@code
- * LabConfig.wifi_config}, and omits the partner-ats-only controller axis. Its {@link #keyPriority}
- * delegates to the shared {@link FleetKeyPriority}, so the ats versus internal distinction stays
- * here in the build-specific impl rather than in a fleet switch.
+ * LabConfig.wifi_config}, and omits the partner-ats-only controller axis. Its default device
+ * columns start with those of the ats legacy device list. Its {@link #keyPriority} delegates to the
+ * shared {@link FleetKeyPriority}, so the ats versus internal distinction stays here in the
+ * build-specific impl rather than in a fleet switch.
  */
 public final class AtsCuration implements ScenarioCuration {
 
@@ -76,19 +78,33 @@ public final class AtsCuration implements ScenarioCuration {
 
   @Override
   public ImmutableList<DeviceKeyDescriptor> deviceGroupByRow() {
-    return ImmutableList.of(DeviceKeys.HOST_NAME);
+    return ImmutableList.of(DeviceKeys.HOST_NAME, AtsDeviceKeys.PRODUCT);
   }
 
   @Override
   public ImmutableList<DeviceKeyDescriptor> deviceGroupByCandidates() {
     return ImmutableList.of(
-        DeviceKeys.STATUS, DeviceKeys.MODEL, DeviceKeys.TYPE, DeviceKeys.HOST_NAME);
+        DeviceKeys.STATUS,
+        DeviceKeys.MODEL,
+        AtsDeviceKeys.PRODUCT,
+        DeviceKeys.TYPE,
+        DeviceKeys.HOST_NAME);
   }
 
   @Override
   public ImmutableList<DeviceKeyDescriptor> deviceDefaultColumns() {
+    // The ATS legacy device list's columns in its order, then the other device search defaults.
     return ImmutableList.of(
-        DeviceKeys.UUID, DeviceKeys.HOST_NAME, DeviceKeys.STATUS, DeviceKeys.MODEL, DeviceKeys.OS);
+        DeviceKeys.UUID,
+        DeviceKeys.HOST_NAME,
+        DeviceKeys.STATUS,
+        AtsDeviceKeys.PRODUCT,
+        AtsDeviceKeys.VARIANT,
+        AtsDeviceKeys.BUILD,
+        AtsDeviceKeys.SIM_STATE,
+        DeviceKeys.BATTERY_LEVEL,
+        DeviceKeys.MODEL,
+        DeviceKeys.OS);
   }
 
   @Override

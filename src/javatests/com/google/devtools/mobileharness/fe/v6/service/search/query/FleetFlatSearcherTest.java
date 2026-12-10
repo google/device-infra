@@ -217,6 +217,85 @@ public final class FleetFlatSearcherTest {
   }
 
   @Test
+  public void batteryLevel_shownWithPercentSign() {
+    LabQueryResult batteryFleet =
+        LabQueryResult.newBuilder()
+            .setLabView(
+                LabQueryResult.LabView.newBuilder()
+                    .setLabTotalCount(1)
+                    .addLabData(
+                        labData(
+                            "lab1",
+                            "1.1.1.1",
+                            deviceWithDimension("dev-85", "battery_level", "85"),
+                            deviceWithDimension("dev-missing", "battery_level", ""),
+                            deviceWithDimension("dev-unknown", "battery_level", "unknown"),
+                            deviceWithDimension("dev-unreadable", "battery_level", "-1"))))
+            .build();
+    FleetSnapshot batterySnapshot =
+        Guice.createInjector().getInstance(FleetIndexBuilder.class).build(batteryFleet, BUILD_TIME);
+    DeviceCorpus batteryCorpus =
+        new DeviceCorpus(batterySnapshot, new LazyPostings(batterySnapshot.devices()), null);
+
+    FleetFlatResults results =
+        searcher.searchFlat(
+            batteryCorpus,
+            ImmutableList.of(),
+            ImmutableList.of("device_field::uuid", "dimension::battery_level"),
+            FleetColumnSort.getDefaultInstance(),
+            FleetPageRequest.getDefaultInstance());
+
+    assertThat(rowIds(results))
+        .containsExactly("dev-85", "dev-missing", "dev-unknown", "dev-unreadable")
+        .inOrder();
+    assertThat(results.getRows(0).getCells(1).getText().getValue()).isEqualTo("85%");
+    assertThat(results.getRows(1).getCells(1).getText().getValue()).isEmpty();
+    // Values that are not percentages, like the -1 of a device that cannot read its battery, show
+    // without the percent sign.
+    assertThat(results.getRows(2).getCells(1).getText().getValue()).isEqualTo("unknown");
+    assertThat(results.getRows(3).getCells(1).getText().getValue()).isEqualTo("-1");
+  }
+
+  @Test
+  public void buildValuesDifferingOnlyInCase_shownOnce() {
+    // Android devices report their build as is and lowercased, which shows once. Other keys show
+    // all their values, even those that differ only in case.
+    LabQueryResult caseFleet =
+        LabQueryResult.newBuilder()
+            .setLabView(
+                LabQueryResult.LabView.newBuilder()
+                    .setLabTotalCount(1)
+                    .addLabData(
+                        labData(
+                            "lab1",
+                            "1.1.1.1",
+                            deviceWithTwoDimensions(
+                                "dev-build",
+                                "build",
+                                "UP1A.230905.011",
+                                "build",
+                                "up1a.230905.011"),
+                            deviceWithTwoDimensions("dev-labels", "label", "Foo", "label", "foo"))))
+            .build();
+    FleetSnapshot caseSnapshot =
+        Guice.createInjector().getInstance(FleetIndexBuilder.class).build(caseFleet, BUILD_TIME);
+    DeviceCorpus caseCorpus =
+        new DeviceCorpus(caseSnapshot, new LazyPostings(caseSnapshot.devices()), null);
+
+    FleetFlatResults results =
+        searcher.searchFlat(
+            caseCorpus,
+            ImmutableList.of(),
+            ImmutableList.of("device_field::uuid", "dimension::build", "dimension::label"),
+            FleetColumnSort.getDefaultInstance(),
+            FleetPageRequest.getDefaultInstance());
+
+    assertThat(rowIds(results)).containsExactly("dev-build", "dev-labels").inOrder();
+    assertThat(results.getRows(0).getCells(1).getText().getValue()).isEqualTo("UP1A.230905.011");
+    assertThat(results.getRows(1).getCells(2).getText().getValue()).isEqualTo("Foo, Foo");
+  }
+
+  @Test
   public void sortByStatus_ascending() {
     FleetFlatResults results =
         searcher.searchFlat(

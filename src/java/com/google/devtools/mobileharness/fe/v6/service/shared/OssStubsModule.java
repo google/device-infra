@@ -41,6 +41,8 @@ import com.google.devtools.mobileharness.fe.v6.service.device.provider.NoOpRunni
 import com.google.devtools.mobileharness.fe.v6.service.device.provider.RunningTestInfoProvider;
 import com.google.devtools.mobileharness.fe.v6.service.host.builder.NoOpRemoteControlUrlBuilder;
 import com.google.devtools.mobileharness.fe.v6.service.host.builder.RemoteControlUrlBuilder;
+import com.google.devtools.mobileharness.fe.v6.service.host.handlers.AtsDeviceSummaryCustomizer;
+import com.google.devtools.mobileharness.fe.v6.service.host.handlers.DeviceSummaryCustomizer;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.NoOpPreflightLabServerLifecycleActionHelper;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.NoOpPreflightLabServerReleaseActionHelper;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.NoOpReleaseLabServerActionHelper;
@@ -153,6 +155,7 @@ public final class OssStubsModule extends AbstractModule {
     bind(StopLabServerActionHelper.class)
         .to(NoOpStopLabServerActionHelper.class)
         .in(Singleton.class);
+    bind(DeviceSummaryCustomizer.class).to(AtsDeviceSummaryCustomizer.class).in(Singleton.class);
     bind(LogcatActionHelper.class).to(NoOpLogcatActionHelper.class).in(Singleton.class);
     bind(DeviceOpsStubProvider.class).to(NoOpDeviceOpsStubProvider.class).in(Singleton.class);
     bind(RunningTestInfoProvider.class).to(NoOpRunningTestInfoProvider.class).in(Singleton.class);

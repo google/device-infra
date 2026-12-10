@@ -67,6 +67,7 @@ public final class GetHostDeviceSummariesHandler {
   private final RemoteControlEligibilityChecker remoteControlEligibilityChecker;
   private final DeviceActionsBuilder deviceActionsBuilder;
   private final DeviceHealthBreakdownBuilder deviceHealthBreakdownBuilder;
+  private final DeviceSummaryCustomizer deviceSummaryCustomizer;
   private final ListeningExecutorService executor;
 
   @Inject
@@ -77,6 +78,7 @@ public final class GetHostDeviceSummariesHandler {
       RemoteControlEligibilityChecker remoteControlEligibilityChecker,
       DeviceActionsBuilder deviceActionsBuilder,
       DeviceHealthBreakdownBuilder deviceHealthBreakdownBuilder,
+      DeviceSummaryCustomizer deviceSummaryCustomizer,
       ListeningExecutorService executor) {
     this.labInfoProvider = labInfoProvider;
     this.healthAndActivityBuilder = healthAndActivityBuilder;
@@ -84,6 +86,7 @@ public final class GetHostDeviceSummariesHandler {
     this.remoteControlEligibilityChecker = remoteControlEligibilityChecker;
     this.deviceActionsBuilder = deviceActionsBuilder;
     this.deviceHealthBreakdownBuilder = deviceHealthBreakdownBuilder;
+    this.deviceSummaryCustomizer = deviceSummaryCustomizer;
     this.executor = executor;
   }
 
@@ -141,6 +144,9 @@ public final class GetHostDeviceSummariesHandler {
             .setVersion(DeviceInfoUtil.getVersion(dimensions))
             .setActions(createDeviceActions(deviceInfo, universe))
             .setHasDeviceError(healthAndActivityInfo.getHasDeviceError());
+
+    // The fields only some deployments show, e.g. the standalone ATS legacy host page's columns.
+    deviceSummaryCustomizer.customize(deviceInfo, deviceSummaryBuilder);
 
     // If it is a testbed device, decode sub-device information.
     boolean isTestbed = deviceInfo.getDeviceFeature().getTypeList().contains("TestbedDevice");

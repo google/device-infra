@@ -360,6 +360,43 @@ public final class FleetGroupSearcherTest {
   }
 
   @Test
+  public void groupByBatteryLevel_headersShowPercentSignAndSortNumerically() {
+    LabQueryResult batteryFleet =
+        LabQueryResult.newBuilder()
+            .setLabView(
+                LabQueryResult.LabView.newBuilder()
+                    .setLabTotalCount(1)
+                    .addLabData(
+                        labData(
+                            "lab1",
+                            "1.1.1.1",
+                            deviceWithDimensions("dev-full", "battery_level", "100"),
+                            deviceWithDimensions("dev-low", "battery_level", "9"),
+                            deviceWithDimensions("dev-unreadable", "battery_level", "-1"),
+                            deviceWithDimensions("dev-none", "battery_level"))))
+            .build();
+    FleetSnapshot batterySnapshot =
+        Guice.createInjector().getInstance(FleetIndexBuilder.class).build(batteryFleet, BUILD_TIME);
+    DeviceCorpus batteryCorpus =
+        new DeviceCorpus(batterySnapshot, new LazyPostings(batterySnapshot.devices()), null);
+
+    FleetGroupedResults grouped =
+        searcher.searchGrouped(
+            batteryCorpus,
+            ImmutableList.of(),
+            ImmutableList.of("dimension::battery_level"),
+            FleetGroupSort.newBuilder()
+                .setField(FleetGroupSortField.newBuilder().setGroupKey("dimension::battery_level"))
+                .setAscending(true)
+                .build(),
+            FleetPageRequest.getDefaultInstance());
+
+    // The -1 of a device that cannot read its battery is not a percentage, so it shows without the
+    // percent sign.
+    assertThat(groupValues(grouped)).containsExactly("-1", "9%", "100%", "(no value)").inOrder();
+  }
+
+  @Test
   public void multiValueVersionGroup_ordersHeadersByVersionSegments() {
     LabQueryResult versionFleet =
         LabQueryResult.newBuilder()

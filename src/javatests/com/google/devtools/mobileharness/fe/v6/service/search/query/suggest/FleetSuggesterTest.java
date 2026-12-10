@@ -1347,38 +1347,41 @@ public final class FleetSuggesterTest {
   public void keyMatch_discoveredDimensionInCatalog_suggestsAddFilterDimension() {
     FleetSuggestionResponse response =
         suggester.suggest(
-            corpusWithCatalog("build", "carrier"),
-            FleetSuggestionRequest.newBuilder().setInput("build").setLimit(5).build());
+            corpusWithCatalog("build_alias", "carrier"),
+            FleetSuggestionRequest.newBuilder().setInput("build_alias").setLimit(5).build());
 
-    FleetSuggestion suggestion = firstOpenPicker(response, "dimension::build");
+    FleetSuggestion suggestion = firstOpenPicker(response, "dimension::build_alias");
     assertThat(suggestion.getLabel()).isEqualTo("Add filter");
-    assertThat(suggestion.getMainText(0).getText()).isEqualTo("Dimension build");
+    assertThat(suggestion.getMainText(0).getText()).isEqualTo("Dimension build_alias");
   }
 
   @Test
   public void keyMatch_explicitDimensionPrefix_suggestsAddFilterDimension() {
     FleetSuggestionResponse response =
         suggester.suggest(
-            corpusWithCatalog("build", "carrier"),
-            FleetSuggestionRequest.newBuilder().setInput("dimension build").setLimit(5).build());
+            corpusWithCatalog("build_alias", "carrier"),
+            FleetSuggestionRequest.newBuilder()
+                .setInput("dimension build_alias")
+                .setLimit(5)
+                .build());
 
-    FleetSuggestion suggestion = firstOpenPicker(response, "dimension::build");
+    FleetSuggestion suggestion = firstOpenPicker(response, "dimension::build_alias");
     assertThat(suggestion.getLabel()).isEqualTo("Add filter");
-    assertThat(suggestion.getMainText(0).getText()).isEqualTo("Dimension build");
+    assertThat(suggestion.getMainText(0).getText()).isEqualTo("Dimension build_alias");
   }
 
   @Test
   public void keyMatch_namespaceColon_withCatalogOnlyOrIndexOnlyDimension() {
-    DeviceCorpus withCatalog = corpusWithCatalog("build");
+    DeviceCorpus withCatalog = corpusWithCatalog("build_alias");
 
     FleetSuggestionResponse catalogResponse =
         suggester.suggest(
             withCatalog,
             FleetSuggestionRequest.newBuilder()
-                .setInput("dimension:build is prod")
+                .setInput("dimension:build_alias is prod")
                 .setFleet(Fleet.FLEET_SELF)
                 .build());
-    assertThat(firstApplyFilter(catalogResponse, "dimension::build").getLabel())
+    assertThat(firstApplyFilter(catalogResponse, "dimension::build_alias").getLabel())
         .isEqualTo("Add filter");
 
     FleetSuggestionResponse indexResponse =

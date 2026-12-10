@@ -263,6 +263,7 @@ java_library(
         ":fleet_key_priority",
         ":scenario_curation",
         "//src/devtools/mobileharness/fe/v6/service/proto/search:search_fleet_java_proto",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:ats_device_keys",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:ats_host_keys",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:device_keys",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/schema:host_keys",
@@ -467,6 +468,7 @@ java_library(
     name = "fleet_group_searcher",
     srcs = ["FleetGroupSearcher.java"],
     deps = [
+        ":fleet_cell_mapper",
         ":fleet_filter_engine",
         ":fleet_flat_searcher",
         ":fleet_sort_comparator",

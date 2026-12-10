@@ -218,6 +218,7 @@ export class HostOverviewPage {
 
   readonly isGoogleInternal = this.envUniverseService.isGoogleInternal();
   readonly isGoogle1p = this.envUniverseService.isGoogle1P();
+  readonly isAts = this.envUniverseService.isAts();
 
   /**
    * Configurations driving the UI for Device Actions and Lab Server Actions.
@@ -394,6 +395,9 @@ export class HostOverviewPage {
       : []),
     'expand',
     'id',
+    // ATS adds the ATS legacy host page's device columns at their places there:
+    // the run target after the ID, and the build, SDK and battery at the end.
+    ...(this.isAts ? ['runTarget'] : []),
     'health',
     'type',
     'status',
@@ -401,6 +405,7 @@ export class HostOverviewPage {
     'requiredDims',
     'model',
     'version',
+    ...(this.isAts ? ['buildAlias', 'sdkVersion', 'batteryLevel'] : []),
     'actions',
   ];
 

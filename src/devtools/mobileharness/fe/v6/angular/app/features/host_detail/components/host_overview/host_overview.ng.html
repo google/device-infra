@@ -410,6 +410,19 @@
                 </td>
               </ng-container>
 
+              <!-- Run Target Column (ATS only) -->
+              <ng-container matColumnDef="runTarget">
+                <th mat-header-cell *matHeaderCellDef>Run Target</th>
+                <td mat-cell *matCellDef="let element" class="limit-width">
+                  <span
+                    class="truncate-text"
+                    title="{{element.runTarget}}"
+                    matTooltip="{{element.runTarget}}"
+                    matTooltipPositionAtOrigin="true"
+                  >{{element.runTarget || '—'}}</span>
+                </td>
+              </ng-container>
+
               <!-- Health Column -->
               <ng-container matColumnDef="health">
                 <th mat-header-cell *matHeaderCellDef>Health</th>
@@ -528,6 +541,39 @@
                     matTooltip="{{element.version}}"
                     matTooltipPositionAtOrigin="true"
                   >{{element.version || '—'}}</span>
+                </td>
+              </ng-container>
+
+              <!-- Build Alias Column (ATS only) -->
+              <ng-container matColumnDef="buildAlias">
+                <th mat-header-cell *matHeaderCellDef>Build Alias</th>
+                <td mat-cell *matCellDef="let element" class="limit-width">
+                  <span
+                    class="truncate-text"
+                    title="{{element.buildAlias}}"
+                    matTooltip="{{element.buildAlias}}"
+                    matTooltipPositionAtOrigin="true"
+                  >{{element.buildAlias || '—'}}</span>
+                </td>
+              </ng-container>
+
+              <!-- SDK Column (ATS only) -->
+              <ng-container matColumnDef="sdkVersion">
+                <th mat-header-cell *matHeaderCellDef>SDK</th>
+                <td mat-cell *matCellDef="let element">
+                  {{element.sdkVersion || '—'}}
+                </td>
+              </ng-container>
+
+              <!-- Battery Column (ATS only) -->
+              <ng-container matColumnDef="batteryLevel">
+                <th mat-header-cell *matHeaderCellDef>Battery</th>
+                <td mat-cell *matCellDef="let element">
+                  @if (element.batteryLevel != null) {
+                    {{element.batteryLevel}}%
+                  } @else {
+                    —
+                  }
                 </td>
               </ng-container>
 

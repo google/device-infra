@@ -79,6 +79,16 @@ java_library(
 )
 
 java_library(
+    name = "ats_device_keys",
+    srcs = ["AtsDeviceKeys.java"],
+    deps = [
+        ":device_keys",
+        ":key_descriptor",
+        "@maven//:com_google_guava_guava",
+    ],
+)
+
+java_library(
     name = "ats_host_keys",
     srcs = ["AtsHostKeys.java"],
     deps = [
@@ -97,6 +107,7 @@ java_library(
         "HostKeyRegistry.java",
     ],
     deps = [
+        ":ats_device_keys",
         ":ats_host_keys",
         ":device_info_source",
         ":device_keys",

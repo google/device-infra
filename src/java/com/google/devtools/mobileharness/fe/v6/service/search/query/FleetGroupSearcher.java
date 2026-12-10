@@ -356,7 +356,7 @@ public final class FleetGroupSearcher {
       if (keyComparators[i] != FleetSortComparator.LEXICOGRAPHICAL && parts.size() > 1) {
         parts.sort(keyComparators[i]);
       }
-      shown.add(String.join(", ", parts));
+      shown.add(String.join(", ", FleetCellMapper.withUnit(keyId, parts)));
     }
     return shown.build();
   }
