@@ -25,7 +25,7 @@ option java_multiple_files = true;
 option java_outer_classname = "AndroidFlashGkiDecoratorSpecProto";
 
 // Specs for {@link AndroidFlashGkiDecoratorSpec}
-// Next tag: 32
+// Next tag: 39
 message AndroidFlashGkiDecoratorSpec {
   extend DecoratorSpec {
     optional AndroidFlashGkiDecoratorSpec ext = 1015;
@@ -125,27 +125,36 @@ message AndroidFlashGkiDecoratorSpec {
   ];
 
   optional bool add_hash_footer = 22 [
+    deprecated = true,
     (field_detail) = {
-      help: "Add hash footer to GKI boot image. More info at "
+      help: "Deprecated: use update_hash_footers instead. Previously enabled "
+            "adding a hash footer to the GKI boot image. More info at "
             "https://android.googlesource.com/platform/external/avb/+/master/README.md"
     },
     default = false
   ];
 
-  optional string security_patch_level = 23 [(field_detail) = {
-    help: "The security patch level to sign the boot image when add_hash_footer is enabled."
-  }];
+  optional string security_patch_level = 23 [
+    deprecated = true,
+    (field_detail) = {
+      help: "Deprecated: no longer supported; security patch properties are "
+            "read from misc_info_txt or device_image when update_hash_footers "
+            "is enabled."
+    }
+  ];
 
   optional string boot_image_key_path = 24 [
     (field_detail) = {
-      help: "The key path in otatools to sign the boot image when add_hash_footer is enabled."
+      help: "The key path in image_key_file (or otatools_zip) to sign the boot "
+            "image when update_hash_footers is enabled."
     },
     default = "external/avb/test/data/testkey_rsa4096.pem"
   ];
 
   optional string boot_image_algorithm = 25 [
     (field_detail) = {
-      help: "The key algorithm to sign the boot image when add_hash_footer is enabled."
+      help: "The key algorithm to sign the boot image when update_hash_footers "
+            "is enabled."
     },
     default = "SHA256_RSA4096"
   ];
@@ -178,4 +187,43 @@ message AndroidFlashGkiDecoratorSpec {
 
   optional string gki_info_txt = 31
       [(file_detail) = { help: "Path of the provided gki-info.txt file." }];
+
+  optional string misc_info_txt = 32
+      [(file_detail) = { help: "Path of the provided misc_info.txt file." }];
+
+  optional string device_image = 33 [(file_detail) = {
+    help: "Path of the provided device image (zip or dir) used as AVB "
+          "metadata fallback when misc_info.txt is absent."
+  }];
+
+  optional string image_key_file = 34 [(file_detail) = {
+    help: "Path of the .zip archive or directory containing AVB signing keys "
+          "(looked up by key path such as boot_image_key_path), or a single "
+          ".pem key file. Defaults to otatools_zip when unset."
+  }];
+
+  optional bool update_hash_footers = 35 [
+    (field_detail) = {
+      help: "Whether to update AVB hash/hashtree footers on kernel images."
+    },
+    default = true
+  ];
+
+  optional bool update_vbmeta_image = 36 [
+    (field_detail) = {
+      help: "Whether to update vbmeta partition descriptors and flash vbmeta "
+            "image."
+    },
+    default = true
+  ];
+
+  optional string vbmeta_image_algorithm = 37 [(field_detail) = {
+    help: "The key algorithm to sign the vbmeta image when updating vbmeta "
+          "descriptors."
+  }];
+
+  optional string vbmeta_image_key_path = 38 [(field_detail) = {
+    help: "The key path in image_key_file to sign the vbmeta image when "
+          "updating vbmeta descriptors."
+  }];
 }
