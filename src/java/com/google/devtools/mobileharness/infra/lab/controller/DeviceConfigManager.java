@@ -27,6 +27,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceLocator;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceLocatorConfigPair;
@@ -129,7 +130,7 @@ public abstract class DeviceConfigManager implements Runnable {
       ImmutableMap<String, DeviceConfig> remoteConfigsByUuid =
           loadRemoteDeviceConfigs(deviceUuidToControlId.keySet());
 
-      // Map from control ID to remote device config to apply locally.
+      // Map from control ID to device config to apply locally.
       Map<String, DeviceConfig> configsToApplyLocally = new HashMap<>();
       // Map from UUID to control ID for active devices without a remote config.
       Map<String, String> missingActiveDevices = new LinkedHashMap<>();
@@ -141,6 +142,15 @@ public abstract class DeviceConfigManager implements Runnable {
           configsToApplyLocally.put(deviceControlId, remoteDeviceConfig);
         } else if (activeDeviceUuids.contains(deviceUuid)) {
           missingActiveDevices.put(deviceUuid, deviceControlId);
+        }
+      }
+
+      ImmutableMap<String, DeviceConfig> templateConfigs =
+          buildTemplateDeviceConfigs(missingActiveDevices);
+      if (!templateConfigs.isEmpty()) {
+        templateConfigs.values().forEach(config -> missingActiveDevices.remove(config.getUuid()));
+        if (storeTemplateDeviceConfigs(templateConfigs)) {
+          configsToApplyLocally.putAll(templateConfigs);
         }
       }
 
@@ -198,6 +208,25 @@ public abstract class DeviceConfigManager implements Runnable {
   protected abstract void onDeviceConfigUpdatedToLocal()
       throws MobileHarnessException, InterruptedException;
 
+  /**
+   * Loads the device config template ({@code GlobalConfig.device_config_template}) that a device
+   * without a config in the config storage gets a copy of. Returns empty when the storage has no
+   * template (an empty template counts as none) or if loading it fails. The default implementation
+   * returns empty.
+   */
+  protected Optional<BasicDeviceConfig> loadDeviceConfigTemplate() {
+    return Optional.empty();
+  }
+
+  /**
+   * Stores the configs that new devices copied from the device config template. The default
+   * implementation calls {@link #storeDeviceConfigs}.
+   */
+  protected void storeDeviceConfigsFromTemplate(List<DeviceLocatorConfigPair> deviceConfigs)
+      throws MobileHarnessException {
+    storeDeviceConfigs(deviceConfigs);
+  }
+
   private ImmutableSet<String> collectActiveDeviceUuids() throws InterruptedException {
     ImmutableSet<String> activeDeviceUuids =
         localDeviceManager.getAllDeviceStatus(/* realtimeDispatch= */ false).keySet().stream()
@@ -233,6 +262,54 @@ public abstract class DeviceConfigManager implements Runnable {
     // Map from UUID to device config. If one device with UUID doesn't have config in device
     // config server, it will not be in this map.
     return deviceConfigs.stream().collect(toImmutableMap(DeviceConfig::getUuid, identity()));
+  }
+
+  private ImmutableMap<String, DeviceConfig> buildTemplateDeviceConfigs(
+      Map<String, String> missingActiveDevices) {
+    if (missingActiveDevices.isEmpty()) {
+      return ImmutableMap.of();
+    }
+    Optional<BasicDeviceConfig> deviceConfigTemplate = loadDeviceConfigTemplate();
+    if (deviceConfigTemplate.isEmpty()) {
+      return ImmutableMap.of();
+    }
+
+    // Map from control ID to the config of a new device copied from the device config template.
+    Map<String, DeviceConfig> deviceConfigsFromTemplate = new LinkedHashMap<>();
+    for (Map.Entry<String, String> device : missingActiveDevices.entrySet()) {
+      String deviceUuid = device.getKey();
+      String deviceControlId = device.getValue();
+      apiConfig
+          .getNewDeviceConfigFromTemplate(deviceControlId, deviceConfigTemplate.get())
+          .ifPresent(config ->
+              deviceConfigsFromTemplate.put(
+                  deviceControlId, config.toBuilder().setUuid(deviceUuid).build()));
+    }
+    return ImmutableMap.copyOf(deviceConfigsFromTemplate);
+  }
+
+  /**
+   * Stores the configs that new devices copied from the device config template. A failed store is
+   * logged and retried in the next refresh.
+   */
+  private boolean storeTemplateDeviceConfigs(
+      ImmutableMap<String, DeviceConfig> deviceConfigsFromTemplate) {
+    try {
+      storeDeviceConfigsFromTemplate(
+          deviceConfigsFromTemplate.values().stream()
+              .map(DeviceConfigManager::toDeviceLocatorConfigPair)
+              .collect(toImmutableList()));
+    } catch (MobileHarnessException e) {
+      logger.atWarning().withCause(e).log(
+          "Failed to store the configs of new devices %s copied from the device config template;"
+              + " will retry in the next refresh.",
+          deviceConfigsFromTemplate.keySet());
+      return false;
+    }
+    logger.atInfo().log(
+        "Stored the configs of new devices %s copied from the device config template.",
+        deviceConfigsFromTemplate.keySet());
+    return true;
   }
 
   private void applyLocalDeviceConfigs(Map<String, DeviceConfig> configsToApplyLocally)

@@ -316,16 +316,30 @@ public class ApiConfigV5 implements ApiConfig {
     if (deviceConfig != null) {
       return Optional.of(deviceConfig);
     }
+    return createNewDeviceConfig(deviceControlId, labConfig.getDefaultDeviceConfig());
+  }
+
+  @Override
+  public Optional<DeviceConfig> getNewDeviceConfigFromTemplate(
+      String deviceControlId, BasicDeviceConfig deviceConfigTemplate) {
+    if (deviceConfigs.containsKey(deviceControlId)) {
+      return Optional.empty();
+    }
+    return createNewDeviceConfig(deviceControlId, deviceConfigTemplate);
+  }
+
+  private Optional<DeviceConfig> createNewDeviceConfig(
+      String deviceControlId, BasicDeviceConfig baseConfig) {
     if (isControlledByTenantConfig(deviceControlId)) {
       return Optional.empty();
     }
-    // For the device with stable UUID, need to store default device config if it has not been
-    // configured before.
+    // For a device with a stable UUID that has not been configured before, build a new config from
+    // the given base config.
     return getStableDeviceId(deviceControlId)
         .map(deviceId ->
             DeviceConfig.newBuilder()
                 .setUuid(deviceId.uuid())
-                .setBasicConfig(getDefaultBasicDeviceConfig())
+                .setBasicConfig(addDefaultOwnerAndExecutorIfNeeded(baseConfig))
                 .build());
   }
 

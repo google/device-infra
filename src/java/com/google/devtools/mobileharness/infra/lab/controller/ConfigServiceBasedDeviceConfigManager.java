@@ -16,14 +16,19 @@
 
 package com.google.devtools.mobileharness.infra.lab.controller;
 
+import static java.util.concurrent.TimeUnit.MINUTES;
+
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.common.metrics.stability.rpc.RpcExceptionWithErrorId;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceLocator;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceLocatorConfigPair;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.GetDeviceConfigsRequest;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.GetGlobalConfigRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.GetLabConfigRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.GetLabConfigResponse;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateDeviceConfigsRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
@@ -88,8 +93,57 @@ public class ConfigServiceBasedDeviceConfigManager extends DeviceConfigManager {
   }
 
   @Override
+  protected Optional<BasicDeviceConfig> loadDeviceConfigTemplate() {
+    BasicDeviceConfig deviceConfigTemplate;
+    try {
+      deviceConfigTemplate =
+          deviceConfigStub
+              .getGlobalConfig(GetGlobalConfigRequest.getDefaultInstance())
+              .getGlobalConfig()
+              .getDeviceConfigTemplate();
+    } catch (RpcExceptionWithErrorId e) {
+      logger.atWarning().atMostEvery(10, MINUTES).withCause(e).log(
+          "Failed to load the device config template; new devices keep the lab default config"
+              + " until a later refresh loads it.");
+      return Optional.empty();
+    }
+    return deviceConfigTemplate.equals(BasicDeviceConfig.getDefaultInstance())
+        ? Optional.empty()
+        : Optional.of(deviceConfigTemplate);
+  }
+
+  @Override
   protected void storeDeviceConfigs(List<DeviceLocatorConfigPair> deviceConfigs)
-      throws MobileHarnessException {}
+      throws MobileHarnessException {
+    // In OSS, lab servers do not store lab-default or fallback device configs here; only template
+    // copies (via storeDeviceConfigsFromTemplate) are stored by the lab server. Outside the lab
+    // server, users and Lab Console can still store device configs directly against the Device
+    // Config service.
+  }
+
+  @Override
+  protected void storeDeviceConfigsFromTemplate(List<DeviceLocatorConfigPair> deviceConfigs)
+      throws MobileHarnessException {
+    updateDeviceConfigs(deviceConfigs);
+  }
+
+  private void updateDeviceConfigs(List<DeviceLocatorConfigPair> deviceConfigs)
+      throws MobileHarnessException {
+    UpdateDeviceConfigsRequest request =
+        UpdateDeviceConfigsRequest.newBuilder()
+            .setClient("lab")
+            .addAllDeviceLocatorConfig(deviceConfigs)
+            .build();
+    logger.atInfo().log("Update device configs to device config service. Request: %s.", request);
+    try {
+      deviceConfigStub.updateDeviceConfigs(request);
+    } catch (RpcExceptionWithErrorId e) {
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_STORE_CONFIG_TO_CONFIG_SERVER_ERROR,
+          String.format("Failed to store device config: %s", request),
+          e);
+    }
+  }
 
   @Override
   protected void onDeviceConfigUpdatedToLocal()
