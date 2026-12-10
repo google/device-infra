@@ -13,19 +13,53 @@
 # limitations under the License.
 #
 
-load("@rules_java//java:defs.bzl", "java_test")
+load("@rules_java//java:defs.bzl", "java_library", "java_test")
 
 package(default_applicable_licenses = ["//:license"])
+
+java_library(
+    name = "fake_state_channel",
+    testonly = 1,
+    srcs = ["FakeStateChannel.java"],
+    deps = [
+        "//src/java/com/google/devtools/mobileharness/shared/util/time:sleeper",
+        "//src/javatests/com/google/devtools/mobileharness/builddefs:truth",
+        "@grpc-java//core",
+        "@maven//:com_google_code_findbugs_jsr305",
+        "@maven//:com_google_errorprone_error_prone_annotations",
+    ],
+)
+
+java_test(
+    name = "DialerChannelWatcherTest",
+    srcs = ["DialerChannelWatcherTest.java"],
+    deps = [
+        ":fake_state_channel",
+        "//src/java/com/google/devtools/mobileharness/shared/util/comm/dualconduit/proxy",
+        "//src/java/com/google/devtools/mobileharness/shared/util/time:sleeper",
+        "//src/javatests/com/google/devtools/mobileharness/builddefs:truth",
+        "@grpc-java//core",
+        "@maven//:junit_junit",
+        "@maven//:org_mockito_mockito_core",
+    ],
+)
 
 java_test(
     name = "ReverseProxiedServerTest",
     srcs = ["ReverseProxiedServerTest.java"],
     deps = [
+        ":fake_state_channel",
         "//src/devtools/mobileharness/shared/util/comm/dualconduit/proto:dual_conduit_java_proto",
-        "//src/java/com/google/devtools/mobileharness/shared/util/comm/dualconduit/client",
+        "//src/devtools/mobileharness/shared/util/comm/dualconduit/proto:dual_conduit_service_java_grpc",
         "//src/java/com/google/devtools/mobileharness/shared/util/comm/dualconduit/proxy",
+        "//src/java/com/google/devtools/mobileharness/shared/util/time:sleeper",
         "//src/javatests/com/google/devtools/mobileharness/builddefs:truth",
+        "//src/javatests/com/google/devtools/mobileharness/shared/util/junit/rule:capture_logs",
+        "@grpc-java//context",
         "@grpc-java//core",
+        "@grpc-java//core:inprocess",
+        "@grpc-java//stub",
+        "@maven//:com_google_guava_guava",
         "@maven//:junit_junit",
         "@maven//:org_mockito_mockito_core",
     ],
