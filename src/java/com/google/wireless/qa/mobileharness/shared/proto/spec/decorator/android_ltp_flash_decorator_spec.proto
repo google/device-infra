@@ -24,7 +24,7 @@ option java_package = "com.google.wireless.qa.mobileharness.shared.proto.spec.de
 option java_multiple_files = true;
 
 // Specs for {@link AndroidLtpFlashDecoratorSpec}
-// Next tag: 15
+// Next tag: 16
 message AndroidLtpFlashDecoratorSpec {
   extend DecoratorSpec {
     optional AndroidLtpFlashDecoratorSpec ext = 1012;
@@ -93,4 +93,9 @@ message AndroidLtpFlashDecoratorSpec {
       help: "Whether to run device setup steps after flashing the device."
     }
   ];
+
+  optional string force_flash_token = 15 [(field_detail) = {
+    help: "An opaque token (such as a test session ID) that forces a full "
+          "ROM flash until the device records this token after flashing."
+  }];
 }
