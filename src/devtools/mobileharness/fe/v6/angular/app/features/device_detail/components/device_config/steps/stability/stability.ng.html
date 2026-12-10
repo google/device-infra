@@ -19,7 +19,8 @@
         <input
           matInput
           type="number"
-          [(ngModel)]="settings.maxConsecutiveFail"
+          [ngModel]="settings.maxConsecutiveFail ?? null"
+          (ngModelChange)="onSettingChange('maxConsecutiveFail', $event)"
           [disabled]="!(uiStatus().editability?.editable ?? false)"
           aria-labelledby="max-consecutive-failures-before-reboot-label"
         />
@@ -38,7 +39,8 @@
         <input
           matInput
           type="number"
-          [(ngModel)]="settings.maxConsecutiveTest"
+          [ngModel]="settings.maxConsecutiveTest ?? null"
+          (ngModelChange)="onSettingChange('maxConsecutiveTest', $event)"
           [disabled]="!(uiStatus().editability?.editable ?? false)"
           aria-labelledby="max-tests-between-reboots-label"
         />

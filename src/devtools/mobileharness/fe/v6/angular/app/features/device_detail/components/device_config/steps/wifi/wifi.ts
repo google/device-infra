@@ -28,7 +28,10 @@ import {MatSlideToggleModule} from '@angular/material/slide-toggle';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {finalize} from 'rxjs/operators';
 
-import {RecommendedWifi} from '../../../../../../core/models/device_config_models';
+import {
+  RecommendedWifi,
+  type WifiConfig,
+} from '../../../../../../core/models/device_config_models';
 import type {PartStatus} from '../../../../../../core/models/host_config_models';
 import {CONFIG_SERVICE} from '../../../../../../core/services/config/config_service';
 import {ToggleSwitch} from '../../../../../../shared/components/toggle_switch/toggle_switch';
@@ -75,8 +78,13 @@ export class Wifi implements OnInit, OnChanges {
   });
   readonly hostName = input<string>('');
 
-  @Input() wifi = {type: 'none', ssid: 'GoogleGuest', psk: '', scanSsid: false};
-  @Output() readonly wifiChange = new EventEmitter<{}>();
+  @Input() wifi: WifiConfig = {
+    type: 'none',
+    ssid: 'GoogleGuest',
+    psk: '',
+    scanSsid: false,
+  };
+  @Output() readonly wifiChange: EventEmitter<WifiConfig> = new EventEmitter();
 
   wifiEnabled = signal<boolean>(false);
   showRecommendations = signal<boolean>(false);
@@ -113,19 +121,32 @@ export class Wifi implements OnInit, OnChanges {
     }
   }
 
+  private emitWifiChange(patch: Partial<WifiConfig>) {
+    this.wifi = {...this.wifi, ...patch};
+    this.wifiChange.emit(this.wifi);
+  }
+
   onWifiEnabledChange() {
     this.wifiEnabled.set(!this.wifiEnabled());
     // Default to 'custom' when enabling, as we now use a unified manual input UI
-    this.wifi.type = this.wifiEnabled() ? 'custom' : 'none';
+    this.emitWifiChange({type: this.wifiEnabled() ? 'custom' : 'none'});
   }
 
   // No longer used in new UI, but kept for compatibility or strict mode if needed
   onWifiTypeChange(event: MatButtonToggleChange) {
-    this.wifi.type = event.value;
+    this.emitWifiChange({type: event.value});
+  }
+
+  onSsidChange(ssid: string): void {
+    this.emitWifiChange({ssid});
+  }
+
+  onPskChange(psk: string): void {
+    this.emitWifiChange({psk});
   }
 
   onWifiScanSsidChange(enabled: boolean) {
-    this.wifi.scanSsid = enabled;
+    this.emitWifiChange({scanSsid: enabled});
   }
 
   toggleRecommendations() {
@@ -133,9 +154,11 @@ export class Wifi implements OnInit, OnChanges {
   }
 
   applyRecommendation(net: {ssid: string; psk: string}) {
-    this.wifi.type = 'custom';
-    this.wifi.ssid = net.ssid;
-    this.wifi.psk = net.psk;
+    this.emitWifiChange({
+      type: 'custom',
+      ssid: net.ssid,
+      psk: net.psk,
+    });
   }
 
   togglePasswordVisibility() {
@@ -143,7 +166,6 @@ export class Wifi implements OnInit, OnChanges {
   }
 
   clearSsid() {
-    this.wifi.ssid = '';
-    this.wifi.psk = '';
+    this.emitWifiChange({ssid: '', psk: ''});
   }
 }

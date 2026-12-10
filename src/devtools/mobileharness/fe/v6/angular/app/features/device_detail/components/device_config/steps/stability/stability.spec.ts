@@ -74,4 +74,76 @@ describe('Stability Component', () => {
       });
     });
   });
+
+  describe('Change emissions', () => {
+    it('should emit settingsChange when numeric inputs change', async () => {
+      const initialSettings = {
+        maxConsecutiveFail: 5,
+        maxConsecutiveTest: 10000,
+      };
+      component.settings = initialSettings;
+      fixture.componentRef.setInput('uiStatus', {
+        visible: true,
+        editability: {editable: true},
+      });
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const emitSpy = spyOn(component.settingsChange, 'emit');
+      const inputs = fixture.nativeElement.querySelectorAll(
+        'input',
+      ) as NodeListOf<HTMLInputElement>;
+
+      inputs[0].value = '8';
+      inputs[0].dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(emitSpy).toHaveBeenCalledWith({
+        maxConsecutiveFail: 8,
+        maxConsecutiveTest: 10000,
+      });
+      expect(initialSettings.maxConsecutiveFail).toBe(5);
+
+      inputs[1].value = '20000';
+      inputs[1].dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(emitSpy).toHaveBeenCalledWith({
+        maxConsecutiveFail: 8,
+        maxConsecutiveTest: 20000,
+      });
+
+      inputs[0].value = '0';
+      inputs[0].dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(emitSpy).toHaveBeenCalledWith({
+        maxConsecutiveFail: 0,
+        maxConsecutiveTest: 20000,
+      });
+
+      inputs[0].value = '';
+      inputs[0].dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(emitSpy).toHaveBeenCalledWith({
+        maxConsecutiveFail: undefined,
+        maxConsecutiveTest: 20000,
+      });
+
+      inputs[0].value = '-1';
+      inputs[0].dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(emitSpy).toHaveBeenCalledWith({
+        maxConsecutiveFail: -1,
+        maxConsecutiveTest: 20000,
+      });
+
+      inputs[1].value = '';
+      inputs[1].dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(emitSpy).toHaveBeenCalledWith({
+        maxConsecutiveFail: -1,
+        maxConsecutiveTest: undefined,
+      });
+    });
+  });
 });

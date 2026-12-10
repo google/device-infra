@@ -39,6 +39,7 @@ describe('HostWizard Component', () => {
             updateHostConfig: () => of({success: true}),
             checkHostConfigPermission: () => of({hasPermission: true}),
             checkDeviceConfigPermission: () => of({hasPermission: true}),
+            getRecommendedWifi: () => of([]),
           },
         },
         {
@@ -691,5 +692,129 @@ describe('HostWizard Component', () => {
         }),
       }),
     );
+  });
+
+  it('should update hostConfig deviceConfig permissions and wifi from the rendered default-device-config step', async () => {
+    const dialogOpener = TestBed.createComponent(
+      MatTestDialogOpener.withComponent(HostWizard, {
+        data: {
+          hostName: 'test-host',
+          source: 'new',
+          config: {
+            permissions: {hostAdmins: ['admin']},
+          },
+        },
+      }),
+    ) as ComponentFixture<MatTestDialogOpener<HostWizard>>;
+    dialogOpener.detectChanges();
+    await dialogOpener.whenStable();
+
+    const comp = dialogOpener.componentInstance.dialogRef.componentInstance;
+    comp.onCurrentStepChange('default-device-config');
+    dialogOpener.detectChanges();
+    await dialogOpener.whenStable();
+    dialogOpener.detectChanges();
+
+    const wizardEl = document.querySelector('app-host-wizard') as HTMLElement;
+    expect(wizardEl).toBeTruthy();
+
+    const executorInput = wizardEl.querySelector(
+      'app-permissions app-entry-chip input',
+    ) as HTMLInputElement;
+    expect(executorInput).toBeTruthy();
+    executorInput.value = 'exec1';
+    executorInput.dispatchEvent(new Event('input'));
+    dialogOpener.detectChanges();
+    executorInput.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
+    dialogOpener.detectChanges();
+
+    const enableWifiToggle = wizardEl.querySelector(
+      'app-wifi toggle-switch input.toggle-switch__input',
+    ) as HTMLInputElement;
+    expect(enableWifiToggle).toBeTruthy();
+    enableWifiToggle.click();
+    dialogOpener.detectChanges();
+    await dialogOpener.whenStable();
+    dialogOpener.detectChanges();
+
+    const ssidInput = wizardEl.querySelector('#wifi-ssid') as HTMLInputElement;
+    expect(ssidInput).toBeTruthy();
+    ssidInput.value = 'LabWifi';
+    ssidInput.dispatchEvent(new Event('input'));
+    dialogOpener.detectChanges();
+
+    const pskInput = wizardEl.querySelector('#wifi-psk') as HTMLInputElement;
+    expect(pskInput).toBeTruthy();
+    pskInput.value = 'pass';
+    pskInput.dispatchEvent(new Event('input'));
+    dialogOpener.detectChanges();
+
+    const wifiToggles = wizardEl.querySelectorAll(
+      'app-wifi toggle-switch input.toggle-switch__input',
+    ) as NodeListOf<HTMLInputElement>;
+    expect(wifiToggles.length).toBe(2);
+    wifiToggles[1].click();
+    dialogOpener.detectChanges();
+
+    comp.onCurrentStepChange('review-and-submit');
+
+    const executorRow = comp.dataSource.find(
+      (row) => row.feature === 'Device Executors',
+    );
+    const wifiTypeRow = comp.dataSource.find((row) => row.feature === 'Type');
+    const ssidRow = comp.dataSource.find((row) => row.feature === 'SSID');
+    const hiddenRow = comp.dataSource.find(
+      (row) => row.feature === 'Hidden Network',
+    );
+
+    expect(executorRow?.value).toBe('exec1');
+    expect(wifiTypeRow?.value).toBe('custom');
+    expect(ssidRow?.value).toBe('LabWifi');
+    expect(hiddenRow?.value).toBe('Yes');
+  });
+
+  it('should sync deviceConfig owners from hostAdmins when jumping back to review-and-submit', async () => {
+    const dialogOpener = TestBed.createComponent(
+      MatTestDialogOpener.withComponent(HostWizard, {
+        data: {
+          hostName: 'test-host',
+          source: 'new',
+          config: {
+            permissions: {hostAdmins: ['admin1']},
+          },
+        },
+      }),
+    ) as ComponentFixture<MatTestDialogOpener<HostWizard>>;
+    dialogOpener.detectChanges();
+    await dialogOpener.whenStable();
+
+    const comp = dialogOpener.componentInstance.dialogRef.componentInstance;
+    comp.onCurrentStepChange('default-device-config');
+    comp.onCurrentStepChange('host-permissions');
+    dialogOpener.detectChanges();
+    await dialogOpener.whenStable();
+    dialogOpener.detectChanges();
+
+    const wizardEl = document.querySelector('app-host-wizard') as HTMLElement;
+    const hostAdminInput = wizardEl.querySelector(
+      'app-host-permissions app-entry-chip input',
+    ) as HTMLInputElement;
+    expect(hostAdminInput).toBeTruthy();
+    hostAdminInput.value = 'admin2';
+    hostAdminInput.dispatchEvent(new Event('input'));
+    dialogOpener.detectChanges();
+    hostAdminInput.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
+    dialogOpener.detectChanges();
+
+    comp.onCurrentStepChange('review-and-submit');
+
+    const hostAdminRow = comp.dataSource.find(
+      (row) => row.feature === 'Host Admins',
+    );
+    const deviceOwnerRow = comp.dataSource.find(
+      (row) => row.feature === 'Device Owners',
+    );
+    expect(hostAdminRow?.value).toBe('admin1, admin2');
+    expect(deviceOwnerRow?.value).toBe('admin1, admin2');
   });
 });

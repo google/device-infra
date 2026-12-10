@@ -22,9 +22,9 @@
               matInput
               [type]="column.inputType || 'text'"
               [placeholder]="column.placeholder || ''"
-              [(ngModel)]="element[column.cell]"
+              [ngModel]="element[column.cell]"
+              (ngModelChange)="element[column.cell] = $event; onMetadataChanged()"
               [required]="column.required || false"
-              (input)="onMetadataChanged()"
               [disabled]="isItemDisabled(i)"
               [attr.aria-label]="'Input field for ' + column.header"
             />

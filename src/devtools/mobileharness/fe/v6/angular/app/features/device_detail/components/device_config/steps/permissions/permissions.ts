@@ -53,7 +53,7 @@ export class Permissions {
     if (type === 'device') {
       return [
         {
-          type: 'owners',
+          type: 'owners' as const,
           title: 'Owners',
           definition:
             workflow === 'wizard'
@@ -67,7 +67,7 @@ export class Permissions {
           editable,
         },
         {
-          type: 'executors',
+          type: 'executors' as const,
           title: 'Executors',
           definition:
             workflow === 'wizard'
@@ -86,7 +86,7 @@ export class Permissions {
     if (type === 'host') {
       return [
         {
-          type: 'owners',
+          type: 'owners' as const,
           title:
             workflow === 'wizard'
               ? 'Device Owners (Locked)'
@@ -103,7 +103,7 @@ export class Permissions {
           editable: false,
         },
         {
-          type: 'executors',
+          type: 'executors' as const,
           title: 'Device Executors',
           definition: '',
           icon: workflow === 'wizard' ? '' : 'help_outline',
@@ -120,4 +120,11 @@ export class Permissions {
     }
     return [];
   });
+
+  onEntriesChange(type: 'owners' | 'executors', entries: string[]): void {
+    this.permissionsChange.emit({
+      ...this.permissions(),
+      [type]: entries,
+    });
+  }
 }

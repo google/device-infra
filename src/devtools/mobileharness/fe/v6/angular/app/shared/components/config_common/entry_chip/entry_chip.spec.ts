@@ -9,15 +9,13 @@ describe('UserAdd Component', () => {
   let fixture: ComponentFixture<EntryChip>;
 
   beforeEach(async () => {
-    await TestBed
-        .configureTestingModule({
-          imports: [
-            EntryChip,
-            NoopAnimationsModule,  // This makes test faster and more stable.
-          ],
-          providers: [provideRouter([])],
-        })
-        .compileComponents();
+    await TestBed.configureTestingModule({
+      imports: [
+        EntryChip,
+        NoopAnimationsModule, // This makes test faster and more stable.
+      ],
+      providers: [provideRouter([])],
+    }).compileComponents();
 
     fixture = TestBed.createComponent(EntryChip);
     component = fixture.componentInstance;
@@ -68,7 +66,7 @@ describe('UserAdd Component', () => {
     fixture.detectChanges();
 
     const event = new KeyboardEvent('keydown', {
-      key: 'Enter'
+      key: 'Enter',
     });
     inputEl.dispatchEvent(event);
     fixture.detectChanges();
@@ -83,5 +81,34 @@ describe('UserAdd Component', () => {
     fixture.detectChanges();
     expect(component.entries.length).toBe(1);
     expect(component.entries[0]).toBe('test_user_2');
+  });
+
+  it('should emit a new array via entriesChange on add and remove without mutating input', () => {
+    const initial = ['user1'];
+    component.entries = initial;
+    const emitSpy = spyOn(component.entriesChange, 'emit');
+
+    component.entry = 'user2';
+    component.add();
+    expect(emitSpy).toHaveBeenCalledWith(['user1', 'user2']);
+    expect(initial).toEqual(['user1']);
+    expect(component.entries).not.toBe(initial);
+
+    emitSpy.calls.reset();
+    component.entry = 'user1';
+    component.add();
+    expect(emitSpy).not.toHaveBeenCalled();
+
+    const beforeRemove = component.entries;
+    component.remove(1);
+    expect(emitSpy).toHaveBeenCalledWith(['user1']);
+    expect(beforeRemove).toEqual(['user1', 'user2']);
+
+    emitSpy.calls.reset();
+    const afterRemove = component.entries;
+    component.remove(-1);
+    component.remove(1);
+    expect(emitSpy).not.toHaveBeenCalled();
+    expect(component.entries).toBe(afterRemove);
   });
 });

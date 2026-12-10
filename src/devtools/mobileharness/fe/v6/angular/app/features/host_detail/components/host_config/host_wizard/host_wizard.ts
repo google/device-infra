@@ -153,9 +153,36 @@ export class HostWizard implements OnInit {
     }
   }
 
-  onCurrentStepChange(currentStep: string) {
+  updateDevicePermissions(
+    permissions: NonNullable<HostConfig['deviceConfig']>['permissions'],
+  ): void {
+    this.hostConfig.update((c) => ({
+      ...c,
+      deviceConfig: {
+        ...c.deviceConfig!,
+        permissions,
+      },
+    }));
+  }
+
+  updateDeviceWifi(
+    wifi: NonNullable<HostConfig['deviceConfig']>['wifi'],
+  ): void {
+    this.hostConfig.update((c) => ({
+      ...c,
+      deviceConfig: {
+        ...c.deviceConfig!,
+        wifi,
+      },
+    }));
+  }
+
+  onCurrentStepChange(currentStep: string): void {
     this.currentStep.set(currentStep);
-    if (currentStep === 'default-device-config') {
+    if (
+      currentStep === 'default-device-config' ||
+      currentStep === 'review-and-submit'
+    ) {
       this.hostConfig.set({
         ...this.hostConfig(),
         deviceConfig: {
@@ -167,7 +194,6 @@ export class HostWizard implements OnInit {
           },
         },
       });
-      return;
     }
 
     if (currentStep === 'review-and-submit') {

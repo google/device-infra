@@ -62,6 +62,32 @@ describe('MetadataList Component', () => {
     expect(component.metadataList[0]['value']).toBe('test_value_3');
   });
 
+  it('should emit updated cell value immediately on first input event', async () => {
+    fixture.componentRef.setInput('metadataList', [
+      {name: 'pool', value: 'old'},
+    ]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const emitted: Array<Array<Record<string, string>>> = [];
+    component.metadataListChange.subscribe((list) => {
+      emitted.push(list.map((row) => ({...row})));
+    });
+
+    const inputs = fixture.nativeElement.querySelectorAll(
+      'input',
+    ) as NodeListOf<HTMLInputElement>;
+    expect(inputs.length).toBe(2);
+
+    inputs[1].value = 'new';
+    inputs[1].dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    expect(emitted.length).toBe(1);
+    expect(emitted[0]).toEqual([{name: 'pool', value: 'new'}]);
+  });
+
   it('should check duplicate correctly', () => {
     component.metadataList = [
       {name: 'test_metadata', value: 'test_value'},

@@ -1012,4 +1012,219 @@ describe('Device Settings Component', () => {
     expect(component.activeSection()).toBe(ConfigSection.PERMISSIONS); // Should not change
     expect(event.preventDefault).toHaveBeenCalled();
   });
+
+  describe('DOM-driven dirty state across all config sections', () => {
+    it('enables Save and Discard when editing permissions through app-permissions and disables when reverted', async () => {
+      const dialogOpener = TestBed.createComponent(
+        MatTestDialogOpener.withComponent(DeviceSettings, {
+          data: {
+            deviceId: 'test-device',
+            config: {
+              permissions: {owners: ['owner1'], executors: []},
+            } as DeviceConfig,
+          },
+        }),
+      );
+      dialogOpener.detectChanges();
+      await dialogOpener.whenStable();
+      dialogOpener.detectChanges();
+
+      const dialogElement = document.querySelector(
+        'mat-dialog-container, mat-mdc-dialog-container',
+      )!;
+      const saveButton = dialogElement.querySelector(
+        '.save-button',
+      ) as HTMLButtonElement;
+      const discardButton = dialogElement.querySelector(
+        '.discard-button',
+      ) as HTMLButtonElement;
+
+      expect(saveButton.disabled).toBeTrue();
+      expect(discardButton.disabled).toBeTrue();
+
+      const addInputs = dialogElement.querySelectorAll(
+        'app-permissions input.add-input',
+      ) as NodeListOf<HTMLInputElement>;
+      const addButtons = dialogElement.querySelectorAll(
+        'app-permissions button.add-button',
+      ) as NodeListOf<HTMLButtonElement>;
+
+      addInputs[0].value = 'owner2';
+      addInputs[0].dispatchEvent(new Event('input'));
+      dialogOpener.detectChanges();
+      addButtons[0].click();
+      dialogOpener.detectChanges();
+      await dialogOpener.whenStable();
+      dialogOpener.detectChanges();
+
+      expect(saveButton.disabled).toBeFalse();
+      expect(discardButton.disabled).toBeFalse();
+
+      // Removing the added chip reverts to the original list and disables Save again.
+      const removeButtons = dialogElement.querySelectorAll(
+        'app-permissions button.chip-remove',
+      ) as NodeListOf<HTMLButtonElement>;
+      expect(removeButtons.length).toBe(2);
+      removeButtons[1].click();
+      dialogOpener.detectChanges();
+      await dialogOpener.whenStable();
+      dialogOpener.detectChanges();
+
+      expect(saveButton.disabled).toBeTrue();
+      expect(discardButton.disabled).toBeTrue();
+    });
+
+    it('enables Save and Discard when editing Wi-Fi SSID through app-wifi', async () => {
+      const dialogOpener = TestBed.createComponent(
+        MatTestDialogOpener.withComponent(DeviceSettings, {
+          data: {
+            deviceId: 'test-device',
+            config: {
+              wifi: {
+                type: 'custom',
+                ssid: 'OldWifi',
+                psk: '',
+                scanSsid: false,
+              },
+            } as DeviceConfig,
+          },
+        }),
+      );
+      dialogOpener.detectChanges();
+      await dialogOpener.whenStable();
+      dialogOpener.detectChanges();
+
+      const component =
+        dialogOpener.componentInstance.dialogRef.componentInstance;
+      component.activeSection.set(ConfigSection.WIFI);
+      dialogOpener.detectChanges();
+      await dialogOpener.whenStable();
+      dialogOpener.detectChanges();
+
+      const dialogElement = document.querySelector(
+        'mat-dialog-container, mat-mdc-dialog-container',
+      )!;
+      const saveButton = dialogElement.querySelector(
+        '.save-button',
+      ) as HTMLButtonElement;
+      const discardButton = dialogElement.querySelector(
+        '.discard-button',
+      ) as HTMLButtonElement;
+      expect(saveButton.disabled).toBeTrue();
+
+      const ssidInput = dialogElement.querySelector(
+        '#wifi-ssid',
+      ) as HTMLInputElement;
+      ssidInput.value = 'NewWifi';
+      ssidInput.dispatchEvent(new Event('input'));
+      dialogOpener.detectChanges();
+      await dialogOpener.whenStable();
+      dialogOpener.detectChanges();
+
+      expect(saveButton.disabled).toBeFalse();
+      expect(discardButton.disabled).toBeFalse();
+    });
+
+    it('enables Save and Discard immediately on a single edit in app-dimensions', async () => {
+      const dialogOpener = TestBed.createComponent(
+        MatTestDialogOpener.withComponent(DeviceSettings, {
+          data: {
+            deviceId: 'test-device',
+            config: {
+              dimensions: {
+                supported: [{name: 'pool', value: 'old'}],
+                required: [],
+              },
+            } as DeviceConfig,
+          },
+        }),
+      );
+      dialogOpener.detectChanges();
+      await dialogOpener.whenStable();
+      dialogOpener.detectChanges();
+
+      const component =
+        dialogOpener.componentInstance.dialogRef.componentInstance;
+      component.activeSection.set(ConfigSection.DIMENSIONS);
+      dialogOpener.detectChanges();
+      await dialogOpener.whenStable();
+      dialogOpener.detectChanges();
+
+      const dialogElement = document.querySelector(
+        'mat-dialog-container, mat-mdc-dialog-container',
+      )!;
+      const saveButton = dialogElement.querySelector(
+        '.save-button',
+      ) as HTMLButtonElement;
+      const discardButton = dialogElement.querySelector(
+        '.discard-button',
+      ) as HTMLButtonElement;
+      expect(saveButton.disabled).toBeTrue();
+
+      const inputs = dialogElement.querySelectorAll(
+        'app-dimensions input',
+      ) as NodeListOf<HTMLInputElement>;
+      expect(inputs.length).toBe(2);
+
+      inputs[1].value = 'new';
+      inputs[1].dispatchEvent(new Event('input'));
+      dialogOpener.detectChanges();
+      await dialogOpener.whenStable();
+      dialogOpener.detectChanges();
+
+      expect(saveButton.disabled).toBeFalse();
+      expect(discardButton.disabled).toBeFalse();
+    });
+
+    it('enables Save and Discard when editing stability settings through app-stability', async () => {
+      const dialogOpener = TestBed.createComponent(
+        MatTestDialogOpener.withComponent(DeviceSettings, {
+          data: {
+            deviceId: 'test-device',
+            config: {
+              settings: {
+                maxConsecutiveFail: 5,
+                maxConsecutiveTest: 10000,
+              },
+            } as DeviceConfig,
+          },
+        }),
+      );
+      dialogOpener.detectChanges();
+      await dialogOpener.whenStable();
+      dialogOpener.detectChanges();
+
+      const component =
+        dialogOpener.componentInstance.dialogRef.componentInstance;
+      component.activeSection.set(ConfigSection.STABILITY);
+      dialogOpener.detectChanges();
+      await dialogOpener.whenStable();
+      dialogOpener.detectChanges();
+
+      const dialogElement = document.querySelector(
+        'mat-dialog-container, mat-mdc-dialog-container',
+      )!;
+      const saveButton = dialogElement.querySelector(
+        '.save-button',
+      ) as HTMLButtonElement;
+      const discardButton = dialogElement.querySelector(
+        '.discard-button',
+      ) as HTMLButtonElement;
+      expect(saveButton.disabled).toBeTrue();
+
+      const inputs = dialogElement.querySelectorAll(
+        'app-stability input',
+      ) as NodeListOf<HTMLInputElement>;
+      expect(inputs.length).toBe(2);
+
+      inputs[0].value = '10';
+      inputs[0].dispatchEvent(new Event('input'));
+      dialogOpener.detectChanges();
+      await dialogOpener.whenStable();
+      dialogOpener.detectChanges();
+
+      expect(saveButton.disabled).toBeFalse();
+      expect(discardButton.disabled).toBeFalse();
+    });
+  });
 });

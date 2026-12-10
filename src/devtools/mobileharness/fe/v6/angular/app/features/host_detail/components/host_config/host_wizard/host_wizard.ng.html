@@ -43,6 +43,7 @@
           type="host"
           workflow="wizard"
           [permissions]="hostConfig().deviceConfig?.permissions || {owners: [], executors: []}"
+          (permissionsChange)="updateDevicePermissions($event)"
         ></app-permissions>
 
         <!-- Wi-Fi -->
@@ -53,8 +54,9 @@
             workflow="wizard"
             [hostName]="data.hostName"
             [wifi]="
-              hostConfig().deviceConfig?.wifi || {type: 'NONE', ssid: '', psk: '', scanSsid: false}
+              hostConfig().deviceConfig?.wifi || {type: 'none', ssid: '', psk: '', scanSsid: false}
             "
+            (wifiChange)="updateDeviceWifi($event)"
           ></app-wifi>
         </div>
       </div>

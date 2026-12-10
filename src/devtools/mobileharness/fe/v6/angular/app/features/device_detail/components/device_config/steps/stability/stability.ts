@@ -52,4 +52,15 @@ export class Stability {
     maxConsecutiveFail?: number;
     maxConsecutiveTest?: number;
   }>();
+
+  onSettingChange(
+    field: 'maxConsecutiveFail' | 'maxConsecutiveTest',
+    value: number | null,
+  ): void {
+    this.settings = {
+      ...this.settings,
+      [field]: value ?? undefined,
+    };
+    this.settingsChange.emit(this.settings);
+  }
 }

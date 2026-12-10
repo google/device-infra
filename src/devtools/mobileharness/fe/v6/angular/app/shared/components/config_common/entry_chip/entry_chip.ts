@@ -48,20 +48,28 @@ export class EntryChip implements OnInit {
   ngOnInit() {}
 
   remove(index: number): void {
-    if (index > -1) {
-      this.entries.splice(index, 1);
+    if (index > -1 && index < this.entries.length) {
+      this.entries = this.entries.filter((_, i) => i !== index);
+      this.entriesChange.emit(this.entries);
     }
   }
 
   add(): void {
     const rawEntry = this.entry;
     if (rawEntry) {
+      const updated = [...this.entries];
+      let changed = false;
       const newEntries = rawEntry.split(',');
       for (let entry of newEntries) {
         entry = entry.trim();
-        if (entry && !this.entries.includes(entry)) {
-          this.entries.push(entry);
+        if (entry && !updated.includes(entry)) {
+          updated.push(entry);
+          changed = true;
         }
+      }
+      if (changed) {
+        this.entries = updated;
+        this.entriesChange.emit(this.entries);
       }
     }
 
