@@ -1,21 +1,57 @@
-
-<header (click)="toggle()" class="panel-header" [class.collapsed]="collapsible() && !expanded()" [class.collapsible]="collapsible()">
-  <span class="title-container">
-    @if (icon()) {
-      <mat-icon class="header-icon">{{ icon() }}</mat-icon>
-    }
-    <span class="title-text">{{ cardTitle() }}</span>
-    <ng-content select="[titleAction]"></ng-content>
-  </span>
-  <div class="header-right">
-    <ng-content select="[operations]"></ng-content>
-    @if(collapsible()) {
-      <mat-icon class="expand-icon" [class.rotated]="!expanded()">expand_more</mat-icon>
-    }
-  </div>
-</header>
-<div class="panel-content" [class.expanded]="!collapsible() || expanded()">
-  <div class="content">
-    <ng-content></ng-content>
+@if (isMaximized()) {
+  <div class="maximize-backdrop" aria-hidden="true"></div>
+}
+<!--
+  While maximized, the shell takes focus on clicks inside it (tabindex -1), so
+  Escape still restores the card after a click on plain table text.
+-->
+<div
+  class="card-shell"
+  [class.is-maximized]="isMaximized()"
+  [cdkTrapFocus]="isMaximized()"
+  [attr.tabindex]="isMaximized() ? -1 : null"
+  (keydown.escape)="onEscape($event)"
+>
+  <header
+    (click)="toggle()"
+    class="panel-header"
+    [class.collapsed]="collapsible() && !expanded() && !isMaximized()"
+    [class.collapsible]="collapsible() && !isMaximized()"
+  >
+    <span class="title-container">
+      @if (icon()) {
+        <mat-icon class="header-icon">{{ icon() }}</mat-icon>
+      }
+      <span class="title-text">{{ cardTitle() }}</span>
+      <ng-content select="[titleAction]"></ng-content>
+    </span>
+    <div class="header-right">
+      <ng-content select="[operations]"></ng-content>
+      @if (maximizable()) {
+        <button
+          #maximizeButton
+          type="button"
+          mat-icon-button
+          class="maximize-button"
+          [class.is-trailing]="!collapsible() || isMaximized()"
+          [attr.aria-label]="maximizeActionLabel()"
+          [attr.aria-pressed]="isMaximized()"
+          [matTooltip]="maximizeActionLabel()"
+          (click)="toggleMaximized($event)"
+        >
+          <mat-icon class="material-symbols-outlined" aria-hidden="true">{{
+            isMaximized() ? 'close_fullscreen' : 'open_in_full'
+          }}</mat-icon>
+        </button>
+      }
+      @if (collapsible() && !isMaximized()) {
+        <mat-icon class="expand-icon" [class.rotated]="!expanded()">expand_more</mat-icon>
+      }
+    </div>
+  </header>
+  <div class="panel-content" [class.expanded]="!collapsible() || expanded() || isMaximized()">
+    <div class="content">
+      <ng-content></ng-content>
+    </div>
   </div>
 </div>

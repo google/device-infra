@@ -330,6 +330,15 @@ mat-spinner.loading-spinner {
   display: none;
 }
 
+// Left inset of the detail workspace for a maximized `app-info-card` (set on
+// `.app-sidenav-container` below). Registered as a length so that it can slide
+// along with the drawer.
+@property --info-card-max-left {
+  inherits: true;
+  initial-value: 0px;
+  syntax: '<length>';
+}
+
 // ================================begin of app.scss
 
 app-root {
@@ -339,6 +348,7 @@ app-root {
   height: 100vh;
   background-color: $labconsole-bg;
 
+  $app-toolbar-height: 64px;
   $sidenav-expanded-width: 256px;
   $sidenav-rail-width: 72px;
   $nav-transition-duration: 250ms;
@@ -423,8 +433,8 @@ app-root {
     z-index: 250;
     display: flex;
     align-items: center;
-    height: 64px;
-    min-height: 64px;
+    height: $app-toolbar-height;
+    min-height: $app-toolbar-height;
     padding: 0 16px 0 12px;
     box-sizing: border-box;
     overflow: visible;
@@ -517,7 +527,18 @@ app-root {
 
   .app-sidenav-container {
     background-color: $labconsole-bg;
-    height: calc(100% - 64px);
+    height: calc(100% - $app-toolbar-height);
+    // Detail workspace insets for a maximized `app-info-card`, whose fixed
+    // card and backdrop (`info_card.scss`) cover `mat-sidenav-content`: below
+    // the toolbar, and right of a drawer beside the page. A hidden drawer and
+    // the overlay drawer below 768px leave the left inset at 0, and the inset
+    // slides like Material's drawer content margin.
+    --info-card-max-top: #{$app-toolbar-height};
+    transition: --info-card-max-left 400ms cubic-bezier(0.25, 0.8, 0.25, 1);
+
+    &:has(> mat-sidenav.mat-drawer-side.mat-drawer-opened) {
+      --info-card-max-left: #{$sidenav-expanded-width};
+    }
 
     mat-sidenav {
       margin-top: 1rem;
@@ -608,6 +629,11 @@ app-root {
           max-width: 100%;
           box-sizing: border-box;
         }
+
+        // The page behind a maximized card stays where it is.
+        &:has(app-info-card.is-maximized) {
+          overflow: hidden;
+        }
       }
     }
 
@@ -627,6 +653,10 @@ app-root {
     // expands it into the full drawer.
     &.nav-rail {
       @include sidenav-icon-only-rail();
+
+      &:has(> mat-sidenav.mat-drawer-side.mat-drawer-opened) {
+        --info-card-max-left: #{$sidenav-rail-width};
+      }
     }
   }
 
@@ -636,8 +666,16 @@ app-root {
     background-color: $labconsole-bg;
     @include common.shared-scrollbar-style();
 
-    // With the header band the routed page takes the remaining height.
+    // The page behind a maximized `app-info-card` stays where it is; the card
+    // fills the whole iframe.
+    &:has(app-info-card.is-maximized) {
+      overflow: hidden;
+    }
+
+    // With the header band the routed page takes the remaining height, and a
+    // maximized card starts below the band.
     &.with-header-band {
+      --info-card-max-top: var(--embedded-header-band-height, 64px);
       display: flex;
       flex-direction: column;
     }

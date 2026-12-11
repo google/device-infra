@@ -1,5 +1,7 @@
 @use '../../styles/configuration' as config;
+@use '../../styles/gm3';
 @use '../../styles/typography';
+@use '@angular/material' as mat;
 
 :host {
   display: block;
@@ -73,4 +75,108 @@
 
 .panel-content.expanded .content {
   visibility: visible;
+}
+
+// GM3 40px icon button for Maximize / Restore. Negative vertical margin keeps
+// the card header at its resting height, and the trailing right margin aligns
+// the icon with the card edge when no collapse chevron follows it.
+.maximize-button {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  margin: -8px 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  &.is-trailing {
+    margin-right: -8px;
+  }
+
+  mat-icon {
+    font-size: 22px;
+    width: 22px;
+    height: 22px;
+    line-height: 22px;
+    opacity: 1;
+    color: gm3.$on-surface-variant;
+  }
+
+  &:hover mat-icon {
+    color: gm3.$on-surface;
+  }
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+    outline-offset: 2px;
+  }
+
+  @include mat.icon-button-overrides(
+    (
+      icon-color: gm3.$on-surface-variant,
+      state-layer-color: gm3.$on-surface-variant,
+      hover-state-layer-opacity: 0.08,
+      state-layer-size: 40px,
+    )
+  );
+}
+
+// Opaque canvas backdrop behind the maximized card. It fills the detail
+// workspace, whose top and left insets the app shell (`app.scss`) publishes as
+// `--info-card-max-top` and `--info-card-max-left` (0px elsewhere, such as in
+// embedded mode, where the card fills the iframe). Both layers are fixed, but
+// they paint inside the stacking context of `mat-sidenav-content` (Material
+// gives `.mat-drawer-content` `z-index: 1` within the sidenav container), so
+// 399 and 400 only have to clear layers inside the page: sticky table headers
+// (100 and 101) and the sticky section pill strip (240). The app toolbar (250),
+// the overlay sidenav drawer and its backdrop below 768px, and
+// `.cdk-overlay-container` (1000) sit outside that context and stay above the
+// maximized card.
+.maximize-backdrop {
+  position: fixed;
+  inset: var(--info-card-max-top, 0px) 0 0 var(--info-card-max-left, 0px);
+  z-index: 399;
+  background-color: gm3.$surface-container;
+}
+
+.card-shell.is-maximized {
+  --info-card-max-inset: 12px;
+  position: fixed;
+  inset: calc(var(--info-card-max-top, 0px) + var(--info-card-max-inset))
+    var(--info-card-max-inset) var(--info-card-max-inset)
+    calc(var(--info-card-max-left, 0px) + var(--info-card-max-inset));
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  background-color: gm3.$surface;
+  border: 1px solid gm3.$surface-container-highest;
+  border-radius: 12px;
+  overflow: hidden;
+
+  @media (max-width: 640px) {
+    --info-card-max-inset: 8px;
+  }
+
+  .panel-header {
+    flex: none;
+  }
+
+  .panel-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .panel-content .content {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    visibility: visible;
+    overflow: hidden;
+  }
 }

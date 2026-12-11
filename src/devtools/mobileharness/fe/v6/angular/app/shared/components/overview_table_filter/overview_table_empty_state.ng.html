@@ -1,0 +1,12 @@
+<div class="empty-state" role="status">
+  <mat-icon class="material-symbols-outlined empty-icon" aria-hidden="true">search_off</mat-icon>
+  <p class="empty-message">{{ message() }}</p>
+  <button
+    type="button"
+    mat-button
+    class="clear-filters-button"
+    (click)="clearFilters.emit()"
+  >
+    {{ clearLabel() }}
+  </button>
+</div>

@@ -1,0 +1,27 @@
+<div class="filter-bar">
+  <div class="filter-field">
+    <mat-icon class="material-symbols-outlined search-icon" aria-hidden="true">search</mat-icon>
+    <input
+      #filterInput
+      type="text"
+      class="filter-input"
+      autocomplete="off"
+      [ngModel]="searchText()"
+      (ngModelChange)="searchText.set($event)"
+      (keydown.escape)="onInputEscape($event)"
+      [placeholder]="placeholder()"
+      [attr.aria-label]="ariaLabel()"
+    />
+    <button
+      mat-icon-button
+      type="button"
+      class="clear-button"
+      aria-label="Clear filter"
+      (click)="clear()"
+      [disabled]="!searchText()"
+      [style.visibility]="searchText() ? 'visible' : 'hidden'"
+    >
+      <mat-icon class="material-symbols-outlined" aria-hidden="true">close</mat-icon>
+    </button>
+  </div>
+</div>

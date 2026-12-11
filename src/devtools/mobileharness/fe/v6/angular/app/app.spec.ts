@@ -1,7 +1,7 @@
 import {ESCAPE} from '@angular/cdk/keycodes';
 import {BreakpointObserver, type BreakpointState} from '@angular/cdk/layout';
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
-import {signal, type WritableSignal} from '@angular/core';
+import {Component, signal, type WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {MatSidenav} from '@angular/material/sidenav';
 import {MatSidenavHarness} from '@angular/material/sidenav/testing';
@@ -30,6 +30,7 @@ import {
 import {APP_DATA, type AppData} from './core/models/app_data';
 import {CommonParamsService} from './core/services/common_params_service';
 import {type EmbeddedHeaderSlot, UrlService} from './core/services/url_service';
+import {InfoCard} from './shared/components/info_card/info_card';
 import {EmbeddedBackdropService} from './shared/services/embedded_backdrop_service';
 
 /**
@@ -74,6 +75,23 @@ function toQueryList(value: string | readonly string[]): readonly string[] {
 function matchesWidth(query: string, width: number): boolean {
   const minWidth = /^\(min-width: (\d+)px\)$/.exec(query);
   return minWidth !== null && width >= Number(minWidth[1]);
+}
+
+/** A routed detail page whose table card starts maximized. */
+@Component({
+  imports: [InfoCard],
+  template: `
+    <app-info-card
+      cardTitle="Child Tests"
+      [maximizable]="true"
+      [(maximized)]="maximized"
+    >
+      <div class="table-body">Rows</div>
+    </app-info-card>
+  `,
+})
+class MaximizedCardPage {
+  readonly maximized = signal(true);
 }
 
 describe('App Component', () => {
@@ -498,6 +516,129 @@ describe('App Component', () => {
       expect(await sidenav.getMode()).toBe('side');
       expect(await sidenav.isOpen()).toBeTrue();
       expect(getMenuButton().getAttribute('aria-expanded')).toBe('true');
+    });
+  });
+
+  describe('maximized card workspace', () => {
+    let breakpointObserver: FakeBreakpointObserver;
+    let cardFixture: ComponentFixture<App>;
+
+    function routeWithEmbeddedMode(
+      isEmbedded: boolean,
+    ): Partial<ActivatedRoute> {
+      const params = convertToParamMap({
+        'is_embedded_mode': String(isEmbedded),
+      });
+      return {
+        snapshot: {
+          queryParams: {},
+          queryParamMap: params,
+        } as unknown as ActivatedRoute['snapshot'],
+        queryParamMap: of(params),
+      };
+    }
+
+    beforeEach(async () => {
+      breakpointObserver = new FakeBreakpointObserver();
+      await TestBed.resetTestingModule();
+      await TestBed.configureTestingModule({
+        imports: [NoopAnimationsModule, App],
+        providers: [
+          provideRouter([{path: 'jobs/:id', component: MaximizedCardPage}]),
+          {provide: APP_DATA, useValue: appData},
+          {provide: UrlService, useValue: mockUrlService},
+          {provide: ActivatedRoute, useValue: routeWithEmbeddedMode(false)},
+          {provide: BreakpointObserver, useValue: breakpointObserver},
+        ],
+      }).compileComponents();
+    });
+
+    /** Opens a detail page with a maximized card in a window of this width. */
+    async function showMaximizedCard(width: number): Promise<void> {
+      breakpointObserver.setWidth(width);
+      // The app shell's styles select `app-root`, so the host needs that tag.
+      cardFixture = TestBed.createComponent(App, {inferTagName: true});
+      cardFixture.detectChanges();
+      await TestBed.inject(Router).navigateByUrl('/jobs/job-1');
+      cardFixture.detectChanges();
+      finishTransitions();
+    }
+
+    /** Ends running CSS transitions, which this test page does not advance. */
+    function finishTransitions() {
+      for (const animation of document.getAnimations()) {
+        animation.finish();
+      }
+    }
+
+    function shellRect(): DOMRect {
+      return cardFixture.nativeElement
+        .querySelector('.card-shell')
+        .getBoundingClientRect();
+    }
+
+    function scrollOverflow(selector: string): string {
+      return getComputedStyle(cardFixture.nativeElement.querySelector(selector))
+        .overflowY;
+    }
+
+    it('fits a maximized card beside the open drawer and locks the page scroll until it restores', async () => {
+      await showMaximizedCard(1440);
+
+      expect(shellRect().top).toBe(76);
+      expect(shellRect().left).toBe(268);
+      expect(scrollOverflow('main')).toBe('hidden');
+
+      cardFixture.debugElement
+        .query(By.directive(MaximizedCardPage))
+        .componentInstance.maximized.set(false);
+      cardFixture.detectChanges();
+
+      expect(scrollOverflow('main')).toBe('auto');
+    });
+
+    it('fits a maximized card beside the icon rail', async () => {
+      await showMaximizedCard(1024);
+
+      expect(shellRect().left).toBe(84);
+    });
+
+    it('fits a maximized card to the full width below 768px', async () => {
+      await showMaximizedCard(640);
+
+      expect(shellRect().top).toBe(76);
+      expect(shellRect().left).toBe(12);
+    });
+
+    it('slides a maximized card along with the drawer when the menu button hides it', async () => {
+      await showMaximizedCard(1440);
+
+      cardFixture.nativeElement.querySelector('.toggleSidenavButton').click();
+      cardFixture.detectChanges();
+      const slide = cardFixture.nativeElement
+        .querySelector('.app-sidenav-container')
+        .getAnimations()
+        .find(
+          (animation: Animation) =>
+            (animation as CSSTransition).transitionProperty ===
+            '--info-card-max-left',
+        );
+      finishTransitions();
+
+      expect(slide).toBeDefined();
+      expect(shellRect().left).toBe(12);
+    });
+
+    it('fills the iframe and locks its scroll in embedded mode', async () => {
+      TestBed.overrideProvider(ActivatedRoute, {
+        useValue: routeWithEmbeddedMode(true),
+      });
+
+      await showMaximizedCard(1440);
+
+      expect(shellRect().top).toBe(12);
+      expect(shellRect().left).toBe(12);
+      expect(scrollOverflow('.embedded-content')).toBe('hidden');
     });
   });
 

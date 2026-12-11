@@ -1,0 +1,49 @@
+@use '../../styles/gm3';
+@use '../../styles/typography';
+@use '@angular/material' as mat;
+
+:host {
+  display: block;
+  position: sticky;
+  left: 0;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 16px;
+  text-align: center;
+  font-family: typography.$labconsole-font;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: gm3.$on-surface-variant;
+}
+
+.empty-icon {
+  font-size: 24px;
+  width: 24px;
+  height: 24px;
+  line-height: 24px;
+  color: gm3.$on-surface-variant;
+}
+
+.empty-message {
+  margin: 0;
+}
+
+.clear-filters-button {
+  border-radius: 9999px;
+  font-family: typography.$labconsole-font;
+  font-weight: 500;
+  letter-spacing: normal;
+
+  @include mat.button-overrides(
+    (
+      text-label-text-color: gm3.$primary,
+      text-label-text-tracking: normal,
+      text-state-layer-color: gm3.$primary,
+    )
+  );
+}

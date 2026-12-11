@@ -1,0 +1,101 @@
+@use '../../styles/gm3';
+@use '../../styles/typography';
+@use '@angular/material' as mat;
+
+:host {
+  display: block;
+}
+
+.filter-bar {
+  border-bottom: 1px solid gm3.$outline-variant;
+  font-family: typography.$labconsole-font;
+  padding: 12px 16px;
+}
+
+// GM3 outlined pill search field: 40px tall, a leading search icon, and a
+// trailing clear button; the focus ring sits on the field, not the input.
+.filter-field {
+  align-items: center;
+  background-color: gm3.$surface;
+  border: 1px solid gm3.$outline;
+  border-radius: 20px;
+  box-sizing: border-box;
+  display: flex;
+  gap: 8px;
+  height: 40px;
+  max-width: 100%;
+  padding: 0 4px 0 12px;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+  width: 18rem;
+
+  &:hover {
+    border-color: gm3.$on-surface;
+  }
+
+  &:focus-within {
+    border-color: gm3.$primary;
+    box-shadow: 0 0 0 1px gm3.$primary;
+  }
+
+  .search-icon {
+    color: gm3.$on-surface-variant;
+    flex: none;
+    font-size: 20px;
+    height: 20px;
+    line-height: 1;
+    width: 20px;
+  }
+
+  .filter-input {
+    background: transparent;
+    border: 0;
+    color: gm3.$on-surface;
+    flex: 1 1 auto;
+    font-family: inherit;
+    font-size: 0.875rem;
+    height: 100%;
+    min-width: 0;
+    outline: none;
+    padding: 0;
+
+    &::placeholder {
+      color: gm3.$on-surface-variant;
+    }
+  }
+
+  .clear-button {
+    align-items: center;
+    display: inline-flex;
+    flex: none;
+    height: 32px;
+    justify-content: center;
+    padding: 0;
+    width: 32px;
+
+    mat-icon {
+      align-items: center;
+      display: inline-flex;
+      font-size: 18px;
+      height: 18px;
+      justify-content: center;
+      line-height: 1;
+      width: 18px;
+    }
+
+    @include mat.icon-button-overrides(
+      (
+        icon-color: gm3.$on-surface-variant,
+        state-layer-color: gm3.$on-surface-variant,
+        state-layer-size: 32px,
+      )
+    );
+  }
+}
+
+@container detail-sheet (max-width: 640px) {
+  .filter-field {
+    width: 100%;
+  }
+}
