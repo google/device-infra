@@ -11,8 +11,10 @@ import {provideRouter} from '@angular/router';
 import {firstValueFrom, of, timer} from 'rxjs';
 
 import {DEVICE_VERSION_DESCRIPTION} from '../../../../core/constants/device_version_constants';
+import type {ActionButtonState} from '../../../../core/models/action_common';
 import {DeviceOverview} from '../../../../core/models/device_overview';
 import {DEVICE_SERVICE} from '../../../../core/services/device/device_service';
+import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
 
 import {DeviceErrorDialog} from '../../../../shared/components/device_error_dialog/device_error_dialog';
 import {IS_ASSISTANT_ENABLED} from '../../../../shared/components/diagnose_in_assistant/diagnose_in_assistant';
@@ -33,6 +35,7 @@ import {DeviceOverviewTab} from './device_overview_tab';
       <app-device-overview-tab
         [device]="device"
         [isGoogle1p]="isGoogle1p"
+        [configurationAction]="configurationAction"
       ></app-device-overview-tab>
     </div>
   `,
@@ -40,6 +43,7 @@ import {DeviceOverviewTab} from './device_overview_tab';
 class TestHostComponent {
   device!: DeviceOverview;
   isGoogle1p = true;
+  configurationAction?: ActionButtonState;
   containerWidth = 800;
 }
 
@@ -138,8 +142,12 @@ describe('DeviceOverviewTab Component', () => {
 
   let fixture: ComponentFixture<TestHostComponent>;
   let component: DeviceOverviewTab;
+  let configureDevice: jasmine.Spy;
+  /** Whether the Configuration action edits only the dimensions (ATS). */
+  let isDeviceDimensionsConfigEnabled = false;
 
   beforeEach(async () => {
+    configureDevice = jasmine.createSpy('configureDevice');
     await TestBed.configureTestingModule({
       imports: [
         DeviceOverviewTab,
@@ -157,7 +165,14 @@ describe('DeviceOverviewTab Component', () => {
         },
         {
           provide: DeviceActionService,
-          useValue: {},
+          useValue: {configureDevice},
+        },
+        {
+          provide: FeatureEnablementService,
+          useValue: {
+            isDeviceDimensionsConfigEnabled: () =>
+              isDeviceDimensionsConfigEnabled,
+          },
         },
         {
           provide: RemoteControlService,
@@ -177,6 +192,70 @@ describe('DeviceOverviewTab Component', () => {
     component = fixture.debugElement.query(
       By.directive(DeviceOverviewTab),
     ).componentInstance;
+  });
+
+  it('has no Edit button on the dimensions by default', () => {
+    expect(
+      fixture.nativeElement.querySelector('.dimension-edit-button'),
+    ).toBeNull();
+  });
+
+  describe('when the Configuration action edits only the dimensions', () => {
+    beforeAll(() => {
+      isDeviceDimensionsConfigEnabled = true;
+    });
+
+    afterAll(() => {
+      isDeviceDimensionsConfigEnabled = false;
+    });
+
+    function getEditButtons(): HTMLButtonElement[] {
+      const root: HTMLElement = fixture.nativeElement;
+      return Array.from(
+        root.querySelectorAll<HTMLButtonElement>('.dimension-edit-button'),
+      );
+    }
+
+    it('has an Edit button on the dimensions from the device config', () => {
+      const headers: HTMLElement[] = Array.from(
+        fixture.nativeElement.querySelectorAll('.dimension-source-header'),
+      );
+
+      const editable = headers
+        .filter((header) => header.querySelector('.dimension-edit-button'))
+        .map((header) =>
+          header.querySelector('.dimension-source-title')?.textContent?.trim(),
+        );
+      expect(editable.length).toBeGreaterThan(0);
+      for (const title of editable) {
+        expect(title).toContain('From Device Config');
+      }
+    });
+
+    it('opens the device configuration on Edit and tells when it is saved', () => {
+      fixture.componentInstance.configurationAction = {
+        visible: true,
+        enabled: true,
+      } as ActionButtonState;
+      fixture.componentRef.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+      const deviceChanged = jasmine.createSpy('deviceChanged');
+      component.deviceChanged.subscribe(deviceChanged);
+
+      getEditButtons()[0].click();
+
+      expect(configureDevice).toHaveBeenCalledTimes(1);
+      const [deviceId, hostName, , , onSuccess] =
+        configureDevice.calls.mostRecent().args;
+      expect(deviceId).toBe(mockDevice.id);
+      expect(hostName).toBe(mockDevice.host.name);
+      onSuccess();
+      expect(deviceChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('disables Edit while the device cannot be configured', () => {
+      expect(getEditButtons()[0].disabled).toBeTrue();
+    });
   });
 
   it('should be created', () => {

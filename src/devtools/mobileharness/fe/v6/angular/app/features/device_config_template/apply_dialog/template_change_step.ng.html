@@ -1,0 +1,107 @@
+<section>
+  <h3 class="tcs-heading">{{ showsDiff() ? 'Template change' : 'Template value' }}</h3>
+  <div class="tcs-change">
+    <div class="tcs-key">
+      {{ name() }}
+      @if (requiredCaution()) {
+        <span class="tcs-key-type">Required dimension</span>
+      }
+    </div>
+    <app-diff-chips
+      [kept]="templateDiff().kept"
+      [removed]="templateDiff().removed"
+      [added]="templateDiff().added"
+    />
+    @if (requiredCaution()) {
+      <div class="tcs-caution" role="note">
+        <mat-icon class="material-symbols-outlined">warning_amber</mat-icon>
+        {{ requiredCaution() }}
+      </div>
+    }
+  </div>
+</section>
+
+<section>
+  <h3 class="tcs-heading">Select devices to update</h3>
+  <p class="tcs-hint">Devices are grouped by their current {{ name() }} values.</p>
+  <div class="tcs-table" role="table" aria-label="Devices to update">
+    <div class="tcs-row tcs-head-row" role="row">
+      <div class="tcs-check-cell" role="columnheader">
+        <mat-checkbox
+          class="tcs-check"
+          aria-label="Update all"
+          [checked]="isAllSelected()"
+          [indeterminate]="selectedCount() > 0 && !isAllSelected()"
+          (change)="toggleAll($event.checked)"
+        />
+      </div>
+      <div role="columnheader">Devices</div>
+      <div role="columnheader">Changes to current {{ name() }}</div>
+    </div>
+    @for (group of groups(); track group.index) {
+      @let firstDevice = group.devices[0];
+      <div class="tcs-row" role="row">
+        <div class="tcs-check-cell" role="cell">
+          <mat-checkbox
+            class="tcs-check"
+            [aria-label]="'Update ' + (group.devices.length === 1 ? firstDevice.deviceId : group.countLabel)"
+            [checked]="group.isSelected"
+            [indeterminate]="group.isPartlySelected"
+            (change)="select(group.devices, $event.checked)"
+          />
+        </div>
+        <div class="tcs-devices-cell" role="cell">
+          @if (group.devices.length === 1) {
+            <div class="tcs-device-id">{{ firstDevice.deviceId }}</div>
+            <div class="tcs-sub" [title]="firstDevice.hostName">{{ firstDevice.hostName }}</div>
+          } @else {
+            <button
+              mat-button
+              type="button"
+              class="tcs-expand"
+              [attr.aria-expanded]="group.isExpanded"
+              (click)="toggleExpanded(group.index)"
+            >
+              {{ group.countLabel }}
+              <mat-icon class="material-symbols-outlined" iconPositionEnd>
+                {{ group.isExpanded ? 'expand_less' : 'expand_more' }}
+              </mat-icon>
+            </button>
+            <div class="tcs-sub">{{ group.hostCountLabel }}</div>
+          }
+        </div>
+        <div class="tcs-changes-cell" role="cell">
+          <app-diff-chips
+            [kept]="group.keptValues"
+            [removed]="group.removedValues"
+            [added]="group.addedValues"
+          />
+        </div>
+      </div>
+      @if (group.isExpanded) {
+        <div class="tcs-group-devices">
+          @for (device of group.devices; track device.deviceId) {
+            <label class="tcs-group-device">
+              <mat-checkbox
+                class="tcs-check"
+                [aria-label]="'Update ' + device.deviceId"
+                [checked]="device.isSelected"
+                (change)="select([device], $event.checked)"
+              />
+              <span class="tcs-group-device-id">{{ device.deviceId }}</span>
+              <span class="tcs-sub">{{ device.hostName }}</span>
+            </label>
+          }
+        </div>
+      }
+    }
+  </div>
+  @if (selectedCount() === 0) {
+    <p class="tcs-note">
+      No devices are selected, so existing devices keep their current {{ name() }}.
+    </p>
+  }
+  @if (skippedNote()) {
+    <p class="tcs-note">{{ skippedNote() }}</p>
+  }
+</section>

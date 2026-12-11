@@ -1,0 +1,225 @@
+@use '@angular/material' as mat;
+@use '../../../shared/styles/common';
+@use '../../../shared/styles/config_dialog_theme';
+
+$row-border: 1px solid config_dialog_theme.$outline-variant;
+
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+}
+
+.tcs-heading {
+  margin: 0 0 8px;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+}
+
+// The change: the key, its values before and after, and under them the
+// caution for a Required dimension.
+.tcs-change {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  column-gap: 16px;
+  align-items: start;
+  padding: 12px 0;
+  border-top: $row-border;
+  border-bottom: $row-border;
+}
+
+.tcs-key {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  overflow-wrap: anywhere;
+}
+
+.tcs-key-type,
+.tcs-sub,
+.tcs-note {
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.tcs-caution {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #fef7e0;
+  color: #5f4b00;
+
+  mat-icon {
+    flex: none;
+    width: 18px;
+    height: 20px;
+    font-size: 18px;
+    line-height: 20px;
+    color: #b06000;
+  }
+}
+
+.tcs-hint {
+  margin: -4px 0 12px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+// The devices to update: checkbox, devices, changes to their current values.
+.tcs-table {
+  border: $row-border;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.tcs-row {
+  display: grid;
+  grid-template-columns: 52px 220px minmax(0, 1fr);
+  align-items: start;
+  padding: 12px 16px 12px 0;
+  border-top: $row-border;
+}
+
+.tcs-head-row {
+  align-items: center;
+  min-height: 48px;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-top: none;
+  background: #f8fafd;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+}
+
+.tcs-check-cell {
+  display: flex;
+  justify-content: center;
+}
+
+// GM3 checkbox in the primary colour, in a 40px target.
+.tcs-check {
+  @include mat.checkbox-overrides(
+    (
+      state-layer-size: 40px,
+      selected-icon-color: config_dialog_theme.$primary,
+      selected-hover-icon-color: config_dialog_theme.$primary,
+      selected-focus-icon-color: config_dialog_theme.$primary,
+      selected-pressed-icon-color: config_dialog_theme.$primary,
+      selected-checkmark-color: #fff,
+      selected-hover-state-layer-color: config_dialog_theme.$primary,
+      selected-focus-state-layer-color: config_dialog_theme.$primary,
+      selected-pressed-state-layer-color: config_dialog_theme.$primary,
+      unselected-icon-color: config_dialog_theme.$on-surface-variant,
+      unselected-hover-icon-color: config_dialog_theme.$on-surface,
+      unselected-focus-icon-color: config_dialog_theme.$on-surface,
+    )
+  );
+
+  // Centres the 18px box on the first text line of the row.
+  margin: -4px 0;
+
+  .tcs-head-row & {
+    margin: 0;
+  }
+}
+
+.tcs-devices-cell {
+  min-width: 0;
+  padding-right: 20px;
+}
+
+.tcs-changes-cell {
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.tcs-device-id {
+  padding-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.tcs-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// "97 devices": GM3 text button, dense, that opens the devices of the group.
+.tcs-expand {
+  @include mat.button-overrides(
+    (
+      text-container-height: 32px,
+      text-container-shape: 16px,
+      text-horizontal-padding: 12px,
+      text-with-icon-horizontal-padding: 12px,
+      text-label-text-color: config_dialog_theme.$primary,
+      text-label-text-size: 14px,
+      text-label-text-weight: 500,
+      text-label-text-tracking: 0.1px,
+      text-state-layer-color: config_dialog_theme.$primary,
+      text-icon-spacing: 2px,
+    )
+  );
+
+  margin-left: -12px;
+}
+
+// The devices of a group, listed under its row from the Devices column on:
+// checkbox, device ID, host. The ID column fits the longest device ID, up
+// to about half of the row.
+.tcs-group-devices {
+  display: grid;
+  grid-template-columns: auto fit-content(55%) minmax(0, 1fr);
+  column-gap: 16px;
+  max-height: 288px;
+  overflow: auto;
+  border-top: $row-border;
+  background: #f8fafd;
+
+  @include common.shared-scrollbar-style();
+}
+
+.tcs-group-device {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  min-height: 40px;
+  padding-left: 52px;
+  cursor: pointer;
+
+  & + & {
+    border-top: 1px solid #e9eef6;
+  }
+
+  // Leaves only the 18px box of the checkbox in the layout, so that the box
+  // starts where the Devices column starts.
+  .tcs-check {
+    margin: 0 -11px;
+  }
+}
+
+.tcs-group-device-id {
+  min-width: 160px;
+  overflow-wrap: anywhere;
+}
+
+.tcs-note {
+  margin: 12px 0 0;
+}

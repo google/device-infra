@@ -1,0 +1,44 @@
+<div class="dfm">
+  @for (section of sections(); track section.dimensionList) {
+    <section class="dfm-section">
+      <app-dimension-section-head [title]="section.title" [helpText]="section.helpText" />
+
+      @if (section.rows.length === 0) {
+        <p class="dfm-empty">{{ section.emptyLabel }}</p>
+      }
+
+      @for (row of section.rows; track row.id) {
+        @if (row.isRemoved) {
+          <div class="dfm-removed">
+            <div class="dfm-removed-info">
+              <span class="dfm-removed-key">{{ row.name }}</span>
+              <span class="dfm-removed-note">Removed when you save.</span>
+            </div>
+            <button type="button" class="dfm-undo" (click)="restoreRow(row.id)">Undo</button>
+          </div>
+        } @else {
+          <app-dimension-row
+            [dimensionList]="row.dimensionList"
+            [keyOptions]="keyOptions()"
+            [unavailableKeys]="unavailableKeys()"
+            [targetDeviceId]="targetDeviceId()"
+            [name]="row.name"
+            [values]="row.values"
+            (nameChange)="setRowName(row.id, $event)"
+            (valuesChange)="setRowValues(row.id, $event)"
+            (removed)="removeRow(row.id)"
+          />
+        }
+      }
+
+      <button
+        type="button"
+        class="dfm-add"
+        (click)="addRow(section.dimensionList)"
+      >
+        <mat-icon class="material-symbols-outlined">add</mat-icon>
+        {{ section.addLabel }}
+      </button>
+    </section>
+  }
+</div>

@@ -5,6 +5,8 @@ import {map} from 'rxjs/operators';
 
 import {APP_DATA, AppData} from '../../models/app_data';
 import {
+  ApplyDeviceConfigTemplateRequest,
+  ApplyDeviceConfigTemplateResponse,
   BatchGetConfigurableDimensionKeysRequest,
   BatchGetConfigurableDimensionKeysResponse,
   BatchGetDeviceDimensionConfigsRequest,
@@ -20,6 +22,11 @@ import {
   GetConfigurableDimensionsRequest,
   GetConfigurableDimensionsResponse,
   GetDeviceConfigResult,
+  GetDeviceConfigTemplateDriftRequest,
+  GetDeviceConfigTemplateDriftResponse,
+  GetDeviceConfigTemplateResponse,
+  GetDeviceDimensionConfigRequest,
+  GetDeviceDimensionConfigResponse,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
   GetRecommendedWifiResponse,
@@ -28,6 +35,10 @@ import {
   RecommendedWifi,
   UpdateDeviceConfigRequest,
   UpdateDeviceConfigResult,
+  UpdateDeviceConfigTemplateRequest,
+  UpdateDeviceConfigTemplateResponse,
+  UpdateDeviceDimensionConfigRequest,
+  UpdateDeviceDimensionConfigResponse,
 } from '../../models/device_config_models';
 import {
   CheckHostConfigPermissionResult,
@@ -158,9 +169,12 @@ export class HttpConfigService extends ConfigService {
   override getDimensionValueSuggestions(
     request: GetDimensionValueSuggestionsRequest,
   ): Observable<GetDimensionValueSuggestionsResponse> {
-    const params = new HttpParams()
+    let params = new HttpParams()
       .set('dimension_name', request.dimensionName)
       .set('dimension_list', request.dimensionList);
+    if (request.targetDeviceId) {
+      params = params.set('target_device_id', request.targetDeviceId);
+    }
     return this.http.get<GetDimensionValueSuggestionsResponse>(
       `${this.apiUrl}/configs/dimensions:valueSuggestions`,
       {params},
@@ -184,6 +198,71 @@ export class HttpConfigService extends ConfigService {
       request,
     );
   }
+
+  // ===== Device Config Template Methods (ATS only) =====
+
+  override getDeviceConfigTemplate(): Observable<GetDeviceConfigTemplateResponse> {
+    return this.http.get<GetDeviceConfigTemplateResponse>(
+      `${this.apiUrl}/configs/device-template`,
+    );
+  }
+
+  override updateDeviceConfigTemplate(
+    request: UpdateDeviceConfigTemplateRequest,
+  ): Observable<UpdateDeviceConfigTemplateResponse> {
+    return this.http.post<UpdateDeviceConfigTemplateResponse>(
+      `${this.apiUrl}/configs/device-template:update`,
+      request,
+    );
+  }
+
+  override getDeviceConfigTemplateDrift({
+    dimensionName,
+    dimensionList,
+  }: GetDeviceConfigTemplateDriftRequest): Observable<GetDeviceConfigTemplateDriftResponse> {
+    const params = new HttpParams()
+      .set('dimension_name', dimensionName)
+      .set('dimension_list', dimensionList);
+    return this.http.get<GetDeviceConfigTemplateDriftResponse>(
+      `${this.apiUrl}/configs/device-template:drift`,
+      {params},
+    );
+  }
+
+  override applyDeviceConfigTemplate(
+    request: ApplyDeviceConfigTemplateRequest,
+  ): Observable<ApplyDeviceConfigTemplateResponse> {
+    return this.http.post<ApplyDeviceConfigTemplateResponse>(
+      `${this.apiUrl}/configs/device-template:apply`,
+      request,
+    );
+  }
+
+  // ===== Single Device Dimensions Methods (ATS only) =====
+
+  override getDeviceDimensionConfig({
+    deviceId,
+    hostName,
+  }: GetDeviceDimensionConfigRequest): Observable<GetDeviceDimensionConfigResponse> {
+    let params = new HttpParams();
+    if (hostName) {
+      params = params.set('host_name', hostName);
+    }
+    return this.http.get<GetDeviceDimensionConfigResponse>(
+      `${this.apiUrl}/devices/${deviceId}/config/dimensions`,
+      {params},
+    );
+  }
+
+  override updateDeviceDimensionConfig(
+    request: UpdateDeviceDimensionConfigRequest,
+  ): Observable<UpdateDeviceDimensionConfigResponse> {
+    return this.http.post<UpdateDeviceDimensionConfigResponse>(
+      `${this.apiUrl}/devices/${request.deviceId}/config/dimensions:update`,
+      request,
+    );
+  }
+
   // ===== Host Config Methods =====
 
   override getHostDefaultDeviceConfig(

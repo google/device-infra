@@ -2,6 +2,8 @@ import {Injectable} from '@angular/core';
 import {Observable, of, throwError, timer} from 'rxjs';
 import {delay, switchMap} from 'rxjs/operators';
 import {
+  ApplyDeviceConfigTemplateRequest,
+  ApplyDeviceConfigTemplateResponse,
   BatchGetConfigurableDimensionKeysRequest,
   BatchGetConfigurableDimensionKeysResponse,
   BatchGetDeviceDimensionConfigsRequest,
@@ -16,8 +18,10 @@ import {
   CandidateDimensionValue,
   CandidateWifi,
   CheckDeviceConfigPermissionResult,
+  ConfigDimensionKey,
   ConfigSection,
   ConfigurableDimension,
+  ConfiguredDimension,
   DeviceConfig,
   DeviceConfigChangeStatus,
   DeviceConfigUiStatus,
@@ -29,6 +33,11 @@ import {
   GetConfigurableDimensionsRequest,
   GetConfigurableDimensionsResponse,
   GetDeviceConfigResult,
+  GetDeviceConfigTemplateDriftRequest,
+  GetDeviceConfigTemplateDriftResponse,
+  GetDeviceConfigTemplateResponse,
+  GetDeviceDimensionConfigRequest,
+  GetDeviceDimensionConfigResponse,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
   GetWifiSuggestionsRequest,
@@ -36,8 +45,16 @@ import {
   RecommendedWifi,
   TargetDeviceWifi,
   TargetDimensionValues,
+  TemplateDimension,
+  TemplateDimensionApplyResult,
+  TemplateDimensionChange,
+  TemplateDriftGroup,
   UpdateDeviceConfigRequest,
   UpdateDeviceConfigResult,
+  UpdateDeviceConfigTemplateRequest,
+  UpdateDeviceConfigTemplateResponse,
+  UpdateDeviceDimensionConfigRequest,
+  UpdateDeviceDimensionConfigResponse,
   UpdateError,
   WifiConfig,
 } from '../../models/device_config_models';
@@ -54,6 +71,11 @@ import {
   MOCK_HOST_SCENARIOS,
   MOCK_RECOMMENDED_WIFIS,
 } from '../mock_data';
+import {
+  DEVICE_CONFIG_LAB_DEVICE_IDS,
+  DEVICE_CONFIG_LAB_TEMPLATE,
+} from '../mock_data/devices/device_config_lab_devices';
+import {shouldSimulateFailure} from '../mock_data/fake_failure_rate';
 import {MockDeviceScenario, MockHostScenario} from '../mock_data/models';
 import {ConfigService} from './config_service';
 
@@ -131,6 +153,14 @@ function getInvalidUserErrorMessage(hostName: string, paths: string[]): string {
 export class FakeConfigService extends ConfigService {
   private readonly mockDeviceScenarios: MockDeviceScenario[];
   private readonly mockHostScenarios: MockHostScenario[];
+  /**
+   * The devices of the fake ATS controller, which the device config template
+   * applies to; see device_config_lab_devices.ts.
+   */
+  private readonly labDeviceScenarios: MockDeviceScenario[];
+  private mockTemplateDimensions: TemplateDimension[] = deepCopy([
+    ...DEVICE_CONFIG_LAB_TEMPLATE,
+  ]);
 
   constructor() {
     super();
@@ -139,6 +169,9 @@ export class FakeConfigService extends ConfigService {
     );
     this.mockHostScenarios = MOCK_HOST_SCENARIOS.map((w) =>
       deepCopy(w.factory()),
+    );
+    this.labDeviceScenarios = this.mockDeviceScenarios.filter((scenario) =>
+      DEVICE_CONFIG_LAB_DEVICE_IDS.has(scenario.id),
     );
   }
 
@@ -524,6 +557,11 @@ export class FakeConfigService extends ConfigService {
   override getDimensionValueSuggestions(
     request: GetDimensionValueSuggestionsRequest,
   ): Observable<GetDimensionValueSuggestionsResponse> {
+    if (request.targetDeviceId) {
+      return of({
+        candidateValues: this.getLabValueSuggestions(request),
+      }).pipe(delay(200));
+    }
     let candidateValues: CandidateDimensionValue[] = [];
     if (request.dimensionName === 'recovery') {
       candidateValues = [
@@ -551,7 +589,13 @@ export class FakeConfigService extends ConfigService {
       {values: ['partial-error'], deviceCount: 0},
     );
 
-    return of({candidateValues}).pipe(delay(200));
+    // The fake does not count the target device in any value-set.
+    return of({
+      candidateValues: candidateValues.map((candidate) => ({
+        ...candidate,
+        usedOnOtherDevicesCount: candidate.deviceCount,
+      })),
+    }).pipe(delay(200));
   }
 
   override batchGetDeviceDimensionConfigs(
@@ -1084,5 +1128,531 @@ export class FakeConfigService extends ConfigService {
     hostName: string,
   ): Observable<UnlockHostPropertiesResponse> {
     return of({success: true}).pipe(delay(1000));
+  }
+
+  // ===== Device Config Template Methods (ATS only) =====
+
+  override getDeviceConfigTemplate(): Observable<GetDeviceConfigTemplateResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const dimensions = this.buildTemplateDimensionsWithCounts(
+      this.mockTemplateDimensions,
+    );
+    const differingDeviceCount = this.countDifferingDevices(dimensions);
+    return of<GetDeviceConfigTemplateResponse>({
+      deviceConfigTemplate: {dimensions},
+      curatedDimensions: this.getCuratedDimensions(),
+      candidateKeys: this.collectCandidateDimensionKeys(),
+      blockedDimensionNames: this.getBlockedDimensionNames(),
+      deviceCount: this.labDeviceScenarios.length,
+      differingDeviceCount,
+    }).pipe(delay(200));
+  }
+
+  override updateDeviceConfigTemplate(
+    request: UpdateDeviceConfigTemplateRequest,
+  ): Observable<UpdateDeviceConfigTemplateResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const nextRaw = request.dimensions
+      .filter((d) => d.name && d.values.length > 0)
+      .map((d) => ({
+        name: d.name,
+        dimensionList: d.dimensionList,
+        values: [...d.values],
+      }));
+
+    const changes = this.diffTemplateDimensions(
+      this.mockTemplateDimensions,
+      nextRaw,
+    );
+    this.mockTemplateDimensions = nextRaw;
+
+    const dimensions = this.buildTemplateDimensionsWithCounts(
+      this.mockTemplateDimensions,
+    );
+    const changeDifferingDeviceCount =
+      this.countDevicesDifferingOnChanges(changes);
+    const differingDeviceCount = this.countDifferingDevices(dimensions);
+
+    return of<UpdateDeviceConfigTemplateResponse>({
+      deviceConfigTemplate: {dimensions},
+      changes,
+      changeDifferingDeviceCount,
+      differingDeviceCount,
+    }).pipe(delay(200));
+  }
+
+  override getDeviceConfigTemplateDrift(
+    request: GetDeviceConfigTemplateDriftRequest,
+  ): Observable<GetDeviceConfigTemplateDriftResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const {dimensionName, dimensionList} = request;
+    const templateValues =
+      this.mockTemplateDimensions.find(
+        (d) => d.name === dimensionName && d.dimensionList === dimensionList,
+      )?.values ?? [];
+    const toKey = (value: string) => value.trim().toLowerCase();
+    const templateKeys = new Set(templateValues.map(toKey));
+
+    const groupsByKey = new Map<string, TemplateDriftGroup>();
+    const readOnlyDevices: GetDeviceConfigTemplateDriftResponse['readOnlyDevices'] =
+      [];
+    let alreadyMatchesCount = 0;
+
+    for (const scenario of this.labDeviceScenarios) {
+      const hostName = scenario.overview.host.name;
+      const currentValues = this.getScenarioDimensionValues(
+        scenario,
+        dimensionName,
+        dimensionList,
+      );
+      if (this.sameValueSet(currentValues, templateValues)) {
+        if (!scenario.isHostManaged) {
+          alreadyMatchesCount++;
+        }
+        continue;
+      }
+      if (scenario.isHostManaged) {
+        readOnlyDevices.push({
+          deviceId: scenario.id,
+          hostName,
+          readOnlyReason: 'Managed by host shared config',
+        });
+        continue;
+      }
+      const currentKeys = new Set(currentValues.map(toKey));
+      const groupKey = [...currentKeys].sort().join('\u0000');
+      const group = groupsByKey.get(groupKey) ?? {
+        currentValues,
+        keptValues: currentValues.filter((v) => templateKeys.has(toKey(v))),
+        removedValues: currentValues.filter((v) => !templateKeys.has(toKey(v))),
+        addedValues: templateValues.filter((v) => !currentKeys.has(toKey(v))),
+        hostCount: 0,
+        devices: [],
+      };
+      group.devices = [
+        ...(group.devices ?? []),
+        {deviceId: scenario.id, hostName},
+      ];
+      group.hostCount = new Set(group.devices.map((d) => d.hostName)).size;
+      groupsByKey.set(groupKey, group);
+    }
+
+    return of<GetDeviceConfigTemplateDriftResponse>({
+      templateValues: [...templateValues],
+      groups: [...groupsByKey.values()].sort(
+        (a, b) => (b.devices?.length ?? 0) - (a.devices?.length ?? 0),
+      ),
+      alreadyMatchesCount,
+      readOnlyDevices,
+    }).pipe(delay(200));
+  }
+
+  override applyDeviceConfigTemplate(
+    request: ApplyDeviceConfigTemplateRequest,
+  ): Observable<ApplyDeviceConfigTemplateResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const results = request.applies.map(
+      (apply): TemplateDimensionApplyResult => {
+        const updatedDeviceIds: string[] = [];
+        const errors: Record<string, UpdateError> = {};
+        for (const target of apply.devices) {
+          const scenario = this.findDeviceScenario(target);
+          if (!scenario) {
+            errors[target.deviceId] = {
+              code: 'UNKNOWN',
+              message: 'Device not found',
+            };
+            continue;
+          }
+          if (scenario.configUpdateError) {
+            errors[target.deviceId] = deepCopy(scenario.configUpdateError);
+            continue;
+          }
+          if (!scenario.config) {
+            scenario.config = {
+              permissions: {owners: [CURRENT_USER], executors: []},
+              wifi: {type: 'none', ssid: '', psk: '', scanSsid: false},
+              dimensions: {supported: [], required: []},
+              settings: {maxConsecutiveFail: 5, maxConsecutiveTest: 1000},
+            };
+          }
+          if (!scenario.config.dimensions) {
+            scenario.config.dimensions = {supported: [], required: []};
+          }
+          const dims = scenario.config.dimensions;
+          const isRequired =
+            apply.dimensionList === DimensionList.DIMENSION_LIST_REQUIRED;
+          const list = (isRequired ? dims.required : dims.supported) ?? [];
+          const next = [
+            ...list.filter((item) => item.name !== apply.name),
+            ...apply.values.map((value) => ({name: apply.name, value})),
+          ];
+          if (isRequired) {
+            dims.required = next;
+          } else {
+            dims.supported = next;
+          }
+          updatedDeviceIds.push(target.deviceId);
+        }
+        return {
+          name: apply.name,
+          dimensionList: apply.dimensionList,
+          updatedDeviceIds,
+          errors,
+        };
+      },
+    );
+
+    const dimensions = this.buildTemplateDimensionsWithCounts(
+      this.mockTemplateDimensions,
+    );
+    return of<ApplyDeviceConfigTemplateResponse>({
+      results,
+      deviceConfigTemplate: {dimensions},
+      differingDeviceCount: this.countDifferingDevices(dimensions),
+    }).pipe(delay(200));
+  }
+
+  /** Fails a fake RPC; see fake_failure_rate.ts for how to make RPCs fail. */
+  private failRpc(): Observable<never> {
+    return timer(200).pipe(
+      switchMap(() =>
+        throwError(() => new Error('Simulated failure of the fake backend.')),
+      ),
+    );
+  }
+
+  // ===== Single Device Dimensions Methods (ATS only) =====
+
+  override getDeviceDimensionConfig(
+    request: GetDeviceDimensionConfigRequest,
+  ): Observable<GetDeviceDimensionConfigResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const scenario = this.findDeviceScenario(request);
+    if (!scenario) {
+      return throwError(
+        () => new Error(`Device ${request.deviceId} not found.`),
+      ).pipe(delay(200));
+    }
+    return of<GetDeviceDimensionConfigResponse>({
+      deviceId: scenario.id,
+      hostName: scenario.overview?.host?.name,
+      dimensions: this.getConfiguredDimensions(scenario),
+      curatedDimensions: this.getCuratedDimensions(),
+      candidateKeys: this.collectCandidateDimensionKeys(),
+      blockedDimensionNames: this.getBlockedDimensionNames(),
+      editable: !scenario.isHostManaged,
+      readOnlyReason: scenario.isHostManaged
+        ? 'Managed by host shared config'
+        : '',
+    }).pipe(delay(200));
+  }
+
+  override updateDeviceDimensionConfig(
+    request: UpdateDeviceDimensionConfigRequest,
+  ): Observable<UpdateDeviceDimensionConfigResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const scenario = this.findDeviceScenario(request);
+    if (!scenario) {
+      return throwError(
+        () => new Error(`Device ${request.deviceId} not found.`),
+      ).pipe(delay(200));
+    }
+    const updateError = scenario.configUpdateError;
+    if (updateError) {
+      return timer(400).pipe(
+        switchMap(() => throwError(() => new Error(updateError.message))),
+      );
+    }
+    const toPairs = (dimensionList: DimensionList) =>
+      request.dimensions
+        .filter((dimension) => dimension.dimensionList === dimensionList)
+        .flatMap(({name, values}) => values.map((value) => ({name, value})));
+    scenario.config = {
+      ...(scenario.config ?? {}),
+      dimensions: {
+        supported: toPairs(DimensionList.DIMENSION_LIST_SUPPORTED),
+        required: toPairs(DimensionList.DIMENSION_LIST_REQUIRED),
+      },
+    } as DeviceConfig;
+    return of<UpdateDeviceDimensionConfigResponse>({
+      dimensions: this.getConfiguredDimensions(scenario),
+    }).pipe(delay(400));
+  }
+
+  /**
+   * Returns the value-sets that the devices of the config lab other than the
+   * target device use for a dimension, most used first.
+   */
+  private getLabValueSuggestions({
+    dimensionName,
+    dimensionList,
+    targetDeviceId,
+  }: GetDimensionValueSuggestionsRequest): CandidateDimensionValue[] {
+    const candidates = new Map<string, CandidateDimensionValue>();
+    for (const scenario of this.labDeviceScenarios) {
+      const values = this.getScenarioDimensionValues(
+        scenario,
+        dimensionName,
+        dimensionList,
+      );
+      if (values.length === 0) continue;
+      const key = [...values].sort().join('\u0000');
+      const candidate = candidates.get(key) ?? {
+        values,
+        deviceCount: 0,
+        usedOnOtherDevicesCount: 0,
+      };
+      candidates.set(key, {
+        ...candidate,
+        deviceCount: candidate.deviceCount + 1,
+        usedOnOtherDevicesCount:
+          (candidate.usedOnOtherDevicesCount ?? 0) +
+          (scenario.id === targetDeviceId ? 0 : 1),
+      });
+    }
+    return [...candidates.values()]
+      .filter((candidate) => candidate.usedOnOtherDevicesCount)
+      .sort(
+        (first, second) =>
+          (second.usedOnOtherDevicesCount ?? 0) -
+          (first.usedOnOtherDevicesCount ?? 0),
+      );
+  }
+
+  /** Returns the configured dimensions of a device, grouped by key. */
+  private getConfiguredDimensions(
+    scenario: MockDeviceScenario,
+  ): ConfiguredDimension[] {
+    const lists: Array<
+      [DimensionList, ReadonlyArray<{name: string; value: string}>]
+    > = [
+      [
+        DimensionList.DIMENSION_LIST_SUPPORTED,
+        scenario.config?.dimensions?.supported ?? [],
+      ],
+      [
+        DimensionList.DIMENSION_LIST_REQUIRED,
+        scenario.config?.dimensions?.required ?? [],
+      ],
+    ];
+    return lists.flatMap(([dimensionList, pairs]) =>
+      [...new Set(pairs.map((pair) => pair.name))].map((name) => ({
+        name,
+        dimensionList,
+        values: pairs
+          .filter((pair) => pair.name === name)
+          .map((pair) => pair.value),
+      })),
+    );
+  }
+
+  private getCuratedDimensions(): ConfigurableDimension[] {
+    return [
+      {
+        dimensionName: 'recovery',
+        dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+        description:
+          'Recovery action between tests, such as wipe or test_harness',
+      },
+      {
+        dimensionName: 'skip_suw_app',
+        dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+        description:
+          'Setup wizard packages disabled on the device during preparation',
+      },
+      {
+        dimensionName: 'pool',
+        dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+        description: 'Restricts the device to jobs that request this pool',
+      },
+      {
+        dimensionName: 'persist_test_harness',
+        dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+        description:
+          'Only accepts jobs that keep persistent test harness mode off (value must be false)',
+      },
+    ];
+  }
+
+  private getBlockedDimensionNames(): string[] {
+    return [
+      'model',
+      'sdk_version',
+      'battery_level',
+      'device_form',
+      'cpu_architecture',
+      'hardware',
+      'wifi',
+      'sim_state',
+      'oem_unlock',
+      'host_name',
+      'status',
+      'run_target',
+      'uuid',
+      'id',
+      'ip',
+      'port',
+      'driver',
+      'type',
+      'subdevice_dimensions',
+    ];
+  }
+
+  private getScenarioDimensionValues(
+    scenario: MockDeviceScenario,
+    name: string,
+    dimensionList: DimensionList,
+  ): string[] {
+    const list =
+      dimensionList === DimensionList.DIMENSION_LIST_REQUIRED
+        ? (scenario.config?.dimensions?.required ?? [])
+        : (scenario.config?.dimensions?.supported ?? []);
+    return list.filter((d) => d.name === name).map((d) => d.value);
+  }
+
+  private sameValueSet(a: readonly string[], b: readonly string[]): boolean {
+    const norm = (vals: readonly string[]) =>
+      Array.from(
+        new Set(vals.map((v) => v.trim().toLowerCase()).filter(Boolean)),
+      ).sort();
+    const na = norm(a);
+    const nb = norm(b);
+    return na.length === nb.length && na.every((v, i) => v === nb[i]);
+  }
+
+  private buildTemplateDimensionsWithCounts(
+    dims: readonly TemplateDimension[],
+  ): TemplateDimension[] {
+    return dims.map((d) => {
+      let differingDeviceCount = 0;
+      for (const scenario of this.labDeviceScenarios) {
+        const cur = this.getScenarioDimensionValues(
+          scenario,
+          d.name,
+          d.dimensionList,
+        );
+        if (!this.sameValueSet(cur, d.values)) {
+          differingDeviceCount++;
+        }
+      }
+      return {
+        name: d.name,
+        dimensionList: d.dimensionList,
+        values: [...d.values],
+        differingDeviceCount,
+      };
+    });
+  }
+
+  private countDifferingDevices(dims: readonly TemplateDimension[]): number {
+    if (dims.length === 0) return 0;
+    let count = 0;
+    for (const scenario of this.labDeviceScenarios) {
+      const differs = dims.some(
+        (d) =>
+          !this.sameValueSet(
+            this.getScenarioDimensionValues(scenario, d.name, d.dimensionList),
+            d.values,
+          ),
+      );
+      if (differs) count++;
+    }
+    return count;
+  }
+
+  private countDevicesDifferingOnChanges(
+    changes: readonly TemplateDimensionChange[],
+  ): number {
+    if (changes.length === 0) return 0;
+    let count = 0;
+    for (const scenario of this.labDeviceScenarios) {
+      const differs = changes.some(
+        (ch) =>
+          !this.sameValueSet(
+            this.getScenarioDimensionValues(
+              scenario,
+              ch.name,
+              ch.dimensionList,
+            ),
+            ch.values ?? [],
+          ),
+      );
+      if (differs) count++;
+    }
+    return count;
+  }
+
+  private diffTemplateDimensions(
+    prev: readonly TemplateDimension[],
+    next: readonly TemplateDimension[],
+  ): TemplateDimensionChange[] {
+    const changes: TemplateDimensionChange[] = [];
+    const seen = new Set<string>();
+    for (const d of next) {
+      const key = `${d.dimensionList}::${d.name}`;
+      seen.add(key);
+      const old = prev.find(
+        (p) => p.name === d.name && p.dimensionList === d.dimensionList,
+      );
+      if (!old || !this.sameValueSet(old.values, d.values)) {
+        changes.push({
+          name: d.name,
+          dimensionList: d.dimensionList,
+          previousValues: old ? [...old.values] : [],
+          values: [...d.values],
+          differingDeviceCount: this.countDevicesDifferingOnChanges([d]),
+        });
+      }
+    }
+    for (const old of prev) {
+      const key = `${old.dimensionList}::${old.name}`;
+      if (seen.has(key)) continue;
+      changes.push({
+        name: old.name,
+        dimensionList: old.dimensionList,
+        previousValues: [...old.values],
+        values: [],
+        differingDeviceCount: this.countDevicesDifferingOnChanges([
+          {name: old.name, dimensionList: old.dimensionList, values: []},
+        ]),
+      });
+    }
+    return changes;
+  }
+
+  private collectCandidateDimensionKeys(): ConfigDimensionKey[] {
+    const counts = new Map<string, ConfigDimensionKey>();
+    for (const scenario of this.labDeviceScenarios) {
+      const pairs: Array<[DimensionList, ReadonlyArray<{name: string}>]> = [
+        [
+          DimensionList.DIMENSION_LIST_SUPPORTED,
+          scenario.config?.dimensions?.supported ?? [],
+        ],
+        [
+          DimensionList.DIMENSION_LIST_REQUIRED,
+          scenario.config?.dimensions?.required ?? [],
+        ],
+      ];
+      for (const [list, items] of pairs) {
+        const namesOnDevice = new Set(items.map((item) => item.name));
+        for (const name of namesOnDevice) {
+          const mapKey = `${list}::${name}`;
+          const existing = counts.get(mapKey);
+          if (existing) {
+            existing.deviceCount = (existing.deviceCount ?? 0) + 1;
+          } else {
+            counts.set(mapKey, {
+              dimensionName: name,
+              dimensionList: list,
+              deviceCount: 1,
+            });
+          }
+        }
+      }
+    }
+    return Array.from(counts.values()).sort(
+      (a, b) => (b.deviceCount ?? 0) - (a.deviceCount ?? 0),
+    );
   }
 }
