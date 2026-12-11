@@ -1,0 +1,110 @@
+<app-dialog
+  [dialogTitle]="dialogTitle()"
+  subtitle="Copied once into a new device’s configuration when it first connects."
+  width="896px"
+  maxWidth="92vw"
+  maxHeight="88vh"
+  [disableClose]="isSaving()"
+  [interceptClose]="true"
+  (closeRequested)="close()"
+>
+  <div class="adt-body" [class.adt-saving]="isSaving()" [attr.inert]="isSaving() ? '' : null">
+    @if (template.isLoading()) {
+      <p class="adt-status">Loading&hellip;</p>
+    } @else if (template.error()) {
+      <p class="adt-status" role="alert">Couldn't load the template. {{ loadError() }}</p>
+    } @else {
+      @if (saveError()) {
+        <div class="adt-error-banner" role="alert">
+          <mat-icon class="material-symbols-outlined">error</mat-icon>
+          <div>
+            <div class="adt-error-title">
+              Couldn't {{ isEditing() ? 'save' : 'clear' }} the template. Try again.
+            </div>
+            <div class="adt-error-detail">{{ saveError() }}</div>
+          </div>
+        </div>
+      }
+      @if (!isEditing()) {
+        <div class="adt-overview">
+          @for (section of overviewSections(); track section.dimensionList) {
+            <section>
+              <app-dimension-section-head [title]="section.title" [helpText]="section.helpText" />
+              @for (dimension of section.dimensions; track dimension.name) {
+                <div class="adt-overview-row">
+                  <div class="adt-overview-key">{{ dimension.name }}</div>
+                  <div class="adt-overview-values">
+                    @for (value of dimension.values; track value) {
+                      <span class="adt-overview-chip">{{ value }}</span>
+                    }
+                  </div>
+                  @if (dimension.differingDeviceCount > 0) {
+                    <button
+                      mat-button
+                      type="button"
+                      class="adt-overview-differs"
+                      (click)="applyDimension(dimension)"
+                    >
+                      {{ dimension.driftLabel }}
+                      <mat-icon class="material-symbols-outlined" iconPositionEnd>
+                        chevron_right
+                      </mat-icon>
+                    </button>
+                  } @else {
+                    <div class="adt-overview-drift">{{ dimension.driftLabel }}</div>
+                  }
+                </div>
+              } @empty {
+                <p class="adt-overview-empty">{{ section.emptyLabel }}</p>
+              }
+            </section>
+          }
+        </div>
+      } @else {
+        <app-dimension-form
+          [dimensions]="dimensions()"
+          [labels]="labels"
+          [curatedDimensions]="curatedDimensions()"
+          [candidateKeys]="candidateKeys()"
+          [blockedDimensionNames]="blockedDimensionNames()"
+        />
+      }
+    }
+  </div>
+
+  <ng-template #actionsTemplate>
+    @if (template.error()) {
+      <button mat-button type="button" (click)="close()">Close</button>
+      <button mat-flat-button type="button" (click)="template.reload()">Retry</button>
+    } @else if (!template.isLoading() && !isEditing()) {
+      <button
+        mat-button
+        type="button"
+        class="adt-btn-danger adt-btn-start"
+        [disabled]="isSaving()"
+        (click)="clear()"
+      >
+        @if (isSaving()) {
+          <mat-spinner class="adt-btn-spinner" diameter="16" />
+          Clearing&hellip;
+        } @else {
+          Clear template
+        }
+      </button>
+      <button mat-button type="button" [disabled]="isSaving()" (click)="close()">Close</button>
+      <button mat-flat-button type="button" [disabled]="isSaving()" (click)="isEditing.set(true)">
+        Edit template
+      </button>
+    } @else {
+      <button mat-button type="button" [disabled]="isSaving()" (click)="cancelEdit()">
+        Cancel
+      </button>
+      <button mat-flat-button type="button" [disabled]="!canSave()" (click)="save()">
+        @if (isSaving()) {
+          <mat-spinner class="adt-btn-spinner" diameter="16" />
+        }
+        Save template
+      </button>
+    }
+  </ng-template>
+</app-dialog>

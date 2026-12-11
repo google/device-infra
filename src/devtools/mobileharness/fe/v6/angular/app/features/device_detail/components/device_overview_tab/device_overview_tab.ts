@@ -8,6 +8,7 @@ import {
   OnChanges,
   OnDestroy,
   OnInit,
+  output,
   signal,
   SimpleChanges,
 } from '@angular/core';
@@ -35,6 +36,7 @@ import {
 } from '../../../../core/models/device_overview';
 import {DEVICE_SERVICE} from '../../../../core/services/device/device_service';
 import {Environment} from '../../../../core/services/environment';
+import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
 import {DeviceErrorDialog} from '../../../../shared/components/device_error_dialog/device_error_dialog';
 import {
   deviceDiagnosePrompt,
@@ -102,6 +104,16 @@ export class DeviceOverviewTab implements OnInit, OnDestroy, OnChanges {
   @Input({required: true}) device!: DeviceOverview;
   @Input() isGoogle1p = true;
   @Input() configurationAction?: ActionButtonState;
+
+  /** Emits when an action changed the device so that its data is stale. */
+  readonly deviceChanged = output<void>();
+
+  /** The source of the dimensions that come from the device configuration. */
+  readonly DEVICE_CONFIG_SOURCE = 'From Device Config';
+  /** Whether the dimensions of the device configuration have an Edit button. */
+  readonly canEditDimensions = inject(
+    FeatureEnablementService,
+  ).isDeviceDimensionsConfigEnabled();
 
   navList: NavItem[] = [];
 
@@ -547,6 +559,21 @@ export class DeviceOverviewTab implements OnInit, OnDestroy, OnChanges {
 
   get universe() {
     return this.route.snapshot.queryParamMap.get('universe') || '';
+  }
+
+  /** Opens the Device configuration dialog to edit the dimensions. */
+  onEditDimensions(): void {
+    this.deviceActions.configureDevice(
+      this.device.id,
+      this.device.host.name,
+      this.device.host.ip,
+      this.universe,
+      {
+        onSuccess: () => {
+          this.deviceChanged.emit();
+        },
+      },
+    );
   }
 
   onEditPermission(event: MouseEvent) {

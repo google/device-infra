@@ -1,0 +1,18 @@
+<mat-chip-set aria-label="Values">
+  @for (value of kept(); track value) {
+    <mat-chip>{{ value }}</mat-chip>
+  }
+  @for (value of removed(); track value) {
+    <mat-chip class="dc-removed" title="Removed">
+      <span class="dc-sign" aria-hidden="true">&minus;</span><s>{{ value }}</s>
+    </mat-chip>
+  }
+  @for (value of added(); track value) {
+    <mat-chip class="dc-added" title="Added">
+      <span class="dc-sign" aria-hidden="true">+</span>{{ value }}
+    </mat-chip>
+  }
+</mat-chip-set>
+@if (isEmpty()) {
+  <span class="dc-unset">Not set</span>
+}

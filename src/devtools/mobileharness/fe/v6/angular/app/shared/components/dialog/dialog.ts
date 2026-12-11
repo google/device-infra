@@ -5,32 +5,25 @@ import {
   TemplateRef,
   computed,
   contentChild,
+  inject,
   input,
   output,
 } from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
-import {MatDialogModule} from '@angular/material/dialog';
+import {MatDialogActions, MatDialogRef} from '@angular/material/dialog';
 import {MatIconModule} from '@angular/material/icon';
 
-import {WritePermissionResult} from '../../../core/models/action_common';
 import {SafeHtmlPipe} from '../../pipes/safe_html_pipe';
-import {Footer} from '../config_common/footer/footer';
-
-/** Entity type for permission-checked dialogs. */
-export type DialogEntityType = 'device' | 'host';
 
 /** Footer layout variant for common dialog. */
-export type DialogFooterType = 'normal' | 'permission-check' | 'none';
-
-/** Parameters identifying the target resource for write permission checks. */
-export interface DialogPermissionParam {
-  deviceId: string;
-  hostName: string;
-  universe?: string;
-}
+export type DialogFooterType = 'normal' | 'none';
 
 /**
- * Common configuration dialog component.
+ * Shared presentational dialog shell component.
+ *
+ * Provides consistent modal chrome (card sizing, header with title/subtitle/slots,
+ * close button with optional interception, body projection, and either a standard
+ * `#actionsTemplate` footer or a custom `[dialog-footer]` slot).
  *
  * Implements Angular 20+ signal-based reactivity:
  * - Signal inputs, outputs, and content child queries.
@@ -53,12 +46,13 @@ export interface DialogPermissionParam {
     NgTemplateOutlet,
     MatButtonModule,
     MatIconModule,
-    MatDialogModule,
-    Footer,
+    MatDialogActions,
     SafeHtmlPipe,
   ],
 })
 export class Dialog {
+  private readonly dialogRef = inject(MatDialogRef, {optional: true});
+
   // ===========================================================================
   // 1. Dimensions & Sizing
   // ===========================================================================
@@ -87,24 +81,30 @@ export class Dialog {
   );
 
   // ===========================================================================
-  // 3. Footer & Permission Authorization
+  // 3. Close Behavior & Footer Layout
   // ===========================================================================
 
-  readonly footerType = input<DialogFooterType>('permission-check');
-  readonly type = input<DialogEntityType>('device');
-  readonly param = input<DialogPermissionParam>({
-    deviceId: '',
-    hostName: '',
-  });
-  readonly grantedMessage = input<string>();
-  readonly deniedMessage = input<string>();
+  readonly disableClose = input<boolean>(false);
+  readonly interceptClose = input<boolean>(false);
+  readonly footerType = input<DialogFooterType>('normal');
 
   // ===========================================================================
   // 4. Queries & Outputs
   // ===========================================================================
 
-  readonly onPermissionChange = output<WritePermissionResult>();
+  readonly closeRequested = output<void>();
 
   readonly actionsTemplate =
     contentChild<TemplateRef<unknown>>('actionsTemplate');
+
+  onCloseClick(): void {
+    if (this.disableClose()) {
+      return;
+    }
+    if (this.interceptClose()) {
+      this.closeRequested.emit();
+      return;
+    }
+    this.dialogRef?.close();
+  }
 }

@@ -1,0 +1,297 @@
+import {ApplicationRef, getDebugNode} from '@angular/core';
+import {TestBed} from '@angular/core/testing';
+import {MatDialog, MatDialogRef} from '@angular/material/dialog';
+import {
+  MatTestDialogOpener,
+  MatTestDialogOpenerModule,
+} from '@angular/material/dialog/testing';
+import {NoopAnimationsModule} from '@angular/platform-browser/animations';
+import {of, Subject, throwError} from 'rxjs';
+
+import {
+  DimensionList,
+  GetDeviceDimensionConfigResponse,
+  UpdateDeviceDimensionConfigResponse,
+} from '../../../../../core/models/device_config_models';
+import {
+  CONFIG_SERVICE,
+  ConfigService,
+} from '../../../../../core/services/config/config_service';
+import {DimensionFormComponent} from '../../../../../shared/components/config_common/dimension_form/dimension_form';
+import {ConfirmDialog} from '../../../../../shared/components/confirm_dialog/confirm_dialog';
+import {DeviceDimensionsDialog} from './device_dimensions_dialog';
+
+describe('DeviceDimensionsDialog', () => {
+  /** The container element of the opened dialog. */
+  let root: HTMLElement;
+  let mockConfigService: jasmine.SpyObj<ConfigService>;
+  let dialogRef: MatDialogRef<DeviceDimensionsDialog>;
+  /** Spies on the dialogs that the opened dialog opens itself. */
+  let dialogOpenSpy: jasmine.Spy;
+  let confirmDialogRef: jasmine.SpyObj<MatDialogRef<ConfirmDialog>>;
+  /** Emits the button the user picks in the opened confirmation dialog. */
+  let confirmResult: Subject<string>;
+
+  const SUPPORTED = DimensionList.DIMENSION_LIST_SUPPORTED;
+  const REQUIRED = DimensionList.DIMENSION_LIST_REQUIRED;
+
+  const NO_DIMENSIONS: GetDeviceDimensionConfigResponse = {
+    deviceId: 'device-1',
+    hostName: 'host-1',
+    dimensions: [],
+    curatedDimensions: [{dimensionName: 'recovery', dimensionList: SUPPORTED}],
+    candidateKeys: [
+      {dimensionName: 'label', dimensionList: SUPPORTED, deviceCount: 3},
+    ],
+    blockedDimensionNames: ['model'],
+    editable: true,
+  };
+
+  const WITH_DIMENSIONS: GetDeviceDimensionConfigResponse = {
+    ...NO_DIMENSIONS,
+    dimensions: [
+      {name: 'recovery', dimensionList: SUPPORTED, values: ['wipe', 'none']},
+      {name: 'pool', dimensionList: REQUIRED, values: ['shared']},
+    ],
+  };
+
+  /** Runs change detection on the opened dialog, which lives in an overlay. */
+  function detectChanges(): void {
+    TestBed.inject(ApplicationRef).tick();
+  }
+
+  function getText(): string {
+    return root.textContent ?? '';
+  }
+
+  function getButton(label: string): HTMLButtonElement | undefined {
+    return Array.from(root.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent?.trim() === label,
+    );
+  }
+
+  function getForm(): DimensionFormComponent | undefined {
+    const form = root.querySelector('app-dimension-form');
+    return form ? getDebugNode(form)?.componentInstance : undefined;
+  }
+
+  /** Opens the dialog; from then on, the dialogs it opens are spied on. */
+  function openDialog(): void {
+    dialogOpenSpy.and.callThrough();
+    const opener = TestBed.createComponent(
+      MatTestDialogOpener.withComponent<DeviceDimensionsDialog>(
+        DeviceDimensionsDialog,
+        {data: {deviceId: 'device-1', hostName: 'host-1'}, autoFocus: false},
+      ),
+    );
+    opener.detectChanges();
+    dialogOpenSpy.calls.reset();
+    dialogOpenSpy.and.returnValue(confirmDialogRef);
+    dialogRef = opener.componentInstance.dialogRef;
+    spyOn(dialogRef, 'close');
+    root = document.querySelector<HTMLElement>('mat-dialog-container')!;
+    detectChanges();
+  }
+
+  /** Opens the dialog on a device with the given dimensions. */
+  function open(response = WITH_DIMENSIONS): void {
+    mockConfigService.getDeviceDimensionConfig.and.returnValue(of(response));
+    openDialog();
+  }
+
+  beforeEach(async () => {
+    mockConfigService = jasmine.createSpyObj<ConfigService>('ConfigService', [
+      'getDeviceDimensionConfig',
+      'updateDeviceDimensionConfig',
+    ]);
+    confirmResult = new Subject<string>();
+    confirmDialogRef = jasmine.createSpyObj<MatDialogRef<ConfirmDialog>>(
+      'MatDialogRef',
+      ['afterClosed'],
+    );
+    confirmDialogRef.afterClosed.and.returnValue(confirmResult);
+
+    await TestBed.configureTestingModule({
+      imports: [
+        DeviceDimensionsDialog,
+        NoopAnimationsModule,
+        MatTestDialogOpenerModule,
+      ],
+      providers: [{provide: CONFIG_SERVICE, useValue: mockConfigService}],
+    }).compileComponents();
+    dialogOpenSpy = spyOn(TestBed.inject(MatDialog), 'open');
+  });
+
+  it('loads the dimensions of the device', () => {
+    open();
+
+    expect(mockConfigService.getDeviceDimensionConfig).toHaveBeenCalledOnceWith(
+      {
+        deviceId: 'device-1',
+        hostName: 'host-1',
+      },
+    );
+    expect(getText()).toContain('Device configuration');
+    expect(getText()).toContain('device-1');
+  });
+
+  it('opens in the dimension editor with the configured dimensions', () => {
+    open();
+
+    const form = getForm()!;
+    expect(form.draft()).toEqual(WITH_DIMENSIONS.dimensions!);
+    expect(form.curatedDimensions()).toEqual(
+      WITH_DIMENSIONS.curatedDimensions!,
+    );
+    expect(form.candidateKeys()).toEqual(WITH_DIMENSIONS.candidateKeys!);
+    expect(form.blockedDimensionNames()).toEqual(['model']);
+    expect(form.targetDeviceId()).toBe('device-1');
+    expect(getButton('Cancel')).toBeDefined();
+    expect(getButton('Save')?.disabled).toBeTrue();
+  });
+
+  it('tells that a device without dimensions has none configured', () => {
+    open(NO_DIMENSIONS);
+
+    expect(getText()).toContain('No supported dimensions configured.');
+    expect(getText()).toContain('No required dimensions configured.');
+  });
+
+  it('shows the load error and loads the dimensions again on Retry', () => {
+    mockConfigService.getDeviceDimensionConfig.and.returnValue(
+      throwError(() => ({error: {message: 'Request failed (503)'}})),
+    );
+    openDialog();
+
+    expect(getText()).toContain("Couldn't load the dimensions.");
+    expect(getText()).toContain('Request failed (503)');
+    expect(getButton('Save')).toBeUndefined();
+
+    mockConfigService.getDeviceDimensionConfig.and.returnValue(
+      of(NO_DIMENSIONS),
+    );
+    getButton('Retry')!.click();
+    detectChanges();
+
+    expect(mockConfigService.getDeviceDimensionConfig).toHaveBeenCalledTimes(2);
+    expect(getForm()).toBeDefined();
+  });
+
+  it('closes at once on Cancel when nothing is edited', () => {
+    open();
+
+    getButton('Cancel')!.click();
+
+    expect(dialogOpenSpy).not.toHaveBeenCalled();
+    expect(dialogRef.close).toHaveBeenCalledOnceWith();
+  });
+
+  describe('with unsaved edits', () => {
+    beforeEach(() => {
+      open();
+      getForm()!.setRowValues(0, ['wipe']);
+      detectChanges();
+    });
+
+    it('enables Save', () => {
+      expect(getButton('Save')?.disabled).toBeFalse();
+    });
+
+    it('asks for confirmation before the dialog closes', () => {
+      getButton('Cancel')!.click();
+
+      expect(dialogOpenSpy).toHaveBeenCalledOnceWith(ConfirmDialog, {
+        data: {
+          title: 'Discard changes?',
+          content: 'Your dimension edits for device-1 are not saved.',
+          type: 'warning',
+          primaryButtonLabel: 'Discard',
+          secondaryButtonLabel: 'Keep editing',
+        },
+      });
+      expect(dialogRef.close).not.toHaveBeenCalled();
+
+      confirmResult.next('primary');
+
+      expect(dialogRef.close).toHaveBeenCalledOnceWith();
+    });
+
+    it('keeps the edits when the user chooses to keep editing', () => {
+      root.querySelector<HTMLElement>('.close-button')!.click();
+      confirmResult.next('secondary');
+      detectChanges();
+
+      expect(getForm()!.draft()[0].values).toEqual(['wipe']);
+      expect(dialogRef.close).not.toHaveBeenCalled();
+    });
+
+    it('asks for confirmation on Escape and on a click outside', () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}),
+      );
+      document.querySelector<HTMLElement>('.cdk-overlay-backdrop')!.click();
+
+      expect(dialogOpenSpy).toHaveBeenCalledTimes(2);
+      expect(dialogRef.close).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('saving', () => {
+    let saveResponse: Subject<UpdateDeviceDimensionConfigResponse>;
+
+    beforeEach(() => {
+      saveResponse = new Subject<UpdateDeviceDimensionConfigResponse>();
+      mockConfigService.updateDeviceDimensionConfig.and.returnValue(
+        saveResponse,
+      );
+      open();
+      getForm()!.removeRow(1);
+      detectChanges();
+      getButton('Save')!.click();
+      detectChanges();
+    });
+
+    it('sends the dimensions that stay on the device', () => {
+      expect(
+        mockConfigService.updateDeviceDimensionConfig,
+      ).toHaveBeenCalledOnceWith({
+        deviceId: 'device-1',
+        hostName: 'host-1',
+        dimensions: [
+          {
+            name: 'recovery',
+            dimensionList: SUPPORTED,
+            values: ['wipe', 'none'],
+          },
+        ],
+      });
+    });
+
+    it('locks the dialog until the dimensions are saved', () => {
+      expect(getButton('Save')?.disabled).toBeTrue();
+      expect(getButton('Cancel')?.disabled).toBeTrue();
+      expect(root.querySelector('.adt-body')!.hasAttribute('inert')).toBeTrue();
+
+      document.querySelector<HTMLElement>('.cdk-overlay-backdrop')!.click();
+
+      expect(dialogRef.close).not.toHaveBeenCalled();
+    });
+
+    it('closes as saved once the dimensions are saved', () => {
+      saveResponse.next({});
+
+      expect(dialogRef.close).toHaveBeenCalledOnceWith('saved');
+    });
+
+    it('shows why saving failed and keeps the edits for another try', () => {
+      saveResponse.error({error: {message: 'Request failed (503)'}});
+      detectChanges();
+
+      expect(getText()).toContain("Couldn't save the dimensions. Try again.");
+      expect(getText()).toContain('Request failed (503)');
+      expect(dialogRef.close).not.toHaveBeenCalled();
+      expect(getButton('Save')?.disabled).toBeFalse();
+      expect(getForm()!.draft().length).toBe(1);
+    });
+  });
+});

@@ -1,0 +1,51 @@
+<app-dialog
+  dialogTitle="Device configuration"
+  [subtitle]="data.deviceId"
+  width="820px"
+  maxWidth="92vw"
+  maxHeight="88vh"
+  [disableClose]="isSaving()"
+  [interceptClose]="true"
+  (closeRequested)="close()"
+>
+  <div class="adt-body" [class.adt-saving]="isSaving()" [attr.inert]="isSaving() ? '' : null">
+    @if (deviceDimensions.isLoading()) {
+      <p class="adt-status">Loading&hellip;</p>
+    } @else if (deviceDimensions.error()) {
+      <p class="adt-status" role="alert">Couldn't load the dimensions. {{ loadError() }}</p>
+    } @else {
+      @if (saveError()) {
+        <div class="adt-error-banner" role="alert">
+          <mat-icon class="material-symbols-outlined">error</mat-icon>
+          <div>
+            <div class="adt-error-title">Couldn't save the dimensions. Try again.</div>
+            <div class="adt-error-detail">{{ saveError() }}</div>
+          </div>
+        </div>
+      }
+      <app-dimension-form
+        [dimensions]="dimensions()"
+        [labels]="labels"
+        [curatedDimensions]="curatedDimensions()"
+        [candidateKeys]="candidateKeys()"
+        [blockedDimensionNames]="blockedDimensionNames()"
+        [targetDeviceId]="data.deviceId"
+      />
+    }
+  </div>
+
+  <ng-template #actionsTemplate>
+    @if (deviceDimensions.error()) {
+      <button mat-button type="button" (click)="close()">Close</button>
+      <button mat-flat-button type="button" (click)="deviceDimensions.reload()">Retry</button>
+    } @else {
+      <button mat-button type="button" [disabled]="isSaving()" (click)="close()">Cancel</button>
+      <button mat-flat-button type="button" [disabled]="!canSave()" (click)="save()">
+        @if (isSaving()) {
+          <mat-spinner class="adt-btn-spinner" diameter="16" />
+        }
+        Save
+      </button>
+    }
+  </ng-template>
+</app-dialog>

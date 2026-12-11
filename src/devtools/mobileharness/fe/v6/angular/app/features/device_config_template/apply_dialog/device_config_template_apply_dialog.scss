@@ -1,0 +1,439 @@
+@use '@angular/material' as mat;
+@use '../../../shared/styles/config_dialog_theme';
+
+@include config_dialog_theme.base;
+
+$row-border: 1px solid config_dialog_theme.$outline-variant;
+
+// Steps under the dialog title: one per dimension, then Review. The current
+// step is filled; a step already seen shows a check and its selection, and
+// opens again on click.
+.ata-stepper {
+  @include mat.stepper-overrides(
+    (
+      container-color: transparent,
+      header-height: 48px,
+      line-color: config_dialog_theme.$outline-variant,
+      header-hover-state-layer-shape: 20px,
+      header-focus-state-layer-shape: 20px,
+      header-icon-background-color: transparent,
+      header-icon-foreground-color: config_dialog_theme.$on-surface-variant,
+      header-selected-state-icon-background-color: config_dialog_theme.$primary,
+      header-selected-state-icon-foreground-color: #fff,
+      header-edit-state-icon-background-color: #d3e3fd,
+      header-edit-state-icon-foreground-color: config_dialog_theme.$primary,
+      header-label-text-color: config_dialog_theme.$on-surface-variant,
+      header-label-text-size: 14px,
+      header-label-text-weight: 500,
+      header-selected-state-label-text-color: config_dialog_theme.$on-surface,
+      header-selected-state-label-text-size: 14px,
+      header-selected-state-label-text-weight: 500,
+    )
+  );
+
+  flex: none;
+  display: flex;
+
+  // Fades the steps hidden before the shown ones.
+  &::before {
+    content: '';
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    flex: none;
+    width: 24px;
+    margin-right: -24px;
+    background: linear-gradient(to right, #fff 15%, rgba(#fff, 0));
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+  }
+}
+
+// The steps stay on one row that scrolls sideways and keeps the current step
+// in the centre. While not all steps fit, the browser adds scroll buttons,
+// and the hidden steps fade out next to the position among the steps.
+.ata-steps-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  margin-bottom: 20px;
+  padding: 0 24px 6px 16px;
+  border-bottom: $row-border;
+}
+
+.ata-steps {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+  scroll-snap-type: x proximity;
+  container-type: scroll-state;
+
+  // Hidden unless the steps overflow, see the container queries below.
+  &::scroll-button(*) {
+    display: none;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border: none;
+    border-radius: 16px;
+    background: transparent;
+    color: config_dialog_theme.$on-surface-variant;
+    font:
+      20px/32px 'Material Symbols Outlined',
+      sans-serif;
+    cursor: pointer;
+  }
+
+  &::scroll-button(inline-start) {
+    content: 'chevron_left' / 'Scroll steps left';
+    order: -1;
+  }
+
+  &::scroll-button(inline-end) {
+    content: 'chevron_right' / 'Scroll steps right';
+  }
+
+  &::scroll-button(*):hover {
+    background: rgba(config_dialog_theme.$on-surface, 0.08);
+  }
+
+  &::scroll-button(*):disabled {
+    background: transparent;
+    opacity: 0.38;
+    cursor: default;
+  }
+}
+
+.ata-steps-count {
+  display: none;
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  flex: none;
+  align-self: stretch;
+  align-items: center;
+  padding-left: 12px;
+  background: #fff;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+
+  // Fades the steps hidden after the shown ones.
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 100%;
+    bottom: 0;
+    width: 24px;
+    background: linear-gradient(to left, #fff 15%, rgba(#fff, 0));
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+  }
+}
+
+@container scroll-state(scrollable: inline) {
+  .ata-steps::scroll-button(*) {
+    display: block;
+  }
+
+  .ata-steps-count {
+    display: flex;
+  }
+}
+
+@container scroll-state(scrollable: left) {
+  .ata-stepper::before {
+    opacity: 1;
+  }
+}
+
+@container scroll-state(scrollable: right) {
+  .ata-steps-count::before {
+    opacity: 1;
+  }
+}
+
+.ata-step-name {
+  display: block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: 0.1px;
+}
+
+.ata-step-sub {
+  display: block;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+// The inside of the stepper is rendered by Material.
+.ata-stepper ::ng-deep {
+  // Keeps the current step in the centre of the scrolling row.
+  .mat-step-header[aria-selected='true'] {
+    scroll-snap-align: center;
+  }
+
+  .mat-horizontal-stepper-header {
+    flex: none;
+    padding: 0 12px 0 8px;
+  }
+
+  .mat-stepper-horizontal-line {
+    flex: 1 0 16px;
+    max-width: 72px;
+    margin: 0 4px;
+  }
+
+  // Steps not reached yet have an outlined number.
+  .mat-step-icon {
+    box-shadow: inset 0 0 0 1px config_dialog_theme.$outline;
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .mat-step-icon-selected,
+  .mat-step-icon-state-edit {
+    box-shadow: none;
+  }
+
+  .mat-step-icon .mat-icon {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+  }
+
+  // A seen step keeps the label colour of the current step.
+  .mat-step-label.mat-step-label-active {
+    color: config_dialog_theme.$on-surface;
+  }
+
+  // The steps have no content of their own.
+  .mat-horizontal-content-container {
+    display: none;
+  }
+}
+
+.adt-body {
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+}
+
+.ata-heading {
+  margin: 0 0 8px;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+}
+
+// Review: every dimension with its change, the devices selected for it, and
+// Edit to return to its step.
+.ata-review {
+  border: $row-border;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.ata-review-row {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr) 120px 72px;
+  column-gap: 16px;
+  align-items: start;
+  padding: 12px 16px;
+  border-top: $row-border;
+}
+
+.ata-review-head {
+  align-items: center;
+  min-height: 48px;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-top: none;
+  background: #f8fafd;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+}
+
+.ata-review-key {
+  padding-top: 4px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  overflow-wrap: anywhere;
+}
+
+.ata-review-devices {
+  padding-top: 4px;
+}
+
+.ata-muted {
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.ata-review-edit {
+  display: flex;
+  justify-content: flex-end;
+}
+
+// "Edit": GM3 text button, dense.
+.ata-edit {
+  @include mat.button-overrides(
+    (
+      text-container-height: 32px,
+      text-container-shape: 16px,
+    )
+  );
+}
+
+.ata-note {
+  margin: 12px 0 0;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+// Applying, and what happened to each change.
+.ata-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 280px;
+  text-align: center;
+}
+
+.ata-status-spinner {
+  @include mat.progress-spinner-overrides(
+    (
+      active-indicator-color: config_dialog_theme.$primary,
+    )
+  );
+
+  margin: 8px 8px 16px;
+}
+
+.ata-status-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 8px;
+  border-radius: 28px;
+  background: #e9eef6;
+  color: config_dialog_theme.$on-surface-variant;
+
+  &.ata-status-ok {
+    background: #c4eed0;
+    color: #0f5223;
+  }
+
+  mat-icon {
+    width: 32px;
+    height: 32px;
+    font-size: 32px;
+  }
+}
+
+.ata-status-headline {
+  font:
+    400 24px/32px Roboto,
+    sans-serif;
+}
+
+.ata-status-support {
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.ata-results {
+  width: min(100%, 520px);
+  margin: 8px 0;
+  border-top: $row-border;
+  text-align: left;
+}
+
+.ata-result {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: $row-border;
+}
+
+.ata-result-key {
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  overflow-wrap: anywhere;
+}
+
+.ata-result-label {
+  color: config_dialog_theme.$on-surface-variant;
+  text-align: right;
+}
+
+.ata-error {
+  color: config_dialog_theme.$error;
+}
+
+// Devices that could not be updated.
+.ata-failures {
+  margin-top: 16px;
+  border: $row-border;
+  border-radius: 16px;
+  overflow: hidden;
+
+  .mat-mdc-table {
+    @include mat.table-overrides(
+      (
+        background-color: transparent,
+        header-container-height: 48px,
+        header-headline-color: config_dialog_theme.$on-surface,
+        header-headline-size: 14px,
+        header-headline-weight: 500,
+        header-headline-tracking: 0.1px,
+        row-item-container-height: 44px,
+        row-item-label-text-color: config_dialog_theme.$on-surface,
+        row-item-label-text-size: 14px,
+        row-item-label-text-tracking: 0.25px,
+        row-item-outline-color: config_dialog_theme.$outline-variant,
+      )
+    );
+
+    table-layout: fixed;
+  }
+
+  .mat-mdc-header-cell {
+    background: #f8fafd;
+  }
+
+  .mat-mdc-cell {
+    padding-top: 12px;
+    padding-bottom: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .mat-mdc-cell.ata-error {
+    color: config_dialog_theme.$error;
+  }
+}

@@ -619,6 +619,28 @@
   font-size: 0.9rem;
 }
 
+// The source title with, at its end, the button editing the dimensions.
+.dimension-source-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+// GM3 text button.
+.dimension-edit-button.mat-mdc-button {
+  height: 32px;
+  border-radius: 16px;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+
+  &:not(:disabled) {
+    color: #0b57d0;
+  }
+}
+
 .mt-6 {
   margin-top: 1.5rem;
 }

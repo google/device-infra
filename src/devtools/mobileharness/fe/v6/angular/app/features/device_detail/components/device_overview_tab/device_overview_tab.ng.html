@@ -457,7 +457,23 @@
 
                   <div class="data-source-group">
                     @if (source.toLowerCase() !== 'unknown') {
-                      <h5 class="dimension-source-title"> {{ source }} ({{ items.length }}) </h5>
+                      <div class="dimension-source-header">
+                        <h5 class="dimension-source-title"> {{ source }} ({{ items.length }}) </h5>
+                        @if (canEditDimensions && source === DEVICE_CONFIG_SOURCE) {
+                          <span [matTooltip]="configurationAction?.tooltip || ''">
+                            <button
+                              mat-button
+                              type="button"
+                              class="dimension-edit-button"
+                              [disabled]="!configurationAction?.enabled"
+                              (click)="onEditDimensions()"
+                            >
+                              <mat-icon>edit</mat-icon>
+                              Edit
+                            </button>
+                          </span>
+                        }
+                      </div>
                     }
                     <div
                       class="data-block"

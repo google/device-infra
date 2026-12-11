@@ -1,0 +1,124 @@
+// GM3 light tokens used by the ATS configuration dialogs.
+$on-surface: #1f1f1f;
+$on-surface-variant: #444746;
+$outline-variant: #c4c7c5;
+$primary: #0b57d0;
+
+:host {
+  display: block;
+}
+
+.dfm {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  padding-top: 4px;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: $on-surface;
+}
+
+.dfm-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.dfm-empty {
+  margin: 0 0 4px;
+  color: $on-surface-variant;
+}
+
+app-dimension-row,
+.dfm-removed {
+  & + app-dimension-row,
+  & + .dfm-removed {
+    margin-top: 16px;
+  }
+}
+
+// A saved dimension that is removed when the template is saved.
+.dfm-removed {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px dashed $outline-variant;
+  border-radius: 8px;
+  background: #f8fafd;
+  color: $on-surface-variant;
+}
+
+.dfm-removed-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dfm-removed-key {
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  text-decoration: line-through;
+  overflow-wrap: anywhere;
+}
+
+.dfm-removed-note {
+  font:
+    400 13px/18px Roboto,
+    sans-serif;
+}
+
+.dfm-undo {
+  flex: none;
+  height: 28px;
+  margin-right: -6px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: $primary;
+  font:
+    500 13px/18px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba($primary, 0.08);
+  }
+}
+
+.dfm-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  height: 36px;
+  margin: 10px 0 0 -12px;
+  padding: 0 14px 0 12px;
+  border: none;
+  border-radius: 18px;
+  background: transparent;
+  color: $primary;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba($primary, 0.08);
+  }
+
+  mat-icon {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+  }
+}
