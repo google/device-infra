@@ -43,94 +43,94 @@ describe('FeatureEnablementService', () => {
       bulkDimension: service.isBulkDimensionConfigEnabled(),
       host: service.isHostConfigEnabled(),
       device: service.isDeviceConfigEnabled(),
+      deviceConfigTemplate: service.isDeviceConfigTemplateEnabled(),
     };
   }
 
-  const ALL_ENABLED = {
+  const INTERNAL_ENABLED = {
     bulkWifi: true,
     bulkDimension: true,
     host: true,
     device: true,
+    deviceConfigTemplate: false,
+  };
+
+  const OSS_ALL_ENABLED = {
+    bulkWifi: true,
+    bulkDimension: true,
+    host: true,
+    device: true,
+    deviceConfigTemplate: true,
+  };
+
+  const ALL_DISABLED = {
+    bulkWifi: false,
+    bulkDimension: false,
+    host: false,
+    device: false,
+    deviceConfigTemplate: false,
   };
 
   describe('in the Google-internal build', () => {
-    it('should turn on every configuration feature without any force flag', () => {
+    it('should turn on internal configuration features and keep ATS device config template off without any force flag', () => {
       expect(featuresOf(createService({}, {isGoogleInternal: true}))).toEqual(
-        ALL_ENABLED,
+        INTERNAL_ENABLED,
       );
     });
 
-    it('should keep every configuration feature on with force_ready=config', () => {
+    it('should keep internal configuration features on and ATS device config template off with force_ready=config', () => {
       expect(
         featuresOf(
           createService({'force_ready': 'config'}, {isGoogleInternal: true}),
         ),
-      ).toEqual(ALL_ENABLED);
+      ).toEqual(INTERNAL_ENABLED);
     });
 
-    it('should keep every configuration feature on with the force_all_ready global switch', () => {
+    it('should keep internal configuration features on and ATS device config template off with force_all_ready', () => {
       expect(
         featuresOf(
           createService({'force_all_ready': 'true'}, {isGoogleInternal: true}),
         ),
-      ).toEqual(ALL_ENABLED);
+      ).toEqual(INTERNAL_ENABLED);
     });
   });
 
   describe('in the OSS build', () => {
     it('should keep every configuration feature off without any force flag', () => {
-      expect(featuresOf(createService({}))).toEqual({
-        bulkWifi: false,
-        bulkDimension: false,
-        host: false,
-        device: false,
-      });
-      expect(featuresOf(createService({'debug': 'true'}))).toEqual({
-        bulkWifi: false,
-        bulkDimension: false,
-        host: false,
-        device: false,
-      });
+      expect(featuresOf(createService({}))).toEqual(ALL_DISABLED);
+      expect(featuresOf(createService({'debug': 'true'}))).toEqual(
+        ALL_DISABLED,
+      );
     });
 
     it('should turn on every configuration feature with force_ready=config', () => {
       expect(featuresOf(createService({'force_ready': 'config'}))).toEqual(
-        ALL_ENABLED,
+        OSS_ALL_ENABLED,
       );
     });
 
     it('should accept config among other names, ignoring surrounding whitespace and case', () => {
       expect(
         featuresOf(createService({'force_ready': 'search, Config '})),
-      ).toEqual(ALL_ENABLED);
+      ).toEqual(OSS_ALL_ENABLED);
     });
 
     it('should ignore the force_ready names it does not know', () => {
       expect(
         featuresOf(createService({'force_ready': 'search,configs'})),
-      ).toEqual({
-        bulkWifi: false,
-        bulkDimension: false,
-        host: false,
-        device: false,
-      });
+      ).toEqual(ALL_DISABLED);
     });
 
     it('should turn on every configuration feature with the force_all_ready global switch', () => {
       expect(featuresOf(createService({'force_all_ready': 'true'}))).toEqual(
-        ALL_ENABLED,
+        OSS_ALL_ENABLED,
       );
     });
 
     it('should ignore the removed force_bulk_config_ready flag', () => {
       expect(
         featuresOf(createService({'force_bulk_config_ready': 'true'})),
-      ).toEqual({
-        bulkWifi: false,
-        bulkDimension: false,
-        host: false,
-        device: false,
-      });
+      ).toEqual(ALL_DISABLED);
     });
   });
 
@@ -138,7 +138,7 @@ describe('FeatureEnablementService', () => {
     it('should treat any value other than empty, 0 or false as active, case-insensitively', () => {
       for (const value of ['1', 'yes', 'TRUE']) {
         expect(featuresOf(createService({'force_all_ready': value}))).toEqual(
-          ALL_ENABLED,
+          OSS_ALL_ENABLED,
         );
       }
     });

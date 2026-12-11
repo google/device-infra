@@ -1,0 +1,126 @@
+<div class="dfm-row-head">
+  @if (name()) {
+    <div class="dfm-key">{{ name() }}</div>
+  } @else {
+    <input
+      appAutofocus
+      class="dfm-key-input"
+      [class.dfm-invalid]="keyError()"
+      placeholder="Dimension key"
+      aria-label="Dimension key"
+      autocomplete="off"
+      spellcheck="false"
+      [(ngModel)]="keyQuery"
+      [matAutocomplete]="keyPicker"
+      (keydown.enter)="commitTypedKey(false)"
+      (blur)="commitTypedKey(true)"
+    />
+    <!-- Options keep the focus in the input, so that picking one does not count as leaving it. -->
+    <mat-autocomplete
+      #keyPicker="matAutocomplete"
+      class="dfm-picker"
+      panelWidth="400px"
+      (optionSelected)="pickKey($event.option.value)"
+    >
+      @if (isNewKey()) {
+        <mat-option [value]="typedKey()" (mousedown)="$event.preventDefault()">
+          <mat-icon class="material-symbols-outlined">add</mat-icon>
+          <span class="dfm-option-text">Use &ldquo;{{ typedKey() }}&rdquo; as a new key</span>
+        </mat-option>
+      }
+      @for (option of matchingKeyOptions(); track option.name) {
+        <mat-option [value]="option.name" (mousedown)="$event.preventDefault()">
+          <span class="dfm-option-body">
+            <span class="dfm-option-name">{{ option.name }}</span>
+            @if (option.description) {
+              <span class="dfm-option-note">{{ option.description }}</span>
+            }
+          </span>
+          @if (option.deviceCountLabel) {
+            <span class="dfm-option-note dfm-option-count">{{ option.deviceCountLabel }}</span>
+          }
+        </mat-option>
+      }
+    </mat-autocomplete>
+  }
+  <button type="button" class="dfm-remove" (click)="removed.emit()">Remove</button>
+</div>
+
+@if (keyError()) {
+  <div class="dfm-error" role="alert">{{ keyError() }}</div>
+}
+
+@if (name()) {
+  <div
+    #valuesBox="matAutocompleteOrigin"
+    matAutocompleteOrigin
+    class="dfm-values"
+    [class.dfm-invalid]="isMissingValues()"
+    (click)="valueInput.focus()"
+  >
+    <mat-chip-grid #chipGrid [attr.aria-label]="valuesLabel()">
+      @for (value of values(); track value) {
+        <mat-chip-row (removed)="removeValue(value)">
+          {{ value }}
+          <button matChipRemove [attr.aria-label]="'Remove ' + value">
+            <mat-icon class="material-symbols-outlined">close</mat-icon>
+          </button>
+        </mat-chip-row>
+      }
+      <input
+        #valueInput
+        [appAutofocus]="focusesValues()"
+        class="dfm-value-input"
+        placeholder="Add value"
+        autocomplete="off"
+        spellcheck="false"
+        matChipInputAddOnBlur
+        [value]="valueText()"
+        [matChipInputFor]="chipGrid"
+        [matChipInputSeparatorKeyCodes]="valueSeparatorKeyCodes"
+        [matAutocomplete]="valuePicker"
+        [matAutocompleteConnectedTo]="valuesBox"
+        (input)="valueText.set(valueInput.value)"
+        (matChipInputTokenEnd)="addTypedValues($event.value)"
+        (focus)="valuesFocus.set('focused')"
+        (blur)="valuesFocus.set('left')"
+      />
+    </mat-chip-grid>
+    @if (values().length > 1) {
+      <button type="button" class="dfm-clear" (click)="clearValues()">Clear values</button>
+    }
+    <mat-autocomplete
+      #valuePicker="matAutocomplete"
+      class="dfm-picker"
+      [displayWith]="displayNoValueOption"
+      (optionSelected)="addValues($event.option.value)"
+    >
+      @if (typedValues().length > 0) {
+        <mat-option [value]="typedValues()" (mousedown)="$event.preventDefault()">
+          <mat-icon class="material-symbols-outlined">add</mat-icon>
+          <span class="dfm-option-text">Add &ldquo;{{ typedValueText() }}&rdquo;</span>
+        </mat-option>
+      }
+      @for (option of valueSets(); track option.label) {
+        <mat-option [value]="option.values" (mousedown)="$event.preventDefault()">
+          <span class="dfm-option-body">
+            <span class="dfm-option-text">{{ option.label }}</span>
+          </span>
+          @if (option.deviceCountLabel) {
+            <span class="dfm-option-note dfm-option-count">{{ option.deviceCountLabel }}</span>
+          }
+        </mat-option>
+      }
+      @if (isLoadingValueOptions()) {
+        <mat-option disabled>Loading&hellip;</mat-option>
+      }
+    </mat-autocomplete>
+  </div>
+  @if (isMissingValues()) {
+    <div class="dfm-error" role="alert">
+      Add at least one value, or click Remove to delete this dimension.
+    </div>
+  }
+} @else {
+  <div class="dfm-values dfm-values-off">Choose a dimension key first</div>
+}

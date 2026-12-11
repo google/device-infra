@@ -1,0 +1,72 @@
+@use '@angular/material' as mat;
+@use '../../../styles/config_dialog_theme';
+
+:host {
+  display: block;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+}
+
+// GM3 chips: 28px high, 8px corners, no elevation.
+.mat-mdc-standard-chip {
+  @include mat.chips-overrides(
+    (
+      container-height: 28px,
+      container-shape-radius: 8px,
+      elevated-container-color: #e9eef6,
+      outline-width: 0,
+      label-text-color: config_dialog_theme.$on-surface,
+      label-text-size: 14px,
+      label-text-line-height: 20px,
+      label-text-weight: 400,
+      label-text-tracking: 0.25px,
+    )
+  );
+
+  max-width: 100%;
+}
+
+.dc-added {
+  @include mat.chips-overrides(
+    (
+      elevated-container-color: #e6f4ea,
+      label-text-color: #146c2e,
+    )
+  );
+}
+
+.dc-removed {
+  @include mat.chips-overrides(
+    (
+      elevated-container-color: #fce8e6,
+      label-text-color: #8c1d18,
+    )
+  );
+}
+
+.dc-sign {
+  margin-right: 4px;
+  font-weight: 500;
+}
+
+.dc-unset {
+  color: config_dialog_theme.$outline;
+}
+
+// The inside of the chips is rendered by Material.
+:host ::ng-deep {
+  .mat-mdc-chip-set .mdc-evolution-chip-set__chips {
+    gap: 6px;
+    margin: 0;
+  }
+
+  .mat-mdc-chip-set .mdc-evolution-chip {
+    margin: 0;
+  }
+
+  .mdc-evolution-chip__action--primary {
+    padding: 0 10px;
+  }
+}

@@ -14,6 +14,7 @@ import {
   UpdateHostConfigRequest,
   UpdateHostConfigResult,
 } from '../../models/host_config_models';
+import {FAKE_FAILURE_RATE_STORAGE_KEY} from '../mock_data/fake_failure_rate';
 import {CONFIG_SERVICE} from './config_service';
 import {FakeConfigService} from './fake_config_service';
 
@@ -549,5 +550,168 @@ describe('FakeConfigService', () => {
             done();
           });
       });
+  });
+
+  describe('device config template of the config lab', () => {
+    const SUPPORTED = DimensionList.DIMENSION_LIST_SUPPORTED;
+    const REQUIRED = DimensionList.DIMENSION_LIST_REQUIRED;
+
+    it('starts with a saved template that devices differ from', (done) => {
+      service.getDeviceConfigTemplate().subscribe((res) => {
+        expect(res.deviceConfigTemplate?.dimensions).toEqual([
+          {
+            name: 'recovery',
+            dimensionList: SUPPORTED,
+            values: ['wipe', 'test_harness'],
+            differingDeviceCount: 8,
+          },
+          {
+            name: 'label',
+            dimensionList: SUPPORTED,
+            values: ['lab_a'],
+            differingDeviceCount: 4,
+          },
+          {
+            name: 'pool',
+            dimensionList: REQUIRED,
+            values: ['shared'],
+            differingDeviceCount: 4,
+          },
+        ]);
+        expect(res.deviceCount).toBe(12);
+        expect(res.differingDeviceCount).toBe(9);
+        expect(res.blockedDimensionNames).toContain('model');
+        done();
+      });
+    });
+
+    it('groups the updatable devices that differ from a dimension', (done) => {
+      service
+        .getDeviceConfigTemplateDrift({
+          dimensionName: 'recovery',
+          dimensionList: SUPPORTED,
+        })
+        .subscribe((drift) => {
+          expect(drift.templateValues).toEqual(['wipe', 'test_harness']);
+          expect(
+            (drift.groups ?? []).map((group) => ({
+              ...group,
+              devices: group.devices?.map((device) => device.deviceId),
+            })),
+          ).toEqual([
+            {
+              currentValues: ['wipe'],
+              keptValues: ['wipe'],
+              removedValues: [],
+              addedValues: ['test_harness'],
+              hostCount: 3,
+              devices: ['CFG-LAB-03', 'CFG-LAB-04', 'CFG-LAB-05', 'CFG-LAB-11'],
+            },
+            {
+              currentValues: [],
+              keptValues: [],
+              removedValues: [],
+              addedValues: ['wipe', 'test_harness'],
+              hostCount: 1,
+              devices: ['CFG-LAB-07', 'CFG-LAB-08'],
+            },
+            {
+              currentValues: ['none', 'wipe'],
+              keptValues: ['wipe'],
+              removedValues: ['none'],
+              addedValues: ['test_harness'],
+              hostCount: 1,
+              devices: ['CFG-LAB-06'],
+            },
+          ]);
+          expect(drift.alreadyMatchesCount).toBe(3);
+          expect(drift.readOnlyDevices).toEqual([
+            {
+              deviceId: 'CFG-LAB-09',
+              hostName: 'cfg-lab-host-c.example.com',
+              readOnlyReason: 'Managed by host shared config',
+            },
+          ]);
+          done();
+        });
+    });
+
+    it('returns the changes of an update with how many devices differ', (done) => {
+      service
+        .updateDeviceConfigTemplate({
+          dimensions: [
+            {name: 'recovery', dimensionList: SUPPORTED, values: ['wipe']},
+            {name: 'pool', dimensionList: REQUIRED, values: ['shared']},
+          ],
+        })
+        .subscribe((res) => {
+          expect(res.changes).toEqual([
+            {
+              name: 'recovery',
+              dimensionList: SUPPORTED,
+              previousValues: ['wipe', 'test_harness'],
+              values: ['wipe'],
+              differingDeviceCount: 8,
+            },
+            {
+              name: 'label',
+              dimensionList: SUPPORTED,
+              previousValues: ['lab_a'],
+              values: [],
+              differingDeviceCount: 9,
+            },
+          ]);
+          expect(res.changeDifferingDeviceCount).toBe(11);
+          done();
+        });
+    });
+
+    it('applies a dimension to the selected devices and reports failures', (done) => {
+      service
+        .applyDeviceConfigTemplate({
+          applies: [
+            {
+              name: 'recovery',
+              dimensionList: SUPPORTED,
+              values: ['wipe', 'test_harness'],
+              devices: [{deviceId: 'CFG-LAB-03'}, {deviceId: 'CFG-LAB-11'}],
+            },
+          ],
+        })
+        .subscribe((res) => {
+          expect(res.results).toEqual([
+            {
+              name: 'recovery',
+              dimensionList: SUPPORTED,
+              updatedDeviceIds: ['CFG-LAB-03'],
+              errors: {
+                'CFG-LAB-11': {
+                  code: 'UNKNOWN',
+                  message: 'Failed to write the device config (simulated).',
+                },
+              },
+            },
+          ]);
+          expect(res.deviceConfigTemplate?.dimensions?.[0]).toEqual(
+            jasmine.objectContaining({
+              name: 'recovery',
+              differingDeviceCount: 7,
+            }),
+          );
+          done();
+        });
+    });
+
+    it('fails when the fake failure rate says so', (done) => {
+      localStorage.setItem(FAKE_FAILURE_RATE_STORAGE_KEY, '100');
+
+      service.getDeviceConfigTemplate().subscribe({
+        error: (err: Error) => {
+          localStorage.removeItem(FAKE_FAILURE_RATE_STORAGE_KEY);
+          expect(err.message).toBe('Simulated failure of the fake backend.');
+          done();
+        },
+      });
+    });
   });
 });
