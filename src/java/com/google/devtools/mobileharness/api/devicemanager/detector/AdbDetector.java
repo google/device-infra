@@ -153,10 +153,10 @@ public class AdbDetector implements Detector {
         } else {
           noDeviceDetectionRounds.set(0);
         }
-        // When it successfully gets device serials with command "adb devices" without any command
-        // error, reset adbAddressInUseErrorRounds.
-        adbAddressInUseErrorRounds.set(0);
       }
+      // When it successfully gets device serials with command "adb devices" without any command
+      // error, reset adbAddressInUseErrorRounds.
+      adbAddressInUseErrorRounds.set(0);
       if (needRedetectDevice(ids)) {
         // The adb detection result have been changed, use the realtime result.
         ids = adbInternalUtil.getDeviceSerialsAsMap();
