@@ -265,9 +265,7 @@ public class InstallSystemApkStep {
       logger.atInfo().log(
           "Switching device %s back to user %d after reboot.", deviceId, currentUserId);
       userUtil.switchUser(deviceId, sdkVersion, currentUserId);
-      if (sdkVersion >= 24) {
-        userUtil.waitForUserReady(deviceId, sdkVersion, currentUserId);
-      }
+      userUtil.waitForUserReady(deviceId, currentUserId);
     }
   }
 

@@ -291,7 +291,7 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
       throws MobileHarnessException, InterruptedException {
     userUtil.switchUser(state.deviceId, state.sdkVersion, userId);
     int i = 0;
-    while (userUtil.getUserState(state.deviceId, state.sdkVersion, userId) != waitState) {
+    while (userUtil.getUserState(state.deviceId, userId) != waitState) {
       if (i >= MAX_DECISECONDS_SWITCH_USER_WAIT) {
         throw new MobileHarnessException(
             AndroidErrorId.ANDROID_SWITCH_USER_DECORATOR_USER_SWITCH_TIMEOUT,

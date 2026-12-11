@@ -261,17 +261,16 @@ public class AndroidUserUtil {
   /**
    * Gets user state from "dumpsys activity" by parsing mStartedUsers.
    *
-   * <p>Only works with API level >=24. Supports production build.
+   * <p>Supports production build.
    *
    * @param serial serial number of the device
-   * @param sdkVersion device sdk version
    * @param userId user id to query
    * @return AndroidUserState. If user not started, STATE_UNKNOWN will be returned
    * @throws MobileHarnessException if failed to run dumpsys activity
    */
-  public AndroidUserState getUserState(String serial, int sdkVersion, int userId)
+  public AndroidUserState getUserState(String serial, int userId)
       throws MobileHarnessException, InterruptedException {
-    Map<Integer, String> startedUserStates = listStartedUserStates(serial, sdkVersion);
+    Map<Integer, String> startedUserStates = listStartedUserStates(serial);
     return AndroidUserState.enumOf(startedUserStates.getOrDefault(userId, "UNKNOWN"));
   }
 
@@ -304,20 +303,13 @@ public class AndroidUserUtil {
   /**
    * Checks if user is ready in state {@code AndroidUserState.STATE_RUNNING_UNLOCKED}.
    *
-   * <p>Support from API 24 and production build.
+   * <p>Supports production build.
    *
    * @param serial device serial id
-   * @param sdkVersion device sdk version
    * @param userId user id to wait for
    */
-  public boolean isUserReady(String serial, int sdkVersion, int userId)
-      throws MobileHarnessException, InterruptedException {
-    if (sdkVersion < AndroidVersion.NOUGAT.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
-          "Check user state require min api 24.");
-    }
-    return isUserInExpectedState(serial, sdkVersion, userId, DEFAULT_USER_READY_STATE);
+  public boolean isUserReady(String serial, int userId) {
+    return isUserInExpectedState(serial, userId, DEFAULT_USER_READY_STATE);
   }
 
   /**
@@ -424,7 +416,7 @@ public class AndroidUserUtil {
   }
 
   /**
-   * Starts a user in background. Root is not required. Support from API 21.
+   * Starts a user in background. Root is not required.
    *
    * @param serial serial number of the device
    * @param sdkVersion device sdk version
@@ -436,7 +428,7 @@ public class AndroidUserUtil {
   }
 
   /**
-   * Starts a user in background. Root is not required. Support from API 21.
+   * Starts a user in background. Root is not required.
    *
    * @param serial serial number of the device
    * @param sdkVersion device sdk version
@@ -446,13 +438,6 @@ public class AndroidUserUtil {
    */
   public void startUser(String serial, int sdkVersion, int userId, boolean waitFlag)
       throws MobileHarnessException, InterruptedException {
-    // "am start-user" only available from API 21.
-    if (sdkVersion < AndroidVersion.LOLLIPOP.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
-          "am start-user support require min api 21.");
-    }
-
     if (waitFlag && sdkVersion < AndroidVersion.ANDROID_10.getStartSdkVersion()) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
@@ -543,41 +528,33 @@ public class AndroidUserUtil {
   /**
    * Waits for user to be in state of {@code AndroidUserState.STATE_USER_UNLOCKED}.
    *
-   * <p>Support from API 24 and production build.
+   * <p>Supports production build.
    *
    * @param serial device serial id
-   * @param sdkVersion device sdk version
    * @param userId user id to wait for
    */
-  public void waitForUserReady(String serial, int sdkVersion, int userId)
+  public void waitForUserReady(String serial, int userId)
       throws MobileHarnessException, InterruptedException {
-    waitForUserReady(serial, sdkVersion, userId, CHECK_USER_READY_TIMEOUT);
+    waitForUserReady(serial, userId, CHECK_USER_READY_TIMEOUT);
   }
 
   /**
    * Waits for user to be in state of {@code AndroidUserState.STATE_USER_UNLOCKED}.
    *
-   * <p>Support from API 24 and production build.
+   * <p>Supports production build.
    *
    * @param serial device serial id
-   * @param sdkVersion device sdk version
    * @param userId user id to wait for
    */
-  public void waitForUserReady(
-      String serial, int sdkVersion, int userId, Duration checkUserReadyTimeout)
+  public void waitForUserReady(String serial, int userId, Duration checkUserReadyTimeout)
       throws MobileHarnessException, InterruptedException {
     logger.atInfo().log("Waiting for user %s to state %s", userId, DEFAULT_USER_READY_STATE.name());
     boolean isUserReady =
         AndroidAdbUtil.waitForDeviceReady(
-            UtilArgs.builder()
-                .setSerial(serial)
-                .setSdkVersion(sdkVersion)
-                .setUserId(String.valueOf(userId))
-                .build(),
+            UtilArgs.builder().setSerial(serial).setUserId(String.valueOf(userId)).build(),
             utilArgs ->
                 isUserInExpectedState(
                     utilArgs.serial(),
-                    utilArgs.sdkVersion().getAsInt(),
                     Integer.parseInt(utilArgs.userId().get()),
                     DEFAULT_USER_READY_STATE),
             WaitArgs.builder()
@@ -618,9 +595,9 @@ public class AndroidUserUtil {
    * exception will be thrown.
    */
   private boolean isUserInExpectedState(
-      String serial, int sdkVersion, int userId, AndroidUserState targetUserState) {
+      String serial, int userId, AndroidUserState targetUserState) {
     try {
-      return targetUserState == getUserState(serial, sdkVersion, userId);
+      return targetUserState == getUserState(serial, userId);
     } catch (MobileHarnessException e) {
       logger.atWarning().log("Failed to get user state with output: %s", e.getMessage());
       return false;
@@ -635,16 +612,10 @@ public class AndroidUserUtil {
   /**
    * Gets user state from "dumpsys activity" by parsing mStartedUsers.
    *
-   * <p>Only works with API level >=24. Supports production build.
+   * <p>Supports production build.
    */
-  private Map<Integer, String> listStartedUserStates(String serial, int sdkVersion)
+  private Map<Integer, String> listStartedUserStates(String serial)
       throws MobileHarnessException, InterruptedException {
-    if (sdkVersion < AndroidVersion.NOUGAT.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
-          "Check user state require min api 24.");
-    }
-
     Map<Integer, String> startedUserStates = null;
     Exception exception = null;
     String cmdOutput = "";

@@ -2633,7 +2633,7 @@ public abstract class AndroidRealDeviceDelegate {
           "Switch user on device %s from %s to %s", serial, currentUser, defaultUser);
       androidUserUtil.switchUser(serial, sdkVersion, defaultUser);
       // Stop the setup process or reboot device if failed to wait user ready.
-      androidUserUtil.waitForUserReady(serial, sdkVersion, defaultUser);
+      androidUserUtil.waitForUserReady(serial, defaultUser);
     }
 
     if (existingUsers != null) {
@@ -2684,7 +2684,7 @@ public abstract class AndroidRealDeviceDelegate {
         logger.atInfo().log(
             "Switch user on Android desktop device %s from %s to %s", serial, currentUser, userId);
         androidUserUtil.switchUser(serial, sdkVersion, userId);
-        androidUserUtil.waitForUserReady(serial, sdkVersion, userId);
+        androidUserUtil.waitForUserReady(serial, userId);
       }
     } else {
       logger.atInfo().log("Android desktop device %s has no full user found.", serial);

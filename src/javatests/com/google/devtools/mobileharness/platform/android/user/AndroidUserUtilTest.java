@@ -165,7 +165,7 @@ public final class AndroidUserUtilTest {
   }
 
   @Test
-  public void getUserState_api24() throws Exception {
+  public void getUserState() throws Exception {
     String dumpsysActivityOutputMultiUser =
         "mStartedUsers:\n"
             + " User #0: state=RUNNING_UNLOCKED\n"
@@ -176,17 +176,8 @@ public final class AndroidUserUtilTest {
 
     when(adbUtil.dumpSys(SERIAL, DumpSysType.ACTIVITY)).thenReturn(dumpsysActivityOutputMultiUser);
 
-    assertThat(userUtil.getUserState(SERIAL, 24, 0))
-        .isEqualTo(AndroidUserState.STATE_RUNNING_UNLOCKED);
-    assertThat(userUtil.getUserState(SERIAL, 24, 10)).isEqualTo(AndroidUserState.STATE_UNKNOWN);
-  }
-
-  @Test
-  public void getUserState_api23() throws Exception {
-    assertThat(
-            assertThrows(MobileHarnessException.class, () -> userUtil.getUserState(SERIAL, 16, 10))
-                .getErrorId())
-        .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT);
+    assertThat(userUtil.getUserState(SERIAL, 0)).isEqualTo(AndroidUserState.STATE_RUNNING_UNLOCKED);
+    assertThat(userUtil.getUserState(SERIAL, 10)).isEqualTo(AndroidUserState.STATE_UNKNOWN);
   }
 
   @Test
@@ -215,9 +206,9 @@ public final class AndroidUserUtilTest {
         .thenReturn(dumpsysActivityOutputMultiUserReady)
         .thenReturn(dumpsysActivityOutputMultiUserUnknown);
 
-    assertThat(userUtil.isUserReady(SERIAL, 24, 11)).isFalse();
-    assertThat(userUtil.isUserReady(SERIAL, 24, 11)).isTrue();
-    assertThat(userUtil.isUserReady(SERIAL, 24, 11)).isFalse();
+    assertThat(userUtil.isUserReady(SERIAL, 11)).isFalse();
+    assertThat(userUtil.isUserReady(SERIAL, 11)).isTrue();
+    assertThat(userUtil.isUserReady(SERIAL, 11)).isFalse();
   }
 
   @Test
@@ -263,7 +254,7 @@ public final class AndroidUserUtilTest {
     mockListUser("0", "10");
     mockStartUserCommandOutput("am start-user 10", "Success: user started");
 
-    userUtil.startUser(SERIAL, 22, 10);
+    userUtil.startUser(SERIAL, 24, 10);
   }
 
   @Test
@@ -272,17 +263,9 @@ public final class AndroidUserUtilTest {
     mockStartUserCommandOutput("am start-user 10", "Error: couldn't create User.");
 
     assertThat(
-            assertThrows(MobileHarnessException.class, () -> userUtil.startUser(SERIAL, 22, 10))
+            assertThrows(MobileHarnessException.class, () -> userUtil.startUser(SERIAL, 24, 10))
                 .getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_START_USER_ERROR);
-  }
-
-  @Test
-  public void startUser_belowApi22() throws Exception {
-    assertThat(
-            assertThrows(MobileHarnessException.class, () -> userUtil.startUser(SERIAL, 16, 10))
-                .getErrorId())
-        .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT);
   }
 
   @Test
@@ -377,7 +360,7 @@ public final class AndroidUserUtilTest {
         .thenReturn(dumpsysActivityOutputMultiUserUnlocking)
         .thenReturn(dumpsysActivityOutputMultiUserReady);
 
-    userUtil.waitForUserReady(SERIAL, 24, 11);
+    userUtil.waitForUserReady(SERIAL, 11);
   }
 
   @Test
@@ -398,8 +381,7 @@ public final class AndroidUserUtilTest {
         .thenReturn(dumpsysActivityOutputMultiUserUnlocking);
 
     assertThat(
-            assertThrows(
-                    MobileHarnessException.class, () -> userUtil.waitForUserReady(SERIAL, 24, 11))
+            assertThrows(MobileHarnessException.class, () -> userUtil.waitForUserReady(SERIAL, 11))
                 .getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_WAIT_FOR_USER_NOT_READY);
   }
