@@ -45,8 +45,6 @@ import com.google.devtools.mobileharness.shared.util.time.Sleeper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Calendar;
-import java.util.Date;
 import java.util.Optional;
 import org.junit.Before;
 import org.junit.Rule;
@@ -911,53 +909,16 @@ public class AndroidSystemSettingUtilTest {
   }
 
   @Test
-  public void setSystemTime_api23() throws Exception {
-    Date now = new Date();
-    Instant nowInstant = now.toInstant();
-    when(adb.runShell(DEVICE_ID, AndroidSystemSettingUtil.ADB_SHELL_GET_TIME_ZONE_OFFSET))
-        .thenReturn("+7877", "+112", "+0810");
-    Calendar calendar = Calendar.getInstance(AndroidSystemSettingUtil.UTC_TIME_ZONE);
-    calendar.setTime(now);
-    calendar.add(Calendar.HOUR_OF_DAY, 8);
-    calendar.add(Calendar.MINUTE, 10);
+  public void setSystemTime() throws Exception {
+    Instant nowInstant = Instant.ofEpochSecond(1_700_000_000L);
     when(adb.runShell(
             DEVICE_ID,
             String.format(
                 AndroidSystemSettingUtil.ADB_SHELL_TEMPLATE_SET_SYSTEM_TIME,
-                "-s",
-                AndroidSystemSettingUtil.SET_SYSTEM_TIME_FORMAT.format(calendar.toInstant()))))
-        .thenReturn(AndroidSystemSettingUtil.SET_SYSTEM_TIME_RETURN_FORMAT.format(nowInstant));
-
-    // Wrong time zone offset format
-    assertThat(
-            assertThrows(
-                    MobileHarnessException.class,
-                    () -> settingUtil.setSystemTime(DEVICE_ID, /* sdkVersion= */ 23, nowInstant))
-                .getErrorId())
-        .isEqualTo(AndroidErrorId.ANDROID_SYSTEM_SETTING_GET_TIME_ZONE_OFFSET_ERROR);
-    assertThat(
-            assertThrows(
-                    MobileHarnessException.class,
-                    () -> settingUtil.setSystemTime(DEVICE_ID, /* sdkVersion= */ 23, nowInstant))
-                .getErrorId())
-        .isEqualTo(AndroidErrorId.ANDROID_SYSTEM_SETTING_GET_TIME_ZONE_OFFSET_ERROR);
-
-    settingUtil.setSystemTime(DEVICE_ID, /* sdkVersion= */ 23, nowInstant);
-  }
-
-  @Test
-  public void setSystemTime_api24() throws Exception {
-    Date now = new Date();
-    Instant nowInstant = now.toInstant();
-    when(adb.runShell(
-            DEVICE_ID,
-            String.format(
-                AndroidSystemSettingUtil.ADB_SHELL_TEMPLATE_SET_SYSTEM_TIME,
-                "",
                 AndroidSystemSettingUtil.SET_SYSTEM_TIME_FORMAT.format(nowInstant))))
         .thenReturn(AndroidSystemSettingUtil.SET_SYSTEM_TIME_RETURN_FORMAT.format(nowInstant));
 
-    settingUtil.setSystemTime(DEVICE_ID, /* sdkVersion= */ 24, nowInstant);
+    settingUtil.setSystemTime(DEVICE_ID, nowInstant);
   }
 
   private AndroidSettings.Spec mockLocationSettingsSpec(boolean enable, String value) {

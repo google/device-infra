@@ -1256,8 +1256,7 @@ public class AndroidDeviceSettingsDecorator extends LifecycleDecorator
         .alsoTo(logger)
         .log("Attempting to manually synchronize clocks for the device and host");
     try {
-      int sdkVersion = getDeviceSdkVersion();
-      androidSystemSettingUtil.setSystemTimeToHost(deviceId, sdkVersion);
+      androidSystemSettingUtil.setSystemTimeToHost(deviceId);
       if (!androidSystemSettingUtil.checkSystemTime(deviceId, HOST_DEVICE_MAX_OFFSET)) {
         throw new MobileHarnessException(
             AndroidErrorId.ANDROID_DEVICE_SETTINGS_DECORATOR_SYNC_DEVICE_SYSTEM_TIME_ERROR,

@@ -46,13 +46,12 @@ import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.util.Calendar;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.annotation.Nullable;
@@ -115,9 +114,6 @@ public class AndroidSystemSettingUtil {
    */
   @VisibleForTesting static final String ADB_SHELL_GET_SECONDS_UTC = "date '+%s'";
 
-  /** ADB shell command for getting the time zone offset. */
-  @VisibleForTesting static final String ADB_SHELL_GET_TIME_ZONE_OFFSET = "date '+%z'";
-
   /** ADB shell svc power command arg for keeping the device stay awake. */
   @VisibleForTesting static final String ADB_SHELL_SVC_KEEP_AWAKE_ARGS = "stayon true";
 
@@ -159,7 +155,7 @@ public class AndroidSystemSettingUtil {
    * is 'MMDDhhmm[[CC]YY][.ss]'. For example, if you want to set system time 1999.07.09 15:22:22,
    * you have to fill the string 070915221999.22
    */
-  @VisibleForTesting static final String ADB_SHELL_TEMPLATE_SET_SYSTEM_TIME = "date -u %s %s";
+  @VisibleForTesting static final String ADB_SHELL_TEMPLATE_SET_SYSTEM_TIME = "date -u %s";
 
   private static final String ANDROID_CONTENT_PROVIDER_PARTNER_SETTING =
       "content://com.google.settings/partner";
@@ -208,10 +204,6 @@ public class AndroidSystemSettingUtil {
   @VisibleForTesting static final String LEGACY_STORAGE_KEY_NAME = "android:legacy_storage";
 
   private static final String LEGACY_STORAGE_OUTPUT_PATTERN = "LEGACY_STORAGE:\\s(?<MODE>\\w+)";
-
-  /** The pattern of time zone offset for the device. */
-  private static final Pattern PATTERN_TIME_ZONE_OFFSET =
-      Pattern.compile("^(\\+|-)((?:[0-1]\\d)|(?:2[0-3]))([0-5]\\d)$");
 
   /** List of candidate sysfs paths for battery cycle count. */
   @VisibleForTesting
@@ -285,18 +277,15 @@ public class AndroidSystemSettingUtil {
           "(?s).*\\bPermission Denial: not allowed to send broadcast \\b(.*)\\b from pid=[0-9]*"
               + ", uid=[0-9]*");
 
-  /** UTC time zone. */
-  @VisibleForTesting static final TimeZone UTC_TIME_ZONE = TimeZone.getTimeZone("UTC");
-
   /** Date format of set system time. Using UTC time zone. */
   @VisibleForTesting
   static final DateTimeFormatter SET_SYSTEM_TIME_FORMAT =
-      DateTimeFormatter.ofPattern("MMddHHmmyyyy.ss").withZone(UTC_TIME_ZONE.toZoneId());
+      DateTimeFormatter.ofPattern("MMddHHmmyyyy.ss").withZone(ZoneOffset.UTC);
 
   /** Date format of the return string after set system time. Using UTC time zone. */
   @VisibleForTesting
   static final DateTimeFormatter SET_SYSTEM_TIME_RETURN_FORMAT =
-      DateTimeFormatter.ofPattern("EEE MMM d HH:mm:ss z yyyy").withZone(UTC_TIME_ZONE.toZoneId());
+      DateTimeFormatter.ofPattern("EEE MMM d HH:mm:ss z yyyy").withZone(ZoneOffset.UTC);
 
   /** {@code Adb} for running shell command on device. */
   private final Adb adb;
@@ -1745,46 +1734,30 @@ public class AndroidSystemSettingUtil {
 
   /**
    * Sets the device system time by coordinated universal time (UTC) to host system's time. It's
-   * accurate to the second. This method only works with SDK version >= 10 and rooted device.
+   * accurate to the second. This method only works on rooted devices.
    *
    * @param serial serial number of the device
-   * @param sdkVersion SDK version of device
    */
-  public void setSystemTimeToHost(String serial, int sdkVersion)
+  public void setSystemTimeToHost(String serial)
       throws MobileHarnessException, InterruptedException {
-    setSystemTime(serial, sdkVersion, clock.instant());
+    setSystemTime(serial, clock.instant());
   }
 
   /**
    * Sets the device system time by coordinated universal time (UTC). It's accurate to the second.
-   * This method only works with SDK version >= 10 and rooted device.
+   * This method only works on rooted devices.
    *
    * @param serial serial number of the device
-   * @param sdkVersion SDK version of device
    * @param systemTime the time that will be set to the device system time by UTC, regardless of the
    *     time zone of the device
    */
-  public void setSystemTime(String serial, int sdkVersion, Instant systemTime)
+  public void setSystemTime(String serial, Instant systemTime)
       throws MobileHarnessException, InterruptedException {
-    // For API < 24, date usage as:
-    // usage: date [-u] [-r FILE] [-d DATE] [+DISPLAY_FORMAT] [-s SET_FORMAT] [SET]
-    // And we need to convert the pass-in UTC time to match the timezone set on device.
-    //
-    // For API >= 24, date usage as:
-    // usage: date [-u] [-r FILE] [-d DATE] [+DISPLAY_FORMAT] [-D SET_FORMAT] [SET]
-    // The adb shell converts pass-in UTC time to match the time zone set on device automatically.
     String newSystemTimeString;
-    String setSystemTimeArg = sdkVersion < AndroidVersion.NOUGAT.getStartSdkVersion() ? "-s" : "";
-    String systemTimeString =
-        sdkVersion < AndroidVersion.NOUGAT.getStartSdkVersion()
-            ? convertTimeBasedOnDeviceTimeZoneOffset(serial, systemTime)
-            : SET_SYSTEM_TIME_FORMAT.format(systemTime);
+    String systemTimeString = SET_SYSTEM_TIME_FORMAT.format(systemTime);
     try {
       newSystemTimeString =
-          adb.runShell(
-              serial,
-              String.format(
-                  ADB_SHELL_TEMPLATE_SET_SYSTEM_TIME, setSystemTimeArg, systemTimeString));
+          adb.runShell(serial, String.format(ADB_SHELL_TEMPLATE_SET_SYSTEM_TIME, systemTimeString));
       logger.atInfo().log(
           "Command output for setting system time [%s] on device %s: [%s]",
           systemTimeString, serial, newSystemTimeString);
@@ -1802,14 +1775,7 @@ public class AndroidSystemSettingUtil {
           SET_SYSTEM_TIME_RETURN_FORMAT.parse(newSystemTimeString, Instant::from);
       long newSystemTimeInSec = newSystemTime.getEpochSecond();
       long systemTimeInSec = systemTime.getEpochSecond();
-      boolean failed;
-      if (sdkVersion < AndroidVersion.NOUGAT.getStartSdkVersion()) {
-        // It could have minor diff on devices sdk < 24
-        failed = Math.abs(systemTimeInSec - newSystemTimeInSec) > 2;
-      } else {
-        failed = newSystemTimeInSec != systemTimeInSec;
-      }
-      if (failed) {
+      if (newSystemTimeInSec != systemTimeInSec) {
         throw new MobileHarnessException(
             AndroidErrorId.ANDROID_SYSTEM_SETTING_SET_SYSTEM_TIME_ERROR,
             String.format(
@@ -1842,37 +1808,6 @@ public class AndroidSystemSettingUtil {
     }
     throw new MobileHarnessException(
         AndroidErrorId.ANDROID_SYSTEM_SETTING_BATTERY_STATE_CMD_ERROR, errMsgPrefix + errMsg);
-  }
-
-  private String convertTimeBasedOnDeviceTimeZoneOffset(String serial, Instant systemTime)
-      throws MobileHarnessException, InterruptedException {
-    String timeZoneOffsetString = "";
-    Exception exception = null;
-    try {
-      timeZoneOffsetString = adb.runShell(serial, ADB_SHELL_GET_TIME_ZONE_OFFSET);
-    } catch (MobileHarnessException e) {
-      exception = e;
-    }
-    //  The format of time zone offset of the Android device is such as "+hhmm" or "-hhmm".
-    Matcher matcher = PATTERN_TIME_ZONE_OFFSET.matcher(timeZoneOffsetString);
-    if (exception != null || !matcher.find()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_SYSTEM_SETTING_GET_TIME_ZONE_OFFSET_ERROR,
-          String.format(
-              "Failed to get time zone offset for device %s:%n%s",
-              serial, exception == null ? timeZoneOffsetString : exception.getMessage()),
-          exception);
-    }
-    int timeZoneOffsetSign = matcher.group(1).equals("+") ? 1 : -1;
-    int timeZoneOffsetHour = timeZoneOffsetSign;
-    int timeZoneOffsetMinute = timeZoneOffsetSign;
-    timeZoneOffsetHour *= Integer.parseInt(matcher.group(2));
-    timeZoneOffsetMinute *= Integer.parseInt(matcher.group(3));
-    Calendar calendar = Calendar.getInstance(UTC_TIME_ZONE);
-    calendar.setTimeInMillis(systemTime.toEpochMilli());
-    calendar.add(Calendar.HOUR_OF_DAY, timeZoneOffsetHour);
-    calendar.add(Calendar.MINUTE, timeZoneOffsetMinute);
-    return SET_SYSTEM_TIME_FORMAT.format(calendar.getTime().toInstant());
   }
 
   private void disableScreenLockViaSqlite(String serial)

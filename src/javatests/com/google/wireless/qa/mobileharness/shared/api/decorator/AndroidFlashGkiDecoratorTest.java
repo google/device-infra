@@ -83,7 +83,6 @@ public final class AndroidFlashGkiDecoratorTest {
   private static final String TEST_DEVICE_ID = "123456789ABC";
   private static final String TEST_REMOTE_PROXY_DEVICE_ID = "localhost:12345";
   private static final String TEST_REMOTE_PROXY_FASTBOOT_SERIAL = "tcp:127.0.0.1:54321";
-  private static final int TEST_SDK_VERSION = 30;
 
   private AndroidFlashGkiDecorator decorator;
 
@@ -131,7 +130,6 @@ public final class AndroidFlashGkiDecoratorTest {
     when(mockQuotaManager.acquire(any(), anyInt())).thenReturn(mockQuotaLease);
     when(mockAndroidSystemStateUtil.becomeRoot(any())).thenReturn(true);
     when(mockAndroidSystemStateUtil.isOnline(any())).thenReturn(true);
-    when(mockAndroidSystemSettingUtil.getDeviceSdkVersion(any())).thenReturn(TEST_SDK_VERSION);
 
     decorator =
         new AndroidFlashGkiDecorator(
@@ -218,9 +216,7 @@ public final class AndroidFlashGkiDecoratorTest {
             eq(false));
     inOrder.verify(mockFastboot).reboot(TEST_DEVICE_ID);
     inOrder.verify(mockAndroidSystemStateUtil).becomeRoot(TEST_DEVICE_ID);
-    inOrder
-        .verify(mockAndroidSystemSettingUtil)
-        .setSystemTimeToHost(TEST_DEVICE_ID, TEST_SDK_VERSION);
+    inOrder.verify(mockAndroidSystemSettingUtil).setSystemTimeToHost(TEST_DEVICE_ID);
     inOrder.verify(mockAndroidSystemStateUtil).becomeRoot(TEST_DEVICE_ID);
   }
 
@@ -332,9 +328,7 @@ public final class AndroidFlashGkiDecoratorTest {
             eq(false));
     inOrder.verify(mockFastboot).reboot(TEST_DEVICE_ID);
     inOrder.verify(mockAndroidSystemStateUtil).becomeRoot(TEST_DEVICE_ID);
-    inOrder
-        .verify(mockAndroidSystemSettingUtil)
-        .setSystemTimeToHost(TEST_DEVICE_ID, TEST_SDK_VERSION);
+    inOrder.verify(mockAndroidSystemSettingUtil).setSystemTimeToHost(TEST_DEVICE_ID);
     inOrder.verify(mockAndroidSystemStateUtil).becomeRoot(TEST_DEVICE_ID);
   }
 

@@ -745,8 +745,7 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
         fastboot.reboot(fastbootSerial);
         initializeDevice(device, testInfo);
         if (androidSystemStateUtil.becomeRoot(deviceId)) {
-          androidSystemSettingUtil.setSystemTimeToHost(
-              deviceId, androidSystemSettingUtil.getDeviceSdkVersion(deviceId));
+          androidSystemSettingUtil.setSystemTimeToHost(deviceId);
         }
         // postBootSetup
         androidSystemStateUtil.becomeRoot(deviceId);
