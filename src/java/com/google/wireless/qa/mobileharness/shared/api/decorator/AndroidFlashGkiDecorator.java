@@ -16,7 +16,10 @@
 
 package com.google.wireless.qa.mobileharness.shared.api.decorator;
 
+import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Strings.isNullOrEmpty;
+import static com.google.common.base.Strings.nullToEmpty;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.stream.Collectors.toCollection;
 
 import com.google.auto.value.AutoValue;
@@ -63,18 +66,29 @@ import com.google.wireless.qa.mobileharness.shared.model.job.TestInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.in.spec.SpecConfigable;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidFlashGkiDecoratorSpec;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
 
@@ -130,9 +144,20 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
     }
   }
 
+  private static final class PathContainmentException extends MobileHarnessException {
+    private PathContainmentException(String message) {
+      super(AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND, message);
+    }
+
+    private PathContainmentException(String message, Throwable cause) {
+      super(AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND, message, cause);
+    }
+  }
+
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   private static final String AVBTOOL = "bin/avbtool";
+  private static final String AVB_OPENSSL = "bin/avb_openssl";
   private static final String MKBOOTIMG = "bin/mkbootimg";
   // Wait time for device state to stabilize in millisecond
   private static final Duration STATE_STABILIZATION_WAIT_TIME = Duration.ofSeconds(10);
@@ -152,6 +177,7 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
   private final ApkInstaller apkInstaller;
   private final QuotaManager quotaManager;
   private final DeviceCache deviceCache;
+  private final Set<Path> extractedZipDirs = new HashSet<>();
 
   private ArrayList<String> flashOptions = new ArrayList<>();
 
@@ -222,6 +248,7 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
   @Override
   protected SetupResult setUp(SetupContext context)
       throws MobileHarnessException, InterruptedException {
+    extractedZipDirs.clear();
     TestInfo testInfo = context.testInfo();
     Device device = getDevice();
     String deviceId = device.getDeviceId();
@@ -324,16 +351,22 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
     mkbootimg.setExecutable(true, false);
     gkiBootImage =
         new File(localFileUtil.createTempFile(tmpDir.toPath(), "boot", ".img").toString());
-    String cmd =
-        String.format(
-            "%s --kernel %s --header_version %d --base 0x00000000 "
-                + "--pagesize 4096 --ramdisk %s -o %s",
+    CommandResult unusedResult =
+        executeHostCommand(
+            testInfo,
             mkbootimg.getPath(),
+            "--kernel",
             kernelImagePath,
-            spec.getBootHeaderVersion(),
+            "--header_version",
+            String.valueOf(spec.getBootHeaderVersion()),
+            "--base",
+            "0x00000000",
+            "--pagesize",
+            "4096",
+            "--ramdisk",
             ramdiskImagePath,
+            "-o",
             gkiBootImage.getPath());
-    CommandResult unusedResult = executeHostCommand(testInfo, cmd);
     long gkiBootImageSize = localFileUtil.getFileSize(gkiBootImage.toPath());
     testInfo.log().atInfo().alsoTo(logger).log("The GKI boot.img is of size %d", gkiBootImageSize);
 
@@ -359,8 +392,7 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
           AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND,
           "otatools_zip is not provided. Can not add hash footer to GKI boot.img.");
     }
-    File avbtool = getRequestedFile(testInfo, AVBTOOL, Path.of(otatoolsZipPath).toFile());
-    avbtool.setExecutable(true, false);
+    File avbtool = extractAvbtool(testInfo, Path.of(otatoolsZipPath).toFile());
     File bootImgKey =
         getRequestedFile(testInfo, spec.getBootImageKeyPath(), Path.of(otatoolsZipPath).toFile());
 
@@ -385,26 +417,48 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
       }
     }
 
-    String command = String.format("du -b %s", gkiBootImage.getPath());
-    CommandResult unusedCmdResult = executeHostCommand(testInfo, command);
-    String partitionSize = Splitter.on(STRING_PATTERN).splitToList(unusedCmdResult.stdout()).get(0);
+    CommandResult duResult = executeHostCommand(testInfo, "du", "-bL", gkiBootImage.getPath());
+    String partitionSize = Splitter.on(STRING_PATTERN).splitToList(duResult.stdout()).get(0);
     testInfo.log().atInfo().alsoTo(logger).log("Boot image partition size: %s", partitionSize);
-    String cmd =
-        String.format(
-            "%s add_hash_footer --image %s --partition_size %s "
-                + "--algorithm %s "
-                + "--key %s "
-                + "--partition_name boot "
-                + "--prop com.android.build.boot.os_version:%s "
-                + "--prop com.android.build.boot.security_patch:%s",
+    CommandResult unusedCmdResult =
+        executeHostCommand(
+            testInfo,
             avbtool.getPath(),
+            "add_hash_footer",
+            "--image",
             gkiBootImage.getPath(),
+            "--partition_size",
             partitionSize,
+            "--algorithm",
             spec.getBootImageAlgorithm(),
+            "--key",
             bootImgKey.getPath(),
-            androidVersion,
-            securityPatchLevel);
-    CommandResult unusedCmdResult2 = executeHostCommand(testInfo, cmd);
+            "--partition_name",
+            "boot",
+            "--prop",
+            "com.android.build.boot.os_version:" + androidVersion,
+            "--prop",
+            "com.android.build.boot.security_patch:" + securityPatchLevel);
+  }
+
+  @VisibleForTesting
+  File extractAvbtool(TestInfo testInfo, File otaToolsZip)
+      throws MobileHarnessException, InterruptedException {
+    File avbtool = getRequestedFile(testInfo, AVBTOOL, otaToolsZip);
+    avbtool.setExecutable(/* executable= */ true, /* ownerOnly= */ false);
+    try {
+      File avbOpenssl = getRequestedFile(testInfo, AVB_OPENSSL, otaToolsZip);
+      avbOpenssl.setExecutable(/* executable= */ true, /* ownerOnly= */ false);
+    } catch (PathContainmentException e) {
+      throw e;
+    } catch (MobileHarnessException e) {
+      testInfo
+          .log()
+          .atWarning()
+          .alsoTo(logger)
+          .log("Could not get %s from %s: %s", AVB_OPENSSL, otaToolsZip.getName(), e.getMessage());
+    }
+    return avbtool;
   }
 
   private void validateKernelVersion(
@@ -923,49 +977,33 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
     sleeper.sleep(Duration.ofSeconds(10));
   }
 
-  private File getRequestedFile(TestInfo testInfo, String requestedFileName, File sourceFile)
+  @VisibleForTesting
+  File getRequestedFile(TestInfo testInfo, String requestedFileName, File sourceFile)
       throws MobileHarnessException, InterruptedException {
-    Path requestedFilePath = null;
-    String baseFileName = new File(requestedFileName).getName();
+    Path requestedFilePath;
 
     if (sourceFile.getName().toLowerCase(Locale.ROOT).endsWith(".zip")) {
-      Path tmpDirPath = Path.of(testInfo.getTmpFileDir());
-      Path destDirPath = tmpDirPath.resolve(sourceFile.getName() + "_zip");
-      localFileUtil.prepareDir(destDirPath);
-      localFileUtil.unzipFile(sourceFile.toPath(), destDirPath);
-      requestedFilePath = destDirPath.resolve(requestedFileName);
+      Path normalizedSourceFile = sourceFile.toPath().toAbsolutePath().normalize();
+      Path destDirPath = getZipExtractDir(testInfo, sourceFile);
+      requestedFilePath = resolveContainedPath(destDirPath, requestedFileName, sourceFile);
+      if (!extractedZipDirs.contains(destDirPath)) {
+        localFileUtil.prepareDir(destDirPath);
+        localFileUtil.unzipFile(normalizedSourceFile, destDirPath);
+        extractedZipDirs.add(destDirPath);
+      }
+      validatePathWithinBaseDir(destDirPath, requestedFilePath, sourceFile);
       if (!localFileUtil.isFileExist(requestedFilePath)) {
-        // Search for the file with basename regex within the zip archive.
-        Pattern pattern = Pattern.compile(baseFileName);
-        List<File> foundFiles =
-            localFileUtil.listFiles(
-                sourceFile.getPath(),
-                /* recursively= */ true,
-                file -> pattern.matcher(file.getName()).matches());
-        if (foundFiles.isEmpty()) {
-          throw new MobileHarnessException(
-              AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND,
-              String.format(
-                  "Could not find any file matching regex '%s' within zip archive '%s'",
-                  baseFileName, sourceFile.getPath()));
-        }
-        requestedFilePath = foundFiles.get(0).toPath();
+        requestedFilePath =
+            findMatchingFileInDir(destDirPath, requestedFileName, "zip archive", sourceFile);
       }
     } else if (localFileUtil.isDirExist(sourceFile.getPath())) {
-      Pattern pattern = Pattern.compile(baseFileName);
-      List<File> foundFiles =
-          localFileUtil.listFiles(
-              sourceFile.getPath(),
-              /* recursively= */ true,
-              file -> pattern.matcher(file.getName()).matches());
-      if (foundFiles.isEmpty()) {
-        throw new MobileHarnessException(
-            AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND,
-            String.format(
-                "Could not find any file matching regex '%s' within directory '%s'",
-                baseFileName, sourceFile.getPath()));
+      Path exactPath = resolveContainedPath(sourceFile.toPath(), requestedFileName, sourceFile);
+      if (localFileUtil.isFileExist(exactPath)) {
+        requestedFilePath = exactPath;
+      } else {
+        requestedFilePath =
+            findMatchingFileInDir(sourceFile.toPath(), requestedFileName, "directory", sourceFile);
       }
-      requestedFilePath = foundFiles.get(0).toPath();
     } else {
       requestedFilePath = sourceFile.toPath();
     }
@@ -979,9 +1017,194 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
     return requestedFilePath.toFile();
   }
 
-  private CommandResult executeHostCommand(TestInfo testInfo, final String commandString)
+  private static Path getZipExtractDir(TestInfo testInfo, File sourceFile)
+      throws MobileHarnessException {
+    String normalizedSourcePath = sourceFile.toPath().toAbsolutePath().normalize().toString();
+    byte[] digest;
+    try {
+      digest = MessageDigest.getInstance("SHA-256").digest(normalizedSourcePath.getBytes(UTF_8));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 algorithm is not available", e);
+    }
+    String hashPrefix = HexFormat.of().formatHex(digest, /* fromIndex= */ 0, /* toIndex= */ 8);
+    return Path.of(testInfo.getTmpFileDir())
+        .resolve(sourceFile.getName() + "_" + hashPrefix + "_zip");
+  }
+
+  private static void validateRequestedFileName(String requestedFileName, File sourceFile)
+      throws MobileHarnessException {
+    if (isNullOrEmpty(requestedFileName)
+        || requestedFileName.trim().isEmpty()
+        || requestedFileName.startsWith("/")
+        || requestedFileName.startsWith("\\")) {
+      throw new PathContainmentException(
+          String.format(
+              "Invalid requested file name '%s' for source '%s'.",
+              requestedFileName, sourceFile.getPath()));
+    }
+    try {
+      Path requestedPath = Path.of(requestedFileName);
+      if (requestedPath.isAbsolute()) {
+        throw new PathContainmentException(
+            String.format(
+                "Invalid requested file name '%s' for source '%s'.",
+                requestedFileName, sourceFile.getPath()));
+      }
+      for (Path segment : requestedPath) {
+        String segmentName = segment.toString();
+        if (segmentName.equals(".") || segmentName.equals("..")) {
+          throw new PathContainmentException(
+              String.format(
+                  "Invalid requested file name '%s' for source '%s'.",
+                  requestedFileName, sourceFile.getPath()));
+        }
+      }
+    } catch (InvalidPathException e) {
+      throw new PathContainmentException(
+          String.format(
+              "Invalid requested file name '%s' for source '%s'.",
+              requestedFileName, sourceFile.getPath()),
+          e);
+    }
+  }
+
+  private static Path resolveContainedPath(Path baseDir, String requestedFileName, File sourceFile)
+      throws MobileHarnessException {
+    validateRequestedFileName(requestedFileName, sourceFile);
+    Path candidate = baseDir.resolve(requestedFileName);
+    validatePathWithinBaseDir(baseDir, candidate, sourceFile);
+    return candidate.normalize();
+  }
+
+  private static void validatePathWithinBaseDir(Path baseDir, Path candidate, File sourceFile)
+      throws MobileHarnessException {
+    Path normalizedBaseDir = baseDir.toAbsolutePath().normalize();
+    Path normalizedCandidate = candidate.toAbsolutePath().normalize();
+    if (!normalizedCandidate.startsWith(normalizedBaseDir)
+        || normalizedCandidate.equals(normalizedBaseDir)) {
+      throw new PathContainmentException(
+          String.format(
+              "Requested file '%s' escapes base directory '%s' for source '%s'.",
+              candidate, normalizedBaseDir, sourceFile.getPath()));
+    }
+    if (Files.exists(baseDir, LinkOption.NOFOLLOW_LINKS)) {
+      try {
+        Path realBaseDir = baseDir.toRealPath();
+        Path current = normalizedBaseDir;
+        for (Path segment : normalizedBaseDir.relativize(normalizedCandidate)) {
+          current = current.resolve(segment);
+          if (Files.isSymbolicLink(current)) {
+            Path realCurrent = current.toRealPath();
+            if (!realCurrent.startsWith(realBaseDir)) {
+              throw new PathContainmentException(
+                  String.format(
+                      "Requested file '%s' traverses symbolic link '%s' outside base directory"
+                          + " '%s' for source '%s'.",
+                      candidate, current, realBaseDir, sourceFile.getPath()));
+            }
+          }
+        }
+        if (Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+          Path realCandidate = candidate.toRealPath();
+          if (!realCandidate.startsWith(realBaseDir) || realCandidate.equals(realBaseDir)) {
+            throw new PathContainmentException(
+                String.format(
+                    "Requested file '%s' resolves outside base directory '%s' for source '%s'.",
+                    candidate, realBaseDir, sourceFile.getPath()));
+          }
+        }
+      } catch (PathContainmentException e) {
+        throw e;
+      } catch (IOException e) {
+        throw new PathContainmentException(
+            String.format(
+                "Failed to resolve real path for '%s' within base directory '%s' for source"
+                    + " '%s'.",
+                candidate, baseDir, sourceFile.getPath()),
+            e);
+      }
+    }
+  }
+
+  private Path findMatchingFileInDir(
+      Path searchDir, String requestedFileName, String sourceType, File sourceFile)
+      throws MobileHarnessException {
+    validateRequestedFileName(requestedFileName, sourceFile);
+    boolean matchRelativePath = requestedFileName.contains("/");
+    String patternString =
+        matchRelativePath ? requestedFileName : new File(requestedFileName).getName();
+    Pattern pattern;
+    try {
+      pattern = Pattern.compile(patternString);
+    } catch (PatternSyntaxException e) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND,
+          String.format(
+              "Invalid regex pattern '%s' when searching %s '%s'.",
+              patternString, sourceType, sourceFile.getPath()),
+          e);
+    }
+    Path effectiveSearchDir = searchDir;
+    if (Files.isSymbolicLink(searchDir)) {
+      try {
+        effectiveSearchDir = searchDir.toRealPath();
+      } catch (IOException e) {
+        throw new PathContainmentException(
+            String.format(
+                "Failed to resolve symbolic link search directory '%s' for source '%s'.",
+                searchDir, sourceFile.getPath()),
+            e);
+      }
+    }
+    Path normalizedSearchDir = effectiveSearchDir.toAbsolutePath().normalize();
+    List<Path> foundPaths =
+        localFileUtil.listFilePaths(
+            effectiveSearchDir,
+            /* recursively= */ true,
+            path -> {
+              Path normalizedFile = path.toAbsolutePath().normalize();
+              if (!normalizedFile.startsWith(normalizedSearchDir)) {
+                return false;
+              }
+              String candidate =
+                  matchRelativePath
+                      ? normalizedSearchDir
+                          .relativize(normalizedFile)
+                          .toString()
+                          .replace(File.separatorChar, '/')
+                      : Optional.ofNullable(path.getFileName()).map(Path::toString).orElse("");
+              return pattern.matcher(candidate).matches();
+            });
+    if (foundPaths.isEmpty()) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND,
+          String.format(
+              "Could not find any file matching regex '%s' within %s '%s'",
+              patternString, sourceType, sourceFile.getPath()));
+    }
+    ImmutableList<Path> sortedPaths =
+        foundPaths.stream()
+            .sorted(
+                Comparator.comparing(p ->
+                    normalizedSearchDir
+                        .relativize(p.toAbsolutePath().normalize())
+                        .toString()
+                        .replace(File.separatorChar, '/')))
+            .collect(ImmutableList.toImmutableList());
+    for (Path foundPath : sortedPaths) {
+      validatePathWithinBaseDir(effectiveSearchDir, foundPath, sourceFile);
+    }
+    return sortedPaths.get(0);
+  }
+
+  @VisibleForTesting
+  CommandResult executeHostCommand(TestInfo testInfo, String executable, String... args)
       throws MobileHarnessException, InterruptedException {
-    Command command = Command.of(commandString.split("\\s+")).timeout(Duration.ofMinutes(5));
+    checkArgument(!isNullOrEmpty(executable), "executable must not be empty");
+    ImmutableList<String> commandArgs =
+        ImmutableList.<String>builder().add(executable).add(args).build();
+    String commandString = String.join(" ", commandArgs);
+    Command command = Command.of(commandArgs).timeout(Duration.ofMinutes(5)).redirectStderr(false);
     try {
       CommandResult result = commandExecutor.exec(command);
       testInfo
@@ -990,7 +1213,7 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
           .alsoTo(logger)
           .log(
               "Command %s finished successfully, stdout = [%s].",
-              commandString, result.stdout().trim());
+              commandString, nullToEmpty(result.stdout()).trim());
       return result;
     } catch (CommandFailureException e) {
       CommandResult result = e.result();
@@ -998,7 +1221,14 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
           AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_EXECUTE_HOST_COMMAND_ERROR,
           String.format(
               "Command %s failed, stdout = [%s], stderr = [%s].",
-              commandString, result.stdout().trim(), result.stderr().trim()),
+              commandString,
+              nullToEmpty(result.stdout()).trim(),
+              nullToEmpty(result.stderr()).trim()),
+          e);
+    } catch (CommandException e) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_EXECUTE_HOST_COMMAND_ERROR,
+          String.format("Command %s failed.", commandString),
           e);
     }
   }
