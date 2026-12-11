@@ -101,6 +101,7 @@
     border-top: var(--dialog-footer-border-top, 1px solid #e2e8f0);
 
     mat-dialog-actions {
+      min-height: var(--dialog-footer-actions-min-height, 52px);
       padding: 0;
       gap: 0.75rem;
     }

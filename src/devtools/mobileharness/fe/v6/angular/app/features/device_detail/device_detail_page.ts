@@ -126,6 +126,8 @@ export class DeviceDetailPage implements OnInit, OnDestroy {
    * Subject to trigger a refresh of the overview/main page data.
    */
   private readonly overviewRefresh$ = new Subject<void>();
+  /** Subject to load the overview/main page data again, without notice. */
+  private readonly overviewReload$ = new Subject<void>();
   private refreshSnackBarRef?: MatSnackBarRef<unknown>;
 
   /** Subject to trigger a refresh of the Test History tab data. */
@@ -145,6 +147,15 @@ export class DeviceDetailPage implements OnInit, OnDestroy {
     }
     // Always refresh the overview tab, so that the device status is up to date.
     this.overviewRefresh$.next();
+  }
+
+  /**
+   * Loads the device again after an action changed it. Unlike a refresh that
+   * the user asks for, it shows no messages of its own: the action tells the
+   * user what happened.
+   */
+  reloadDevice(): void {
+    this.overviewReload$.next();
   }
 
   activeTab = signal<DeviceDetailTab>('overview');
@@ -260,6 +271,9 @@ export class DeviceDetailPage implements OnInit, OnDestroy {
           of({id, hostName, universe, isRefresh: false}),
           this.overviewRefresh$.pipe(
             map(() => ({id, hostName, universe, isRefresh: true})),
+          ),
+          this.overviewReload$.pipe(
+            map(() => ({id, hostName, universe, isRefresh: false})),
           ),
         ),
     ),
