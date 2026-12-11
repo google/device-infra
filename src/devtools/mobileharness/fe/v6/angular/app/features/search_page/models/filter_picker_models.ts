@@ -96,6 +96,14 @@ export interface ValuePickerConfig {
   needsName?: boolean;
   namePlaceholder?: string;
   valPlaceholder?: string;
+  /**
+   * List values that can't be combined with others, shown below the rest after
+   * a divider. Checking one unchecks the others, and checking another value
+   * unchecks it.
+   */
+  exclusiveValues?: readonly string[];
+  /** Text in the divider above `exclusiveValues`, explaining them. */
+  exclusiveLabel?: string;
 }
 
 /** Active reactive state values for ValuePicker. */

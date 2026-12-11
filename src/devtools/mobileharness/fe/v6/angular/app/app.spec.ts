@@ -715,6 +715,48 @@ describe('App Component', () => {
       expect(component.showContent).toBeTrue();
     });
 
+    it('should set showContent=true for a route that opts in with data', () => {
+      const router = TestBed.inject(Router);
+      component.isFakeData = false;
+      component.showContent = false;
+      spyOnProperty(router, 'routerState', 'get').and.returnValue({
+        snapshot: {
+          root: {
+            firstChild: {
+              firstChild: null,
+              routeConfig: {path: 'extension-page'},
+              params: {},
+              data: {'showContent': true},
+            },
+          },
+        },
+      } as unknown as Router['routerState']);
+
+      component.updateShowContent();
+      expect(component.showContent).toBeTrue();
+    });
+
+    it('should set showContent=false for an unlisted route without the data flag', () => {
+      const router = TestBed.inject(Router);
+      component.isFakeData = false;
+      component.showContent = true;
+      spyOnProperty(router, 'routerState', 'get').and.returnValue({
+        snapshot: {
+          root: {
+            firstChild: {
+              firstChild: null,
+              routeConfig: {path: 'extension-page'},
+              params: {},
+              data: {},
+            },
+          },
+        },
+      } as unknown as Router['routerState']);
+
+      component.updateShowContent();
+      expect(component.showContent).toBeFalse();
+    });
+
     it('should set showContent=true when route path is summary', () => {
       const router = TestBed.inject(Router);
       component.isFakeData = false;
