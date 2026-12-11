@@ -16,6 +16,7 @@ import {
   CONFIG_SERVICE,
   ConfigService,
 } from '../../../../../core/services/config/config_service';
+import {EnvUniverseService} from '../../../../../core/services/env_universe_service';
 import {FeatureEnablementService} from '../../../../../core/services/feature_enablement_service';
 import {ClipboardService} from '../../../../../shared/services/clipboard_service';
 import {SnackBarService} from '../../../../../shared/services/snackbar_service';
@@ -366,6 +367,59 @@ describe('FleetSearchResultsComponent', () => {
 
       infoIcons[0].nativeElement.click();
       expect(mockStore.toggleSort).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Fixed Column Widths', () => {
+    /**
+     * Re-creates the component under a spied `isAts()`, which it reads once at
+     * construction, with a column that has a fixed width in the ATS build
+     * (SIM State) and one that has none (Version).
+     */
+    function renderColumns(isAts: boolean) {
+      spyOn(TestBed.inject(EnvUniverseService), 'isAts').and.returnValue(isAts);
+      fixture = TestBed.createComponent(FleetSearchResultsComponent);
+      mockStore.displayColumns.set([
+        {key: 'dimension::sim_state', displayName: 'SIM State'},
+        {key: 'device_field::version', displayName: 'Version'},
+      ]);
+      mockStore.rows.set([
+        {
+          id: 'dev-1',
+          cells: [{text: {value: 'absent,absent'}}, {text: {value: '16'}}],
+        },
+      ]);
+      fixture.detectChanges();
+    }
+
+    /** Computed min-width and max-width of the cell matching `selector`. */
+    function minAndMaxWidth(selector: string): string[] {
+      const style = getComputedStyle(
+        fixture.debugElement.query(By.css(selector)).nativeElement,
+      );
+      return [style.minWidth, style.maxWidth];
+    }
+
+    it('fixes the width of a commonly used column in the ATS build', () => {
+      renderColumns(true);
+
+      expect(fixture.nativeElement.classList.contains('ats-env')).toBeTrue();
+      for (const cell of ['th', 'td']) {
+        const simState = minAndMaxWidth(`${cell}.col-dimension--sim_state`);
+        expect(simState).toEqual(['160px', '160px']);
+        const version = minAndMaxWidth(`${cell}.col-device_field--version`);
+        expect(version).toEqual(['120px', '320px']);
+      }
+    });
+
+    it('keeps the default widths outside the ATS build', () => {
+      renderColumns(false);
+
+      expect(fixture.nativeElement.classList.contains('ats-env')).toBeFalse();
+      for (const cell of ['th', 'td']) {
+        const simState = minAndMaxWidth(`${cell}.col-dimension--sim_state`);
+        expect(simState).toEqual(['120px', '320px']);
+      }
     });
   });
 

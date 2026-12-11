@@ -1,6 +1,7 @@
 @use '@angular/material' as mat;
 @use '../../../../../shared/styles/bulk_config_menu';
 @use '../../../../../shared/styles/common';
+@use '../../../../../shared/styles/fleet_column_widths';
 @use '../../../../../shared/styles/search_table_common' as st;
 
 :host {
@@ -37,6 +38,11 @@
       max-width: none;
     }
   }
+}
+
+// --- Fixed widths of the commonly used columns (standalone ATS build only) ---
+:host(.ats-env) .results-table {
+  @include fleet_column_widths.fixed-column-widths('th', 'td');
 }
 
 // --- Grouped Accordion Container Styles ---
