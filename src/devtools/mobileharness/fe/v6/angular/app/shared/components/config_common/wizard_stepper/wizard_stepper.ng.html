@@ -2,11 +2,8 @@
   height="90vh"
   [width]="width"
   [dialogTitle]="dialogTitle"
-  [type]="type"
   [subtitle]="subtitle()"
-  [footerType]="footerType"
-  [param]="param"
-  (onPermissionChange)="applyChangesDisabled = !$event.hasPermission"
+  [footerType]="footerType === 'normal' ? 'normal' : 'none'"
 >
   <div class="stepper-section">
     <mat-stepper
@@ -28,7 +25,7 @@
     </mat-stepper>
   </div>
 
-  <ng-template #actionsTemplate>
+  <ng-template #wizardActions>
     <button mat-dialog-close class="cancel-button"> Cancel </button>
     @if (currentStepIndex() > 0) {
       <button class="back-button" (click)="previousStep()"> Back </button>
@@ -56,5 +53,20 @@
         }
       </button>
     }
+  </ng-template>
+
+  @if (footerType === 'permission-check') {
+    <app-footer
+      dialog-footer
+      [type]="type"
+      [param]="param"
+      (onPermissionChange)="applyChangesDisabled = !$event.hasPermission"
+    >
+      <ng-container *ngTemplateOutlet="wizardActions" footer-buttons></ng-container>
+    </app-footer>
+  }
+
+  <ng-template #actionsTemplate>
+    <ng-container *ngTemplateOutlet="wizardActions"></ng-container>
   </ng-template>
 </app-dialog>

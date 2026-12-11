@@ -11,17 +11,17 @@ import {
   ConfigurableDimension,
   DimensionList,
   GetConfigurableDimensionsResponse,
-} from '../../../../core/models/device_config_models';
-import {CONFIG_SERVICE} from '../../../../core/services/config/config_service';
-import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
-import {getErrorMessage} from '../../../../shared/utils/error_utils';
+} from '../../core/models/device_config_models';
+import {CONFIG_SERVICE} from '../../core/services/config/config_service';
+import {FeatureEnablementService} from '../../core/services/feature_enablement_service';
+import {getErrorMessage} from '../../shared/utils/error_utils';
+import {BulkConfigDimensionDialog} from './dimension_dialog/bulk_config_dimension_dialog';
 import {
   BulkConfigActionsOptions,
   BulkConfigDialogData,
   BulkConfigDialogResult,
   BulkDimensionConfigState,
-} from '../../models';
-import {BulkConfigDimensionDialog} from './dimension_dialog/bulk_config_dimension_dialog';
+} from './models/bulk_config_models';
 import {BulkConfigWifiDialog} from './wifi_dialog/bulk_config_wifi_dialog';
 
 /**
