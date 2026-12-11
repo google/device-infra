@@ -50,6 +50,9 @@ import com.google.devtools.mobileharness.shared.util.command.CommandStartExcepti
 import com.google.devtools.mobileharness.shared.util.command.CommandTimeoutException;
 import com.google.devtools.mobileharness.shared.util.command.LineCallback;
 import com.google.devtools.mobileharness.shared.util.command.LineCallbackException;
+import com.google.devtools.mobileharness.shared.util.command.SubprocessSandboxLauncher.SandboxRequest;
+import com.google.devtools.mobileharness.shared.util.command.SubprocessSandboxLauncher.SandboxedCommand;
+import com.google.devtools.mobileharness.shared.util.command.SubprocessSandboxRegistry;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.path.PathUtil;
 import com.google.devtools.mobileharness.shared.util.system.SystemUtil;
@@ -57,6 +60,7 @@ import com.google.devtools.mobileharness.shared.util.testcomponents.TestComponen
 import com.google.devtools.mobileharness.shared.util.testdiagnostics.TestDiagnosticsHelper;
 import com.google.wireless.qa.mobileharness.shared.api.CompositeDeviceUtil;
 import com.google.wireless.qa.mobileharness.shared.api.annotation.DriverAnnotation;
+import com.google.wireless.qa.mobileharness.shared.api.device.CompositeDevice;
 import com.google.wireless.qa.mobileharness.shared.api.device.Device;
 import com.google.wireless.qa.mobileharness.shared.api.spec.MoblyTestSpec;
 import com.google.wireless.qa.mobileharness.shared.constant.PropertyName;
@@ -103,6 +107,9 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
   public static final Duration DEFAULT_CLEANUP_TIMEOUT = Duration.ofSeconds(30);
 
   private static final String ROOT_TEST_ID = "test_id";
+
+  private static final ImmutableSet<Path> UNSAFE_SANDBOX_ROOTS =
+      ImmutableSet.of(Path.of("/"), Path.of("/usr"), Path.of("/usr/local"), Path.of("/opt"));
 
   @VisibleForTesting static final String PARAM_PRIVATE_PARAMS = "mobly_mh_only_params";
 
@@ -480,15 +487,18 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
     // The MH temp files dir has a long path name which can cause some issues with python libs
     // that may be used in a Mobly test (e.g., multiprocessing). Therefore we alias the long
     // pathname using a symbolic link that points to MH test tempfiles.
+    String tmpFileDir;
+    String testDiagnosticsFileDir;
+    String testComponentsDirHard;
     Path tempDir;
     Path testDiagnosticsDir;
     Path spongeXmlPath;
     Path testComponentsDir;
     try {
-      String tmpFileDir = testInfo.getTmpFileDir();
+      tmpFileDir = testInfo.getTmpFileDir();
       String testId = testInfo.locator().getId();
-      String testDiagnosticsFileDir = testDiagnosticsHelper.getTestDiagnosticsDir(testInfo);
-      String testComponentsDirHard = testComponentsDirUtil.prepareAndGetTestComponentsDir(testInfo);
+      testDiagnosticsFileDir = testDiagnosticsHelper.getTestDiagnosticsDir(testInfo);
+      testComponentsDirHard = testComponentsDirUtil.prepareAndGetTestComponentsDir(testInfo);
       localFileUtil.prepareDir(testDiagnosticsFileDir);
       tempDir =
           localFileUtil.checkDir(
@@ -517,7 +527,7 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
     }
     logger.atInfo().log("Mobly temp directory alias (sym link) is %s", tempDir);
 
-    ImmutableMap<String, String> envVars =
+    ImmutableMap<String, String> baseEnvVars =
         new ImmutableMap.Builder<String, String>()
             /*
              * Avoid propagating the runfiles dir, otherwise when executing java binaries from
@@ -534,7 +544,6 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
              */
             .put("PYTHON_RUNFILES", "")
             .put("PATH", path)
-            .put("ADB_VENDOR_KEYS", adb.getAdbKeyPath())
             .put("TMPDIR", tempDir.toString())
             /*
              * Set the environmental variables for Sponge undeclared outputs and annotations at the
@@ -550,9 +559,32 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
             .buildOrThrow();
 
     // Run! :)
-    String[] cmd = generateTestCommand(testInfo, configFile);
+    String[] rawCmd = generateTestCommand(testInfo, configFile);
+    SandboxedCommand sandboxedCommand = null;
     CommandProcess moblyProcess = null;
     try {
+      sandboxedCommand =
+          prepareSandboxedCommand(
+              testInfo,
+              configFile,
+              venvPath,
+              rawCmd,
+              baseEnvVars,
+              tmpFileDir,
+              testGenFileDir,
+              testDiagnosticsFileDir,
+              testComponentsDirHard,
+              tempDir,
+              testDiagnosticsDir,
+              testComponentsDir);
+      ImmutableMap<String, String> envVars =
+          sandboxedCommand.isSandboxed()
+              ? sandboxedCommand.environment()
+              : ImmutableMap.<String, String>builder()
+                  .putAll(sandboxedCommand.environment())
+                  .put("ADB_VENDOR_KEYS", adb.getAdbKeyPath())
+                  .buildOrThrow();
+      String[] cmd = sandboxedCommand.command().toArray(new String[0]);
       moblyProcess = runCommand(testInfo, envVars, cmd);
       return moblyProcess.await().exitCode() == 0;
     } catch (CommandFailureException e) {
@@ -578,24 +610,216 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
           .log("Mobly was interrupted by Mobile Harness");
       throw e;
     } finally {
-      if (moblyProcess != null && moblyProcess.isAlive()) {
-        logger.atInfo().log("Sending SIGINT to Mobly process");
-        moblyProcess.killWithSignal(SystemUtil.KillSignal.SIGINT.value());
-        try {
-          CommandResult unusedResult = moblyProcess.await(getCleanupTimeout(testInfo));
-        } catch (TimeoutException | InterruptedException | CommandExecutionException e) {
-          if (moblyProcess != null && moblyProcess.isAlive()) {
-            logger.atInfo().log("Forcibly killing Mobly process");
-            moblyProcess.killForcibly();
+      try {
+        if (moblyProcess != null && moblyProcess.isAlive()) {
+          logger.atInfo().log("Sending SIGINT to Mobly process");
+          moblyProcess.killWithSignal(SystemUtil.KillSignal.SIGINT.value());
+          try {
+            CommandResult unusedResult = moblyProcess.await(getCleanupTimeout(testInfo));
+          } catch (TimeoutException | InterruptedException | CommandExecutionException e) {
+            if (moblyProcess != null && moblyProcess.isAlive()) {
+              logger.atInfo().log("Forcibly killing Mobly process");
+              moblyProcess.killForcibly();
+            }
           }
         }
-      }
-      try {
-        Files.delete(tempDir);
-      } catch (IOException e) {
-        logger.atWarning().withCause(e).log("Failed to clean up temp directory alias: %s", tempDir);
+      } finally {
+        if (sandboxedCommand != null) {
+          try {
+            sandboxedCommand.close();
+          } catch (IOException e) {
+            logger.atWarning().withCause(e).log("Failed to tear down per-test sandbox");
+          }
+        }
+        try {
+          Files.delete(tempDir);
+        } catch (IOException e) {
+          logger.atWarning().withCause(e).log(
+              "Failed to clean up temp directory alias: %s", tempDir);
+        }
       }
     }
+  }
+
+  private SandboxedCommand prepareSandboxedCommand(
+      TestInfo testInfo,
+      File configFile,
+      @Nullable Path venvBinPath,
+      String[] rawCmd,
+      ImmutableMap<String, String> baseEnvVars,
+      String tmpFileDir,
+      String testGenFileDir,
+      String testDiagnosticsFileDir,
+      String testComponentsDirHard,
+      Path tempDir,
+      Path testDiagnosticsDir,
+      Path testComponentsDir)
+      throws MobileHarnessException {
+    ImmutableSet<Path> readWritePaths =
+        ImmutableSet.<Path>builder()
+            .add(Path.of(tmpFileDir))
+            .add(Path.of(testGenFileDir))
+            .add(Path.of(testDiagnosticsFileDir))
+            .add(Path.of(testComponentsDirHard))
+            .add(getLogDir(testInfo).toPath())
+            .build();
+    SandboxRequest sandboxRequest =
+        SandboxRequest.builder()
+            .setTestId(testInfo.locator().getId())
+            .setAuthorizedDeviceIds(collectAuthorizedDeviceIds())
+            .setCommand(ImmutableList.copyOf(rawCmd))
+            .setEnvironment(baseEnvVars)
+            .setReadOnlyPaths(
+                collectReadOnlySandboxPaths(
+                    testInfo,
+                    configFile,
+                    venvBinPath,
+                    rawCmd,
+                    readWritePaths,
+                    systemUtil.getJavaBin()))
+            .setReadWritePaths(readWritePaths)
+            .setSymlinkAliases(
+                ImmutableMap.of(
+                    tempDir, Path.of(tmpFileDir),
+                    testDiagnosticsDir, Path.of(testDiagnosticsFileDir),
+                    testComponentsDir, Path.of(testComponentsDirHard)))
+            .setTimeout(testInfo.timer().remainingTimeJava())
+            .build();
+    try {
+      return SubprocessSandboxRegistry.get().maybeWrap(sandboxRequest);
+    } catch (IOException e) {
+      throw new MobileHarnessException(
+          ExtErrorId.MOBLY_EXECUTE_ERROR, "Failed to initialize per-test sandbox.", e);
+    }
+  }
+
+  private ImmutableSet<String> collectAuthorizedDeviceIds() {
+    Device device = getDevice();
+    if (device instanceof CompositeDevice compositeDevice) {
+      ImmutableSet.Builder<String> ids = ImmutableSet.builder();
+      for (Device subDevice : compositeDevice.getManagedDevices()) {
+        ids.add(subDevice.getDeviceId());
+      }
+      return ids.build();
+    }
+    return ImmutableSet.of(device.getDeviceId());
+  }
+
+  private static ImmutableSet<Path> collectReadOnlySandboxPaths(
+      TestInfo testInfo,
+      File configFile,
+      @Nullable Path venvBinPath,
+      String[] rawCmd,
+      ImmutableSet<Path> testDirs,
+      @Nullable String javaBin) {
+    ImmutableSet.Builder<Path> paths = ImmutableSet.builder();
+    ImmutableSet.Builder<Path> allowedRoots = ImmutableSet.builder();
+    for (Path dir : testDirs) {
+      addTrustedRoot(allowedRoots, dir);
+    }
+    paths.add(configFile.toPath());
+    for (String filePath : testInfo.jobInfo().inputFiles().getAll().values()) {
+      Path p = Path.of(filePath).toAbsolutePath().normalize();
+      paths.add(p);
+      addTrustedRoot(allowedRoots, p);
+    }
+    for (String filePath : testInfo.inputFiles().getAll().values()) {
+      Path p = Path.of(filePath).toAbsolutePath().normalize();
+      paths.add(p);
+      addTrustedRoot(allowedRoots, p);
+    }
+    ImmutableSet<Path> trustedRoots = allowedRoots.build();
+    // Only allow venv or executable paths that live inside lab-staged inputs or this test's
+    // working directories (both lexically and after symlink resolution) so user-supplied archives
+    // or parameters cannot mount arbitrary host paths.
+    if (venvBinPath != null && venvBinPath.getParent() != null) {
+      Path resolvedVenvRoot = resolveWithinTrustedRoots(venvBinPath.getParent(), trustedRoots);
+      if (resolvedVenvRoot != null) {
+        paths.add(resolvedVenvRoot);
+      }
+    }
+    if (rawCmd.length > 0 && rawCmd[0] != null && !rawCmd[0].isEmpty()) {
+      Path resolvedExecutable = resolveWithinTrustedRoots(Path.of(rawCmd[0]), trustedRoots);
+      if (resolvedExecutable != null) {
+        paths.add(resolvedExecutable);
+      }
+    }
+    if (javaBin != null && !javaBin.isEmpty()) {
+      Path javaPath = Path.of(javaBin).toAbsolutePath().normalize();
+      Path binDir = javaPath.getParent();
+      Path jdkRoot = binDir != null ? binDir.getParent() : null;
+      if (jdkRoot != null
+          && binDir.getFileName() != null
+          && binDir.getFileName().toString().equals("bin")
+          && !UNSAFE_SANDBOX_ROOTS.contains(jdkRoot)) {
+        paths.add(jdkRoot);
+      } else if (!UNSAFE_SANDBOX_ROOTS.contains(javaPath)) {
+        paths.add(javaPath);
+      }
+    }
+    return paths.build();
+  }
+
+  private static void addTrustedRoot(ImmutableSet.Builder<Path> roots, Path path) {
+    Path normalized = path.toAbsolutePath().normalize();
+    roots.add(normalized);
+    if (Files.exists(normalized)) {
+      try {
+        roots.add(normalized.toRealPath());
+      } catch (IOException e) {
+        // Keep the normalized root when real-path lookup fails.
+      }
+    }
+  }
+
+  @Nullable
+  private static Path resolveWithinTrustedRoots(Path candidate, ImmutableSet<Path> trustedRoots) {
+    Path normalized = candidate.toAbsolutePath().normalize();
+    if (!isWithinTrustedRoots(normalized, trustedRoots)) {
+      return null;
+    }
+    Path resolved = resolveExistingRealPath(normalized);
+    if (resolved == null || !isWithinTrustedRoots(resolved, trustedRoots)) {
+      return null;
+    }
+    return resolved;
+  }
+
+  @Nullable
+  private static Path resolveExistingRealPath(Path normalized) {
+    if (Files.isSymbolicLink(normalized) && !Files.exists(normalized)) {
+      return null;
+    }
+    Path cur = normalized;
+    while (cur != null && !Files.exists(cur)) {
+      if (Files.isSymbolicLink(cur)) {
+        return null;
+      }
+      cur = cur.getParent();
+    }
+    if (cur == null) {
+      return normalized;
+    }
+    try {
+      Path realBase = cur.toRealPath();
+      return cur.equals(normalized)
+          ? realBase
+          : realBase.resolve(cur.relativize(normalized)).normalize();
+    } catch (IOException e) {
+      return null;
+    }
+  }
+
+  private static boolean isWithinTrustedRoots(Path candidate, ImmutableSet<Path> trustedRoots) {
+    if (UNSAFE_SANDBOX_ROOTS.contains(candidate)) {
+      return false;
+    }
+    for (Path root : trustedRoots) {
+      if (candidate.startsWith(root)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @VisibleForTesting
