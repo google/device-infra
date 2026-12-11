@@ -775,7 +775,40 @@ public final class SessionRequestHandlerUtilTest {
             sessionRequestInfo, ImmutableMap.of(), subDeviceSpecs, ImmutableMultimap.of());
 
     assertThat(jobConfig.getDevice().getSubDeviceSpecList())
-        .containsExactly(subDeviceSpecWithDimension("id", "regex:(device_id_1|device_id_2)"));
+        .containsExactly(
+            SubDeviceSpec.newBuilder()
+                .setType("AndroidDevice")
+                .setDimensions(
+                    StringMap.newBuilder()
+                        .putContent("id", "regex:(device_id_1|device_id_2)")
+                        .putContent("offline_in_cache", "exclude"))
+                .build());
+  }
+
+  @Test
+  public void
+      getSessionSubDeviceSpecList_atsServerRequest_forSingleDeviceJob_excludesOfflineInCache()
+          throws Exception {
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            defaultSessionRequestInfoBuilder()
+                .setIsAtsServerRequest(true)
+                .addAllDeviceSerials(ImmutableList.of("device_id_1", "device_id_2"))
+                .setShardingMode(ShardingMode.MODULE));
+
+    ImmutableList<SubDeviceSpec> subDeviceSpecs =
+        sessionRequestHandlerUtil.getSessionSubDeviceSpecList(
+            sessionRequestInfo, /* forMultiDeviceJob= */ false);
+
+    assertThat(subDeviceSpecs)
+        .containsExactly(
+            SubDeviceSpec.newBuilder()
+                .setType("AndroidDevice")
+                .setDimensions(
+                    StringMap.newBuilder()
+                        .putContent("uuid", "regex:(device_id_1|device_id_2)")
+                        .putContent("offline_in_cache", "exclude"))
+                .build());
   }
 
   @Test

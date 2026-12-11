@@ -243,17 +243,21 @@ public class SessionRequestHandlerUtil {
     int shardCount = max(requestedShardCount, minDeviceCount);
     // For single-device jobs (e.g. MODULE sharding mode), allocate exactly one device matching
     // any of the available devices so multiple shards can run concurrently on separate devices.
+    // Exclude cached offline devices (e.g., disconnected or in recovery/fastboot) so shards only
+    // run on online devices and resume on a cached device once it is detected online again.
     if (!forMultiDeviceJob) {
       return pickAndroidOnlineDevices(
           sessionRequestInfo,
           availableDevices.stream().map(DeviceDetails::id).collect(toImmutableSet()),
-          /* shardCount= */ 1);
+          /* shardCount= */ 1,
+          /* excludeOfflineInCache= */ true);
     }
     if (sessionRequestInfo.getDeviceSerialsList().isEmpty()) {
       return pickAndroidOnlineDevices(
           sessionRequestInfo,
           availableDevices.stream().map(DeviceDetails::id).collect(toImmutableSet()),
-          shardCount);
+          shardCount,
+          /* excludeOfflineInCache= */ false);
     }
 
     return availableDevices.stream()
@@ -284,6 +288,9 @@ public class SessionRequestHandlerUtil {
       extraDimensions.put(toLowerCase(AndroidProperty.PERSIST_TEST_HARNESS.name()), Value.FALSE);
     }
     if (!forMultiDeviceJob) {
+      // Exclude cached offline devices (e.g., disconnected or in recovery/fastboot) so
+      // single-device
+      // jobs only run on online devices and resume on a cached device once it is detected online.
       StringMap dimensions =
           StringMap.newBuilder()
               .putContent(
@@ -292,6 +299,7 @@ public class SessionRequestHandlerUtil {
                       "%s(%s)",
                       Value.PREFIX_REGEX,
                       Joiner.on('|').join(sessionRequestInfo.getDeviceSerialsList())))
+              .putContent(Name.OFFLINE_IN_CACHE.lowerCaseName(), Value.EXCLUDE)
               .putAllContent(extraDimensions)
               .build();
       return ImmutableList.of(
@@ -411,19 +419,22 @@ public class SessionRequestHandlerUtil {
   private ImmutableList<SubDeviceSpec> pickAndroidOnlineDevices(
       SessionRequestInfo sessionRequestInfo,
       Set<String> allMatchAndroidOnlineDevices,
-      int shardCount) {
-    StringMap dimensions =
+      int shardCount,
+      boolean excludeOfflineInCache) {
+    StringMap.Builder dimensions =
         StringMap.newBuilder()
             .putContent(
                 Name.ID.lowerCaseName(),
                 String.format(
                     "%s(%s)",
-                    Value.PREFIX_REGEX, Joiner.on('|').join(allMatchAndroidOnlineDevices)))
-            .build();
+                    Value.PREFIX_REGEX, Joiner.on('|').join(allMatchAndroidOnlineDevices)));
+    if (excludeOfflineInCache) {
+      dimensions.putContent(Name.OFFLINE_IN_CACHE.lowerCaseName(), Value.EXCLUDE);
+    }
     SubDeviceSpec subDeviceSpec =
         SubDeviceSpec.newBuilder()
             .setType(getTradefedRequiredDeviceType(sessionRequestInfo))
-            .setDimensions(dimensions)
+            .setDimensions(dimensions.build())
             .build();
     if (shardCount <= 1 && !allMatchAndroidOnlineDevices.isEmpty()) {
       return ImmutableList.of(subDeviceSpec);
