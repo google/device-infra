@@ -1314,4 +1314,215 @@ public final class AndroidFileUtilTest {
     assertThat(androidFileUtil.setFileSecurityContext(SERIAL, filePath, securityContext))
         .isEqualTo("something");
   }
+
+  @Test
+  public void escapeGlobPattern_preservesAsterisksAndEscapesOtherMetacharacters() {
+    assertThat(AndroidFileUtil.escapeGlobPattern("")).isEqualTo("''");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/out.txt")).isEqualTo("/sdcard/out.txt");
+    assertThat(AndroidFileUtil.escapeGlobPattern("*")).isEqualTo("*");
+    assertThat(AndroidFileUtil.escapeGlobPattern("**")).isEqualTo("**");
+    assertThat(AndroidFileUtil.escapeGlobPattern("*a")).isEqualTo("*a");
+    assertThat(AndroidFileUtil.escapeGlobPattern("*a b")).isEqualTo("*'a b'");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/data/local/tmp/*.apk"))
+        .isEqualTo("/data/local/tmp/*.apk");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/s*")).isEqualTo("/sdcard/s*");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/*;echo hi"))
+        .isEqualTo("/sdcard/*';echo hi'");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/a $(id)/*;echo hi"))
+        .isEqualTo("'/sdcard/a $(id)/'*';echo hi'");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/'*'$(id)"))
+        .isEqualTo("'/sdcard/'\\'''*''\\''$(id)'");
+  }
+
+  @Test
+  public void escapeGlobPattern_safeBraceGlob_preservesSingleFlatWildcardGroup() {
+    assertThat(AndroidFileUtil.escapeGlobPattern("/data/user/0/pkg/files/{ocr*,lens*,inpainting*}"))
+        .isEqualTo("/data/user/0/pkg/files/{ocr*,lens*,inpainting*}");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/a b/{ocr*,lens*}/out;id"))
+        .isEqualTo("'/sdcard/a b/'{ocr*,lens*}'/out;id'");
+    assertThat(AndroidFileUtil.escapeGlobPattern("{ocr*,lens*}")).isEqualTo("{ocr*,lens*}");
+  }
+
+  @Test
+  public void escapeGlobPattern_unsafeOrLiteralBraces_quotesBraces() {
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/file{1,2}.txt"))
+        .isEqualTo("'/sdcard/file{1,2}.txt'");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/{a*}")).isEqualTo("'/sdcard/{a'*'}'");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/a{*,/etc/passwd}"))
+        .isEqualTo("'/sdcard/a{'*',/etc/passwd}'");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/{-rf*,a*}"))
+        .isEqualTo("'/sdcard/{-rf'*,a*'}'");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/{a*..b,c*}"))
+        .isEqualTo("'/sdcard/{a'*..b,c*'}'");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/{a*;id,b*}"))
+        .isEqualTo("'/sdcard/{a'*';id,b'*'}'");
+    assertThat(AndroidFileUtil.escapeGlobPattern("/sdcard/{a*,b*}{c*,d*}"))
+        .isEqualTo("'/sdcard/{a'*,b*'}{c'*,d*'}'");
+  }
+
+  @Test
+  public void listFiles_escapesShellMetacharactersAndPreservesGlob() throws Exception {
+    when(adb.runShellWithRetry(SERIAL, "ls -l '/sdcard/a $(id)'")).thenReturn("file1");
+    when(adb.runShellWithRetry(SERIAL, "ls -l '/sdcard/a b/'*.apk")).thenReturn("app.apk");
+    when(adb.runShellWithRetry(SERIAL, "ls -l /sdcard/*';echo hi'")).thenReturn("file2");
+
+    assertThat(androidFileUtil.listFiles(SERIAL, "/sdcard/a $(id)")).isEqualTo("file1");
+    assertThat(androidFileUtil.listFiles(SERIAL, "/sdcard/a b/*.apk")).isEqualTo("app.apk");
+    assertThat(androidFileUtil.listFiles(SERIAL, "/sdcard/*;echo hi")).isEqualTo("file2");
+  }
+
+  @Test
+  public void isFileOrDirExisted_escapesShellMetacharactersAndPreservesGlob() throws Exception {
+    String path = "/sdcard/a b/*;echo hi";
+    when(adb.runShellWithRetry(SERIAL, "ls '/sdcard/a b/'*';echo hi'")).thenReturn(path);
+
+    assertThat(androidFileUtil.isFileOrDirExisted(SERIAL, path)).isTrue();
+  }
+
+  @Test
+  public void removeFiles_globWithShellMetacharacters_escapesLiteralSegments() throws Exception {
+    String pattern = "/sdcard/a b/*;echo hi";
+    String escaped = "'/sdcard/a b/'*';echo hi'";
+    when(adb.runShellWithRetry(
+            SERIAL,
+            String.format(AndroidFileUtil.ADB_SHELL_TEMPLATE_REMOVE_FILES_PATTERN, escaped),
+            Duration.ofSeconds(60)))
+        .thenReturn("");
+
+    androidFileUtil.removeFiles(SERIAL, pattern);
+
+    verify(adb)
+        .runShellWithRetry(
+            SERIAL,
+            String.format(AndroidFileUtil.ADB_SHELL_TEMPLATE_REMOVE_FILES_PATTERN, escaped),
+            Duration.ofSeconds(60));
+  }
+
+  @Test
+  public void getFileInfo_escapesParentDirectoryInLsAndFollowSymlink() throws Exception {
+    String targetPath = "/sdcard/dir $(id)/link";
+    when(adb.runShell(
+            eq(SERIAL),
+            eq("ls -l '/sdcard/dir $(id)/'"),
+            eq(AndroidFileUtil.DEFAULT_LS_COMMAND_TIMEOUT),
+            any(LineCallback.class)))
+        .thenReturn("lrwxrwxrwx root   root    2019-07-17 05:28 link -> /sdcard/target");
+    when(adb.runShell(
+            eq(SERIAL),
+            eq("ls -l -L '/sdcard/dir $(id)/'"),
+            eq(AndroidFileUtil.DEFAULT_LS_COMMAND_TIMEOUT),
+            any(LineCallback.class)))
+        .thenReturn("-rw-rw-rw- root   root    2019-07-17 05:28 link");
+
+    assertThat(androidFileUtil.getFileInfo(SERIAL, targetPath, /* followSymlink= */ true))
+        .hasValue(
+            FileInfo.builder()
+                .setPath(targetPath)
+                .setType(FileType.SYMLINK)
+                .setSymlinkType(FileType.FILE)
+                .setPermissions(FilePermissions.from("rwxrwxrwx"))
+                .build());
+  }
+
+  @Test
+  public void renameFiles_escapesSourceAndDestinationPaths() throws Exception {
+    when(adb.runShellWithRetry(SERIAL, "mv '/data/local/tmp/a b' '/sdcard/c $(id)'"))
+        .thenReturn("");
+
+    androidFileUtil.renameFiles(SERIAL, "/data/local/tmp/a b", "/sdcard/c $(id)");
+
+    verify(adb).runShellWithRetry(SERIAL, "mv '/data/local/tmp/a b' '/sdcard/c $(id)'");
+  }
+
+  @Test
+  public void catFile_escapesPath() throws Exception {
+    when(adb.runShell(SERIAL, "cat '/sdcard/a b;id'")).thenReturn("ok");
+
+    assertThat(androidFileUtil.catFile(SERIAL, "/sdcard/a b;id")).isEqualTo("ok");
+  }
+
+  @Test
+  public void getSharedPrefs_escapesPackageAndFileName() throws Exception {
+    when(adb.runShell(
+            SERIAL, "run-as 'com.example;id' cat '/data/data/com.example;id/shared_prefs/a b.xml'"))
+        .thenReturn("<map/>");
+
+    assertThat(androidFileUtil.getSharedPrefs(SERIAL, "com.example;id", "a b.xml")).isEmpty();
+  }
+
+  @Test
+  public void listFiles_escapesExtraArgs() throws Exception {
+    when(adb.runShellWithRetry(SERIAL, "ls -l --full-time '/sdcard/a b'")).thenReturn("file1");
+    when(adb.runShellWithRetry(SERIAL, "ls -l '--foo;id' /sdcard/out")).thenReturn("file2");
+
+    assertThat(
+            androidFileUtil.listFiles(
+                SERIAL, "/sdcard/a b", /* showDetails= */ true, "--full-time"))
+        .isEqualTo("file1");
+    assertThat(
+            androidFileUtil.listFiles(SERIAL, "/sdcard/out", /* showDetails= */ true, "--foo;id"))
+        .isEqualTo("file2");
+  }
+
+  @Test
+  public void getStorageInfo_external_escapesExternalStoragePath() throws Exception {
+    when(androidSystemSettingUtil.getDeviceSdkVersion(SERIAL)).thenReturn(27);
+    when(adb.runShellWithRetry(
+            SERIAL,
+            AndroidFileUtil.ADB_SHELL_GET_EXTERNAL_STORAGE,
+            AndroidFileUtil.SHORT_COMMAND_TIMEOUT))
+        .thenReturn("/mnt/sd card;id");
+    when(adb.runShell(SERIAL, "df '/mnt/sd card;id'"))
+        .thenReturn(
+            """
+            Filesystem               Size     Used     Free   Blksize
+            /mnt/sd_card             2.0G     1.0G     1.0G   4096
+            """);
+
+    StorageInfo storageInfo = androidFileUtil.getStorageInfo(SERIAL, /* isExternal= */ true);
+
+    assertThat(storageInfo.freeKB()).isEqualTo(1L << 20);
+    assertThat(storageInfo.totalKB()).isEqualTo(2L << 20);
+  }
+
+  @Test
+  public void makeFileExecutable_escapesPath() throws Exception {
+    when(adb.runShellWithRetry(SERIAL, "chmod 777 '/data/local/tmp/a b'")).thenReturn("ok");
+
+    assertThat(androidFileUtil.makeFileExecutable(SERIAL, "/data/local/tmp/a b")).isEqualTo("ok");
+  }
+
+  @Test
+  public void makeFileExecutableReadableNonWritable_escapesPath() throws Exception {
+    when(adb.runShellWithRetry(SERIAL, "chmod 555 '/data/local/tmp/a b'")).thenReturn("ok");
+
+    assertThat(androidFileUtil.makeFileExecutableReadableNonWritable(SERIAL, "/data/local/tmp/a b"))
+        .isEqualTo("ok");
+  }
+
+  @Test
+  public void md5_escapesPath() throws Exception {
+    when(adb.runShellWithRetry(SERIAL, "md5sum '/sdcard/a b'"))
+        .thenReturn("9130e3195c42b557e8cf4b532bb92671 /sdcard/a b");
+
+    assertThat(androidFileUtil.md5(SERIAL, "/sdcard/a b"))
+        .isEqualTo("9130e3195c42b557e8cf4b532bb92671");
+  }
+
+  @Test
+  public void createSymlink_escapesSourceAndDestinationPaths() throws Exception {
+    when(adb.runShellWithRetry(SERIAL, "ln -s '/sdcard/a b' '/sdcard/c;d'")).thenReturn("");
+
+    androidFileUtil.createSymlink(SERIAL, "/sdcard/a b", "/sdcard/c;d");
+
+    verify(adb).runShellWithRetry(SERIAL, "ln -s '/sdcard/a b' '/sdcard/c;d'");
+  }
+
+  @Test
+  public void setFileSecurityContext_escapesContextAndPath() throws Exception {
+    when(adb.runShellWithRetry(SERIAL, "chcon -R 'u:r;id' '/sdcard/a b'")).thenReturn("ok");
+
+    assertThat(androidFileUtil.setFileSecurityContext(SERIAL, "/sdcard/a b", "u:r;id"))
+        .isEqualTo("ok");
+  }
 }
