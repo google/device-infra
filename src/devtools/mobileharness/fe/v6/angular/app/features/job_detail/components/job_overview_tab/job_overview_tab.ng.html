@@ -51,10 +51,27 @@
   <!-- Child Tests List Card -->
   @let testsList = job().tests?.test;
   @if (testsList && testsList.length > 0) {
-    <app-info-card id="job-tests" [cardTitle]="'Child Tests (' + testsList.length + ')'" [collapsible]="true" [expanded]="true" class="list-card">
+    <app-info-card
+      id="job-tests"
+      [cardTitle]="'Child Tests (' + testsList.length + ')'"
+      [collapsible]="true"
+      [expanded]="true"
+      [maximizable]="true"
+      [(maximized)]="childTestsMaximized"
+      class="list-card"
+    >
+      @if (childTestsFilter.showingLabel(); as showingLabel) {
+        <span operations class="overview-table-showing-count">{{ showingLabel }}</span>
+      }
       <div class="info-card-content zero-padding">
+        <app-overview-table-filter-bar
+          #childTestsFilterBar
+          [(searchText)]="childTestsFilter.searchText"
+          placeholder="Filter tests"
+          ariaLabel="Filter child tests"
+        />
         <div class="table-container">
-          <table mat-table [dataSource]="sortedTests()" matSort (matSortChange)="onSortChange($event)" class="data-table">
+          <table mat-table [dataSource]="childTestsFilter.filteredItems()" matSort (matSortChange)="onSortChange($event)" class="data-table">
 
             <!-- Test ID Column -->
             <ng-container matColumnDef="id">
@@ -169,6 +186,12 @@
             <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></tr>
             <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
           </table>
+          @if (childTestsFilter.isActive() && childTestsFilter.filteredItems().length === 0) {
+            <app-overview-table-empty-state
+              message="No tests match your filters."
+              (clearFilters)="childTestsFilterBar.clear()"
+            />
+          }
         </div>
       </div>
     </app-info-card>

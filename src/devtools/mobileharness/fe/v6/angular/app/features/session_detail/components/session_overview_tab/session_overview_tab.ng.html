@@ -51,10 +51,27 @@
   <!-- Child Jobs List Card -->
   @if (session().jobs; as jobsList) {
     @if (jobsList.length > 0) {
-      <app-info-card id="session-jobs" [cardTitle]="'Child Jobs (' + jobsList.length + ')'" [collapsible]="true" [expanded]="true" class="list-card">
+      <app-info-card
+        id="session-jobs"
+        [cardTitle]="'Child Jobs (' + jobsList.length + ')'"
+        [collapsible]="true"
+        [expanded]="true"
+        [maximizable]="true"
+        [(maximized)]="childJobsMaximized"
+        class="list-card"
+      >
+      @if (childJobsFilter.showingLabel(); as showingLabel) {
+        <span operations class="overview-table-showing-count">{{ showingLabel }}</span>
+      }
       <div class="info-card-content zero-padding">
+        <app-overview-table-filter-bar
+          #childJobsFilterBar
+          [(searchText)]="childJobsFilter.searchText"
+          placeholder="Filter jobs"
+          ariaLabel="Filter child jobs"
+        />
         <div class="table-container">
-          <table mat-table [dataSource]="jobsList" class="data-table">
+          <table mat-table [dataSource]="childJobsFilter.filteredItems()" class="data-table">
 
             <!-- Job ID Column -->
             <ng-container matColumnDef="id">
@@ -129,6 +146,12 @@
             <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></tr>
             <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
           </table>
+          @if (childJobsFilter.isActive() && childJobsFilter.filteredItems().length === 0) {
+            <app-overview-table-empty-state
+              message="No jobs match your filters."
+              (clearFilters)="childJobsFilterBar.clear()"
+            />
+          }
         </div>
       </div>
     </app-info-card>

@@ -18,6 +18,9 @@
   @include common.shared-scrollbar-style();
 }
 
+// A maximized Child Jobs card grows its scroll box to the workspace height.
+@include overview.maximized-entity-table();
+
 .data-table {
   width: 100%;
   min-width: 650px;
@@ -175,4 +178,3 @@
   background-color: #f1f3f4;
   color: #5f6368;
 }
-

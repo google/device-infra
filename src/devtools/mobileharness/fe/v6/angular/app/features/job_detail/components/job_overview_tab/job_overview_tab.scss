@@ -20,6 +20,9 @@
   @include common.shared-scrollbar-style();
 }
 
+// A maximized Child Tests card grows its scroll box to the workspace height.
+@include overview.maximized-entity-table();
+
 .data-table {
   width: 100%;
   min-width: 650px;

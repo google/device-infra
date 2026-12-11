@@ -1,5 +1,9 @@
 import {OverlayContainer} from '@angular/cdk/overlay';
-import {ChangeDetectionStrategy, Component} from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
 import {provideNoopAnimations} from '@angular/platform-browser/animations';
@@ -207,5 +211,120 @@ describe('SessionOverviewTab Component', () => {
       .querySelector('.timezone-details-panel');
     expect(panel).not.toBeNull();
     expect(panel!.textContent).toContain('Time Zone Details');
+  });
+
+  describe('Child Jobs quick filters and Maximize', () => {
+    function childJobsCard(): HTMLElement {
+      return fixture.nativeElement.querySelector(
+        '#session-jobs',
+      ) as HTMLElement;
+    }
+
+    function childJobRowIds(): string[] {
+      return Array.from(
+        childJobsCard().querySelectorAll('tbody .job-id-link'),
+      ).map((link) => link.textContent!.trim());
+    }
+
+    it('filters by text, including status and result, and shows the count in the card header', () => {
+      component.childJobsFilter.searchText.set('alpha');
+      fixture.detectChanges();
+
+      expect(childJobRowIds()).toEqual(['job_101']);
+      expect(
+        childJobsCard()
+          .querySelector('.header-right .overview-table-showing-count')
+          ?.textContent?.trim(),
+      ).toBe('Showing 1 of 2 jobs');
+
+      component.childJobsFilter.searchText.set('running');
+      fixture.detectChanges();
+
+      expect(childJobRowIds()).toEqual(['job_102']);
+
+      component.childJobsFilter.searchText.set('passed');
+      fixture.detectChanges();
+
+      expect(childJobRowIds()).toEqual(['job_101']);
+
+      component.childJobsFilter.searchText.set('no-such-job');
+      fixture.detectChanges();
+
+      expect(
+        childJobsCard().querySelector('app-overview-table-empty-state')
+          ?.textContent,
+      ).toContain('No jobs match your filters.');
+    });
+
+    it('maximizes the card in place and restores it on Escape', () => {
+      (
+        childJobsCard().querySelector(
+          'button[aria-label="Maximize table"]',
+        ) as HTMLButtonElement
+      ).click();
+      fixture.detectChanges();
+
+      expect(component.childJobsMaximized()).toBeTrue();
+      expect(childJobsCard().classList).toContain('is-maximized');
+
+      childJobsCard()
+        .querySelector('button[aria-label="Restore table"]')!
+        .dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      fixture.detectChanges();
+
+      expect(component.childJobsMaximized()).toBeFalse();
+      expect(childJobsCard().classList).not.toContain('is-maximized');
+    });
+
+    it('keeps the quick filter and Maximize while the same session reloads and resets them for another session', () => {
+      component.childJobsFilter.searchText.set('wifi');
+      component.childJobsMaximized.set(true);
+      fixture.detectChanges();
+      const hostChangeDetector =
+        fixture.debugElement.injector.get(ChangeDetectorRef);
+
+      fixture.componentInstance.session = {...mockSession};
+      hostChangeDetector.markForCheck();
+      fixture.detectChanges();
+
+      expect(component.childJobsMaximized()).toBeTrue();
+      expect(component.childJobsFilter.searchText()).toBe('wifi');
+      expect(childJobsCard().classList).toContain('is-maximized');
+
+      fixture.componentInstance.session = {...mockSession, id: 'session_67890'};
+      hostChangeDetector.markForCheck();
+      fixture.detectChanges();
+
+      expect(component.childJobsFilter.searchText()).toBe('');
+      expect(component.childJobsMaximized()).toBeFalse();
+      expect(childJobsCard().classList).not.toContain('is-maximized');
+    });
+
+    it('does not bring the Child Jobs card back maximized after a reload leaves it without rows', () => {
+      const sessionWithJobs = fixture.componentInstance.session;
+      component.childJobsMaximized.set(true);
+      fixture.detectChanges();
+      const hostChangeDetector =
+        fixture.debugElement.injector.get(ChangeDetectorRef);
+
+      fixture.componentInstance.session = {...sessionWithJobs, jobs: []};
+      hostChangeDetector.markForCheck();
+      fixture.detectChanges();
+
+      expect(childJobsCard()).toBeNull();
+
+      fixture.componentInstance.session = {...sessionWithJobs};
+      hostChangeDetector.markForCheck();
+      fixture.detectChanges();
+
+      expect(component.childJobsMaximized()).toBeFalse();
+      expect(childJobsCard().classList).not.toContain('is-maximized');
+    });
   });
 });

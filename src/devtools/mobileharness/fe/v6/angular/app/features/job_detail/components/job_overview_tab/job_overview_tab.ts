@@ -3,7 +3,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   input,
+  linkedSignal,
   signal,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
@@ -34,6 +36,9 @@ import {
   NavItem,
 } from '../../../../shared/components/master_detail_layout/master_detail_layout';
 import {NavLink} from '../../../../shared/components/nav_link/nav_link';
+import {OverviewTableEmptyState} from '../../../../shared/components/overview_table_filter/overview_table_empty_state';
+import {createOverviewTableFilter} from '../../../../shared/components/overview_table_filter/overview_table_filter';
+import {OverviewTableFilterBar} from '../../../../shared/components/overview_table_filter/overview_table_filter_bar';
 import {TimestampDisplay} from '../../../../shared/components/timestamp_display/timestamp_display';
 import {useCopiedIds} from '../../../../shared/composables/copy';
 import {createSearchFilter} from '../../../../shared/composables/search_filter';
@@ -68,6 +73,8 @@ import {dateUtils} from '../../../../shared/utils/date_utils';
     MasterDetailLayout,
     AccordionItem,
     NavLink,
+    OverviewTableEmptyState,
+    OverviewTableFilterBar,
     TimestampDisplay,
   ],
   templateUrl: './job_overview_tab.ng.html',
@@ -105,6 +112,37 @@ export class JobOverviewTab {
     return [...tests].sort((a, b) =>
       this.compareTests(a, b, column, direction),
     );
+  });
+
+  /** The shown job's ID, which Maximize and the quick filters reset on. */
+  private readonly jobId = computed(() => this.job().id);
+
+  /**
+   * Whether the Child Tests card is maximized. It stays on while the same job
+   * reloads and resets for another job or when the job has no child tests.
+   */
+  readonly childTestsMaximized = linkedSignal({
+    source: this.jobId,
+    computation: () => false,
+  });
+
+  /**
+   * Text quick filter (ID, name, status, result, host, devices) over the
+   * sorted Child Tests, so filtered rows keep the chosen sort order. Resets for
+   * each job.
+   */
+  readonly childTestsFilter = createOverviewTableFilter(this.sortedTests, {
+    getSearchText: (test) =>
+      [
+        test.id,
+        test.name,
+        this.getTestStatusBadge(test).text,
+        this.getTestResultBadge(test)?.text ?? '',
+        test.host?.name ?? '',
+        ...this.getTestDevicesList(test),
+      ].join(' '),
+    itemNoun: 'tests',
+    resetKey: this.jobId,
   });
 
   private readonly propertiesFilter = createSearchFilter<string>(
@@ -213,6 +251,17 @@ export class JobOverviewTab {
       decorators: firstDev?.decorators ?? [],
     };
   });
+
+  constructor() {
+    // The Child Tests card leaves the DOM with its last row, so nothing reads
+    // the lazy `childTestsMaximized` while the job has no child tests. Restore
+    // it eagerly, or rows coming back for the same job would show it maximized.
+    effect(() => {
+      if ((this.job().tests?.test?.length ?? 0) === 0) {
+        this.childTestsMaximized.set(false);
+      }
+    });
+  }
 
   private getTestDurationSec(test: TestSummary): number | null {
     const startMs = this.parseTimestampMs(test.startTime);

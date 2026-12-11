@@ -51,10 +51,27 @@
   <!-- Sub-tests List Card -->
   @let subTests = subTestsList();
   @if (subTests.length > 0) {
-    <app-info-card id="test-sub-tests" [cardTitle]="'Sub-tests (' + subTests.length + ')'" [collapsible]="true" [expanded]="true" class="list-card">
+    <app-info-card
+      id="test-sub-tests"
+      [cardTitle]="'Sub-tests (' + subTests.length + ')'"
+      [collapsible]="true"
+      [expanded]="true"
+      [maximizable]="true"
+      [(maximized)]="subTestsMaximized"
+      class="list-card"
+    >
+      @if (subTestsFilter.showingLabel(); as showingLabel) {
+        <span operations class="overview-table-showing-count">{{ showingLabel }}</span>
+      }
       <div class="info-card-content zero-padding">
+        <app-overview-table-filter-bar
+          #subTestsFilterBar
+          [(searchText)]="subTestsFilter.searchText"
+          placeholder="Filter sub-tests"
+          ariaLabel="Filter sub-tests"
+        />
         <div class="table-container">
-          <table mat-table [dataSource]="subTests" class="data-table">
+          <table mat-table [dataSource]="subTestsFilter.filteredItems()" class="data-table">
 
             <!-- Test ID Column -->
             <ng-container matColumnDef="id">
@@ -165,6 +182,12 @@
             <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></tr>
             <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
           </table>
+          @if (subTestsFilter.isActive() && subTestsFilter.filteredItems().length === 0) {
+            <app-overview-table-empty-state
+              message="No sub-tests match your filters."
+              (clearFilters)="subTestsFilterBar.clear()"
+            />
+          }
         </div>
       </div>
     </app-info-card>

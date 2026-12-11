@@ -2,7 +2,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   input,
+  linkedSignal,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
@@ -28,6 +30,9 @@ import {
   MasterDetailLayout,
   NavItem,
 } from '../../../../shared/components/master_detail_layout/master_detail_layout';
+import {OverviewTableEmptyState} from '../../../../shared/components/overview_table_filter/overview_table_empty_state';
+import {createOverviewTableFilter} from '../../../../shared/components/overview_table_filter/overview_table_filter';
+import {OverviewTableFilterBar} from '../../../../shared/components/overview_table_filter/overview_table_filter_bar';
 import {TimestampDisplay} from '../../../../shared/components/timestamp_display/timestamp_display';
 import {useCopiedIds} from '../../../../shared/composables/copy';
 import {createSearchFilter} from '../../../../shared/composables/search_filter';
@@ -57,6 +62,8 @@ import {
     DiagnoseInAssistant,
     MasterDetailLayout,
     AccordionItem,
+    OverviewTableEmptyState,
+    OverviewTableFilterBar,
     TimestampDisplay,
   ],
   templateUrl: './session_overview_tab.ng.html',
@@ -78,6 +85,35 @@ export class SessionOverviewTab {
   private readonly jobIdCopy = useCopiedIds('Job ID copied to clipboard!');
   readonly copiedJobIds = this.jobIdCopy.copiedIds;
   readonly copyJobId = this.jobIdCopy.copyId;
+
+  /** The shown session's ID, which Maximize and the quick filters reset on. */
+  private readonly sessionId = computed(() => this.session().id);
+
+  /**
+   * Whether the Child Jobs card is maximized. It stays on while the same
+   * session reloads and resets for another session or when the session has no
+   * child jobs.
+   */
+  readonly childJobsMaximized = linkedSignal({
+    source: this.sessionId,
+    computation: () => false,
+  });
+
+  /** Text quick filter over the Child Jobs, including status and result. */
+  readonly childJobsFilter = createOverviewTableFilter(
+    computed(() => this.session().jobs ?? []),
+    {
+      getSearchText: (job) =>
+        [
+          job.id,
+          job.name,
+          this.getJobStatusBadge(job).text,
+          this.getJobResultBadge(job)?.text ?? '',
+        ].join(' '),
+      itemNoun: 'jobs',
+      resetKey: this.sessionId,
+    },
+  );
 
   private readonly propertiesFilter = createSearchFilter<string>(
     computed(() => this.session().properties),
@@ -123,6 +159,18 @@ export class SessionOverviewTab {
     list.push({id: 'overview-properties', label: 'Session Properties'});
     return list;
   });
+
+  constructor() {
+    // The Child Jobs card leaves the DOM with its last row, so nothing reads
+    // the lazy `childJobsMaximized` while the session has no child jobs.
+    // Restore it eagerly, or rows coming back for the same session would show
+    // it maximized.
+    effect(() => {
+      if ((this.session().jobs?.length ?? 0) === 0) {
+        this.childJobsMaximized.set(false);
+      }
+    });
+  }
 
   getJobStatusBadge(job: SessionJob) {
     return getJobStatusBadgeOnly(job.status);

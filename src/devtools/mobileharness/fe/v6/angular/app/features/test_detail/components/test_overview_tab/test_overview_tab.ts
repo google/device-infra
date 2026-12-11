@@ -2,7 +2,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   input,
+  linkedSignal,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
@@ -31,6 +33,9 @@ import {
   NavItem,
 } from '../../../../shared/components/master_detail_layout/master_detail_layout';
 import {NavLink} from '../../../../shared/components/nav_link/nav_link';
+import {OverviewTableEmptyState} from '../../../../shared/components/overview_table_filter/overview_table_empty_state';
+import {createOverviewTableFilter} from '../../../../shared/components/overview_table_filter/overview_table_filter';
+import {OverviewTableFilterBar} from '../../../../shared/components/overview_table_filter/overview_table_filter_bar';
 import {TimestampDisplay} from '../../../../shared/components/timestamp_display/timestamp_display';
 import {useCopiedIds} from '../../../../shared/composables/copy';
 import {createSearchFilter} from '../../../../shared/composables/search_filter';
@@ -76,6 +81,8 @@ const NAV_ITEM_PROPERTIES: NavItem = {
     InfoCard,
     MasterDetailLayout,
     NavLink,
+    OverviewTableEmptyState,
+    OverviewTableFilterBar,
     TimestampDisplay,
   ],
   templateUrl: './test_overview_tab.ng.html',
@@ -120,6 +127,32 @@ export class TestOverviewTab {
     () => this.test().subTestsInfo?.subTests?.test ?? [],
   );
 
+  /** The shown test's ID, which Maximize and the quick filters reset on. */
+  private readonly testId = computed(() => this.test().id);
+
+  /**
+   * Whether the Sub-tests card is maximized. It stays on while the same test
+   * reloads and resets for another test or when the test has no sub-tests.
+   */
+  readonly subTestsMaximized = linkedSignal({
+    source: this.testId,
+    computation: () => false,
+  });
+
+  /** Text quick filter over the Sub-tests, including the result; resets per test. */
+  readonly subTestsFilter = createOverviewTableFilter(this.subTestsList, {
+    getSearchText: (subTest) =>
+      [
+        subTest.id,
+        subTest.name,
+        this.getTestResultBadge(subTest)?.text ?? '',
+        subTest.host?.name ?? '',
+        ...this.getTestDevicesList(subTest),
+      ].join(' '),
+    itemNoun: 'sub-tests',
+    resetKey: this.testId,
+  });
+
   private readonly propertiesFilter = createSearchFilter(
     computed(() => this.test().properties),
   );
@@ -153,6 +186,17 @@ export class TestOverviewTab {
     this.executionDetails,
     this.timestampKeys,
   );
+
+  constructor() {
+    // The Sub-tests card leaves the DOM with its last row, so nothing reads
+    // the lazy `subTestsMaximized` while the test has no sub-tests. Restore it
+    // eagerly, or rows coming back for the same test would show it maximized.
+    effect(() => {
+      if (this.subTestsList().length === 0) {
+        this.subTestsMaximized.set(false);
+      }
+    });
+  }
 
   getTestDuration(subTest: TestSummary): string {
     return formatExecutionDuration(subTest.startTime, subTest.endTime);

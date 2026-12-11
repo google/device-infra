@@ -1,5 +1,9 @@
 import {OverlayContainer} from '@angular/cdk/overlay';
-import {ChangeDetectionStrategy, Component} from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
 import {provideNoopAnimations} from '@angular/platform-browser/animations';
@@ -446,5 +450,156 @@ describe('JobOverviewTab Component', () => {
       .querySelector('.timezone-details-panel');
     expect(panel).not.toBeNull();
     expect(panel!.textContent).toContain('Time Zone Details');
+  });
+
+  describe('Child Tests quick filters and Maximize', () => {
+    function childTestsCard(): HTMLElement {
+      return fixture.nativeElement.querySelector('#job-tests') as HTMLElement;
+    }
+
+    function childTestRowIds(): string[] {
+      return Array.from(
+        childTestsCard().querySelectorAll('tbody .test-id-link'),
+      ).map((link) => link.textContent!.trim());
+    }
+
+    it('filters by text, including status and result, and shows the count in the card header', () => {
+      expect(
+        childTestsCard().querySelector('.overview-table-showing-count'),
+      ).toBeNull();
+
+      component.childTestsFilter.searchText.set('beta');
+      fixture.detectChanges();
+
+      expect(childTestRowIds()).toEqual(['test_103']);
+      expect(
+        childTestsCard()
+          .querySelector('.header-right .overview-table-showing-count')
+          ?.textContent?.trim(),
+      ).toBe('Showing 1 of 3 tests');
+
+      component.childTestsFilter.searchText.set('running');
+      fixture.detectChanges();
+
+      expect(childTestRowIds()).toEqual(['test_102']);
+
+      component.childTestsFilter.searchText.set('fail');
+      fixture.detectChanges();
+
+      expect(childTestRowIds()).toEqual(['test_103']);
+    });
+
+    it('keeps the chosen sort order for filtered child tests', () => {
+      component.onSortChange({active: 'id', direction: 'desc'});
+      component.childTestsFilter.searchText.set('done');
+      fixture.detectChanges();
+
+      expect(childTestRowIds()).toEqual(['test_103', 'test_101']);
+    });
+
+    it('shows the filtered empty state and clears every filter from it', () => {
+      component.childTestsFilter.searchText.set('no-such-test');
+      fixture.detectChanges();
+
+      const emptyState = childTestsCard().querySelector(
+        'app-overview-table-empty-state',
+      ) as HTMLElement;
+      expect(emptyState.textContent).toContain('No tests match your filters.');
+
+      (emptyState.querySelector('button') as HTMLButtonElement).click();
+      fixture.detectChanges();
+
+      expect(component.childTestsFilter.isActive()).toBeFalse();
+      expect(childTestRowIds()).toEqual(['test_101', 'test_102', 'test_103']);
+      expect(
+        childTestsCard().querySelector('app-overview-table-empty-state'),
+      ).toBeNull();
+    });
+
+    it('maximizes the card in place, and Escape in the filter clears the text before restoring the card', () => {
+      (
+        childTestsCard().querySelector(
+          'button[aria-label="Maximize table"]',
+        ) as HTMLButtonElement
+      ).click();
+      fixture.detectChanges();
+      component.childTestsFilter.searchText.set('beta');
+      fixture.detectChanges();
+
+      expect(component.childTestsMaximized()).toBeTrue();
+      expect(childTestsCard().classList).toContain('is-maximized');
+
+      const filterInput = childTestsCard().querySelector(
+        'input[aria-label="Filter child tests"]',
+      ) as HTMLInputElement;
+      filterInput.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      fixture.detectChanges();
+
+      expect(component.childTestsFilter.searchText()).toBe('');
+      expect(component.childTestsMaximized()).toBeTrue();
+      expect(childTestsCard().classList).toContain('is-maximized');
+
+      filterInput.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      fixture.detectChanges();
+
+      expect(component.childTestsMaximized()).toBeFalse();
+      expect(childTestsCard().classList).not.toContain('is-maximized');
+    });
+
+    it('keeps the quick filters and Maximize while the same job reloads and resets them for another job', () => {
+      component.childTestsFilter.searchText.set('beta');
+      component.childTestsMaximized.set(true);
+      fixture.detectChanges();
+      const hostChangeDetector =
+        fixture.debugElement.injector.get(ChangeDetectorRef);
+
+      fixture.componentInstance.job = {...mockJob};
+      hostChangeDetector.markForCheck();
+      fixture.detectChanges();
+
+      expect(component.childTestsFilter.searchText()).toBe('beta');
+      expect(component.childTestsMaximized()).toBeTrue();
+      expect(childTestsCard().classList).toContain('is-maximized');
+
+      fixture.componentInstance.job = {...mockJob, id: 'job_67890'};
+      hostChangeDetector.markForCheck();
+      fixture.detectChanges();
+
+      expect(component.childTestsFilter.searchText()).toBe('');
+      expect(component.childTestsMaximized()).toBeFalse();
+      expect(childTestsCard().classList).not.toContain('is-maximized');
+    });
+
+    it('does not bring the Child Tests card back maximized after a reload leaves it without rows', () => {
+      component.childTestsMaximized.set(true);
+      fixture.detectChanges();
+      const hostChangeDetector =
+        fixture.debugElement.injector.get(ChangeDetectorRef);
+
+      fixture.componentInstance.job = {...mockJob, tests: {test: []}};
+      hostChangeDetector.markForCheck();
+      fixture.detectChanges();
+
+      expect(childTestsCard()).toBeNull();
+
+      fixture.componentInstance.job = {...mockJob};
+      hostChangeDetector.markForCheck();
+      fixture.detectChanges();
+
+      expect(component.childTestsMaximized()).toBeFalse();
+      expect(childTestsCard().classList).not.toContain('is-maximized');
+    });
   });
 });

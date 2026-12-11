@@ -1,11 +1,10 @@
 import {OverlayContainer} from '@angular/cdk/overlay';
-import {ChangeDetectionStrategy, Component} from '@angular/core';
 import {
-  ComponentFixture,
-  TestBed,
-  fakeAsync,
-  tick,
-} from '@angular/core/testing';
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+} from '@angular/core';
+import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
 import {provideNoopAnimations} from '@angular/platform-browser/animations';
 import {provideRouter} from '@angular/router';
@@ -589,25 +588,30 @@ describe('TestOverviewTab Component', () => {
     );
   });
 
-  it('tracks copied sub-test ID state and resets after 2 seconds', fakeAsync(() => {
-    const clipboard = TestBed.inject(ClipboardService);
-    const copySpy = spyOn(clipboard, 'copyToClipboard').and.returnValue(true);
+  it('tracks copied sub-test ID state and resets after 2 seconds', () => {
+    jasmine.clock().install();
+    try {
+      const clipboard = TestBed.inject(ClipboardService);
+      const copySpy = spyOn(clipboard, 'copyToClipboard').and.returnValue(true);
 
-    component.copyTestId('sub_01');
-    expect(component.copiedTestIds()['sub_01']).toBeTrue();
+      component.copyTestId('sub_01');
+      expect(component.copiedTestIds()['sub_01']).toBeTrue();
 
-    tick(1000);
-    component.copyTestId('sub_01');
-    tick(1000);
-    expect(component.copiedTestIds()['sub_01']).toBeTrue();
+      jasmine.clock().tick(1000);
+      component.copyTestId('sub_01');
+      jasmine.clock().tick(1000);
+      expect(component.copiedTestIds()['sub_01']).toBeTrue();
 
-    tick(1000);
-    expect(component.copiedTestIds()['sub_01']).toBeFalse();
+      jasmine.clock().tick(1000);
+      expect(component.copiedTestIds()['sub_01']).toBeFalse();
 
-    copySpy.and.returnValue(false);
-    component.copyTestId('sub_02');
-    expect(component.copiedTestIds()['sub_02']).toBeUndefined();
-  }));
+      copySpy.and.returnValue(false);
+      component.copyTestId('sub_02');
+      expect(component.copiedTestIds()['sub_02']).toBeUndefined();
+    } finally {
+      jasmine.clock().uninstall();
+    }
+  });
 
   it('shows Diagnose in Assistant in Error Details only when finished with a failing result', () => {
     const runningFixture = TestBed.createComponent(TestHostComponent);
@@ -681,5 +685,163 @@ describe('TestOverviewTab Component', () => {
       .querySelector('.timezone-details-panel');
     expect(panel).not.toBeNull();
     expect(panel!.textContent).toContain('Time Zone Details');
+  });
+
+  describe('Sub-tests quick filters and Maximize', () => {
+    function subTestsCard(): HTMLElement {
+      return fixture.nativeElement.querySelector(
+        '#test-sub-tests',
+      ) as HTMLElement;
+    }
+
+    function subTestRowIds(): string[] {
+      return Array.from(
+        subTestsCard().querySelectorAll('tbody .test-id-link'),
+      ).map((link) => link.textContent!.trim());
+    }
+
+    beforeEach(() => {
+      fixture.componentInstance.test = {
+        ...mockTest,
+        subTestsInfo: {
+          rootTestId: 'test_123',
+          subTests: {
+            test: [
+              {
+                id: 'sub_01',
+                name: 'CameraVideoTest',
+                status: TestStatus.TEST_STATUS_DONE,
+                result: TestResult.TEST_RESULT_PASS,
+              },
+              {
+                id: 'sub_02',
+                name: 'CameraCaptureTest',
+                status: TestStatus.TEST_STATUS_DONE,
+                result: TestResult.TEST_RESULT_FAIL,
+              },
+              {
+                id: 'sub_03',
+                name: 'AudioPlaybackTest',
+                status: TestStatus.TEST_STATUS_DONE,
+                result: TestResult.TEST_RESULT_PASS,
+                host: {name: 'lab-host-7.example.com', ip: '10.0.0.7'},
+                devices: {device: [{id: 'pixel-dev-9'}]},
+              },
+            ],
+          },
+        },
+      };
+      fixture.detectChanges();
+    });
+
+    it('filters by text, including the result, host, and devices, and shows the count in the card header', () => {
+      component.subTestsFilter.searchText.set('camera');
+      fixture.detectChanges();
+
+      expect(subTestRowIds()).toEqual(['sub_01', 'sub_02']);
+      expect(
+        subTestsCard()
+          .querySelector('.header-right .overview-table-showing-count')
+          ?.textContent?.trim(),
+      ).toBe('Showing 2 of 3 sub-tests');
+
+      component.subTestsFilter.searchText.set('camera pass');
+      fixture.detectChanges();
+
+      expect(subTestRowIds()).toEqual(['sub_01']);
+
+      component.subTestsFilter.searchText.set('lab-host-7');
+      fixture.detectChanges();
+
+      expect(subTestRowIds()).toEqual(['sub_03']);
+
+      component.subTestsFilter.searchText.set('pixel-dev-9');
+      fixture.detectChanges();
+
+      expect(subTestRowIds()).toEqual(['sub_03']);
+
+      component.subTestsFilter.searchText.set('no-such-sub-test');
+      fixture.detectChanges();
+
+      expect(
+        subTestsCard().querySelector('app-overview-table-empty-state')
+          ?.textContent,
+      ).toContain('No sub-tests match your filters.');
+    });
+
+    it('maximizes the card in place and restores it on Escape', () => {
+      (
+        subTestsCard().querySelector(
+          'button[aria-label="Maximize table"]',
+        ) as HTMLButtonElement
+      ).click();
+      fixture.detectChanges();
+
+      expect(component.subTestsMaximized()).toBeTrue();
+      expect(subTestsCard().classList).toContain('is-maximized');
+
+      subTestsCard()
+        .querySelector('button[aria-label="Restore table"]')!
+        .dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      fixture.detectChanges();
+
+      expect(component.subTestsMaximized()).toBeFalse();
+      expect(subTestsCard().classList).not.toContain('is-maximized');
+    });
+
+    it('keeps the quick filter and Maximize while the same test reloads and resets them for another test', () => {
+      const testWithSubTests = fixture.componentInstance.test;
+      component.subTestsFilter.searchText.set('camera');
+      component.subTestsMaximized.set(true);
+      fixture.detectChanges();
+      const hostChangeDetector =
+        fixture.debugElement.injector.get(ChangeDetectorRef);
+
+      fixture.componentInstance.test = {...testWithSubTests};
+      hostChangeDetector.markForCheck();
+      fixture.detectChanges();
+
+      expect(component.subTestsMaximized()).toBeTrue();
+      expect(component.subTestsFilter.searchText()).toBe('camera');
+      expect(subTestsCard().classList).toContain('is-maximized');
+
+      fixture.componentInstance.test = {...testWithSubTests, id: 'test_67890'};
+      hostChangeDetector.markForCheck();
+      fixture.detectChanges();
+
+      expect(component.subTestsFilter.searchText()).toBe('');
+      expect(component.subTestsMaximized()).toBeFalse();
+      expect(subTestsCard().classList).not.toContain('is-maximized');
+    });
+
+    it('does not bring the Sub-tests card back maximized after a reload leaves it without rows', () => {
+      const testWithSubTests = fixture.componentInstance.test;
+      component.subTestsMaximized.set(true);
+      fixture.detectChanges();
+      const hostChangeDetector =
+        fixture.debugElement.injector.get(ChangeDetectorRef);
+
+      fixture.componentInstance.test = {
+        ...testWithSubTests,
+        subTestsInfo: {rootTestId: 'test_123', subTests: {test: []}},
+      };
+      hostChangeDetector.markForCheck();
+      fixture.detectChanges();
+
+      expect(subTestsCard()).toBeNull();
+
+      fixture.componentInstance.test = {...testWithSubTests};
+      hostChangeDetector.markForCheck();
+      fixture.detectChanges();
+
+      expect(component.subTestsMaximized()).toBeFalse();
+      expect(subTestsCard().classList).not.toContain('is-maximized');
+    });
   });
 });
