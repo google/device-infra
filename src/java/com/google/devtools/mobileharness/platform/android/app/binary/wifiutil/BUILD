@@ -28,6 +28,10 @@ android_binary(
     name = "WifiUtil",
     custom_package = "com.google.devtools.mobileharness.platform.android.app.binary.wifiutil",
     manifest = "AndroidManifest.xml",
+    visibility = [
+        "//:omnilab_fusion",
+        "//src/java/com/google/wireless/qa/mobileharness/shared/android:__pkg__",
+    ],
     deps = [":WifiUtilLib"],
 )
 
