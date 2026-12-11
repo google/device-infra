@@ -349,7 +349,7 @@ public final class AndroidUserUtilTest {
     assertThat(
             assertThrows(
                     MobileHarnessException.class,
-                    () -> userUtil.switchUser(SERIAL, 23, targetUserId))
+                    () -> userUtil.switchUser(SERIAL, 24, targetUserId))
                 .getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_USER_NOT_EXIST);
   }

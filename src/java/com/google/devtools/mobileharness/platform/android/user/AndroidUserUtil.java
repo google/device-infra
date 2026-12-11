@@ -491,7 +491,7 @@ public class AndroidUserUtil {
 
   /**
    * Switches to put userId in the foreground, starting execution of that user if it is currently
-   * stopped. Support from API 17 and production build.
+   * stopped. Supports production build.
    *
    * @param serial serial number of the device
    * @param sdkVersion device sdk version
@@ -499,12 +499,6 @@ public class AndroidUserUtil {
    */
   public void switchUser(String serial, int sdkVersion, int userId)
       throws MobileHarnessException, InterruptedException {
-    if (sdkVersion <= AndroidVersion.JELLY_BEAN.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
-          "Multi user support require min api 17.");
-    }
-
     checkUserExistOnDevice(serial, userId);
 
     Exception exception = null;
