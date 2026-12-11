@@ -25,6 +25,7 @@ import {MatTooltipModule} from '@angular/material/tooltip';
 
 import {DimensionList} from '../../../../../core/models/device_config_models';
 import {Column} from '../../../../../core/models/search';
+import {EnvUniverseService} from '../../../../../core/services/env_universe_service';
 import {useCopyToClipboard} from '../../../../../shared/composables/copy';
 import {KeyDescriptionTooltipDirective} from '../../../../../shared/directives/key_description_tooltip/key_description_tooltip';
 import {TooltipIfTruncatedDirective} from '../../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
@@ -43,6 +44,7 @@ import {
   buildExportFileName,
   buildTsvString,
   extractDeviceTarget,
+  FleetColumnClassPipe,
   getEntityNoun,
   toSelectableRows,
   triggerCsvDownload,
@@ -66,6 +68,7 @@ import {FleetGroupCardComponent} from '../fleet_group_card/fleet_group_card';
   templateUrl: './fleet_search_results.ng.html',
   styleUrl: './fleet_search_results.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {'[class.ats-env]': 'isAts'},
   imports: [
     DecimalPipe,
     NgTemplateOutlet,
@@ -87,10 +90,13 @@ import {FleetGroupCardComponent} from '../fleet_group_card/fleet_group_card';
     SearchPaginationComponent,
     SearchCellComponent,
     TableWindowDirective,
+    FleetColumnClassPipe,
   ],
 })
 export class FleetSearchResultsComponent {
   readonly store = inject(FleetSearchStore);
+  /** Only the standalone ATS build fixes the widths of the common columns. */
+  protected readonly isAts = inject(EnvUniverseService).isAts();
   readonly bulkConfig = useBulkConfigActions({
     isOwnFleetDevices: () =>
       this.store.entity() === 'devices' && this.store.fleet() === 'internal',

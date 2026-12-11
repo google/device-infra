@@ -498,6 +498,7 @@ export class DeviceActionService {
   ): Observable<never> {
     const errorMsg = getErrorMessage(err);
     const isPermissionDenied = isPermissionDeniedError(err);
+    const isUnimplemented = isUnimplementedError(err);
 
     if (isPermissionDenied) {
       this.dialog.open(ConfirmDialog, {
@@ -509,6 +510,15 @@ export class DeviceActionService {
             action: actionDesc,
           },
           type: 'error',
+          primaryButtonLabel: 'Close',
+        },
+      });
+    } else if (isUnimplemented) {
+      this.dialog.open(ConfirmDialog, {
+        data: {
+          title: 'Action Not Supported',
+          content: errorMsg || `${failedActionMsg}.`,
+          type: 'warning',
           primaryButtonLabel: 'Close',
         },
       });
@@ -528,9 +538,17 @@ export class DeviceActionService {
 }
 
 function isPermissionDeniedError(err: unknown): boolean {
+  return hasHttpStatus(err, 403);
+}
+
+function isUnimplementedError(err: unknown): boolean {
+  return hasHttpStatus(err, 501);
+}
+
+function hasHttpStatus(err: unknown, status: number): boolean {
   if (err && typeof err === 'object') {
     const errObj = err as Record<string, unknown>;
-    if (errObj['status'] === 403) {
+    if (errObj['status'] === status) {
       return true;
     }
   }

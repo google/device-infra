@@ -1,5 +1,6 @@
 @use '@angular/material' as mat;
 @use '../../../../../shared/styles/common';
+@use '../../../../../shared/styles/fleet_column_widths';
 
 :host {
   display: block;
@@ -418,6 +419,11 @@
       vertical-align: middle;
     }
   }
+}
+
+// Fixed widths of the commonly used columns (standalone ATS build only).
+:host(.ats-env) .rt-inner-table {
+  @include fleet_column_widths.fixed-column-widths('thead th', 'tbody td');
 }
 
 .rt-group-loading,

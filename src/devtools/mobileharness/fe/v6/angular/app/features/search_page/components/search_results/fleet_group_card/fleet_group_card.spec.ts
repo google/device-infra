@@ -4,6 +4,7 @@ import {By} from '@angular/platform-browser';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 
 import {Column, FleetGroup, Row} from '../../../../../core/models/search';
+import {EnvUniverseService} from '../../../../../core/services/env_universe_service';
 import {GroupPageState} from '../../../models';
 import {FleetSearchStore} from '../../../services/fleet_search_store';
 import {FleetGroupCardComponent} from './fleet_group_card';
@@ -403,6 +404,74 @@ describe('FleetGroupCardComponent', () => {
     expect(info.nativeElement.getAttribute('aria-label')).toBe(
       'The device OS version.',
     );
+  });
+
+  describe('Fixed Column Widths', () => {
+    /**
+     * Re-creates the component under a spied `isAts()`, which it reads once at
+     * construction, and opens a group with a column that has a fixed width in
+     * the ATS build (Host OS) and one that has none (Lab Server Version). The
+     * fixture from `beforeEach` is destroyed first, as it has no `group` input.
+     */
+    function renderColumns(isAts: boolean) {
+      spyOn(TestBed.inject(EnvUniverseService), 'isAts').and.returnValue(isAts);
+      fixture.destroy();
+      fixture = TestBed.createComponent(FleetGroupCardComponent);
+      const groupState: GroupPageState = {
+        loading: false,
+        data: {
+          rows: [
+            {
+              id: 'host-1',
+              cells: [{text: {value: 'Linux'}}, {text: {value: '4.394.0'}}],
+            },
+          ],
+          columns: [
+            {key: 'host_property::host_os', displayName: 'Host OS'},
+            {
+              key: 'host_field::lab_server_version',
+              displayName: 'Lab Server Version',
+            },
+          ],
+        },
+      };
+      fixture.componentRef.setInput('group', mockGroup);
+      mockStore.openGroupIds.set(new Set(['group-1']));
+      mockStore.expandedGroupPages.set(new Map([['group-1', groupState]]));
+      fixture.detectChanges();
+    }
+
+    /** Computed min-width and max-width of the cell matching `selector`. */
+    function minAndMaxWidth(selector: string): string[] {
+      const style = getComputedStyle(
+        fixture.debugElement.query(By.css(selector)).nativeElement,
+      );
+      return [style.minWidth, style.maxWidth];
+    }
+
+    it('fixes the width of a commonly used column in the ATS build', () => {
+      renderColumns(true);
+
+      expect(fixture.nativeElement.classList.contains('ats-env')).toBeTrue();
+      for (const cell of ['thead th', 'tbody td']) {
+        const hostOs = minAndMaxWidth(`${cell}.col-host_property--host_os`);
+        expect(hostOs).toEqual(['100px', '100px']);
+        const version = minAndMaxWidth(
+          `${cell}.col-host_field--lab_server_version`,
+        );
+        expect(version).toEqual(['120px', '320px']);
+      }
+    });
+
+    it('keeps the default widths outside the ATS build', () => {
+      renderColumns(false);
+
+      expect(fixture.nativeElement.classList.contains('ats-env')).toBeFalse();
+      for (const cell of ['thead th', 'tbody td']) {
+        const hostOs = minAndMaxWidth(`${cell}.col-host_property--host_os`);
+        expect(hostOs).toEqual(['120px', '320px']);
+      }
+    });
   });
 
   it('renders empty message when group has no rows and falls back to store displayColumns when group columns are empty', () => {

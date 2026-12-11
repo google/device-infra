@@ -18,6 +18,7 @@ import {MatIconModule} from '@angular/material/icon';
 import {MatProgressBarModule} from '@angular/material/progress-bar';
 
 import {Column, FleetGroup} from '../../../../../core/models/search';
+import {EnvUniverseService} from '../../../../../core/services/env_universe_service';
 import {KeyDescriptionTooltipDirective} from '../../../../../shared/directives/key_description_tooltip/key_description_tooltip';
 import {
   DEFAULT_GROUP_EXPAND_PAGE_SIZE,
@@ -28,6 +29,7 @@ import {
 import {FleetSearchStore} from '../../../services/fleet_search_store';
 import {
   buildUtilizationViewModel,
+  FleetColumnClassPipe,
   formatPaginationRange,
   getRowsSelectionState,
   resolveGroupInnerColumns,
@@ -47,6 +49,7 @@ import {
   templateUrl: './fleet_group_card.ng.html',
   styleUrl: './fleet_group_card.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {'[class.ats-env]': 'isAts'},
   imports: [
     DecimalPipe,
     MatCheckboxModule,
@@ -56,10 +59,13 @@ import {
     SearchCellComponent,
     SearchPaginationComponent,
     TableWindowDirective,
+    FleetColumnClassPipe,
   ],
 })
 export class FleetGroupCardComponent {
   readonly store = inject(FleetSearchStore);
+  /** Only the standalone ATS build fixes the widths of the common columns. */
+  protected readonly isAts = inject(EnvUniverseService).isAts();
   private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
 

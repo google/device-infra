@@ -4,6 +4,7 @@
 
 export * from './bulk_config_utils';
 export * from './column_selector_utils';
+export * from './fleet_column_class_pipe';
 export * from './fleet_export_utils';
 export * from './fleet_search_adapters';
 export * from './pagination_utils';
