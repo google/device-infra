@@ -629,6 +629,9 @@
   }
 }
 
+// A maximized Devices card grows its scroll box to the workspace height.
+@include overview.maximized-entity-table();
+
 .upgrade-version-button {
   width: 2rem;
   height: 2rem;

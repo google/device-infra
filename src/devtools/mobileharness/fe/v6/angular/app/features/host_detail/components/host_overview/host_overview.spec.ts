@@ -2363,4 +2363,152 @@ describe('HostOverview Component', () => {
     expect(priorUnsubscribed).toBeTrue();
     expect(component.isDeviceLoading()).toBeFalse();
   });
+
+  describe('Devices Maximize', () => {
+    const idleDevice1 = {
+      id: 'device-1',
+      healthState: {health: 'IN_SERVICE_IDLE', title: 'Idle', tooltip: ''},
+      deviceStatus: {status: 'IDLE', isCritical: false},
+    } as unknown as DeviceSummary;
+    const idleDevice2: DeviceSummary = {...idleDevice1, id: 'device-2'};
+    const testbed: DeviceSummary = {
+      ...idleDevice1,
+      id: 'testbed-1',
+      types: [{type: 'TestbedDevice', isAbnormal: false}],
+      subDevices: [
+        {
+          id: 'sub-1',
+          types: [{type: 'AndroidRealDevice', isAbnormal: false}],
+          model: 'Pixel 9',
+          version: '16',
+        },
+      ],
+    };
+
+    let getHostDeviceSummariesSpy: jasmine.Spy<
+      FakeHostService['getHostDeviceSummaries']
+    >;
+
+    beforeEach(() => {
+      getHostDeviceSummariesSpy = spyOn(
+        hostService,
+        'getHostDeviceSummaries',
+      ).and.returnValue(
+        of({deviceSummaries: [idleDevice1, idleDevice2, testbed]}),
+      );
+    });
+
+    function deviceListCard(): HTMLElement {
+      return fixture.nativeElement.querySelector('#device-list') as HTMLElement;
+    }
+
+    function maximizeButton(): HTMLButtonElement | null {
+      return deviceListCard().querySelector<HTMLButtonElement>(
+        'button.maximize-button',
+      );
+    }
+
+    /** Presses Escape on the Restore button inside the maximized card. */
+    function pressEscape() {
+      maximizeButton()!.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      fixture.detectChanges();
+    }
+
+    /** Renders the card once the device list has loaded. */
+    function renderDevices() {
+      fixture.detectChanges();
+      fixture.detectChanges();
+    }
+
+    it('does not offer Maximize when the host has no devices', () => {
+      getHostDeviceSummariesSpy.and.returnValue(of({deviceSummaries: []}));
+
+      renderDevices();
+
+      expect(deviceListCard().textContent).toContain(
+        'No devices are connected to this host.',
+      );
+      expect(maximizeButton()).toBeNull();
+    });
+
+    it('keeps the selection and an expanded testbed across Maximize and Restore', () => {
+      renderDevices();
+      component.selection.select(idleDevice1, idleDevice2);
+      component.expandedElement.set(testbed);
+      fixture.detectChanges();
+      const tableBox = deviceListCard().querySelector(
+        '.device-table-container',
+      ) as HTMLElement;
+      expect(getComputedStyle(tableBox).maxHeight).not.toBe('none');
+
+      maximizeButton()!.click();
+      fixture.detectChanges();
+
+      expect(component.devicesMaximized()).toBeTrue();
+      expect(deviceListCard().classList).toContain('is-maximized');
+      expect(getComputedStyle(tableBox).maxHeight).toBe('none');
+      expect(
+        deviceListCard().querySelector('.selected-text')?.textContent?.trim(),
+      ).toBe('2 of 3 selected');
+      expect(deviceListCard().querySelector('tr.expanded-row')).not.toBeNull();
+
+      pressEscape();
+
+      expect(component.devicesMaximized()).toBeFalse();
+      expect(deviceListCard().classList).not.toContain('is-maximized');
+      expect(component.selection.selected).toEqual([idleDevice1, idleDevice2]);
+      expect(deviceListCard().querySelector('tr.expanded-row')).not.toBeNull();
+    });
+
+    it('stays maximized while the same host refreshes and restores for another host', () => {
+      renderDevices();
+      component.devicesMaximized.set(true);
+      fixture.detectChanges();
+      expect(deviceListCard().classList).toContain('is-maximized');
+
+      fixture.componentRef.setInput('host', {...mockHost});
+      fixture.detectChanges();
+
+      expect(component.devicesMaximized()).toBeTrue();
+      expect(deviceListCard().classList).toContain('is-maximized');
+
+      fixture.componentRef.setInput('host', {
+        ...mockHost,
+        hostName: 'host-b-2.prod.example.com',
+      });
+      fixture.detectChanges();
+
+      expect(component.devicesMaximized()).toBeFalse();
+      expect(deviceListCard().classList).not.toContain('is-maximized');
+    });
+
+    it('restores the card when the same host refreshes to no devices and keeps it restored afterwards', () => {
+      renderDevices();
+      component.devicesMaximized.set(true);
+      fixture.detectChanges();
+
+      getHostDeviceSummariesSpy.and.returnValue(of({deviceSummaries: []}));
+      component.loadDevices();
+      fixture.detectChanges();
+
+      expect(component.devicesMaximized()).toBeFalse();
+      expect(maximizeButton()).toBeNull();
+
+      getHostDeviceSummariesSpy.and.returnValue(
+        of({deviceSummaries: [idleDevice1, idleDevice2]}),
+      );
+      component.loadDevices();
+      fixture.detectChanges();
+
+      expect(component.devicesMaximized()).toBeFalse();
+      expect(deviceListCard().classList).not.toContain('is-maximized');
+      expect(maximizeButton()).not.toBeNull();
+    });
+  });
 });

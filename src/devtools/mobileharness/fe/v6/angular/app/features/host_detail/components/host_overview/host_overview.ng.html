@@ -210,7 +210,13 @@
       </dl>
     </div>
   </app-info-card>
-  <app-info-card id="device-list" cardTitle="Devices" [collapsible]="false">
+  <app-info-card
+    id="device-list"
+    cardTitle="Devices"
+    [collapsible]="false"
+    [maximizable]="deviceDataSource.data.length > 0"
+    [(maximized)]="devicesMaximized"
+  >
     <!-- The loaded rows stay under the progress bar while the host's devices reload. -->
     @if(isDeviceLoading()) {
       <mat-progress-bar mode="indeterminate" class="device-loading-bar"></mat-progress-bar>

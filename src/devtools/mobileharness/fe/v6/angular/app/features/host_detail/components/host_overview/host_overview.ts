@@ -294,6 +294,11 @@ export class HostOverviewPage {
         // A row selected while the load was in flight belongs to the list
         // that this response replaces, and its device may be gone.
         this.selection.clear();
+        // An empty list has nothing to maximize, so a later list starts from
+        // the resting card instead of maximizing on its own.
+        if (this.deviceDataSource.data.length === 0) {
+          this.devicesMaximized.set(false);
+        }
         this.deviceHealthBreakdown.set(response.healthBreakdown);
         this.isDeviceLoading.set(false);
       });
@@ -382,6 +387,14 @@ export class HostOverviewPage {
   private deviceListHostName?: string;
   expandedElement = signal<DeviceSummary | null>(null);
   private readonly mountedSubDeviceRows = new WeakSet<DeviceSummary>();
+  /**
+   * Whether the Devices card is maximized. It stays on while the same host
+   * refreshes and resets when the page shows another host.
+   */
+  readonly devicesMaximized = linkedSignal({
+    source: computed(() => this.host().hostName),
+    computation: () => false,
+  });
 
   readonly isOpeningReleaseDialog = this.actionService.isOpeningReleaseDialog;
   readonly isOpeningUpgrade = this.actionService.isOpeningUpgrade;
