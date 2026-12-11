@@ -742,11 +742,10 @@ public class TradefedTest extends BaseDriver
                 + " process.",
             invocationStartTimeout, getDeviceIds());
     try {
-      processToKill.killAndThenKillForcibly(/* timeout= */ Duration.ofMinutes(1L));
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      logger.atWarning().withCause(e).log(
-          "Interrupted while killing TF process after invocation start timeout");
+      // Kill forcibly (SIGKILL) instead of sending SIGTERM: Tradefed Console handles SIGTERM via
+      // shutdownHard(true), which runs "adb kill-server" and disrupts concurrent Tradefed runs on
+      // the same host. Graceful shutdown is unnecessary because no invocation has started.
+      processToKill.killForcibly();
     } catch (RuntimeException | Error e) {
       logger.atWarning().withCause(e).log(
           "Failed to kill TF process after invocation start timeout");
