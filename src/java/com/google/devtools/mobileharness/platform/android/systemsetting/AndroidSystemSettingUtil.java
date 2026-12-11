@@ -466,10 +466,10 @@ public class AndroidSystemSettingUtil {
   }
 
   /**
-   * Tries to disable screen lock. This only works if the device has root access and API >= 22 and
-   * has already become root. Be careful, this method will restart the Zygote process on your
-   * device. disableScreenLock() disables lock screen feature from Android settings so the device
-   * will never be lock in the future.
+   * Tries to disable screen lock. This only works if the device has root access and has already
+   * become root. Be careful, this method will restart the Zygote process on your device.
+   * disableScreenLock() disables lock screen feature from Android settings so the device will never
+   * be lock in the future.
    *
    * @param serial the serial number of the device
    * @param sdkVersion SDK version of device
@@ -482,10 +482,10 @@ public class AndroidSystemSettingUtil {
   }
 
   /**
-   * Tries to disable screen lock. This only works if the device has root access and API >= 22 and
-   * has already become root. Be careful, this method will restart the Zygote process on your
-   * device. disableScreenLock() disables lock screen feature from Android settings so the device
-   * will never be lock in the future.
+   * Tries to disable screen lock. This only works if the device has root access and has already
+   * become root. Be careful, this method will restart the Zygote process on your device.
+   * disableScreenLock() disables lock screen feature from Android settings so the device will never
+   * be lock in the future.
    *
    * @param serial the serial number of the device
    * @param sdkVersion SDK version of device
@@ -495,7 +495,6 @@ public class AndroidSystemSettingUtil {
    */
   public void disableScreenLock(String serial, int sdkVersion, @Nullable String userId)
       throws MobileHarnessException, InterruptedException {
-    // We only try to take action when API is >=22.
     if (sdkVersion > AndroidVersion.NOUGAT.getEndSdkVersion()) {
       try {
         String unused =
@@ -512,27 +511,21 @@ public class AndroidSystemSettingUtil {
     }
 
     try {
-      if (sdkVersion >= AndroidVersion.LOLLIPOP.getEndSdkVersion()) {
-        try {
-          // Check if we have already disabled lock in some way, to avoid unnecessary Zygote
-          // restart.
-          if (!isScreenLockDisabled(serial)) {
-            disableScreenLockViaSqlite(serial);
-            systemStateUtil.softReboot(serial);
-            systemStateUtil.waitUntilReady(serial);
-          }
-        } catch (MobileHarnessException e) {
-          if (e.getMessage().contains("sqlite3: not found")) {
-            // According to b/37627999, device may not have sqlite3
-            logger.atWarning().log("sqlite3 is missing for device %s%n%s", serial, e.getMessage());
-          } else {
-            throw e;
-          }
-        }
+      // Check if we have already disabled lock in some way, to avoid unnecessary Zygote
+      // restart.
+      if (!isScreenLockDisabled(serial)) {
+        disableScreenLockViaSqlite(serial);
+        systemStateUtil.softReboot(serial);
+        systemStateUtil.waitUntilReady(serial);
       }
     } catch (MobileHarnessException e) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_SYSTEM_SETTING_DISABLE_SCREENLOCK_ERROR, e.getMessage(), e);
+      if (e.getMessage().contains("sqlite3: not found")) {
+        // According to b/37627999, device may not have sqlite3
+        logger.atWarning().log("sqlite3 is missing for device %s%n%s", serial, e.getMessage());
+      } else {
+        throw new MobileHarnessException(
+            AndroidErrorId.ANDROID_SYSTEM_SETTING_DISABLE_SCREENLOCK_ERROR, e.getMessage(), e);
+      }
     }
   }
 
