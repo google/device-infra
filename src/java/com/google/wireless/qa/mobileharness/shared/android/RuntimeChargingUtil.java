@@ -17,6 +17,7 @@
 package com.google.wireless.qa.mobileharness.shared.android;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Ascii;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
@@ -24,6 +25,8 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessExceptions
 import com.google.wireless.qa.mobileharness.shared.api.device.Device;
 import com.google.wireless.qa.mobileharness.shared.constant.Dimension.Name;
 import java.util.List;
+import java.util.Locale;
+import java.util.OptionalInt;
 import javax.annotation.Nullable;
 
 /** Utility methods for controlling the Android runtime charging. */
@@ -92,6 +95,41 @@ public class RuntimeChargingUtil {
     "setprop persist.vendor.charge.stop.level %d"
   };
 
+  // Modern Pixel devices expose google_charger charge_stop_level on sysfs (Tensor and Qualcomm
+  // paths) and persist the limit in persist.vendor.charge.stop.level across reboots. Lower a
+  // conflicting charge_start_level (>= target) to 0 first because google_charger rejects
+  // stop <= start with -EINVAL, and guard the sysfs write because rewriting the active threshold
+  // also returns -EINVAL.
+  @VisibleForTesting
+  static final String ADB_SHELL_PIXEL_FULL_LEVEL_ROOTED =
+      "for d in /sys/devices/platform/google,charger /sys/devices/platform/soc/soc:google,charger;"
+          + " do p=\"$d/charge_stop_level\";"
+          + " if [ -e \"$p\" ]; then"
+          + " s=\"$d/charge_start_level\";"
+          + " if [ -e \"$s\" ]; then"
+          + " cur_start=$(cat \"$s\") || exit $?;"
+          + " if [ \"$cur_start\" -ge %1$d ]; then"
+          + " echo 0 > \"$s\" || exit $?;"
+          + " [ \"$(getprop persist.vendor.charge.start.level)\" = \"0\" ]"
+          + " || setprop persist.vendor.charge.start.level 0 || exit $?;"
+          + " fi;"
+          + " fi;"
+          + " (grep -qx %1$d \"$p\" || echo %1$d > \"$p\")"
+          + " && ([ \"$(getprop persist.vendor.charge.stop.level)\" = \"%1$d\" ]"
+          + " || setprop persist.vendor.charge.stop.level %1$d);"
+          + " exit $?;"
+          + " fi;"
+          + " done;"
+          + " echo 'charge_stop_level sysfs node not found' >&2; exit 1";
+
+  @VisibleForTesting
+  static final String ADB_SHELL_PIXEL_LIMIT_TO_80_UNROOTED =
+      "settings put secure charge_optimization_mode 1"
+          + " && settings put secure adaptive_charging_enabled 0";
+
+  private static final int UNROOTED_PIXEL_CHARGE_LIMIT_PERCENT = 80;
+  private static final int MIN_SDK_FOR_CHARGE_OPTIMIZATION_MODE = 35;
+
   private final Adb adb;
 
   public RuntimeChargingUtil() {
@@ -130,9 +168,15 @@ public class RuntimeChargingUtil {
   /**
    * Sets full charge level for the device.
    *
+   * <p>Supports legacy models in {@link SupportedDeviceModel} with a configured full-charge-level
+   * command, plus modern Google Pixel phones, foldables, and tablets (arbitrary 1-100 when rooted,
+   * or best-effort 80% via {@code charge_optimization_mode} on unrooted Android 15+ / SDK 35+
+   * devices, which is applied asynchronously when supported by the build and may be a no-op on
+   * early Android 15 builds or builds lacking the charging-policy observer).
+   *
    * @param device device
-   * @param level full charge level, 0-100
-   * @throws MobileHarnessException if device doesn't support settng full charge level
+   * @param level full charge level, 1-100
+   * @throws MobileHarnessException if device doesn't support setting full charge level
    */
   public void setFullChargeLevel(Device device, int level)
       throws MobileHarnessException, InterruptedException {
@@ -141,38 +185,122 @@ public class RuntimeChargingUtil {
         AndroidErrorId.ANDROID_RUNTIME_CHARGING_ERROR,
         () -> "Incorrect battery level");
 
-    // An exception will be thrown if the device is not supported.
-    SupportedDeviceModel model = getFullChargingLevelModel(device);
-    if (model == null) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_RUNTIME_CHARGING_ERROR,
-          "Setting full charge level is not supported for given device.");
+    String modelName = getRequiredModel(device);
+    SupportedDeviceModel legacyModel = findSupportedDeviceModel(modelName);
+    if (legacyModel != null) {
+      if (legacyModel.setFullChargeLevelMethodIndex < 0) {
+        throw new MobileHarnessException(
+            AndroidErrorId.ANDROID_RUNTIME_CHARGING_ERROR,
+            "Setting full charge level is not supported for given device.");
+      }
+      String unused =
+          adb.runShellWithRetry(
+              device.getDeviceId(),
+              String.format(
+                  Locale.ROOT,
+                  ADB_SHELL_BATERRY_FULL_LEVEL_METHODS[legacyModel.setFullChargeLevelMethodIndex],
+                  level));
+      return;
     }
 
-    String unused =
-        adb.runShellWithRetry(
-            device.getDeviceId(),
-            String.format(
-                ADB_SHELL_BATERRY_FULL_LEVEL_METHODS[model.setFullChargeLevelMethodIndex], level));
+    if (isModernPixelDevice(device, modelName)) {
+      String command = getModernPixelFullChargeLevelCommand(device, level);
+      String unused = adb.runShellWithRetry(device.getDeviceId(), command);
+      return;
+    }
+
+    throw new MobileHarnessException(
+        AndroidErrorId.ANDROID_RUNTIME_CHARGING_ERROR,
+        "Setting full charge level is not supported for given device.");
   }
 
-  private @Nullable SupportedDeviceModel getSupportedDeviceModel(Device device)
-      throws MobileHarnessException {
+  private static String getRequiredModel(Device device) throws MobileHarnessException {
     List<String> deviceModels = device.getDimension(Name.MODEL);
-    if (deviceModels == null || deviceModels.isEmpty()) {
+    if (deviceModels == null || deviceModels.isEmpty() || deviceModels.get(0) == null) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_RUNTIME_CHARGING_ERROR,
-          "Cannot get the model name of the give device.");
+          "Cannot get the model name of the given device.");
     }
-    String model = deviceModels.get(0);
+    return deviceModels.get(0);
+  }
+
+  private static @Nullable SupportedDeviceModel findSupportedDeviceModel(String model) {
     for (SupportedDeviceModel supportedDeviceModel : SupportedDeviceModel.values()) {
-      if (supportedDeviceModel.model.equals(model)) {
+      if (Ascii.equalsIgnoreCase(supportedDeviceModel.model, model)) {
         return supportedDeviceModel;
       }
     }
     return null;
   }
 
+  private @Nullable SupportedDeviceModel getSupportedDeviceModel(Device device)
+      throws MobileHarnessException {
+    return findSupportedDeviceModel(getRequiredModel(device));
+  }
+
+  private static boolean isModernPixelDevice(Device device, String model) {
+    if (!hasDimensionIgnoreCase(device, Name.BRAND, "google")) {
+      return false;
+    }
+    String lowerModel = Ascii.toLowerCase(model);
+    return lowerModel.startsWith("pixel ")
+        && !lowerModel.equals("pixel c")
+        && !lowerModel.startsWith("pixel watch");
+  }
+
+  private static String getModernPixelFullChargeLevelCommand(Device device, int level)
+      throws MobileHarnessException {
+    if (hasDimensionIgnoreCase(device, Name.ROOTED, "true")) {
+      return String.format(Locale.ROOT, ADB_SHELL_PIXEL_FULL_LEVEL_ROOTED, level);
+    }
+    OptionalInt sdkVersion = getSdkVersion(device);
+    if (level == UNROOTED_PIXEL_CHARGE_LIMIT_PERCENT
+        && sdkVersion.isPresent()
+        && sdkVersion.getAsInt() >= MIN_SDK_FOR_CHARGE_OPTIMIZATION_MODE) {
+      return ADB_SHELL_PIXEL_LIMIT_TO_80_UNROOTED;
+    }
+    throw new MobileHarnessException(
+        AndroidErrorId.ANDROID_RUNTIME_CHARGING_ERROR,
+        String.format(
+            Locale.ROOT,
+            "Setting full charge level to %d is not supported for unrooted Pixel device (sdk=%s);"
+                + " only level %d is supported on SDK %d+.",
+            level,
+            sdkVersion.isPresent() ? sdkVersion.getAsInt() : "unknown",
+            UNROOTED_PIXEL_CHARGE_LIMIT_PERCENT,
+            MIN_SDK_FOR_CHARGE_OPTIMIZATION_MODE));
+  }
+
+  private static boolean hasDimensionIgnoreCase(Device device, Name name, String expected) {
+    List<String> values = device.getDimension(name);
+    if (values == null || values.isEmpty()) {
+      return false;
+    }
+    for (String value : values) {
+      if (value != null && Ascii.equalsIgnoreCase(value, expected)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static OptionalInt getSdkVersion(Device device) {
+    List<String> sdkVersions = device.getDimension(Name.SDK_VERSION);
+    if (sdkVersions == null || sdkVersions.isEmpty() || sdkVersions.get(0) == null) {
+      return OptionalInt.empty();
+    }
+    try {
+      return OptionalInt.of(Integer.parseInt(sdkVersions.get(0).trim()));
+    } catch (NumberFormatException e) {
+      return OptionalInt.empty();
+    }
+  }
+
+  /**
+   * Returns the legacy {@link SupportedDeviceModel} supporting full charge level control, or {@code
+   * null} otherwise. Modern Pixel devices handled by {@link #setFullChargeLevel} are not listed in
+   * {@link SupportedDeviceModel}.
+   */
   public @Nullable SupportedDeviceModel getFullChargingLevelModel(Device device)
       throws MobileHarnessException {
     SupportedDeviceModel model = getSupportedDeviceModel(device);
@@ -182,7 +310,8 @@ public class RuntimeChargingUtil {
     return model;
   }
 
-  public SupportedDeviceModel getRuntimeChargingModel(Device device) throws MobileHarnessException {
+  public @Nullable SupportedDeviceModel getRuntimeChargingModel(Device device)
+      throws MobileHarnessException {
     return getSupportedDeviceModel(device);
   }
 }
