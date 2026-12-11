@@ -450,6 +450,45 @@ describe('DeviceActionService', () => {
       );
     });
 
+    it('should open warning ConfirmDialog when status is 501 (UNIMPLEMENTED)', () => {
+      const errorResponse = new HttpErrorResponse({
+        status: 501,
+        statusText: 'Not Implemented',
+        error: {
+          error: {
+            code: 501,
+            message:
+              'Taking screenshots on iOS 17+ devices is not supported on this lab host yet.',
+          },
+        },
+      });
+      deviceServiceSpy.takeScreenshot.and.returnValue(
+        throwError(() => errorResponse),
+      );
+
+      service.takeScreenshot('device-1', 'test-host').subscribe({
+        error: () => {},
+      });
+
+      expect(snackBarSpy.showInProgress).toHaveBeenCalledWith(
+        'Taking screenshot...',
+      );
+      expect(mockSnackBarRef.dismiss).toHaveBeenCalled();
+      expect(snackBarSpy.showError).not.toHaveBeenCalled();
+      expect(dialogSpy.open).toHaveBeenCalledWith(
+        ConfirmDialog,
+        jasmine.objectContaining({
+          data: {
+            title: 'Action Not Supported',
+            content:
+              'Taking screenshots on iOS 17+ devices is not supported on this lab host yet.',
+            type: 'warning',
+            primaryButtonLabel: 'Close',
+          },
+        }),
+      );
+    });
+
     it('should open ActionErrorContent when error status is non-403 (e.g. 404)', () => {
       const errorResponse = new HttpErrorResponse({
         status: 404,

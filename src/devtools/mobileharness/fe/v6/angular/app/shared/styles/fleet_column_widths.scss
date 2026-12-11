@@ -1,0 +1,60 @@
+@use 'sass:string';
+
+// Fixed widths of the commonly used device and host search columns in the
+// standalone ATS (OSS) build, by column key. A column keeps its width whatever
+// its values: a longer value is cut with an ellipsis, and the cell's tooltip
+// shows it in full.
+$fixed-column-widths: (
+  // Device search.
+  'device_field::status': 120px,
+  'dimension::product_board': 140px,
+  'dimension::device': 130px,
+  'dimension::build': 240px,
+  'dimension::sim_state': 160px,
+  'dimension::battery_level': 120px,
+  'dimension::model': 180px,
+  'dimension::os': 130px,
+  // Host search.
+  'host_property::host_group': 240px,
+  'host_field::connectivity': 180px,
+  'host_field::run_targets': 200px,
+  'host_field::pools': 180px,
+  'host_property::lab_location': 120px,
+  'host_field::device_count': 120px,
+  // The utilization bar's minimum width (search_cell.scss) plus the padding.
+  'host_field::device_utilization': 284px,
+  'host_property::host_os': 100px,
+  'host_config::wifi_ssid': 180px,
+);
+
+// A column key with each ':' replaced by '-', as in the second `col-` class
+// that FleetColumnClassPipe gives the fleet table cells. Selectors can't hold
+// the keys themselves: Angular rewrites any ':host' in a component stylesheet,
+// also inside an attribute value such as 'col-host_field::host_name'.
+@function css-safe-key($key) {
+  $colon: string.index($key, ':');
+  @if not $colon {
+    @return $key;
+  }
+  @return string.slice($key, 1, $colon - 1) + '-' +
+    css-safe-key(string.slice($key, $colon + 1));
+}
+
+// Fixes the width of the header and body cells of each column above, matched
+// by its whole class, unlike the substring rules such as
+// [class*='col-'][class*='host'] that match most namespaced keys. Include it
+// under `:host(.ats-env) <table class>`: the fleet tables set `ats-env` only in
+// the ATS build (EnvUniverseService.isAts()), and that prefix is what makes
+// these rules outweigh both the substring rules and the table's own cell rules
+// (min-width: 120px; max-width: 320px).
+@mixin fixed-column-widths($header-cell, $body-cell) {
+  @each $key, $width in $fixed-column-widths {
+    $class: 'col-' + css-safe-key($key);
+    #{$header-cell}.#{$class},
+    #{$body-cell}.#{$class} {
+      width: $width;
+      min-width: $width;
+      max-width: $width;
+    }
+  }
+}

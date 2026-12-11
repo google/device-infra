@@ -220,7 +220,7 @@
               @let colDescriptions = store.columnDescriptions();
               @for (col of store.displayColumns(); track col.key; let colIdx = $index) {
                 <ng-container [matColumnDef]="col.key">
-                  <th mat-header-cell *matHeaderCellDef (click)="store.toggleSort(col.key)" class="sortable-header" [class]="'col-' + col.key">
+                  <th mat-header-cell *matHeaderCellDef (click)="store.toggleSort(col.key)" class="sortable-header" [class]="col.key | fleetColumnClass">
                     <span #colHeader class="header-content">
                       <span class="header-name">{{ col.displayName }}</span>
                       @if (col.description || colDescriptions.get(col.key); as description) {
@@ -241,7 +241,7 @@
                       }
                     </span>
                   </th>
-                  <td mat-cell *matCellDef="let item" [class]="'col-' + col.key">
+                  <td mat-cell *matCellDef="let item" [class]="col.key | fleetColumnClass">
                     <app-search-cell [cell]="item.row.cells?.[colIdx]" [column]="col"></app-search-cell>
                   </td>
                 </ng-container>

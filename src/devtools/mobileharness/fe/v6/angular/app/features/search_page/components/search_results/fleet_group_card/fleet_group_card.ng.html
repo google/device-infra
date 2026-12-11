@@ -117,7 +117,7 @@
                   @for (col of groupCols; track col.key) {
                     <th
                       class="sortable-header"
-                      [class]="'col-' + col.key"
+                      [class]="col.key | fleetColumnClass"
                       (click)="store.toggleGroupRowSort(groupData.groupId, col.key)"
                     >
                       <span #groupColHeader class="rt-header-content">
@@ -163,7 +163,7 @@
                         ></mat-checkbox>
                       </td>
                       @for (col of groupCols; track col.key; let colIdx = $index) {
-                        <td [class]="'col-' + col.key">
+                        <td [class]="col.key | fleetColumnClass">
                           <app-search-cell
                             [cell]="item.row.cells?.[colIdx]"
                             [column]="col"
