@@ -74,6 +74,8 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/platform/android/media:commands",
         "//src/java/com/google/devtools/mobileharness/platform/android/systemsetting:system_setting_util",
         "//src/java/com/google/devtools/mobileharness/shared/util/command",
+        "//src/java/com/google/devtools/mobileharness/shared/util/concurrent:callables",
+        "//src/java/com/google/devtools/mobileharness/shared/util/concurrent:mobile_harness_runnable",
         "//src/java/com/google/devtools/mobileharness/shared/util/logging:google_logger",
         "//src/java/com/google/wireless/qa/mobileharness/shared/proto/spec:android_video_decorator_spec_java_proto",
         "@maven//:com_google_guava_guava",

@@ -23,10 +23,13 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.common.base.Optional;
@@ -37,12 +40,15 @@ import com.google.devtools.mobileharness.platform.android.file.AndroidFileUtil;
 import com.google.devtools.mobileharness.platform.android.media.AndroidMediaUtil;
 import com.google.devtools.mobileharness.platform.android.media.ScreenRecordArgs;
 import com.google.devtools.mobileharness.platform.android.systemsetting.AndroidSystemSettingUtil;
+import com.google.devtools.mobileharness.shared.util.command.CommandFailureException;
 import com.google.devtools.mobileharness.shared.util.command.CommandProcess;
+import com.google.devtools.mobileharness.shared.util.command.testing.FakeCommandResult;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidVideoDecoratorSpec;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeoutException;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -65,6 +71,7 @@ public final class ScreenrecordTest {
   private static final String DEVICE_ID = "device_id";
   private static final String TEST_ID = "test_id";
   private static final String DEVICE_VIDEO_PATH = "/data/local/tmp/mh_screenrecord.mp4";
+  private static final String CLEANUP_FORCE_STOP_CMD = Screenrecord.FORCE_STOP_CMD + " || true";
 
   @Mock private AndroidMediaUtil androidMediaUtil;
   @Mock private AndroidFileUtil androidFileUtil;
@@ -84,6 +91,9 @@ public final class ScreenrecordTest {
     hostVideoPath = genDir.resolve(Screenrecord.VIDEO_FILE_NAME);
     when(androidMediaUtil.recordScreen(eq(DEVICE_ID), any(ScreenRecordArgs.class), any()))
         .thenReturn(commandProcess);
+    // By default, the screenrecord process keeps running after it starts.
+    when(commandProcess.await(Screenrecord.STARTUP_CHECK_DURATION))
+        .thenThrow(new TimeoutException());
     when(systemSettingUtil.getDeviceSdkVersion(DEVICE_ID)).thenReturn(34);
     recorder = new Screenrecord(androidMediaUtil, androidFileUtil, systemSettingUtil, adb);
   }
@@ -223,6 +233,190 @@ public final class ScreenrecordTest {
     ScreenRecordArgs args = captureRecordScreenArgs();
     assertThat(args.bitRate()).hasValue(Screenrecord.DEFAULT_BIT_RATE);
     assertThat(args.size()).isAbsent();
+  }
+
+  @Test
+  public void start_screenrecordKeepsRunning_awaitsStartupCheck() throws Exception {
+    startWithDefaultSpec();
+
+    verify(commandProcess).await(Screenrecord.STARTUP_CHECK_DURATION);
+    verify(commandProcess, never()).killForcibly();
+    verifyNoInteractions(adb);
+  }
+
+  @Test
+  public void start_whileRunning_doesNotStartAgain() throws Exception {
+    startWithDefaultSpec();
+    clearInvocations(androidMediaUtil, androidFileUtil);
+
+    startWithDefaultSpec();
+
+    verifyNoInteractions(androidMediaUtil, androidFileUtil);
+  }
+
+  @Test
+  public void start_screenrecordExitsRightAway_throwsAndCleansUp() throws Exception {
+    doReturn(FakeCommandResult.of("encoder error", "", 0))
+        .when(commandProcess)
+        .await(Screenrecord.STARTUP_CHECK_DURATION);
+
+    MobileHarnessException e =
+        assertThrows(MobileHarnessException.class, this::startWithDefaultSpec);
+
+    assertThat(e.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_VIDEO_DECORATOR_SCREENRECORD_EXITED_EARLY);
+    assertThat(e).hasMessageThat().contains("code=0");
+    assertThat(e).hasMessageThat().contains("encoder error");
+    assertThat(e).hasCauseThat().isNull();
+    InOrder inOrder = inOrder(commandProcess, adb, androidFileUtil);
+    inOrder.verify(commandProcess).killForcibly();
+    inOrder.verify(adb).runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT);
+    inOrder
+        .verify(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+    assertThat(recorder.stop()).isEmpty();
+  }
+
+  @Test
+  public void start_screenrecordFailsRightAway_throwsWithCauseAndCleansUp() throws Exception {
+    CommandFailureException failure = mock(CommandFailureException.class);
+    when(failure.getMessage()).thenReturn("Failed command with exit_code=255");
+    doThrow(failure).when(commandProcess).await(Screenrecord.STARTUP_CHECK_DURATION);
+
+    MobileHarnessException e =
+        assertThrows(MobileHarnessException.class, this::startWithDefaultSpec);
+
+    assertThat(e.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_VIDEO_DECORATOR_SCREENRECORD_EXITED_EARLY);
+    assertThat(e).hasMessageThat().contains("exit_code=255");
+    assertThat(e).hasCauseThat().isSameInstanceAs(failure);
+    InOrder inOrder = inOrder(commandProcess, adb, androidFileUtil);
+    inOrder.verify(commandProcess).killForcibly();
+    inOrder.verify(adb).runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT);
+    inOrder
+        .verify(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+    assertThat(recorder.stop()).isEmpty();
+  }
+
+  @Test
+  public void start_interruptedWhileCheckingStartup_forceStopsKillsAndRemovesDeviceVideo()
+      throws Exception {
+    InterruptedException interrupted = new InterruptedException("interrupted");
+    doThrow(interrupted).when(commandProcess).await(Screenrecord.STARTUP_CHECK_DURATION);
+
+    InterruptedException e = assertThrows(InterruptedException.class, this::startWithDefaultSpec);
+
+    assertThat(e).isSameInstanceAs(interrupted);
+    assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    InOrder inOrder = inOrder(commandProcess, adb, androidFileUtil);
+    inOrder.verify(commandProcess).killForcibly();
+    inOrder.verify(adb).runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT);
+    inOrder
+        .verify(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+    assertThat(recorder.stop()).isEmpty();
+  }
+
+  @Test
+  public void start_runtimeExceptionWhileCheckingStartup_forceStopsKillsAndRemovesDeviceVideo()
+      throws Exception {
+    IllegalStateException runtimeError = new IllegalStateException("await error");
+    doThrow(runtimeError).when(commandProcess).await(Screenrecord.STARTUP_CHECK_DURATION);
+
+    IllegalStateException e = assertThrows(IllegalStateException.class, this::startWithDefaultSpec);
+
+    assertThat(e).isSameInstanceAs(runtimeError);
+    InOrder inOrder = inOrder(commandProcess, adb, androidFileUtil);
+    inOrder.verify(commandProcess).killForcibly();
+    inOrder.verify(adb).runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT);
+    inOrder
+        .verify(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+    assertThat(recorder.stop()).isEmpty();
+  }
+
+  @Test
+  public void start_failsAndKillThrowsRuntimeException_stillRemovesDeviceVideoAndSuppressesError()
+      throws Exception {
+    doReturn(FakeCommandResult.of("", "", 0))
+        .when(commandProcess)
+        .await(Screenrecord.STARTUP_CHECK_DURATION);
+    IllegalStateException killError = new IllegalStateException("kill error");
+    doThrow(killError).when(commandProcess).killForcibly();
+
+    MobileHarnessException e =
+        assertThrows(MobileHarnessException.class, this::startWithDefaultSpec);
+
+    assertThat(e.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_VIDEO_DECORATOR_SCREENRECORD_EXITED_EARLY);
+    assertThat(e.getSuppressed()).asList().containsExactly(killError);
+    verify(adb).runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT);
+    verify(androidFileUtil).removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+  }
+
+  @Test
+  public void start_failsAndCleanupInterrupted_throwsInterruptedExceptionWithFailureSuppressed()
+      throws Exception {
+    doReturn(FakeCommandResult.of("", "", 0))
+        .when(commandProcess)
+        .await(Screenrecord.STARTUP_CHECK_DURATION);
+    InterruptedException cleanupInterrupted = new InterruptedException("cleanup interrupted");
+    doThrow(cleanupInterrupted)
+        .when(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+
+    InterruptedException e = assertThrows(InterruptedException.class, this::startWithDefaultSpec);
+
+    assertThat(e).isSameInstanceAs(cleanupInterrupted);
+    assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    assertThat(e.getSuppressed()).hasLength(1);
+    assertThat(((MobileHarnessException) e.getSuppressed()[0]).getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_VIDEO_DECORATOR_SCREENRECORD_EXITED_EARLY);
+  }
+
+  @Test
+  public void start_failsAndForceStopFailsThenRemoveInterrupted_propagatesInterruption()
+      throws Exception {
+    doReturn(FakeCommandResult.of("", "", 0))
+        .when(commandProcess)
+        .await(Screenrecord.STARTUP_CHECK_DURATION);
+    MobileHarnessException forceStopError =
+        new MobileHarnessException(AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_FAILURE, "error");
+    when(adb.runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT))
+        .thenThrow(forceStopError);
+    doThrow(new InterruptedException("cleanup interrupted"))
+        .when(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+
+    InterruptedException e = assertThrows(InterruptedException.class, this::startWithDefaultSpec);
+
+    assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    assertThat(e.getSuppressed()).hasLength(1);
+    MobileHarnessException suppressedStartError = (MobileHarnessException) e.getSuppressed()[0];
+    assertThat(suppressedStartError.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_VIDEO_DECORATOR_SCREENRECORD_EXITED_EARLY);
+    assertThat(suppressedStartError.getSuppressed()).asList().containsExactly(forceStopError);
+  }
+
+  @Test
+  public void start_interruptedAndForceStopFailsThenRemoveInterrupted_rethrowsWithClearedFlag()
+      throws Exception {
+    InterruptedException interrupted = new InterruptedException("startup interrupted");
+    doThrow(interrupted).when(commandProcess).await(Screenrecord.STARTUP_CHECK_DURATION);
+    MobileHarnessException forceStopError =
+        new MobileHarnessException(AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_FAILURE, "error");
+    when(adb.runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT))
+        .thenThrow(forceStopError);
+    doThrow(new InterruptedException("cleanup interrupted"))
+        .when(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+
+    InterruptedException e = assertThrows(InterruptedException.class, this::startWithDefaultSpec);
+
+    assertThat(e).isSameInstanceAs(interrupted);
+    assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    assertThat(e.getSuppressed()).asList().containsExactly(forceStopError);
   }
 
   @Test

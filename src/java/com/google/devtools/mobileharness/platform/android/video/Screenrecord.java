@@ -27,11 +27,16 @@ import com.google.devtools.mobileharness.platform.android.file.AndroidFileUtil;
 import com.google.devtools.mobileharness.platform.android.media.AndroidMediaUtil;
 import com.google.devtools.mobileharness.platform.android.media.ScreenRecordArgs;
 import com.google.devtools.mobileharness.platform.android.systemsetting.AndroidSystemSettingUtil;
+import com.google.devtools.mobileharness.shared.util.command.CommandException;
 import com.google.devtools.mobileharness.shared.util.command.CommandProcess;
+import com.google.devtools.mobileharness.shared.util.command.CommandResult;
+import com.google.devtools.mobileharness.shared.util.concurrent.Callables;
+import com.google.devtools.mobileharness.shared.util.concurrent.MobileHarnessRunnable;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidVideoDecoratorSpec;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 import javax.inject.Inject;
 
@@ -56,8 +61,17 @@ public class Screenrecord implements AndroidVideoRecorder {
   @VisibleForTesting static final int MIN_BIT_RATE = 100_000;
   @VisibleForTesting static final int MAX_BIT_RATE = 100_000_000;
 
+  /**
+   * How long {@link #start} waits to make sure the screenrecord process does not exit right away
+   * (e.g., because the device rejects the encoder or the resolution).
+   */
+  @VisibleForTesting static final Duration STARTUP_CHECK_DURATION = Duration.ofSeconds(1);
+
   /** Timeout for the screenrecord process to finish encoding after receiving SIGINT. */
   @VisibleForTesting static final Duration STOP_TIMEOUT = Duration.ofSeconds(10);
+
+  /** Timeout for each ADB command during failed-start cleanup. */
+  @VisibleForTesting static final Duration CLEANUP_TIMEOUT = Duration.ofSeconds(10);
 
   /**
    * Default upper bound of the async screenrecord shell command, used when the caller does not
@@ -112,9 +126,11 @@ public class Screenrecord implements AndroidVideoRecorder {
       AndroidVideoDecoratorSpec spec,
       Duration maxDuration)
       throws MobileHarnessException, InterruptedException {
+    if (process != null) {
+      logger.atWarning().log("Screenrecord recording is already running, skip starting.");
+      return;
+    }
     logger.atInfo().log("Starting screenrecord recorder...");
-    this.deviceId = deviceId;
-    hostVideoPath = genFileDir.resolve(VIDEO_FILE_NAME);
 
     AndroidVideoDecoratorSpec.HdScreenRecord config = spec.getHdScreenRecord();
     int bitRate =
@@ -150,8 +166,18 @@ public class Screenrecord implements AndroidVideoRecorder {
     }
 
     // Removes the stale video file (if any) left by a previous run.
-    removeDeviceVideoFile();
-    process = androidMediaUtil.recordScreen(deviceId, args.build(), maxDuration);
+    removeDeviceVideoFile(deviceId);
+    CommandProcess startedProcess =
+        androidMediaUtil.recordScreen(deviceId, args.build(), maxDuration);
+    try {
+      checkScreenrecordStillRunning(deviceId, startedProcess);
+    } catch (MobileHarnessException | RuntimeException | InterruptedException e) {
+      cleanUpAfterFailedStart(deviceId, startedProcess, e);
+      throw e;
+    }
+    this.deviceId = deviceId;
+    hostVideoPath = genFileDir.resolve(VIDEO_FILE_NAME);
+    process = startedProcess;
   }
 
   @Override
@@ -180,7 +206,7 @@ public class Screenrecord implements AndroidVideoRecorder {
     try {
       androidFileUtil.pull(deviceId, DEVICE_VIDEO_PATH, hostVideoPath.toString());
     } finally {
-      removeDeviceVideoFile();
+      removeDeviceVideoFile(deviceId);
     }
 
     if (!hostVideoPath.toFile().exists()) {
@@ -196,6 +222,73 @@ public class Screenrecord implements AndroidVideoRecorder {
     return ImmutableList.of(hostVideoPath);
   }
 
+  /**
+   * Verifies that the screenrecord process does not exit within {@link #STARTUP_CHECK_DURATION}.
+   *
+   * <p>The host {@code adb} process starts successfully even if screenrecord exits right away on
+   * the device (e.g., because the device rejects the encoder or the resolution), in which case
+   * {@link #start} would otherwise succeed and the failure would only be detected in {@link #stop}.
+   *
+   * <p>A later failure is still only detected in {@link #stop}.
+   */
+  private void checkScreenrecordStillRunning(String deviceId, CommandProcess startedProcess)
+      throws MobileHarnessException, InterruptedException {
+    String exitDetail;
+    CommandException cause = null;
+    try {
+      CommandResult result = startedProcess.await(STARTUP_CHECK_DURATION);
+      exitDetail = result.toString();
+    } catch (TimeoutException e) {
+      // Still running.
+      return;
+    } catch (CommandException e) {
+      exitDetail = e.getMessage();
+      cause = e;
+    }
+    throw new MobileHarnessException(
+        AndroidErrorId.ANDROID_VIDEO_DECORATOR_SCREENRECORD_EXITED_EARLY,
+        String.format(
+            "Screenrecord exited right after it started on device %s (%s).", deviceId, exitDetail),
+        cause);
+  }
+
+  /**
+   * Cleans up the started screenrecord process and device video file after a failed start.
+   *
+   * <p>Cleanup errors are added to {@code cause} as suppressed. If a cleanup step throws {@link
+   * InterruptedException}, it is rethrown with {@code cause} suppressed. If cleanup is otherwise
+   * interrupted and {@code cause} is not an {@link InterruptedException}, a new {@link
+   * InterruptedException} with {@code cause} suppressed is thrown.
+   */
+  private void cleanUpAfterFailedStart(
+      String deviceId, CommandProcess startedProcess, Exception cause) throws InterruptedException {
+    try {
+      Callables.runAll(
+          (MobileHarnessRunnable) startedProcess::killForcibly,
+          () -> {
+            // Killing the host adb process does not stop screenrecord on the device. "|| true"
+            // ignores pkill exit code 1 when screenrecord has already exited.
+            var unused = adb.runShell(deviceId, FORCE_STOP_CMD + " || true", CLEANUP_TIMEOUT);
+          },
+          () -> androidFileUtil.removeFiles(deviceId, DEVICE_VIDEO_PATH, CLEANUP_TIMEOUT));
+    } catch (MobileHarnessException | RuntimeException cleanupError) {
+      cause.addSuppressed(cleanupError);
+    } catch (InterruptedException cleanupError) {
+      cleanupError.addSuppressed(cause);
+      throw cleanupError;
+    }
+    // Callables.runAll restores the thread interrupt status if an interruption occurs after an
+    // earlier cleanup step fails (or while steps succeed). Clear it so start() never throws
+    // InterruptedException with the interrupt flag still set, and propagate interruption instead of
+    // letting a non-interruption failure swallow cancellation.
+    if (Thread.interrupted() && !(cause instanceof InterruptedException)) {
+      InterruptedException interrupted =
+          new InterruptedException("Interrupted while cleaning up after failed screenrecord start");
+      interrupted.addSuppressed(cause);
+      throw interrupted;
+    }
+  }
+
   private int getSdkVersion(String deviceId) throws InterruptedException {
     try {
       return systemSettingUtil.getDeviceSdkVersion(deviceId);
@@ -205,7 +298,7 @@ public class Screenrecord implements AndroidVideoRecorder {
     }
   }
 
-  private void removeDeviceVideoFile() throws InterruptedException {
+  private void removeDeviceVideoFile(String deviceId) throws InterruptedException {
     try {
       androidFileUtil.removeFiles(deviceId, DEVICE_VIDEO_PATH);
     } catch (MobileHarnessException e) {
