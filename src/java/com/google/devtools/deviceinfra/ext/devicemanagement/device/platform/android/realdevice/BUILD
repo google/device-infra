@@ -77,6 +77,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/shared/util/flags",
         "//src/java/com/google/devtools/mobileharness/shared/util/logging:google_logger",
         "//src/java/com/google/devtools/mobileharness/shared/util/network",
+        "//src/java/com/google/devtools/mobileharness/shared/util/network:usb_reverse_tethering_host_detector",
         "//src/java/com/google/devtools/mobileharness/shared/util/path",
         "//src/java/com/google/wireless/qa/mobileharness/shared/android:runtime_charging_util",
         "//src/java/com/google/wireless/qa/mobileharness/shared/android:wifi_util",

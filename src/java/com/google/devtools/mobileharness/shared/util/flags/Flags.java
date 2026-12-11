@@ -942,6 +942,14 @@ public class Flags {
   public static final Flag<Boolean> enableTraceSpanProcessor = Flag.value(true);
 
   @FlagSpec(
+      name = "enable_usb_reverse_tethering_host_detection",
+      help =
+          "Whether to detect host USB reverse tethering support and expose"
+              + " usb_reverse_tethering=true on USB-attached Android real devices. Default is"
+              + " false.")
+  public static final Flag<Boolean> enableUsbReverseTetheringHostDetection = Flag.value(false);
+
+  @FlagSpec(
       name = "enable_wrangler_agent_dummy_allocation",
       help =
           "Whether to enable dummy allocation (always return success without OLC communication).")

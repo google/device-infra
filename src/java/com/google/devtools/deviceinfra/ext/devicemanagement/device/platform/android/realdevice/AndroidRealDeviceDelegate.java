@@ -93,6 +93,7 @@ import com.google.devtools.mobileharness.shared.util.error.MoreThrowables;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.devtools.mobileharness.shared.util.network.NetworkUtil;
+import com.google.devtools.mobileharness.shared.util.network.UsbReverseTetheringHostDetector;
 import com.google.devtools.mobileharness.shared.util.path.PathUtil;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.wireless.qa.mobileharness.shared.android.RuntimeChargingUtil;
@@ -167,6 +168,7 @@ public abstract class AndroidRealDeviceDelegate {
   private final AndroidUserUtil androidUserUtil;
   private final RuntimeChargingUtil chargingUtil;
   private final NetworkUtil networkUtil;
+  private UsbReverseTetheringHostDetector usbReverseTetheringHostDetector;
   private final ApkInstaller apkInstaller;
   private final SystemStateManager systemStateManager;
   private final DeviceDaemonHelper deviceDaemonHelper;
@@ -281,6 +283,13 @@ public abstract class AndroidRealDeviceDelegate {
     this.androidDeviceHelper = new AndroidDeviceHelper(androidAdbUtil);
     this.gsiTool =
         new GsiTool(androidAdbInternalUtil, androidAdbUtil, adb, systemStateUtil, fastboot);
+    this.usbReverseTetheringHostDetector = new UsbReverseTetheringHostDetector();
+  }
+
+  @VisibleForTesting
+  void setUsbReverseTetheringHostDetector(
+      UsbReverseTetheringHostDetector usbReverseTetheringHostDetector) {
+    this.usbReverseTetheringHostDetector = usbReverseTetheringHostDetector;
   }
 
   /**
@@ -1044,8 +1053,9 @@ public abstract class AndroidRealDeviceDelegate {
     boolean isDimensionChanged = androidDeviceDelegate.checkDevice();
     boolean isNetworkChanged =
         alwaysCheckNetwork() ? checkNetwork() : !Flags.skipNetwork.getNonNull() && checkNetwork();
+    boolean isUsbReverseTetheringChanged = checkUsbReverseTethering();
     if (onlyCheckNetworkWhenCheckOnlineModeDevice()) {
-      return isDimensionChanged || isNetworkChanged;
+      return isDimensionChanged || isNetworkChanged || isUsbReverseTetheringChanged;
     }
     // Device services should be available at this point but need to confirm, otherwise latter adb
     // commands may fail (b/134529577). In this case, try to reboot device to recover it.
@@ -1054,6 +1064,7 @@ public abstract class AndroidRealDeviceDelegate {
     isDimensionChanged =
         isDimensionChanged
             | isNetworkChanged
+            | isUsbReverseTetheringChanged
             | checkBattery()
             | checkAndCleanInternalStorage()
             | checkStorage(/* isExternal= */ true)
@@ -2283,6 +2294,40 @@ public abstract class AndroidRealDeviceDelegate {
   private boolean isFoldableDevice() {
     List<String> features = device.getDimension(Dimension.Name.FEATURE);
     return features.contains("android.hardware.sensor.hinge_angle");
+  }
+
+  /**
+   * Checks whether this USB-attached device is on a host configured for USB reverse tethering and
+   * updates the {@link Dimension.Name#USB_REVERSE_TETHERING} dimension accordingly.
+   *
+   * @return whether the dimension was added or removed
+   */
+  @VisibleForTesting
+  boolean checkUsbReverseTethering() {
+    if (!Flags.enableUsbReverseTetheringHostDetection.getNonNull()) {
+      return false;
+    }
+    boolean isUsbAttached =
+        device
+            .getDimension(Dimension.Name.COMMUNICATION_TYPE)
+            .contains(Dimension.CommunicationTypeValue.USB.name());
+    if (isUsbAttached && usbReverseTetheringHostDetector.isHostSupported()) {
+      boolean changed =
+          device.updateDimension(Dimension.Name.USB_REVERSE_TETHERING, Dimension.Value.TRUE);
+      if (changed) {
+        logger.atInfo().log(
+            "Host supports USB reverse tethering; added %s=%s for device %s.",
+            Dimension.Name.USB_REVERSE_TETHERING.lowerCaseName(), Dimension.Value.TRUE, deviceId);
+      }
+      return changed;
+    }
+    boolean changed = device.removeDimension(Dimension.Name.USB_REVERSE_TETHERING);
+    if (changed) {
+      logger.atInfo().log(
+          "USB reverse tethering unsupported for device %s (usb_attached=%s); removed %s.",
+          deviceId, isUsbAttached, Dimension.Name.USB_REVERSE_TETHERING.lowerCaseName());
+    }
+    return changed;
   }
 
   /**

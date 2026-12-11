@@ -420,6 +420,11 @@ public final class Dimension {
     ALERT_LAB_DISK_USABLE_SIZE,
     /** Whether the lab the device is connected to supports container-mode test. */
     LAB_SUPPORTS_CONTAINER,
+    /**
+     * Whether this USB-attached Android real device is on a Linux host configured for USB reverse
+     * tethering.
+     */
+    USB_REVERSE_TETHERING,
     /** Whether the lab the device is connected to has an IO issue. */
     LAB_FILE_SYSTEM_IO_ERROR,
     /** Shared performance pool */
