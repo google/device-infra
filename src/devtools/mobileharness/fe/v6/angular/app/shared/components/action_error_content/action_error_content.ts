@@ -70,7 +70,7 @@ export class ActionErrorContent {
     const body = encodeURIComponent(
       `Action failed.\n\nError: ${this.errorMessage}\n\nDetails:\n${detailsForBug}`,
     );
-    const url = `https://issuetracker.google.com/issues/new?component=94628&title=${title}&description=${body}`;
+    const url = `https://issuetracker.google.com/issues/new?component=322415&template=1069222&title=${title}&description=${body}`;
     openInNewTab(url);
   }
 }
