@@ -29,6 +29,7 @@ import {
   UpdatePassThroughFlagsResponse,
 } from '../../../../../core/models/host_action';
 import {HOST_SERVICE} from '../../../../../core/services/host/host_service';
+import {Footer} from '../../../../../shared/components/config_common/footer/footer';
 import {ConfirmDialog} from '../../../../../shared/components/confirm_dialog/confirm_dialog';
 import {Dialog} from '../../../../../shared/components/dialog/dialog';
 import {
@@ -60,6 +61,7 @@ export interface FlagsDialogData {
     MatInputModule,
     MatProgressSpinnerModule,
     Dialog,
+    Footer,
   ],
   templateUrl: './flags_dialog.ng.html',
   styleUrl: './flags_dialog.scss',
