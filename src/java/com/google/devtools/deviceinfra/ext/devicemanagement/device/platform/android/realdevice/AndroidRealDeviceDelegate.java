@@ -2846,7 +2846,7 @@ public abstract class AndroidRealDeviceDelegate {
   /**
    * Tries to enforce safe discharge level on the device.
    *
-   * <p>See {@link RuntimeChargingUtil.SupportedDeviceModel} for supported device models.
+   * <p>See {@link RuntimeChargingUtil} for supported devices.
    */
   private void enforceSafeDischargeLevelIfNeeded() throws InterruptedException {
     if (notAllowSafeDischarge() || !Flags.enforceSafeDischarge.getNonNull()) {
@@ -2898,6 +2898,13 @@ public abstract class AndroidRealDeviceDelegate {
     }
 
     try {
+      if (chargingUtil.getRuntimeChargingModel(device) == null) {
+        logger.atInfo().log(
+            "Skipping runtime charge toggle for device %s before test %s because device does not"
+                + " support legacy runtime charging control.",
+            deviceId, testId);
+        return;
+      }
       chargingUtil.charge(device, /* charge= */ true);
       testInfo
           .log()
