@@ -194,7 +194,7 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
   private void switchToTestUser(
       AndroidSwitchUserDecoratorSpec spec, String serial, int sdkVersion, TestInfo testInfo)
       throws MobileHarnessException, InterruptedException {
-    int testUserId = createTestUser(testInfo, serial, sdkVersion, spec.getReuseTestUser());
+    int testUserId = createTestUser(testInfo, serial, spec.getReuseTestUser());
     testInfo
         .log()
         .atInfo()
@@ -281,7 +281,7 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
                 endUserInfo.userId(), cleanupUsers ? " Deleting" : "");
 
         if (cleanupUsers) {
-          userUtil.removeUser(state.deviceId, state.sdkVersion, endUserInfo.userId());
+          userUtil.removeUser(state.deviceId, endUserInfo.userId());
         }
       }
     }
@@ -333,7 +333,7 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
       this.userType = userType;
       this.sdkVersion = sdkVersion;
 
-      int currentUserId = userUtil.getCurrentUser(deviceId, sdkVersion);
+      int currentUserId = userUtil.getCurrentUser(deviceId);
       for (AndroidUserInfo userInfo : userUtil.listUsersInfo(deviceId)) {
         usersInfo.put(userInfo.userId(), userInfo);
       }
@@ -385,8 +385,7 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
     }
   }
 
-  private int createTestUser(
-      TestInfo testInfo, String serial, int sdkVersion, boolean reuseTestUser)
+  private int createTestUser(TestInfo testInfo, String serial, boolean reuseTestUser)
       throws MobileHarnessException, InterruptedException {
     if (reuseTestUser) {
       Optional<Integer> existingTestUser = findExistingTestUser(serial);
@@ -395,7 +394,7 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
       }
     }
 
-    cleanupOldTestUsersIfLimitReached(serial, sdkVersion);
+    cleanupOldTestUsersIfLimitReached(serial);
     try {
       int userId = userUtil.createUser(serial, OMNILAB_CREATED_USER);
       testInfo
@@ -426,7 +425,7 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
         .map(AndroidUserInfo::userId);
   }
 
-  private void cleanupOldTestUsersIfLimitReached(String serial, int sdkVersion)
+  private void cleanupOldTestUsersIfLimitReached(String serial)
       throws MobileHarnessException, InterruptedException {
     ArrayList<Integer> createdTestUsers = new ArrayList<>();
     int existingUsersCount = 0;
@@ -446,7 +445,7 @@ public class AndroidSwitchUserDecorator extends LifecycleDecorator
     if (existingUsersCount >= userUtil.getMaxNumberOfUsersSupported(serial)) {
       // Reached the maximum number of users allowed. Remove stale test users to free up space.
       for (int userId : createdTestUsers) {
-        userUtil.removeUser(serial, sdkVersion, userId);
+        userUtil.removeUser(serial, userId);
       }
     }
   }

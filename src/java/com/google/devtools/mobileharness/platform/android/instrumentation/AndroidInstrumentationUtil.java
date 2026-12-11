@@ -2002,8 +2002,7 @@ public class AndroidInstrumentationUtil {
       throws MobileHarnessException, InterruptedException {
     if (deviceSdkVersion != null
         && deviceSdkVersion >= AndroidVersion.NOUGAT.getStartSdkVersion()) {
-      return Optional.of(
-          Integer.toString(androidUserUtil.getCurrentUser(deviceId, deviceSdkVersion)));
+      return Optional.of(Integer.toString(androidUserUtil.getCurrentUser(deviceId)));
     }
     return Optional.empty();
   }

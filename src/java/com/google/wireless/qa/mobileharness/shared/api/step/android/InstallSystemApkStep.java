@@ -252,7 +252,7 @@ public class InstallSystemApkStep {
       logger.atInfo().log("Device %s not rebooted.", deviceId);
       return;
     }
-    int currentUserId = userUtil.getCurrentUser(deviceId, sdkVersion);
+    int currentUserId = userUtil.getCurrentUser(deviceId);
     rebootDevice(deviceId, deviceClassName, deviceRebootType);
     if (sdkVersion == 23
         && systemSpecUtil.isEmulator(deviceId)
@@ -261,7 +261,7 @@ public class InstallSystemApkStep {
     } else {
       systemStateUtil.waitUntilReady(deviceId);
     }
-    if (userUtil.getCurrentUser(deviceId, sdkVersion) != currentUserId) {
+    if (userUtil.getCurrentUser(deviceId) != currentUserId) {
       logger.atInfo().log(
           "Switching device %s back to user %d after reboot.", deviceId, currentUserId);
       userUtil.switchUser(deviceId, sdkVersion, currentUserId);

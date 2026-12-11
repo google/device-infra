@@ -304,7 +304,7 @@ public class LanguageSettingUtil {
     boolean fromUserSetting;
     String languageTags;
     try {
-      userId = androidUserUtil.getCurrentUser(deviceId, sdkVersion);
+      userId = androidUserUtil.getCurrentUser(deviceId);
       String systemLocales =
           Strings.nullToEmpty(
                   adbUtil.settings(
@@ -441,7 +441,7 @@ public class LanguageSettingUtil {
       String apkPath)
       throws MobileHarnessException, InterruptedException {
     String packageName = AndroidPackages.MH_SWITCH_LANGUAGE.getPackageName();
-    var currentUserId = androidUserUtil.getCurrentUser(deviceId, sdkVersion);
+    var currentUserId = androidUserUtil.getCurrentUser(deviceId);
     ApkInstallArgs installArgs =
         ApkInstallArgs.builder().addApkPaths(apkPath).setBypassLowTargetSdkBlock(true).build();
 

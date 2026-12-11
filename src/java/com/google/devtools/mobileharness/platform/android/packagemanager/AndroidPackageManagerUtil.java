@@ -912,7 +912,7 @@ public class AndroidPackageManagerUtil {
     int sdkVersion = utilArgs.sdkVersion().orElse(0);
     String user = utilArgs.userId().isPresent() ? "--user " + utilArgs.userId().get() : null;
     if (utilArgs.userId().isEmpty() && sdkVersion >= AndroidVersion.ANDROID_14.getEndSdkVersion()) {
-      user = "--user " + androidUserUtil.getCurrentUser(serial, sdkVersion);
+      user = "--user " + androidUserUtil.getCurrentUser(serial);
     }
     String command =
         Joiner.on(' ')
@@ -1924,14 +1924,6 @@ public class AndroidPackageManagerUtil {
   /** Whether the dumpsys output shows that the service threw an exception while dumping. */
   private static boolean hasDumpsysException(String dumpsysOutput) {
     return DUMPSYS_EXCEPTION_REGEX.matcher(dumpsysOutput).find();
-  }
-
-  /** Check if user id has been specified and device sdk version. */
-  private static void isMultiUserSupported(UtilArgs utilArgs, int multiUserStartSdkVersion)
-      throws MobileHarnessException {
-    if (utilArgs.userId().isPresent()) {
-      isDeviceSdkVersionIsAtLeast(utilArgs, multiUserStartSdkVersion, "Multi-user");
-    }
   }
 
   private static void isDexMetadataSupported(UtilArgs utilArgs) throws MobileHarnessException {

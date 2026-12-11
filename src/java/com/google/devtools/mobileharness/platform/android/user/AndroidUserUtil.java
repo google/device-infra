@@ -20,7 +20,6 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Joiner;
 import com.google.common.base.Splitter;
 import com.google.common.collect.Iterables;
-import com.google.common.collect.Lists;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
@@ -89,8 +88,6 @@ public class AndroidUserUtil {
 
   private static final Pattern STARTED_USER_REGEX =
       Pattern.compile("\\s+User\\s#(?<ID>\\d+):\\s+state=(?<STATE>.*)");
-
-  private static final Pattern USER_LRU_REGEX = Pattern.compile("mUserLru:\\s\\[(?<LRU>.*)\\]");
 
   /** Output of a successful installation/uninstallation. */
   private static final String OUTPUT_SUCCESS = "Success";
@@ -248,24 +245,13 @@ public class AndroidUserUtil {
   /**
    * Returns id of the current foreground user.
    *
-   * <p>Minimal API requires 17 for both root and non-root device. For API < 17, always return uid =
-   * 0.
+   * @param serial serial number of the device
+   * @throws MobileHarnessException if failed to get the current foreground user.
    */
-  public int getCurrentUser(String serial, int sdkVersion)
-      throws MobileHarnessException, InterruptedException {
-    if (sdkVersion <= AndroidVersion.JELLY_BEAN.getStartSdkVersion()) {
-      logger.atInfo().log("Multi user support require min api 17.");
-      return 0;
-    }
-
+  public int getCurrentUser(String serial) throws MobileHarnessException, InterruptedException {
     try {
-      if (sdkVersion >= AndroidVersion.NOUGAT.getStartSdkVersion()) {
-        // Command "am get-current-user" is only available from API 24.
-        String currentUserId = adb.runShell(serial, ADB_SHELL_GET_CURRENT_USER);
-        return Integer.parseInt(currentUserId);
-      } else {
-        return getCurrentUsersHistory(serial, sdkVersion).get(0);
-      }
+      String currentUserId = adb.runShell(serial, ADB_SHELL_GET_CURRENT_USER);
+      return Integer.parseInt(currentUserId);
     } catch (MobileHarnessException | NumberFormatException e) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_USER_UTIL_GET_FOREGROUND_USER_ERROR, e.getMessage(), e);
@@ -406,19 +392,14 @@ public class AndroidUserUtil {
       Pattern.compile("^.*UserInfo\\{(?<UID>\\d+):(?<NAME>.*):(?<FLAG>\\w+)\\}(?<STATE>.*)$");
 
   /**
-   * Removes a user. Only works with API level >= 17. Supports production build.
+   * Removes a user. Supports production build.
    *
    * @param serial serial number of the device
    * @param userId id of the user to remove
-   * @throws MobileHarnessException if failed to remove user or API level is < 17.
+   * @throws MobileHarnessException if failed to remove user.
    */
-  public void removeUser(String serial, int sdkVersion, int userId)
+  public void removeUser(String serial, int userId)
       throws MobileHarnessException, InterruptedException {
-    if (sdkVersion <= AndroidVersion.JELLY_BEAN.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
-          "Multi user support require min api 17.");
-    }
     String output = "";
     Exception exception = null;
     try {
@@ -437,7 +418,7 @@ public class AndroidUserUtil {
                   ? exception.getMessage()
                   : String.format(
                       "Command output: %s\nCurrent foreground user: %s\nSystem users info: %s",
-                      output, getCurrentUser(serial, sdkVersion), listUsersInfo(serial)))),
+                      output, getCurrentUser(serial), listUsersInfo(serial)))),
           exception);
     }
   }
@@ -539,12 +520,12 @@ public class AndroidUserUtil {
       String unused = adb.runShell(serial, switchCommand);
       // Give it short time to update current user after switching user
       sleeper.sleep(checkUserInterval);
-      success = userId == getCurrentUser(serial, sdkVersion);
+      success = userId == getCurrentUser(serial);
       Instant expireTime = startTime.plus(Duration.ofMinutes(1));
       while (!success && clock.instant().isBefore(expireTime)) {
         unused = adb.runShell(serial, switchCommand);
         sleeper.sleep(checkUserInterval);
-        success = userId == getCurrentUser(serial, sdkVersion);
+        success = userId == getCurrentUser(serial);
       }
     } catch (MobileHarnessException e) {
       exception = e;
@@ -631,60 +612,6 @@ public class AndroidUserUtil {
           String.format(
               "User %s not exist on device (%s), create the user first.", userId, userList));
     }
-  }
-
-  /**
-   * Get LRU list of history of current users by parsing "mUserLru" in "dumpsys activity". Most
-   * recently current is at the head. See detail definition of mUserLru in:
-   * frameworks/base/services/core/java/com/android/server/am/UserController.java
-   *
-   * <p>Use mUserLru but not mCurrentUserId in "dumpsys activity", because mCurrentUserId is not
-   * available for API below 24.
-   *
-   * <p>Running user IDs are listed in order of latest login time.
-   */
-  private List<Integer> getCurrentUsersHistory(String serial, int sdkVersion)
-      throws MobileHarnessException, InterruptedException {
-    if (sdkVersion <= AndroidVersion.JELLY_BEAN.getStartSdkVersion()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_USER_UTIL_SDK_VERSION_NOT_SUPPORT,
-          "Multi user support require min api 17.");
-    }
-
-    List<Integer> results = new ArrayList<>();
-    Exception exception = null;
-    String cmdOutput = "";
-    try {
-      // Output of dumpsys activity could be:
-      //  mStartedUsers:
-      //  User #0: state=RUNNING_UNLOCKED
-      //  User #10: state=RUNNING_UNLOCKED
-      //  User #11: state=BOOTING
-      //  mStartedUserArray: [0, 10, 11]
-      //  mUserLru: [0, 10, 11]
-      //  mLastActiveUsers:[]
-      //  mHomeProcess: ProcessRecord{9d61466 21454:com.google.android.setupwizard/u11a111}
-      cmdOutput = adbUtil.dumpSys(serial, DumpSysType.ACTIVITY);
-      Matcher lruMatcher = USER_LRU_REGEX.matcher(cmdOutput);
-      if (lruMatcher.find()) {
-        List<String> userLruString =
-            Splitter.on(",").trimResults().splitToList(lruMatcher.group("LRU"));
-        userLruString.forEach(s -> results.add(Integer.parseInt(s)));
-      }
-    } catch (MobileHarnessException | NumberFormatException e) {
-      exception = e;
-    }
-
-    if (exception != null || results.isEmpty()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_USER_UTIL_GET_RUNNING_USER_ERROR,
-          String.format(
-              "Failed to get running user list from \"dumpsys activity\": %s",
-              exception != null ? exception.getMessage() : cmdOutput),
-          exception);
-    }
-    // Reverse the order so that latest user is in the head.
-    return Lists.reverse(results);
   }
 
   /** Helper function to check if Optional exist and value is true. */

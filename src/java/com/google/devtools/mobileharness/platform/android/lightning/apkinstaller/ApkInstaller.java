@@ -233,13 +233,10 @@ public class ApkInstaller {
     String userId = MULTI_USER_DEFAULT_ID;
 
     try {
-      int deviceSdkVersion = systemSettingUtil.getDeviceSdkVersion(deviceId);
-      userId = getCurrentUser(deviceId, deviceSdkVersion);
-    } catch (MobileHarnessException e) {
-      logger.atWarning().withCause(e).log("Failed to get device %s sdk version.", deviceId);
+      userId = getCurrentUser(deviceId);
     } catch (InterruptedException ie) {
       logger.atWarning().log(
-          "Caught interrupted exception when checking device %s sdk version, interrupt current "
+          "Caught interrupted exception when checking device %s current user, interrupt current "
               + "thread:%n%s",
           deviceId, ie.getMessage());
       Thread.currentThread().interrupt();
@@ -329,7 +326,7 @@ public class ApkInstaller {
       throws MobileHarnessException, InterruptedException {
     String packageName = getPackageName(installable);
     int deviceSdkVersion = systemSettingUtil.getDeviceSdkVersion(device.getDeviceId());
-    String userId = getUserId(device, deviceSdkVersion, installable);
+    String userId = getUserId(device, installable);
     UtilArgs utilArgs = buildUtilArgs(device.getDeviceId(), userId, deviceSdkVersion);
 
     androidPackageManagerUtil.disablePackageVerifier(
@@ -422,9 +419,7 @@ public class ApkInstaller {
     String deviceId = deviceInfo.deviceId().controlId();
     int deviceSdkVersion = systemSettingUtil.getDeviceSdkVersion(deviceId);
     String userId =
-        installArgs.userId().isPresent()
-            ? installArgs.userId().get()
-            : getCurrentUser(deviceId, deviceSdkVersion);
+        installArgs.userId().isPresent() ? installArgs.userId().get() : getCurrentUser(deviceId);
 
     // Checks whether the apk has been installed.
     String packageName = aapt.getApkPackageName(firstApkFile);
@@ -705,7 +700,7 @@ public class ApkInstaller {
     String deviceId = deviceInfo.deviceId().controlId();
     try {
       int deviceSdkVersion = systemSettingUtil.getDeviceSdkVersion(deviceId);
-      String userId = getCurrentUser(deviceId, deviceSdkVersion);
+      String userId = getCurrentUser(deviceId);
       uninstallApk(deviceInfo, userId, deviceSdkVersion, packageName, logFailures, log);
     } catch (MobileHarnessException e) {
       if (logFailures) {
@@ -919,10 +914,10 @@ public class ApkInstaller {
   }
 
   /* Get current running user or return user 0 if failed. */
-  private String getCurrentUser(String deviceId, int deviceSdkVersion) throws InterruptedException {
+  private String getCurrentUser(String deviceId) throws InterruptedException {
     // Try to get current running user or null.
     try {
-      return Integer.toString(androidUserUtil.getCurrentUser(deviceId, deviceSdkVersion));
+      return Integer.toString(androidUserUtil.getCurrentUser(deviceId));
     } catch (MobileHarnessException e) {
       logger.atWarning().withCause(e).log(
           "Failed to get current user ID with exception %s", e.getMessage());
@@ -971,16 +966,15 @@ public class ApkInstaller {
   /**
    * Returns the user ID to use for the given {@link Installable}.
    *
-   * <p>User ID is dependent on installable and device version. If not applicable, returns {@code
-   * ApkInstaller.MULTI_USER_DEFAULT_ID} which is the internal placeholder.
+   * <p>If not applicable, returns {@code ApkInstaller.MULTI_USER_DEFAULT_ID} which is the internal
+   * placeholder.
    */
-  private String getUserId(Device device, int deviceSdkVersion, Installable installable)
-      throws InterruptedException {
+  private String getUserId(Device device, Installable installable) throws InterruptedException {
     if (installable instanceof Apk apk) {
       if (apk.userId().isPresent()) {
         return apk.userId().get();
       }
-      return getCurrentUser(device.getDeviceId(), deviceSdkVersion);
+      return getCurrentUser(device.getDeviceId());
     }
     return MULTI_USER_DEFAULT_ID;
   }

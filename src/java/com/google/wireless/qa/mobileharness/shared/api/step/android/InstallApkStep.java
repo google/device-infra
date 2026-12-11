@@ -350,8 +350,7 @@ public class InstallApkStep implements InstallApkStepConstants {
       if (pkg.isApkSet()) {
         installApkSet(device, pkg, testInfo, spec, installTimeout, sleepAfterInstall);
       } else {
-        installApk(
-            device, deviceSdkVersion, pkg, testInfo, spec, installTimeout, sleepAfterInstall);
+        installApk(device, pkg, testInfo, spec, installTimeout, sleepAfterInstall);
       }
       testInfo
           .log()
@@ -389,7 +388,6 @@ public class InstallApkStep implements InstallApkStepConstants {
 
   private void installApk(
       Device device,
-      int deviceSdkVersion,
       PackageToInstall pkg,
       TestInfo testInfo,
       InstallApkStepSpec spec,
@@ -416,7 +414,7 @@ public class InstallApkStep implements InstallApkStepConstants {
     installApk(device, installArgsBuilder.build(), testInfo, spec);
     // If currently not on system user 0, ensure apks are installed on system user too.
     // b/142827104
-    if (androidUserUtil.getCurrentUser(device.getDeviceId(), deviceSdkVersion) != 0) {
+    if (androidUserUtil.getCurrentUser(device.getDeviceId()) != 0) {
       installApk(device, installArgsBuilder.setUserId("0").build(), testInfo, spec);
     }
   }

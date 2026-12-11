@@ -19,7 +19,6 @@ package com.google.devtools.mobileharness.infra.ats.console.util.verifier;
 import static com.google.common.truth.Truth.assertThat;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -217,7 +216,7 @@ public class VerifierResultHelperTest {
     resultPath.resolve("module_reports").toFile().mkdirs();
     resultPath.resolve("module_reports/1.html").toFile().createNewFile(); // not included
     resultPath.resolve("vintf-files").toFile().mkdirs(); // empty dir
-    when(androidUserUtil.getCurrentUser(anyString(), anyInt())).thenReturn(10);
+    when(androidUserUtil.getCurrentUser(anyString())).thenReturn(10);
 
     verifierResultHelper.pushResults(
         ImmutableList.of("device"),

@@ -145,7 +145,7 @@ public final class AndroidUserUtilTest {
   }
 
   @Test
-  public void getCurrentUser_api24() throws Exception {
+  public void getCurrentUser() throws Exception {
     when(adb.runShell(SERIAL, AndroidUserUtil.ADB_SHELL_GET_CURRENT_USER))
         .thenReturn("10")
         .thenReturn("NON_DIGITAL")
@@ -153,36 +153,13 @@ public final class AndroidUserUtilTest {
             new MobileHarnessException(
                 AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_ERROR, "Error"));
 
-    assertThat(userUtil.getCurrentUser(SERIAL, 24)).isEqualTo(10);
+    assertThat(userUtil.getCurrentUser(SERIAL)).isEqualTo(10);
     assertThat(
-            assertThrows(MobileHarnessException.class, () -> userUtil.getCurrentUser(SERIAL, 24))
+            assertThrows(MobileHarnessException.class, () -> userUtil.getCurrentUser(SERIAL))
                 .getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_GET_FOREGROUND_USER_ERROR);
     assertThat(
-            assertThrows(MobileHarnessException.class, () -> userUtil.getCurrentUser(SERIAL, 24))
-                .getErrorId())
-        .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_GET_FOREGROUND_USER_ERROR);
-  }
-
-  @Test
-  public void getCurrentUser_api23() throws Exception {
-    String dumpsysActivityOutputMultiUser =
-        "mStartedUserArray: [0, 10, 11]\n"
-            + "mUserLru: [10, 0, 11]\n"
-            + "mHomeProcess: ProcessRecord{f0a222 12264:com.android.settings/u10s1000}\n";
-    String dumpsysActivityOutputSingleUser =
-        "mStartedUserArray: [0, 10, 11]\n"
-            + "mUserLru: [0]\n"
-            + "mHomeProcess: ProcessRecord{f0a222 12264:com.android.settings/u10s1000}\n";
-    when(adbUtil.dumpSys(SERIAL, DumpSysType.ACTIVITY))
-        .thenReturn(dumpsysActivityOutputMultiUser)
-        .thenReturn(dumpsysActivityOutputSingleUser)
-        .thenReturn("Some Error Information");
-
-    assertThat(userUtil.getCurrentUser(SERIAL, 23)).isEqualTo(11);
-    assertThat(userUtil.getCurrentUser(SERIAL, 23)).isEqualTo(0);
-    assertThat(
-            assertThrows(MobileHarnessException.class, () -> userUtil.getCurrentUser(SERIAL, 23))
+            assertThrows(MobileHarnessException.class, () -> userUtil.getCurrentUser(SERIAL))
                 .getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_GET_FOREGROUND_USER_ERROR);
   }
@@ -278,8 +255,7 @@ public final class AndroidUserUtilTest {
             SERIAL, String.format(AndroidUserUtil.ADB_SHELL_TEMPLATE_PM_REMOVE_USER, 10)))
         .thenReturn("Success: removed user");
 
-    assertThrows(MobileHarnessException.class, () -> userUtil.removeUser(SERIAL, 16, 10));
-    userUtil.removeUser(SERIAL, 17, 10);
+    userUtil.removeUser(SERIAL, 10);
   }
 
   @Test
@@ -361,41 +337,6 @@ public final class AndroidUserUtilTest {
             assertThrows(
                     MobileHarnessException.class,
                     () -> userUtil.switchUser(SERIAL, 24, targetUserId))
-                .getErrorId())
-        .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_SWITCH_USER_ERROR);
-  }
-
-  @Test
-  public void switchUser_api23_success() throws Exception {
-    int targetUserId = 12;
-    mockListUser("0", "10", "12");
-    when(adb.runShell(
-            SERIAL, String.format(AndroidUserUtil.ADB_SHELL_TEMPLATE_AM_SWITCH_USER, targetUserId)))
-        .thenReturn("");
-    when(adbUtil.dumpSys(SERIAL, DumpSysType.ACTIVITY)).thenReturn("mUserLru: [10, 0, 12]\n");
-    when(clock.instant()).thenReturn(Instant.ofEpochMilli(1L));
-
-    userUtil.switchUser(SERIAL, 23, targetUserId);
-  }
-
-  @Test
-  public void switchUser_api23_failed() throws Exception {
-    int targetUserId = 12;
-    mockListUser("0", "10", "12");
-    when(adb.runShell(
-            SERIAL, String.format(AndroidUserUtil.ADB_SHELL_TEMPLATE_AM_SWITCH_USER, targetUserId)))
-        .thenReturn("");
-    when(adbUtil.dumpSys(SERIAL, DumpSysType.ACTIVITY)).thenReturn("mUserLru: [10, 12, 0]\n");
-    long nowMs = 1;
-    when(clock.instant())
-        .thenReturn(Instant.ofEpochMilli(nowMs))
-        .thenReturn(Instant.ofEpochMilli(nowMs).plus(Duration.ofSeconds(1)))
-        .thenReturn(Instant.ofEpochMilli(nowMs).plus(Duration.ofMinutes(2)));
-
-    assertThat(
-            assertThrows(
-                    MobileHarnessException.class,
-                    () -> userUtil.switchUser(SERIAL, 23, targetUserId))
                 .getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_SWITCH_USER_ERROR);
   }

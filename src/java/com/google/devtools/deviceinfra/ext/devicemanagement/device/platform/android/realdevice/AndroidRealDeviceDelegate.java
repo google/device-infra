@@ -2625,7 +2625,7 @@ public abstract class AndroidRealDeviceDelegate {
     // For headless system, default user should be a secondary user, as UserType.secondary.
     // TODO: add logic for clean up headless system.
     int defaultUser = AndroidRealDeviceConstants.DEFAULT_SYSTEM_USER;
-    int currentUser = androidUserUtil.getCurrentUser(serial, sdkVersion);
+    int currentUser = androidUserUtil.getCurrentUser(serial);
 
     if (currentUser != defaultUser) {
       // Switch user back to default user.
@@ -2644,7 +2644,7 @@ public abstract class AndroidRealDeviceDelegate {
 
       for (int userId : removedUsers) {
         try {
-          androidUserUtil.removeUser(serial, sdkVersion, userId);
+          androidUserUtil.removeUser(serial, userId);
         } catch (MobileHarnessException e) {
           // Only log the error message and continue remove other users.
           logger.atWarning().log(
@@ -2679,7 +2679,7 @@ public abstract class AndroidRealDeviceDelegate {
 
     if (desktopUser.isPresent()) {
       int userId = desktopUser.get().userId();
-      int currentUser = androidUserUtil.getCurrentUser(serial, sdkVersion);
+      int currentUser = androidUserUtil.getCurrentUser(serial);
       if (currentUser != userId) {
         logger.atInfo().log(
             "Switch user on Android desktop device %s from %s to %s", serial, currentUser, userId);

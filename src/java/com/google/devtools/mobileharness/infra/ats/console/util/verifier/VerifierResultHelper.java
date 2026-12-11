@@ -336,8 +336,7 @@ public class VerifierResultHelper {
   private int getUserId(String serial) throws InterruptedException {
     int user = 0;
     try {
-      int sdkVersion = androidSystemSettingUtil.getDeviceSdkVersion(serial);
-      user = androidUserUtil.getCurrentUser(serial, sdkVersion);
+      user = androidUserUtil.getCurrentUser(serial);
     } catch (MobileHarnessException e) {
       logger.atInfo().withCause(e).log(
           "Unable to get user on device %s. Use the default user 0", serial);

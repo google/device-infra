@@ -164,7 +164,7 @@ public final class AndroidFileUtilTest {
 
   @Test
   public void getExternalStoragePath_api28() throws Exception {
-    when(androidUserUtil.getCurrentUser(SERIAL, /* sdkVersion= */ 28))
+    when(androidUserUtil.getCurrentUser(SERIAL))
         .thenReturn(0)
         .thenThrow(
             new MobileHarnessException(
@@ -182,7 +182,7 @@ public final class AndroidFileUtilTest {
 
   @Test
   public void getExternalStoragePath_api28_multiuser() throws Exception {
-    when(androidUserUtil.getCurrentUser(SERIAL, /* sdkVersion= */ 28))
+    when(androidUserUtil.getCurrentUser(SERIAL))
         .thenReturn(10)
         .thenThrow(
             new MobileHarnessException(
@@ -200,7 +200,7 @@ public final class AndroidFileUtilTest {
 
   @Test
   public void getExternalStoragePath_api30_multiuser() throws Exception {
-    when(androidUserUtil.getCurrentUser(SERIAL, /* sdkVersion= */ 30))
+    when(androidUserUtil.getCurrentUser(SERIAL))
         .thenReturn(10)
         .thenThrow(
             new MobileHarnessException(
