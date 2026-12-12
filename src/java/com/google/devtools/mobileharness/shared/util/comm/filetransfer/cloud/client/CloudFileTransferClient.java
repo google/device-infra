@@ -97,6 +97,12 @@ import javax.annotation.concurrent.GuardedBy;
 /** FileTransfer Client based on {@code mobileharness.shared.CloudFileTransferService}. */
 public class CloudFileTransferClient extends WatchableFileTransferClient {
 
+  private enum ReceivedFileCleanup {
+    KEEP,
+    DELETE_IN_FINALLY,
+    DELETE_COMPRESSED_BEFORE_MOVE,
+  }
+
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   /**
@@ -461,18 +467,46 @@ public class CloudFileTransferClient extends WatchableFileTransferClient {
                 .build(),
             local);
 
-    CacheInfo localCacheInfo =
-        gcsFileManager.getCacheInfo(GcsUtil.GcsApiObject.create(Path.of(response.getGcsFile())));
-    Path localCache = localCacheInfo.localCachePath();
-    long receivedFileSize = getFileSize(localCache);
-    saveReceivedFile(localCache, local, remote, response.getIsCompressed(), false);
+    GcsUtil.GcsApiObject gcsObject = GcsUtil.GcsApiObject.create(Path.of(response.getGcsFile()));
+    boolean bypassLocalCache =
+        response.getIsCompressed() && params.deleteDownloadedCompressedCache();
+    boolean isCached;
+    long receivedFileSize;
+    if (bypassLocalCache) {
+      if (Files.isSymbolicLink(tmpDir)) {
+        throw new MobileHarnessException(
+            InfraErrorId.FT_LOCAL_FILE_NOT_WRITABLE,
+            String.format("Temporary directory %s must not be a symbolic link", tmpDir));
+      }
+      localFileUtil.prepareDir(tmpDir);
+      // Isolate both the downloaded archive (and its parallel shards) and extracted files inside a
+      // fresh per-call 0700 directory so pre-existing permissive tmpDir modes never expose them.
+      Path workingDir = localFileUtil.createTempDir(tmpDir, "gcs_");
+      Path receivedFile = workingDir.resolve("archive.zip");
+      try {
+        gcsFileManager.downloadGcsFileTo(gcsObject, receivedFile);
+        receivedFileSize = getFileSize(receivedFile);
+        saveReceivedFile(
+            receivedFile,
+            local,
+            remote,
+            /* isCompressed= */ true,
+            ReceivedFileCleanup.DELETE_COMPRESSED_BEFORE_MOVE);
+      } finally {
+        removeTempPathBestEffort(workingDir, /* grantRecursiveAccess= */ false);
+      }
+      isCached = false;
+    } else {
+      CacheInfo localCacheInfo = gcsFileManager.getCacheInfo(gcsObject);
+      Path receivedFile = localCacheInfo.localCachePath();
+      receivedFileSize = getFileSize(receivedFile);
+      isCached = localCacheInfo.isCached();
+      saveReceivedFile(
+          receivedFile, local, remote, response.getIsCompressed(), ReceivedFileCleanup.KEEP);
+    }
     logger.atInfo().log("Got file: %s with size %s", local, prettySize(receivedFileSize));
     publishEvent(
-        event
-            .setEnd(Instant.now())
-            .setIsCached(localCacheInfo.isCached())
-            .setFileSize(receivedFileSize)
-            .build());
+        event.setEnd(Instant.now()).setIsCached(isCached).setFileSize(receivedFileSize).build());
     return receivedFileSize;
   }
 
@@ -482,10 +516,11 @@ public class CloudFileTransferClient extends WatchableFileTransferClient {
       Path local,
       Path remote,
       boolean isCompressed,
-      boolean deleteReceivedFileFinally)
+      ReceivedFileCleanup receivedFileCleanup)
       throws MobileHarnessException, InterruptedException {
     Path finalizedReceivedFileOrDir;
     @Nullable Path tmpUnzippedFile = null;
+    boolean deleteSrcFile = receivedFileCleanup != ReceivedFileCleanup.KEEP;
     try {
       if (isCompressed) {
         // Decompress the file if it is compressed
@@ -493,6 +528,11 @@ public class CloudFileTransferClient extends WatchableFileTransferClient {
             localFileUtil.createTempFile(
                 receivedFile.getParent(), receivedFile.getFileName().toString(), "_UNZIP");
         decompressDirectory(receivedFile, tmpUnzippedFile);
+        if (receivedFileCleanup == ReceivedFileCleanup.DELETE_COMPRESSED_BEFORE_MOVE) {
+          // Drop the compressed archive before moving or merging so disk and page cache do not
+          // hold it alongside the extracted directory.
+          removeReceivedFileBestEffort(receivedFile);
+        }
         finalizedReceivedFileOrDir = tmpUnzippedFile;
       } else {
         finalizedReceivedFileOrDir = receivedFile;
@@ -505,9 +545,9 @@ public class CloudFileTransferClient extends WatchableFileTransferClient {
           // directory with the same relative path as |remote|.
           Path localFile = join(local, remote);
           prepareParentDir(localFile);
-          replaceFile(finalizedReceivedFileOrDir, localFile, deleteReceivedFileFinally);
+          replaceFile(finalizedReceivedFileOrDir, localFile, deleteSrcFile);
         } else {
-          replaceFile(finalizedReceivedFileOrDir, local, deleteReceivedFileFinally);
+          replaceFile(finalizedReceivedFileOrDir, local, deleteSrcFile);
         }
       } else if (localFileUtil.isDirExist(finalizedReceivedFileOrDir)) {
         if (tmpUnzippedFile != null
@@ -523,13 +563,59 @@ public class CloudFileTransferClient extends WatchableFileTransferClient {
             InfraErrorId.FT_RECEIVED_FILE_NOT_FOUND, "Received file not found.");
       }
     } finally {
-      // Cleanup the unzipped caches as soon as possible as zipped file for directory could be large
-      if (tmpUnzippedFile != null && localFileUtil.isFileOrDirExist(tmpUnzippedFile)) {
-        localFileUtil.grantFileOrDirFullAccess(tmpUnzippedFile);
-        localFileUtil.removeFileOrDir(tmpUnzippedFile);
+      if (receivedFileCleanup == ReceivedFileCleanup.DELETE_COMPRESSED_BEFORE_MOVE) {
+        // Clean up the unzipped directory best-effort so failures here never mask the primary
+        // error; the caller's workingDir cleanup removes any remaining archive.
+        if (tmpUnzippedFile != null) {
+          removeTempPathBestEffort(tmpUnzippedFile, /* grantRecursiveAccess= */ true);
+        }
+      } else {
+        // Cleanup the unzipped caches as soon as possible as zipped file for directory could be
+        // large.
+        if (tmpUnzippedFile != null && localFileUtil.isFileOrDirExist(tmpUnzippedFile)) {
+          localFileUtil.grantFileOrDirFullAccess(tmpUnzippedFile);
+          localFileUtil.removeFileOrDir(tmpUnzippedFile);
+        }
+        if (receivedFileCleanup == ReceivedFileCleanup.DELETE_IN_FINALLY
+            && localFileUtil.isFileOrDirExist(receivedFile)) {
+          localFileUtil.removeFileOrDir(receivedFile);
+        }
       }
-      if (deleteReceivedFileFinally && localFileUtil.isFileOrDirExist(receivedFile)) {
+    }
+  }
+
+  private void removeReceivedFileBestEffort(Path receivedFile) throws InterruptedException {
+    try {
+      if (Files.exists(receivedFile, LinkOption.NOFOLLOW_LINKS)) {
         localFileUtil.removeFileOrDir(receivedFile);
+      }
+    } catch (MobileHarnessException e) {
+      logger.atWarning().withCause(e).log("Failed to remove received file %s", receivedFile);
+    }
+  }
+
+  private void removeTempPathBestEffort(Path path, boolean grantRecursiveAccess) {
+    boolean interrupted = Thread.interrupted();
+    try {
+      if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+        if (grantRecursiveAccess && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+          try {
+            localFileUtil.grantFileOrDirFullAccessRecursively(path);
+          } catch (MobileHarnessException e) {
+            logger.atWarning().withCause(e).log(
+                "Failed to grant full access to temporary path %s before removal", path);
+          }
+        }
+        localFileUtil.removeFileOrDir(path);
+      }
+    } catch (MobileHarnessException e) {
+      logger.atWarning().withCause(e).log("Failed to remove temporary path %s", path);
+    } catch (InterruptedException e) {
+      logger.atWarning().withCause(e).log("Interrupted while removing temporary path %s", path);
+      interrupted = true;
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
       }
     }
   }
@@ -703,7 +789,12 @@ public class CloudFileTransferClient extends WatchableFileTransferClient {
       localFileUtil.prepareParentDir(tmpReceivedFile);
       localFileUtil.writeToFile(tmpReceivedFile.toString(), response.getContent().toByteArray());
 
-      saveReceivedFile(tmpReceivedFile, local, remote, response.getIsCompressed(), true);
+      saveReceivedFile(
+          tmpReceivedFile,
+          local,
+          remote,
+          response.getIsCompressed(),
+          ReceivedFileCleanup.DELETE_IN_FINALLY);
       logger.atInfo().log(
           "File %s size %s is less than %s, got directly from server",
           remote, prettySize(response.getContent().size()), prettySize(params.smallFileSize()));

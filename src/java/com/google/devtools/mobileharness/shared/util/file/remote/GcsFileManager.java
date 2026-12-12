@@ -24,6 +24,8 @@ import com.google.common.base.Ticker;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.RemovalNotification;
+import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Sets;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
@@ -36,8 +38,16 @@ import com.google.devtools.mobileharness.shared.util.file.remote.GcsUtil.GcsPara
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsUtil.GcsParams.Scope;
 import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
+import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
+import java.time.InstantSource;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
@@ -78,6 +88,9 @@ public class GcsFileManager {
    * directory.
    */
   private static final String FILE_CONTENT_TYPE = "text/plain";
+
+  private static final ImmutableSet<PosixFilePermission> OWNER_ONLY_RW =
+      Sets.immutableEnumSet(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
 
   /** What {@link #copyFromGcs} did. */
   public enum ServerCopyOutcome {
@@ -248,9 +261,9 @@ public class GcsFileManager {
     if (localFileUtil.isDirExist(homeDir)) {
       Path tmpDirToDelete =
           homeDir.resolveSibling(
-              homeDir.getFileName().toString()
+              homeDir.getFileName()
                   + "_delete_"
-                  + System.currentTimeMillis()
+                  + InstantSource.system().instant().toEpochMilli()
                   + "_"
                   + random.nextLong());
       localFileUtil.moveFileOrDir(homeDir, tmpDirToDelete);
@@ -331,6 +344,109 @@ public class GcsFileManager {
   public CacheInfo getCacheInfo(GcsApiObject gcsFile)
       throws MobileHarnessException, InterruptedException {
     return downloadGcsFileIfNonExisting(gcsFile);
+  }
+
+  /**
+   * Downloads {@code gcsFile} directly to {@code destFile} without storing it in the local cache.
+   *
+   * <p>The caller owns {@code destFile}, which is created with owner-only read/write ({@code
+   * rw-------}) permissions, and is responsible for deleting it after use.
+   */
+  public void downloadGcsFileTo(GcsApiObject gcsFile, Path destFile)
+      throws MobileHarnessException, InterruptedException {
+    if (!isValidDownloadFileTarget(destFile)) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_DOWNLOAD_FILE_ERROR,
+          String.format("Destination path %s is not a valid file path", destFile));
+    }
+    Path parent = destFile.toAbsolutePath().getParent();
+    if (parent == null) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_DOWNLOAD_FILE_ERROR,
+          String.format("Destination path %s has no parent directory", destFile));
+    }
+    localFileUtil.prepareDir(parent);
+    // Stage inside a per-call 0700 directory so parallel download shards created alongside tmpFile
+    // remain isolated from other local users even when parent uses a permissive umask.
+    Path stagingDir = localFileUtil.createTempDir(parent, "TMP_GCS_");
+    Path tmpFile = stagingDir.resolve("download");
+    try {
+      CloudFreshnessCache.ReadStamp readStamp = freshnessCache.beginRead();
+      try {
+        if (downloadShardSize.isPresent()) {
+          gcsUtil.copyFileToLocalInParallel(gcsFile, tmpFile, downloadShardSize.get());
+        } else {
+          gcsUtil.copyFileToLocal(gcsFile, tmpFile);
+        }
+      } catch (MobileHarnessException e) {
+        if (gcsFile.generationNumber().isEmpty()
+            && (e.getErrorId() == BasicErrorId.GCS_NO_METADATA
+                || e.getErrorId() == BasicErrorId.GCS_DOWNLOAD_FILE_ERROR)) {
+          freshnessCache.invalidate(gcsFile.path(), readStamp);
+        }
+        if (e.getErrorId() == BasicErrorId.GCS_NO_METADATA) {
+          throw new MobileHarnessException(
+              BasicErrorId.GCS_DOWNLOAD_FILE_ERROR,
+              String.format("GCS file %s doesn't exist", gcsFile),
+              e);
+        }
+        throw e;
+      }
+      setOwnerOnlyReadWrite(tmpFile);
+      moveFileAtomically(tmpFile, destFile);
+    } finally {
+      removeTmpFileBestEffort(stagingDir);
+    }
+  }
+
+  private static boolean isValidDownloadFileTarget(Path destFile) {
+    if (destFile.getFileName() == null) {
+      return false;
+    }
+    for (Path segment : destFile) {
+      String name = segment.toString();
+      if (name.equals(".") || name.equals("..")) {
+        return false;
+      }
+    }
+    return !Files.isDirectory(destFile);
+  }
+
+  private static void setOwnerOnlyReadWrite(Path file) throws MobileHarnessException {
+    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_DOWNLOAD_FILE_ERROR,
+          String.format("Downloaded path %s is not a regular file", file));
+    }
+    try {
+      PosixFileAttributeView view =
+          Files.getFileAttributeView(file, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+      if (view != null) {
+        view.setPermissions(OWNER_ONLY_RW);
+      }
+    } catch (UnsupportedOperationException e) {
+      // Non-POSIX filesystems do not support POSIX permission bits.
+    } catch (IOException | SecurityException e) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_DOWNLOAD_FILE_ERROR,
+          String.format("Failed to set permissions on downloaded file %s", file),
+          e);
+    }
+  }
+
+  private static void moveFileAtomically(Path src, Path dest) throws MobileHarnessException {
+    try {
+      try {
+        Files.move(src, dest, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      } catch (AtomicMoveNotSupportedException e) {
+        Files.move(src, dest, StandardCopyOption.REPLACE_EXISTING);
+      }
+    } catch (IOException e) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_DOWNLOAD_FILE_ERROR,
+          String.format("Failed to move downloaded file %s to %s", src, dest),
+          e);
+    }
   }
 
   /** Gets name of GCS bucket which is connected to. */
@@ -786,16 +902,16 @@ public class GcsFileManager {
     }
   }
 
-  private void removeTmpFileBestEffort(Path tmpFile) {
+  private void removeTmpFileBestEffort(Path tmpPath) {
     boolean interrupted = Thread.interrupted();
     try {
-      if (localFileUtil.isFileExist(tmpFile)) {
-        localFileUtil.removeFileOrDir(tmpFile);
+      if (Files.exists(tmpPath, LinkOption.NOFOLLOW_LINKS)) {
+        localFileUtil.removeFileOrDir(tmpPath);
       }
     } catch (MobileHarnessException e) {
-      logger.atWarning().withCause(e).log("Failed to remove temporary file: %s", tmpFile);
+      logger.atWarning().withCause(e).log("Failed to remove temporary path: %s", tmpPath);
     } catch (InterruptedException e) {
-      logger.atWarning().withCause(e).log("Interrupted when removing temporary file: %s", tmpFile);
+      logger.atWarning().withCause(e).log("Interrupted when removing temporary path: %s", tmpPath);
       interrupted = true;
     } finally {
       if (interrupted) {

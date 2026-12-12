@@ -96,6 +96,13 @@ public abstract class FileTransferParameters {
    */
   public abstract boolean moveUnzippedLocalDir();
 
+  /**
+   * Whether {@code CloudFileTransferClient#getFile} bypasses the local GCS cache for compressed
+   * archives, downloading to a per-call temporary file and deleting it right after unzipping.
+   * Defaults to {@code false}.
+   */
+  public abstract boolean deleteDownloadedCompressedCache();
+
   /** Returns a builder holding these parameters, for a caller overriding one of them. */
   public abstract Builder toBuilder();
 
@@ -114,6 +121,7 @@ public abstract class FileTransferParameters {
         .setInitialProcessStatusPollInterval(DEFAULT_PROCESS_STATUS_POLL_INTERVAL)
         .setEnableDirectGetFile(true)
         .setMoveUnzippedLocalDir(false)
+        .setDeleteDownloadedCompressedCache(false)
         .setHomeDir(createHomeDir());
   }
 
@@ -157,6 +165,8 @@ public abstract class FileTransferParameters {
     public abstract Builder setEnableDirectGetFile(boolean enable);
 
     public abstract Builder setMoveUnzippedLocalDir(boolean move);
+
+    public abstract Builder setDeleteDownloadedCompressedCache(boolean delete);
 
     abstract FileTransferParameters autoBuild();
 
