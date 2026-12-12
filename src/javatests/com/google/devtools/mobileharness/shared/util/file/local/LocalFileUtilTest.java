@@ -25,8 +25,10 @@ import static java.util.stream.Collectors.joining;
 import static org.junit.Assert.assertThrows;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.shared.util.command.Command;
 import com.google.devtools.mobileharness.shared.util.command.CommandExecutor;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.io.BufferedWriter;
@@ -34,6 +36,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.Writer;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
@@ -48,6 +51,7 @@ import java.util.jar.Manifest;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import org.junit.Rule;
 import org.junit.Test;
@@ -98,6 +102,41 @@ public final class LocalFileUtilTest {
     fileUtil.copyFileOrDir(srcDir.toString(), dstDir.toString());
 
     assertThat(Files.readSymbolicLink(dstDir.resolve("link"))).isEqualTo(target);
+  }
+
+  @Test
+  public void extractTarGz_pathsWithSpaces_extractsArchive() throws Exception {
+    Path srcDir = tempFolder.newFolder("tar_src").toPath();
+    writeFile(srcDir.resolve("nested/file.txt"), "hello");
+    Path tarGz = writeTarGz(tempDir().resolve("tar dir/my archive.tar.gz"), srcDir, "nested");
+    Path dstDir = tempFolder.newFolder("extract dir").toPath();
+
+    fileUtil.extractTarGz(tarGz, dstDir);
+
+    assertThat(Files.readString(dstDir.resolve("nested/file.txt"))).isEqualTo("hello");
+  }
+
+  @Test
+  public void extractTarGz_missingArchive_throwsTarExtractError() throws Exception {
+    Path missing = tempDir().resolve("missing.tar.gz");
+    Path dstDir = tempFolder.newFolder("extract").toPath();
+
+    MobileHarnessException thrown =
+        assertThrows(MobileHarnessException.class, () -> fileUtil.extractTarGz(missing, dstDir));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_TAR_EXTRACT_ERROR);
+  }
+
+  @Test
+  public void extractTarGz_invalidPath_throwsTarExtractError() throws Exception {
+    String dstDir = tempFolder.newFolder("extract").toString();
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class, () -> fileUtil.extractTarGz("bad\0.tgz", dstDir));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_TAR_EXTRACT_ERROR);
+    assertThat(thrown).hasCauseThat().isInstanceOf(InvalidPathException.class);
   }
 
   @Test
@@ -532,6 +571,85 @@ public final class LocalFileUtilTest {
   }
 
   @Test
+  public void unzipFile_validZip_extractsContents() throws Exception {
+    Path zip = writeZipFile(tempDir().resolve("archive.zip"), "entry.txt", "content");
+    Path dstDir = tempDir().resolve("unzipped");
+
+    fileUtil.unzipFile(zip, dstDir);
+
+    assertThat(Files.readString(dstDir.resolve("entry.txt"))).isEqualTo("content");
+  }
+
+  @Test
+  public void unzipFile_relativeZipPath_extractsIntoTargetDir() throws Exception {
+    Path zip = writeZipFile(tempDir().resolve("-rel.zip"), "entry.txt", "content");
+    String relativeZip = Path.of("").toAbsolutePath().relativize(zip.toAbsolutePath()).toString();
+    Path dstDir = tempDir().resolve("unzipped");
+
+    fileUtil.unzipFile(relativeZip, dstDir.toString());
+
+    assertThat(Files.readString(dstDir.resolve("entry.txt"))).isEqualTo("content");
+  }
+
+  @Test
+  public void unzipFiles_matchingNames_extractsRequestedFilesOnly() throws Exception {
+    Path zip =
+        writeZipEntries(
+            tempDir().resolve("multi.zip"), ImmutableMap.of("a.txt", "alpha", "b.txt", "beta"));
+    Path dstDir = tempDir().resolve("unzipped");
+
+    fileUtil.unzipFiles(zip.toString(), ImmutableList.of("a.txt"), dstDir.toString());
+
+    assertThat(Files.readString(dstDir.resolve("a.txt"))).isEqualTo("alpha");
+    assertThat(Files.exists(dstDir.resolve("b.txt"))).isFalse();
+  }
+
+  @Test
+  public void unzipFiles_missingEntryName_throwsFilenameNotMatched() throws Exception {
+    Path zip = writeZipFile(tempDir().resolve("archive.zip"), "a.txt", "alpha");
+    String zipPath = zip.toString();
+    String dstPath = tempDir().resolve("unzipped").toString();
+    ImmutableList<String> names = ImmutableList.of("missing.txt");
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class, () -> fileUtil.unzipFiles(zipPath, names, dstPath));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_UNZIP_FILENAME_NOT_MATCHED);
+  }
+
+  @Test
+  public void unzipFiles_leadingDashFileName_throwsErrorWithoutExtractingOutsideTarget()
+      throws Exception {
+    Path zip = writeZipFile(tempDir().resolve("archive.zip"), "a.txt", "alpha");
+    String zipPath = zip.toString();
+    String targetPath = tempFolder.newFolder("target").toString();
+    Path outsideDir = tempFolder.newFolder("outside").toPath();
+    ImmutableList<String> names = ImmutableList.of("-d", outsideDir.toString());
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class, () -> fileUtil.unzipFiles(zipPath, names, targetPath));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_UNZIP_PARTICULAR_FILES_ERROR);
+    assertThat(Files.exists(outsideDir.resolve("a.txt"))).isFalse();
+  }
+
+  @Test
+  public void unzipFiles_escapedLeadingDashFileName_extractsMatchingEntry() throws Exception {
+    Path zip =
+        writeZipEntries(
+            tempDir().resolve("dash.zip"),
+            ImmutableMap.of("-dash.txt", "dash", "other.txt", "other"));
+    Path dstDir = tempDir().resolve("unzipped");
+
+    fileUtil.unzipFiles(zip.toString(), ImmutableList.of("\\-dash.txt"), dstDir.toString());
+
+    assertThat(Files.readString(dstDir.resolve("-dash.txt"))).isEqualTo("dash");
+    assertThat(Files.exists(dstDir.resolve("other.txt"))).isFalse();
+  }
+
+  @Test
   public void writeToFileWithBufferedWriter_nullWriter_createsAndWritesFile() throws Exception {
     Path file = tempDir().resolve("out.txt");
 
@@ -609,6 +727,70 @@ public final class LocalFileUtilTest {
     assertThat(closed.get()).isFalse();
   }
 
+  @Test
+  public void zipDir_sortFileWithLeadingDashEntry_includesLeadingDashFile() throws Exception {
+    Path srcDir = tempFolder.newFolder("src").toPath();
+    writeFile(srcDir.resolve("-dash.txt"), "dash");
+    writeFile(srcDir.resolve("normal.txt"), "norm");
+    Path zip = tempDir().resolve("sorted.zip");
+
+    fileUtil.zipDir(
+        srcDir.toString(),
+        zip.toString(),
+        /* sortFile= */ true,
+        /* storeOnly= */ false,
+        /* compressionLevel= */ null,
+        /* timeout= */ null,
+        /* keepLocalSourceRootBaseName= */ false,
+        /* keepFileMetadata= */ false);
+
+    assertThat(readZipEntry(zip, "-dash.txt")).hasValue("dash");
+    assertThat(readZipEntry(zip, "normal.txt")).hasValue("norm");
+  }
+
+  @Test
+  public void zipDir_keepRootBaseNameWithLeadingDashDir_preservesRootName() throws Exception {
+    Path srcDir = tempFolder.newFolder("-dash-dir").toPath();
+    writeFile(srcDir.resolve("file.txt"), "content");
+    Path zip = tempDir().resolve("root.zip");
+
+    fileUtil.zipDir(
+        srcDir.toString(),
+        zip.toString(),
+        /* sortFile= */ false,
+        /* storeOnly= */ false,
+        /* compressionLevel= */ null,
+        /* timeout= */ null,
+        /* keepLocalSourceRootBaseName= */ true,
+        /* keepFileMetadata= */ false);
+
+    assertThat(readZipEntry(zip, "-dash-dir/file.txt")).hasValue("content");
+  }
+
+  @Test
+  public void zipDir_relativeZipPath_writesArchiveAtRelativePath() throws Exception {
+    Path srcDir = tempFolder.newFolder("src").toPath();
+    writeFile(srcDir.resolve("file.txt"), "content");
+    Path zip = tempDir().resolve("-out.zip");
+    String relativeZip = Path.of("").toAbsolutePath().relativize(zip.toAbsolutePath()).toString();
+
+    fileUtil.zipDir(srcDir.toString(), relativeZip);
+
+    assertThat(readZipEntry(zip, "file.txt")).hasValue("content");
+  }
+
+  @Test
+  public void zipDir_emptySourceDir_throwsWithoutCreatingZip() throws Exception {
+    Path zip = tempDir().resolve("out.zip");
+    String zipPath = zip.toString();
+
+    MobileHarnessException thrown =
+        assertThrows(MobileHarnessException.class, () -> fileUtil.zipDir("", zipPath));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_DIR_ZIP_ERROR);
+    assertThat(Files.exists(zip)).isFalse();
+  }
+
   private Path tempDir() {
     return tempFolder.getRoot().toPath();
   }
@@ -623,13 +805,50 @@ public final class LocalFileUtilTest {
   @CanIgnoreReturnValue
   private static Path writeZipFile(Path zipFile, String entryName, String content)
       throws IOException {
+    return writeZipEntries(zipFile, ImmutableMap.of(entryName, content));
+  }
+
+  @CanIgnoreReturnValue
+  private static Path writeZipEntries(Path zipFile, ImmutableMap<String, String> entries)
+      throws IOException {
     Files.createDirectories(zipFile.getParent());
     try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(zipFile))) {
-      out.putNextEntry(new ZipEntry(entryName));
-      out.write(content.getBytes(UTF_8));
-      out.closeEntry();
+      for (var entry : entries.entrySet()) {
+        out.putNextEntry(new ZipEntry(entry.getKey()));
+        out.write(entry.getValue().getBytes(UTF_8));
+        out.closeEntry();
+      }
     }
     return zipFile;
+  }
+
+  private static Optional<String> readZipEntry(Path zipFile, String entryName) throws IOException {
+    try (ZipFile zip = new ZipFile(zipFile.toFile())) {
+      ZipEntry entry = zip.getEntry(entryName);
+      if (entry == null) {
+        return Optional.empty();
+      }
+      try (var in = zip.getInputStream(entry)) {
+        return Optional.of(new String(in.readAllBytes(), UTF_8));
+      }
+    }
+  }
+
+  @CanIgnoreReturnValue
+  private static Path writeTarGz(Path tarGzFile, Path sourceDir, String entryName)
+      throws IOException, MobileHarnessException, InterruptedException {
+    Files.createDirectories(tarGzFile.getParent());
+    new CommandExecutor()
+        .exec(
+            Command.of(
+                "tar",
+                "-zcf",
+                tarGzFile.toAbsolutePath().toString(),
+                "-C",
+                sourceDir.toAbsolutePath().toString(),
+                "--",
+                entryName));
+    return tarGzFile;
   }
 
   // Checks /proc/self/fd on Linux; returns false where procfs is unavailable.

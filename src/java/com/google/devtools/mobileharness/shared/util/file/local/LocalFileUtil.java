@@ -2181,9 +2181,14 @@ public class LocalFileUtil {
   /** Extracts the tar.gz file to the target dir. */
   public void extractTarGz(String tarGzPath, String targetDirPath)
       throws MobileHarnessException, InterruptedException {
+    String absTarGzPath =
+        toAbsolutePath(tarGzPath, "tarGzPath", BasicErrorId.LOCAL_FILE_TAR_EXTRACT_ERROR)
+            .toString();
+    String absTargetDirPath =
+        toAbsolutePath(targetDirPath, "targetDirPath", BasicErrorId.LOCAL_FILE_TAR_EXTRACT_ERROR)
+            .toString();
     try {
-      Command command =
-          Command.of(String.format("tar -zxvf %s -C %s", tarGzPath, targetDirPath).split(" "));
+      Command command = Command.of("tar", "-zxvf", absTarGzPath, "-C", absTargetDirPath);
       cmdExecutor.exec(command);
     } catch (CommandException e) {
       throw new MobileHarnessException(
@@ -2196,6 +2201,8 @@ public class LocalFileUtil {
   /**
    * Unzips the file to the target dir. If the target dir does not exist, will create it.
    *
+   * <p>Relative paths are resolved against the current working directory.
+   *
    * @return the log
    */
   public String unzipFile(String zipFilePath, String targetDirPath)
@@ -2206,6 +2213,8 @@ public class LocalFileUtil {
   /**
    * Unzips the file to the target dir. If the target dir does not exist, will create it.
    *
+   * <p>Relative paths are resolved against the current working directory.
+   *
    * @return the log
    */
   public String unzipFile(Path zipFile, Path targetDir)
@@ -2215,6 +2224,8 @@ public class LocalFileUtil {
 
   /**
    * Unzips the file to the target dir. If the target dir does not exist, will create it.
+   *
+   * <p>Relative paths are resolved against the current working directory.
    *
    * @return the log
    */
@@ -2227,6 +2238,8 @@ public class LocalFileUtil {
    * Unzips the file to the target dir, using a password if provided. If the target dir does not
    * exist, will create it.
    *
+   * <p>Relative paths are resolved against the current working directory.
+   *
    * @return the log
    */
   @CanIgnoreReturnValue
@@ -2236,16 +2249,21 @@ public class LocalFileUtil {
       @Nullable Duration timeout,
       @Nullable String password)
       throws MobileHarnessException, InterruptedException {
+    String absZipFilePath =
+        toAbsolutePath(zipFilePath, "zipFilePath", BasicErrorId.LOCAL_FILE_UNZIP_ERROR).toString();
+    String absTargetDirPath =
+        toAbsolutePath(targetDirPath, "targetDirPath", BasicErrorId.LOCAL_FILE_UNZIP_ERROR)
+            .toString();
     try {
       prepareDir(targetDirPath);
       ImmutableList.Builder<String> commandBuilder = ImmutableList.<String>builder().add("unzip");
       if (password != null && !password.isEmpty()) {
         commandBuilder.add("-P").add(password);
       }
-      commandBuilder.add("-o").add(zipFilePath);
+      commandBuilder.add("-o").add(absZipFilePath);
       Command command =
           Command.of(commandBuilder.build())
-              .workDir(targetDirPath /*for b/28160125 */)
+              .workDir(absTargetDirPath /*for b/28160125 */)
               .successExitCodes(0, 1);
       if (timeout != null) {
         command = command.timeout(fixed(timeout));
@@ -2262,6 +2280,9 @@ public class LocalFileUtil {
   /**
    * Unzips a particular file to the target dir. If the target dir does not exist, will create it.
    *
+   * <p>Relative paths are resolved against the current working directory. Entry names starting with
+   * {@code '-'} are rejected; escape a leading {@code '-'} as {@code "\\-"} to match such an entry.
+   *
    * @return the log
    */
   public String unzipFile(String zipFilePath, String fileNameToUnzip, String targetDirPath)
@@ -2273,21 +2294,43 @@ public class LocalFileUtil {
    * Unzips a list of particular files to the target dir. If the target dir does not exist, will
    * create it.
    *
+   * <p>Relative paths are resolved against the current working directory. Entry names starting with
+   * {@code '-'} are rejected; escape a leading {@code '-'} as {@code "\\-"} to match such an entry.
+   *
    * @return the log
    */
   public String unzipFiles(String zipFilePath, List<String> fileNamesToUnzip, String targetDirPath)
       throws MobileHarnessException, InterruptedException {
+    String absZipFilePath =
+        toAbsolutePath(
+                zipFilePath, "zipFilePath", BasicErrorId.LOCAL_FILE_UNZIP_PARTICULAR_FILES_ERROR)
+            .toString();
+    String absTargetDirPath =
+        toAbsolutePath(
+                targetDirPath,
+                "targetDirPath",
+                BasicErrorId.LOCAL_FILE_UNZIP_PARTICULAR_FILES_ERROR)
+            .toString();
+    for (String fileName : fileNamesToUnzip) {
+      if (fileName.startsWith("-")) {
+        throw new MobileHarnessException(
+            BasicErrorId.LOCAL_FILE_UNZIP_PARTICULAR_FILES_ERROR,
+            String.format(
+                "Invalid file name %s to unzip from %s: must not start with '-'",
+                fileName, zipFilePath));
+      }
+    }
     try {
       prepareDir(targetDirPath);
       ImmutableList<String> cmd =
           new ImmutableList.Builder<String>()
               .add("unzip")
               .add("-o")
-              .add(zipFilePath)
+              .add(absZipFilePath)
               .addAll(fileNamesToUnzip)
               .build();
       Command command =
-          Command.of(cmd).workDir(targetDirPath /*for b/28160125 */).successExitCodes(0, 1);
+          Command.of(cmd).workDir(absTargetDirPath /*for b/28160125 */).successExitCodes(0, 1);
       return cmdExecutor.run(command);
     } catch (MobileHarnessException e) {
       if (e.getErrorId() == BasicErrorId.COMMAND_EXEC_FAIL
@@ -2381,6 +2424,8 @@ public class LocalFileUtil {
   /**
    * Packs the given source directory into a zip file.
    *
+   * <p>Relative paths are resolved against the current working directory.
+   *
    * @param sourceDirPath path of the source directory
    * @param zipFilePath path of the generated zip file
    * @return the log
@@ -2401,6 +2446,8 @@ public class LocalFileUtil {
 
   /**
    * Packs the given source directory into a zip file.
+   *
+   * <p>Relative paths are resolved against the current working directory.
    *
    * @param sourceDirPath path of the source directory
    * @param zipFilePath path of the generated zip file
@@ -2440,7 +2487,10 @@ public class LocalFileUtil {
       boolean keepLocalSourceRootBaseName,
       boolean keepFileMetadata)
       throws MobileHarnessException, InterruptedException {
-    Path absSourceDirPath = Paths.get(sourceDirPath).toAbsolutePath();
+    Path absSourceDirPath =
+        toAbsolutePath(sourceDirPath, "sourceDirPath", BasicErrorId.LOCAL_DIR_ZIP_ERROR);
+    String absZipFilePath =
+        toAbsolutePath(zipFilePath, "zipFilePath", BasicErrorId.LOCAL_DIR_ZIP_ERROR).toString();
     ImmutableList.Builder<String> arguments = ImmutableList.<String>builder().add("zip");
     if (!keepFileMetadata) {
       // Do not save extra file attributes(Extended Attributes on OS/2, uid/gid and file
@@ -2461,7 +2511,7 @@ public class LocalFileUtil {
                 sourceDirPath, zipFilePath));
       }
     }
-    arguments.add("-r", zipFilePath);
+    arguments.add("-r", absZipFilePath, "--");
     if (sortFile) {
       // 1) For b/119577531, we used "zip -X -r $zip .", but the order of the attached files may
       // be undefined in some file systems, that will result in checksum changes. To solve this
@@ -2513,6 +2563,20 @@ public class LocalFileUtil {
   /** Escapes the special characters in the path . */
   public String escapeFilePath(String path) {
     return PATH_ESCAPER.escape(path);
+  }
+
+  // Resolves paths before invoking archive CLIs so a leading '-' or a ':' before the first '/' is
+  // not parsed as a flag or remote spec, without normalizing symlink '..' components.
+  private static Path toAbsolutePath(String path, String pathName, BasicErrorId errorId)
+      throws MobileHarnessException {
+    if (path.isEmpty()) {
+      throw new MobileHarnessException(errorId, String.format("%s must not be empty", pathName));
+    }
+    try {
+      return Path.of(path).toAbsolutePath();
+    } catch (InvalidPathException e) {
+      throw new MobileHarnessException(errorId, String.format("Invalid %s: %s", pathName, path), e);
+    }
   }
 
   /**
