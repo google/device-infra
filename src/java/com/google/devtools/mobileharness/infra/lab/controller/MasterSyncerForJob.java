@@ -16,12 +16,9 @@
 
 package com.google.devtools.mobileharness.infra.lab.controller;
 
-import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static java.util.concurrent.TimeUnit.MINUTES;
-import static java.util.stream.Collectors.partitioningBy;
 
 import com.google.common.annotations.VisibleForTesting;
-import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
 import com.google.common.eventbus.Subscribe;
 import com.google.common.flogger.FluentLogger;
@@ -69,8 +66,7 @@ public class MasterSyncerForJob implements Runnable {
 
   private final Map<String, Instant> expiringJobs;
   private final Clock clock;
-
-  private final NetUtil netUtil = new NetUtil();
+  private final NetUtil netUtil;
 
   private final AtomicBoolean inDrainingMode = new AtomicBoolean(false);
 
@@ -83,7 +79,8 @@ public class MasterSyncerForJob implements Runnable {
         jobSyncHelper,
         deviceStateChecker,
         new ConcurrentHashMap<>(),
-        Clock.systemUTC());
+        Clock.systemUTC(),
+        new NetUtil());
   }
 
   @VisibleForTesting
@@ -92,12 +89,14 @@ public class MasterSyncerForJob implements Runnable {
       JobSyncHelper jobSyncHelper,
       DeviceStateChecker deviceStateChecker,
       Map<String, Instant> expiringJobs,
-      Clock clock) {
+      Clock clock,
+      NetUtil netUtil) {
     this.jobManager = jobManager;
     this.jobSyncHelper = jobSyncHelper;
     this.deviceStateChecker = deviceStateChecker;
     this.expiringJobs = expiringJobs;
     this.clock = clock;
+    this.netUtil = netUtil;
   }
 
   @Override
@@ -126,15 +125,6 @@ public class MasterSyncerForJob implements Runnable {
     boolean deviceDirty = event.needReboot();
     String deviceId = event.getAllocation().getDevice().id();
 
-    String jobId = event.getAllocation().getTest().jobLocator().id();
-
-    if (isJobDisableMasterSyncing(jobId)) {
-      logger.atInfo().log(
-          "Skip test %s because job %s does not sync with master",
-          event.getAllocation().getTest().id(), jobId);
-      return;
-    }
-
     try {
       deviceDirty |= deviceStateChecker.isDirty(deviceId) || inDrainingMode.get();
     } finally {
@@ -153,9 +143,7 @@ public class MasterSyncerForJob implements Runnable {
   /** Checks and removes expired jobs. */
   @VisibleForTesting
   void checkExpiredJobs() throws InterruptedException {
-
-    // Filters out the jobs that need to be synced with master and checked for expiration by master.
-    ImmutableMap<String, JobExecutionUnit> jobs = getSyncingJobs();
+    Map<String, JobExecutionUnit> jobs = jobManager.getJobs();
 
     if (jobs.isEmpty()) {
       logger.atInfo().atMostEvery(2, MINUTES).log("No job");
@@ -217,34 +205,5 @@ public class MasterSyncerForJob implements Runnable {
   /** Flag to notify JobSyncer in draining mode. */
   public void enableDrainingMode() {
     inDrainingMode.set(true);
-  }
-
-  private ImmutableMap<String, JobExecutionUnit> getSyncingJobs() {
-    var jobsByDisableMasterSyncing =
-        jobManager.getJobs().entrySet().stream()
-            .collect(
-                partitioningBy(
-                    entry -> isJobDisableMasterSyncing(entry.getKey()),
-                    toImmutableMap(Entry::getKey, Entry::getValue)));
-
-    // log down the skipped jobs due to disableMasterSyncing
-    if (!jobsByDisableMasterSyncing.get(true).isEmpty()) {
-      logger.atInfo().atMostEvery(2, MINUTES).log(
-          "Skip checking jobs: %s",
-          String.join(",", jobsByDisableMasterSyncing.get(true).keySet()));
-    }
-
-    // These jobs are needed to sync to master and check for expiration
-    return jobsByDisableMasterSyncing.get(false);
-  }
-
-  private boolean isJobDisableMasterSyncing(String jobId) {
-    try {
-      return jobManager.isJobDisableMasterSyncing(jobId);
-    } catch (MobileHarnessException e) {
-      logger.atWarning().withCause(e).log(
-          "Job manager failed to get disableMasterSyncing for job id %s", jobId);
-      return false;
-    }
   }
 }

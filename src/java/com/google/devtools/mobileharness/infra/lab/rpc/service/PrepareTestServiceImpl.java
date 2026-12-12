@@ -415,7 +415,7 @@ public class PrepareTestServiceImpl {
     JobExecutionUnit jobExecutionUnit =
         JobExecutionUnit.create(jobLocator, driver, jobTimeout, jobTiming, jobDirs);
 
-    return jobManager.addJobIfAbsent(jobExecutionUnit, job.getDisableMasterSyncing());
+    return jobManager.addJobIfAbsent(jobExecutionUnit);
   }
 
   private TestExecutionUnit createTestExecutionUnit(

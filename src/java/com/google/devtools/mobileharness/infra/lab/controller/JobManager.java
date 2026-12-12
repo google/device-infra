@@ -140,9 +140,6 @@ public class JobManager {
     private final Set<JobFileUnit> jobFileUnits = new HashSet<>();
 
     @GuardedBy("this")
-    private final boolean disableMasterSyncing;
-
-    @GuardedBy("this")
     private final Map<ResolveSource, ListenableFuture<ResolveResult>> resolveFileFutures =
         new HashMap<>();
 
@@ -150,9 +147,8 @@ public class JobManager {
     @GuardedBy("this")
     private boolean closed;
 
-    private JobLabExecutionUnit(JobExecutionUnit jobExecutionUnit, boolean disableMasterSyncing) {
+    private JobLabExecutionUnit(JobExecutionUnit jobExecutionUnit) {
       this.jobExecutionUnit = jobExecutionUnit;
-      this.disableMasterSyncing = disableMasterSyncing;
     }
 
     private JobExecutionUnit getJobExecutionUnit() {
@@ -226,10 +222,6 @@ public class JobManager {
       test.notifyTestFile(testFileUnit);
     }
 
-    private synchronized boolean isDisableMasterSyncing() {
-      return this.disableMasterSyncing;
-    }
-
     private synchronized ListenableFuture<ResolveResult> startResolveFile(
         ResolveSource resolveSource,
         Function<ResolveSource, ListenableFuture<ResolveResult>> resolveFileOperation)
@@ -276,15 +268,12 @@ public class JobManager {
    * again with another job with the same ID.
    *
    * @param job the new job to be added
-   * @param disableMasterSyncing whether the job is not synced to master and not checked for
-   *     expiration from master
    * @return the old job if exists or the new job
    */
   @CanIgnoreReturnValue
-  public JobExecutionUnit addJobIfAbsent(JobExecutionUnit job, boolean disableMasterSyncing) {
+  public JobExecutionUnit addJobIfAbsent(JobExecutionUnit job) {
     String jobId = job.locator().id();
-    JobLabExecutionUnit oldJob =
-        jobs.putIfAbsent(jobId, new JobLabExecutionUnit(job, disableMasterSyncing));
+    JobLabExecutionUnit oldJob = jobs.putIfAbsent(jobId, new JobLabExecutionUnit(job));
     return oldJob == null ? job : oldJob.getJobExecutionUnit();
   }
 
@@ -349,14 +338,6 @@ public class JobManager {
   /** Returns whether all tests of all jobs have finished client-side execution. */
   public boolean isAllTestClientPostRunDone() {
     return jobs.values().stream().allMatch(JobLabExecutionUnit::isAllTestClientPostRunDone);
-  }
-
-  /**
-   * Returns whether the job will not be synced to MH master, and will not be checked for expiration
-   * from master.
-   */
-  public boolean isJobDisableMasterSyncing(String jobId) throws MobileHarnessException {
-    return getJobLabExecutionUnit(jobId).isDisableMasterSyncing();
   }
 
   /** Marks that a job file is copied to the given job path. */

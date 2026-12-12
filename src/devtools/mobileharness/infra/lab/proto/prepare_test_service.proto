@@ -66,12 +66,11 @@ message CreateTestRequest {
     // It should contain the same devices with the device_id field.
     mobileharness.api.model.JobFeature job_feature = 6;
     // Optional.
-    // If true, this job will not be synced to master,
-    // and will not be checked for expiration from master.
-    bool disable_master_syncing = 7;
-    // Optional.
     // The files to be resolved in lab.
     repeated ResolveFileItem lab_resolve_file = 8;
+
+    reserved 7;
+    reserved "disable_master_syncing";
   }
 
   message Test {
