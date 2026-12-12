@@ -56,6 +56,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/shared/util/file/remote:gcs_credential_util",
         "//src/java/com/google/devtools/mobileharness/shared/util/file/remote:gcs_file_manager",
         "//src/java/com/google/devtools/mobileharness/shared/util/file/remote:gcs_util",
+        "//src/java/com/google/devtools/mobileharness/shared/util/flags",
         "//src/java/com/google/devtools/mobileharness/shared/util/logging:google_logger",
         "@maven//:com_google_code_findbugs_jsr305",
         "@maven//:com_google_errorprone_error_prone_annotations",

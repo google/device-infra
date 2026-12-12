@@ -25,6 +25,7 @@ import static java.nio.file.StandardOpenOption.TRUNCATE_EXISTING;
 import static java.nio.file.StandardOpenOption.WRITE;
 import static java.util.Arrays.stream;
 
+import com.google.auto.value.AutoValue;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Splitter;
@@ -2421,6 +2422,60 @@ public class LocalFileUtil {
     }
   }
 
+  /** Options for {@link #zipDir(String, String, ZipOptions)}. */
+  @AutoValue
+  public abstract static class ZipOptions {
+    public abstract boolean sortFile();
+
+    public abstract boolean storeOnly();
+
+    @Nullable
+    public abstract Integer compressionLevel();
+
+    @Nullable
+    public abstract Timeout timeout();
+
+    public abstract boolean keepLocalSourceRootBaseName();
+
+    public abstract boolean keepFileMetadata();
+
+    public abstract ImmutableSet<String> noCompressSuffixes();
+
+    public static Builder builder() {
+      return new AutoValue_LocalFileUtil_ZipOptions.Builder()
+          .setSortFile(false)
+          .setStoreOnly(false)
+          .setKeepLocalSourceRootBaseName(false)
+          .setKeepFileMetadata(false)
+          .setNoCompressSuffixes(ImmutableSet.of());
+    }
+
+    /** Builder for {@link ZipOptions}. */
+    @AutoValue.Builder
+    public abstract static class Builder {
+      public abstract Builder setSortFile(boolean sortFile);
+
+      public abstract Builder setStoreOnly(boolean storeOnly);
+
+      public abstract Builder setCompressionLevel(@Nullable Integer compressionLevel);
+
+      public abstract Builder setTimeout(@Nullable Timeout timeout);
+
+      public abstract Builder setKeepLocalSourceRootBaseName(boolean keepLocalSourceRootBaseName);
+
+      public abstract Builder setKeepFileMetadata(boolean keepFileMetadata);
+
+      /**
+       * Sets case-sensitive filename suffixes (e.g. {@code ".zip"}, {@code ".mp4"}) stored without
+       * compression via {@code zip -n} when {@code storeOnly} is false. Each suffix must be
+       * non-empty and contain no {@code ':'}, {@code ';'}, or {@code '\0'}.
+       */
+      public abstract Builder setNoCompressSuffixes(Collection<String> noCompressSuffixes);
+
+      public abstract ZipOptions build();
+    }
+  }
+
   /**
    * Packs the given source directory into a zip file.
    *
@@ -2487,19 +2542,44 @@ public class LocalFileUtil {
       boolean keepLocalSourceRootBaseName,
       boolean keepFileMetadata)
       throws MobileHarnessException, InterruptedException {
+    return zipDir(
+        sourceDirPath,
+        zipFilePath,
+        ZipOptions.builder()
+            .setSortFile(sortFile)
+            .setStoreOnly(storeOnly)
+            .setCompressionLevel(compressionLevel)
+            .setTimeout(timeout)
+            .setKeepLocalSourceRootBaseName(keepLocalSourceRootBaseName)
+            .setKeepFileMetadata(keepFileMetadata)
+            .build());
+  }
+
+  /**
+   * Packs the given source directory into a zip file using {@code options}.
+   *
+   * <p>When {@link ZipOptions#storeOnly()} is true, {@link ZipOptions#noCompressSuffixes()} is not
+   * passed to {@code zip} because all entries are already stored uncompressed.
+   */
+  @CanIgnoreReturnValue
+  public String zipDir(String sourceDirPath, String zipFilePath, ZipOptions options)
+      throws MobileHarnessException, InterruptedException {
     Path absSourceDirPath =
         toAbsolutePath(sourceDirPath, "sourceDirPath", BasicErrorId.LOCAL_DIR_ZIP_ERROR);
     String absZipFilePath =
         toAbsolutePath(zipFilePath, "zipFilePath", BasicErrorId.LOCAL_DIR_ZIP_ERROR).toString();
+    ImmutableList<String> sortedNoCompressSuffixes =
+        validateAndSortNoCompressSuffixes(options.noCompressSuffixes(), sourceDirPath, zipFilePath);
     ImmutableList.Builder<String> arguments = ImmutableList.<String>builder().add("zip");
-    if (!keepFileMetadata) {
+    if (!options.keepFileMetadata()) {
       // Do not save extra file attributes(Extended Attributes on OS/2, uid/gid and file
       // timeson Unix). so the zip file MD5 keep the same if source file doesn't change.
       arguments.add("-X");
     }
-    if (storeOnly) {
+    if (options.storeOnly()) {
       arguments.add("-0");
     }
+    Integer compressionLevel = options.compressionLevel();
     if (compressionLevel != null) {
       if (compressionLevel >= 1 && compressionLevel <= 9) {
         arguments.add("-" + compressionLevel);
@@ -2511,8 +2591,12 @@ public class LocalFileUtil {
                 sourceDirPath, zipFilePath));
       }
     }
+    if (!options.storeOnly() && !sortedNoCompressSuffixes.isEmpty()) {
+      arguments.add("-n", String.join(":", sortedNoCompressSuffixes));
+    }
     arguments.add("-r", absZipFilePath, "--");
-    if (sortFile) {
+    boolean keepLocalSourceRootBaseName = options.keepLocalSourceRootBaseName();
+    if (options.sortFile()) {
       // 1) For b/119577531, we used "zip -X -r $zip .", but the order of the attached files may
       // be undefined in some file systems, that will result in checksum changes. To solve this
       // problem, we list files under the directory and append them to the zip file in order.
@@ -2547,8 +2631,8 @@ public class LocalFileUtil {
     }
     Command command = Command.of(arguments.build()).workDir(workDir);
 
-    if (timeout != null) {
-      command = command.timeout(timeout);
+    if (options.timeout() != null) {
+      command = command.timeout(options.timeout());
     }
     try {
       return cmdExecutor.run(command);
@@ -2577,6 +2661,27 @@ public class LocalFileUtil {
     } catch (InvalidPathException e) {
       throw new MobileHarnessException(errorId, String.format("Invalid %s: %s", pathName, path), e);
     }
+  }
+
+  private static ImmutableList<String> validateAndSortNoCompressSuffixes(
+      ImmutableSet<String> noCompressSuffixes, String sourceDirPath, String zipFilePath)
+      throws MobileHarnessException {
+    if (noCompressSuffixes.isEmpty()) {
+      return ImmutableList.of();
+    }
+    for (String suffix : noCompressSuffixes) {
+      if (suffix.isEmpty()
+          || suffix.indexOf(':') >= 0
+          || suffix.indexOf(';') >= 0
+          || suffix.indexOf('\0') >= 0) {
+        throw new MobileHarnessException(
+            BasicErrorId.LOCAL_DIR_ZIP_ERROR,
+            String.format(
+                "Failed to zip dir %s into %s. Invalid no-compress suffix: [%s]",
+                sourceDirPath, zipFilePath, suffix));
+      }
+    }
+    return ImmutableList.sortedCopyOf(noCompressSuffixes);
   }
 
   /**
