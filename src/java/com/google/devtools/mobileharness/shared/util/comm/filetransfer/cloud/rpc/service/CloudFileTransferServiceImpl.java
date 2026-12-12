@@ -63,7 +63,9 @@ import com.google.devtools.mobileharness.shared.util.error.MoreThrowables;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsCredentialUtil;
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsFileManager;
+import com.google.devtools.mobileharness.shared.util.file.remote.GcsFileManager.ZipMode;
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsUtil;
+import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
@@ -399,7 +401,7 @@ public class CloudFileTransferServiceImpl {
             gcsFileManager
                 .upload(
                     src,
-                    compressOptions.getStoreOnly(),
+                    toZipMode(compressOptions),
                     Optional.of(Duration.ofMillis(compressOptions.getTimeoutMs())),
                     Optional.empty())
                 .checksum();
@@ -704,6 +706,15 @@ public class CloudFileTransferServiceImpl {
     logger.atInfo().log(
         "Getting file %s directly, size : %s", request.getPath(), response.getContent().size());
     return response.build();
+  }
+
+  private static ZipMode toZipMode(CompressOptions compressOptions) {
+    if (!compressOptions.getStoreOnly()) {
+      return ZipMode.DEFLATE;
+    }
+    return Flags.fileTransferSmartZipStoreOnly.getNonNull()
+        ? ZipMode.SMART_STORE_ONLY
+        : ZipMode.STORE_ONLY;
   }
 
   private static boolean isValidBucketName(String bucket) {

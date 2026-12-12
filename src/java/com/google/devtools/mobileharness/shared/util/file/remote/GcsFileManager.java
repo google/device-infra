@@ -24,6 +24,7 @@ import com.google.common.base.Ticker;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.RemovalNotification;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
@@ -130,6 +131,19 @@ public class GcsFileManager {
      * after {@link #fileExistAndFresh} returned false for the same object.
      */
     RECHECK_IF_CONTENDED,
+  }
+
+  /** How {@link #upload} packs a directory before uploading it to GCS. */
+  public enum ZipMode {
+    /** Compresses all entries with fast deflate ({@code zip -1}). */
+    DEFLATE,
+    /** Stores all entries uncompressed ({@code zip -0}). */
+    STORE_ONLY,
+    /**
+     * Uses {@link SmartZipPlanner} to switch qualifying store-only uploads to fast deflate with
+     * {@code zip -n} exclusions for incompressible suffixes.
+     */
+    SMART_STORE_ONLY,
   }
 
   /**
@@ -502,6 +516,16 @@ public class GcsFileManager {
   }
 
   /**
+   * Same as {@link #upload(Path, boolean, Optional, Optional)}, specifying the directory {@link
+   * ZipMode} directly.
+   */
+  public ExecutionInfo upload(
+      Path fileOrDir, ZipMode zipMode, Optional<Duration> zipTimeout, Optional<String> checksum)
+      throws MobileHarnessException, InterruptedException {
+    return uploadInternal(fileOrDir, zipMode, zipTimeout, checksum, FreshnessCheck.ALWAYS);
+  }
+
+  /**
    * Same as {@link #upload(Path, boolean, Optional, Optional)}, controlling whether GCS is queried
    * again for a provided {@code checksum} when no other thread held the transfer lock.
    *
@@ -515,13 +539,28 @@ public class GcsFileManager {
       Optional<String> checksum,
       FreshnessCheck freshnessCheck)
       throws MobileHarnessException, InterruptedException {
+    return uploadInternal(
+        fileOrDir,
+        zipStoreOnly ? ZipMode.STORE_ONLY : ZipMode.DEFLATE,
+        zipTimeout,
+        checksum,
+        freshnessCheck);
+  }
+
+  private ExecutionInfo uploadInternal(
+      Path fileOrDir,
+      ZipMode zipMode,
+      Optional<Duration> zipTimeout,
+      Optional<String> checksum,
+      FreshnessCheck freshnessCheck)
+      throws MobileHarnessException, InterruptedException {
     FreshnessCheck effectiveCheck = checksum.isPresent() ? freshnessCheck : FreshnessCheck.ALWAYS;
     AtomicBoolean isCached = new AtomicBoolean(true);
     Callable<ExecutionInfo> finalizedLoader =
         () -> {
           isCached.set(false);
           if (localFileUtil.isDirExist(fileOrDir)) {
-            ZipInfo zipInfo = compressDirectory(fileOrDir, zipStoreOnly, zipTimeout, checksum);
+            ZipInfo zipInfo = compressDirectory(fileOrDir, zipMode, zipTimeout, checksum);
             try {
               long fileSize = localFileUtil.getFileSize(zipInfo.zipFilePath());
               String decodedChecksum = zipInfo.decodedChecksum();
@@ -727,39 +766,61 @@ public class GcsFileManager {
    * Compresses {@code dir} into a temporary zip file owned by the caller.
    *
    * @param dir directory to zip
-   * @param zipStoreOnly whether pack all file together without any compression
+   * @param zipMode how to compress or store entries in the zip archive
    * @param zipTimeout the timeout of the zip operation in milliseconds; empty means default timeout
    * @param checksum the checksum of the directory; empty means it need to calculate the checksum
    * @return {@code pair<decoded_checksum, zip_file_path>}
    */
   private ZipInfo compressDirectory(
-      Path dir, boolean zipStoreOnly, Optional<Duration> zipTimeout, Optional<String> checksum)
+      Path dir, ZipMode zipMode, Optional<Duration> zipTimeout, Optional<String> checksum)
       throws MobileHarnessException, InterruptedException {
     if (!localFileUtil.isDirExist(dir)) {
       throw new MobileHarnessException(
           BasicErrorId.GCS_COMPRESS_DIRECTORY, String.format("Directory %s doesn't exist.", dir));
     }
 
+    SmartZipPlanner.ZipPlan zipPlan =
+        switch (zipMode) {
+          case DEFLATE -> SmartZipPlanner.ZipPlan.compressExcluding(ImmutableSet.of());
+          case STORE_ONLY -> SmartZipPlanner.ZipPlan.STORE_ONLY;
+          case SMART_STORE_ONLY -> SmartZipPlanner.plan(dir, zipTimeout);
+        };
+    boolean effectiveStoreOnly = zipPlan.storeOnly();
+    ImmutableSet<String> noCompressSuffixes = zipPlan.noCompressSuffixes();
+
     Path tmpZipFile =
         homeDir.resolve(String.format("TMP_%s.zip", Long.toUnsignedString(random.nextLong())));
     boolean succeeded = false;
     try {
       localFileUtil.prepareParentDir(tmpZipFile);
-      logger.atInfo().log("Start compressing: directory %s to tmp file %s.", dir, tmpZipFile);
+      logger.atInfo().log(
+          "Start compressing: directory %s to tmp file %s (zip_mode=%s,"
+              + " effective_store_only=%s, no_compress_suffixes=%s).",
+          dir, tmpZipFile, zipMode, effectiveStoreOnly, noCompressSuffixes);
       localFileUtil.zipDir(
           dir.toString(),
           tmpZipFile.toString(),
-          /* sortFile= */ true,
-          zipStoreOnly,
-          /* compressionLevel= */ 1,
-          zipTimeout.map(Timeout::fixed).orElse(null),
-          /* keepLocalSourceRootBaseName= */ false,
-          /* keepFileMetadata= */ false);
+          LocalFileUtil.ZipOptions.builder()
+              .setSortFile(true)
+              .setStoreOnly(effectiveStoreOnly)
+              .setCompressionLevel(1)
+              .setTimeout(zipTimeout.map(Timeout::fixed).orElse(null))
+              .setKeepLocalSourceRootBaseName(false)
+              .setKeepFileMetadata(false)
+              .setNoCompressSuffixes(noCompressSuffixes)
+              .build());
       String decodedChecksum =
           checksum.isPresent() ? checksum.get() : gcsUtil.calculateChecksum(tmpZipFile);
       logger.atInfo().log(
-          "Compressed: directory %s to tmp file %s. checksum: %s; store_only: %s; timeout: %s",
-          dir, tmpZipFile, decodedChecksum, zipStoreOnly, zipTimeout);
+          "Compressed: directory %s to tmp file %s. checksum: %s; store_only: %s"
+              + " (zip_mode: %s, no_compress_suffixes: %s); timeout: %s",
+          dir,
+          tmpZipFile,
+          decodedChecksum,
+          effectiveStoreOnly,
+          zipMode,
+          noCompressSuffixes,
+          zipTimeout);
       succeeded = true;
       return ZipInfo.create(decodedChecksum, tmpZipFile);
     } finally {
