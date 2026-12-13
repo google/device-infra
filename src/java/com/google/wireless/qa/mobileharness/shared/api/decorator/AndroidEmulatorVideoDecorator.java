@@ -48,6 +48,7 @@ public class AndroidEmulatorVideoDecorator extends AsyncTimerDecorator
 
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
   private static final Duration MAX_EMULATOR_SUPPORTED_VIDEO_DURATION = Duration.ofMinutes(15);
+  private static final Duration STOP_RECORDING_TIMEOUT = Duration.ofSeconds(60);
   private static final int DEFAULT_FPS = 5;
   private static final int DEFAULT_BIT_RATE = 100000;
 
@@ -151,7 +152,8 @@ public class AndroidEmulatorVideoDecorator extends AsyncTimerDecorator
     var videoOutputPath =
         Path.of(testInfo.getGenFileDir()).resolve(String.format("video-%d.webm", videoCount.get()));
     var args = ImmutableList.of("emu", "screenrecord", "stop", videoOutputPath.toString());
-    var unused = adb.run(getDevice().getDeviceId(), args.toArray(String[]::new));
+    var unused =
+        adb.run(getDevice().getDeviceId(), args.toArray(String[]::new), STOP_RECORDING_TIMEOUT);
     // Sleep for 1 second to let the emulator complete writing the video file.
     sleeper.sleep(Duration.ofSeconds(1));
     running.set(false);
