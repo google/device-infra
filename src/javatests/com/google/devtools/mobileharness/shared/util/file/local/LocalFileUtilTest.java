@@ -26,6 +26,7 @@ import static org.junit.Assert.assertThrows;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.shared.util.command.Command;
@@ -789,6 +790,100 @@ public final class LocalFileUtilTest {
 
     assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_DIR_ZIP_ERROR);
     assertThat(Files.exists(zip)).isFalse();
+  }
+
+  @Test
+  public void zipDir_withNoCompressSuffixes_storesMatchingCaseAndDeflatesOthers() throws Exception {
+    Path srcDir = tempFolder.newFolder("no_compress_src").toPath();
+    String repeatedText = "repeating compressible log line for deflate check\n".repeat(400);
+    writeFile(srcDir.resolve("log.txt"), repeatedText);
+    writeFile(srcDir.resolve("video.mp4"), repeatedText);
+    writeFile(srcDir.resolve("CLIP.MP4"), repeatedText);
+    writeFile(srcDir.resolve("mixed.Mp4"), repeatedText);
+    Path zip = tempDir().resolve("mixed.zip");
+
+    fileUtil.zipDir(
+        srcDir.toString(),
+        zip.toString(),
+        LocalFileUtil.ZipOptions.builder()
+            .setSortFile(true)
+            .setStoreOnly(false)
+            .setCompressionLevel(1)
+            .setNoCompressSuffixes(ImmutableSet.of(".mp4", ".MP4"))
+            .build());
+
+    try (ZipFile zipFile = new ZipFile(zip.toFile())) {
+      assertThat(zipFile.getEntry("log.txt").getMethod()).isEqualTo(ZipEntry.DEFLATED);
+      assertThat(zipFile.getEntry("video.mp4").getMethod()).isEqualTo(ZipEntry.STORED);
+      assertThat(zipFile.getEntry("CLIP.MP4").getMethod()).isEqualTo(ZipEntry.STORED);
+      assertThat(zipFile.getEntry("mixed.Mp4").getMethod()).isEqualTo(ZipEntry.DEFLATED);
+    }
+  }
+
+  @Test
+  public void zipDir_storeOnlyWithNoCompressSuffixes_storesAllEntries() throws Exception {
+    Path srcDir = tempFolder.newFolder("store_only_src").toPath();
+    String repeatedText = "repeating compressible log line for store-only check\n".repeat(400);
+    writeFile(srcDir.resolve("log.txt"), repeatedText);
+    writeFile(srcDir.resolve("video.mp4"), repeatedText);
+    Path zip = tempDir().resolve("stored.zip");
+
+    fileUtil.zipDir(
+        srcDir.toString(),
+        zip.toString(),
+        LocalFileUtil.ZipOptions.builder()
+            .setSortFile(true)
+            .setStoreOnly(true)
+            .setCompressionLevel(1)
+            .setNoCompressSuffixes(ImmutableSet.of(".mp4"))
+            .build());
+
+    try (ZipFile zipFile = new ZipFile(zip.toFile())) {
+      assertThat(zipFile.getEntry("log.txt").getMethod()).isEqualTo(ZipEntry.STORED);
+      assertThat(zipFile.getEntry("video.mp4").getMethod()).isEqualTo(ZipEntry.STORED);
+    }
+  }
+
+  @Test
+  public void zipDir_emptyNoCompressSuffix_throwsLocalDirZipError() throws Exception {
+    assertInvalidNoCompressSuffixThrows("");
+  }
+
+  @Test
+  public void zipDir_colonNoCompressSuffix_throwsLocalDirZipError() throws Exception {
+    assertInvalidNoCompressSuffixThrows(".a:b");
+  }
+
+  @Test
+  public void zipDir_semicolonNoCompressSuffix_throwsLocalDirZipError() throws Exception {
+    assertInvalidNoCompressSuffixThrows(".a;b");
+  }
+
+  @Test
+  public void zipDir_nulNoCompressSuffix_throwsLocalDirZipError() throws Exception {
+    assertInvalidNoCompressSuffixThrows(".a\0b");
+  }
+
+  private void assertInvalidNoCompressSuffixThrows(String badSuffix) throws Exception {
+    Path srcDir = tempFolder.newFolder("invalid_suffix_src").toPath();
+    writeFile(srcDir.resolve("log.txt"), "data");
+    Path zip = tempDir().resolve("invalid.zip");
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () ->
+                fileUtil.zipDir(
+                    srcDir.toString(),
+                    zip.toString(),
+                    LocalFileUtil.ZipOptions.builder()
+                        .setSortFile(true)
+                        .setStoreOnly(false)
+                        .setCompressionLevel(1)
+                        .setNoCompressSuffixes(ImmutableSet.of(badSuffix))
+                        .build()));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_DIR_ZIP_ERROR);
   }
 
   private Path tempDir() {

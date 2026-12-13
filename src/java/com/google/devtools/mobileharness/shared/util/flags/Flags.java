@@ -1081,6 +1081,15 @@ public class Flags {
       help = "TTL of File Transfer caches in Google Cloud Storage. Default is 3 hour.")
   public static final Flag<Duration> fileTransferLocalCacheTtl = DurationFlag.hours(3);
 
+  // TODO: Default to true and remove once rolled out to lab servers.
+  @FlagSpec(
+      name = "file_transfer_smart_zip_store_only",
+      help =
+          "When true and a directory upload requests store-only zipping, inspects the directory"
+              + " and uses fast deflate (-1) while storing incompressible file suffixes (-n) if"
+              + " enough compressible data is present. Default is false.")
+  public static final Flag<Boolean> fileTransferSmartZipStoreOnly = Flag.value(false);
+
   @FlagSpec(
       name = "force_device_reboot_after_test",
       help =
