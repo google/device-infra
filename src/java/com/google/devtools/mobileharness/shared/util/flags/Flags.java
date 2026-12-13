@@ -1103,6 +1103,14 @@ public class Flags {
   public static final Flag<String> gcsResolverProjectId = Flag.nullString();
 
   @FlagSpec(
+      name = "gcs_util_parallel_download_use_pwrite",
+      help =
+          "Whether GcsUtil.copyFileToLocalInParallel writes shards directly into one temporary"
+              + " file via positional writes (pwrite) instead of downloading separate shard files"
+              + " and merging them. Default is false.")
+  public static final Flag<Boolean> gcsUtilParallelDownloadUsePwrite = Flag.value(false);
+
+  @FlagSpec(
       name = "gcs_util_threads",
       help = "Thread pool size for uploading/downloading GCS files in parallel.")
   public static final Flag<Integer> gcsUtilThreads = Flag.value(50);

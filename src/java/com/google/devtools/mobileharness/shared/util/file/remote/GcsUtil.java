@@ -26,6 +26,7 @@ import com.google.api.services.storage.model.StorageObject;
 import com.google.auto.value.AutoOneOf;
 import com.google.auto.value.AutoValue;
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Strings;
 import com.google.common.base.Throwables;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.hash.HashCode;
@@ -51,9 +52,15 @@ import java.io.BufferedOutputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -61,6 +68,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
@@ -86,6 +94,26 @@ public abstract class GcsUtil {
 
   /** Largest shard size used when auto-sizing a file to fit {@link #MAX_SHARD_COUNT} shards. */
   private static final long MAX_AUTO_SHARD_SIZE_BYTES = 2000L << 20;
+
+  /**
+   * Buffer and per-write chunk cap for positional shard downloads (256 KiB). Aggregates small
+   * stream writes to cut syscalls and caps OpenJDK's thread-local temporary direct buffer cache
+   * used by {@link FileChannel#write(ByteBuffer, long)} for heap buffers.
+   */
+  private static final int POSITIONAL_WRITE_BUFFER_BYTES = 256 * 1024;
+
+  /**
+   * Max number of metadata refreshes when an unpinned parallel download observes {@code NOT_FOUND}
+   * on its auto-pinned generation (for example, an in-place rewrite or concurrent re-upload on an
+   * unversioned bucket).
+   */
+  private static final int MAX_GENERATION_REFRESH_ATTEMPTS = 2;
+
+  /** Opens a fresh {@link BufferedOutputStream} for one download attempt. */
+  @FunctionalInterface
+  protected interface OutputStreamOpener {
+    BufferedOutputStream open() throws IOException, InterruptedException;
+  }
 
   /** Receives a content stream of an exact byte length to upload to a GCS object or shard. */
   @FunctionalInterface
@@ -573,9 +601,59 @@ public abstract class GcsUtil {
    * @param from byte offset to start; it should large or equal to 0
    * @param size size to download; -1 means no limitation;
    */
-  protected abstract void copyFileToLocal(
-      GcsApiObject gcsFile, Path localFile, long from, long size)
+  protected void copyFileToLocal(GcsApiObject gcsFile, Path localFile, long from, long size)
+      throws MobileHarnessException, InterruptedException {
+    MobileHarnessExceptions.check(
+        from >= 0,
+        BasicErrorId.GCS_ILLEGAL_OFFSET,
+        () -> "file offset should be a non negative position, but get " + from);
+    localFileUtil.prepareParentDir(localFile);
+    copyFileRangeToStream(
+        gcsFile, localFile.toString(), from, size, () -> getOutputStream(localFile));
+  }
+
+  /**
+   * Copies bytes {@code [from, from + size)} (or {@code [from, EOF)} when {@code size <= 0}) from
+   * {@code gcsFile} into a fresh stream opened by {@code outputStreamOpener} on each attempt.
+   */
+  protected abstract void copyFileRangeToStream(
+      GcsApiObject gcsFile,
+      String targetInfo,
+      long from,
+      long size,
+      OutputStreamOpener outputStreamOpener)
       throws MobileHarnessException, InterruptedException;
+
+  /** Formats a byte-range download description for logs and error messages. */
+  protected final String formatDownloadRangeInfo(
+      GcsApiObject gcsFile, String targetInfo, long from, long size) {
+    String rangeEnd = size > 0 ? Long.toString(from + size) : "EOF";
+    return String.format(
+        "file gs://%s/%s [%d, %s) to %s",
+        storageParams.bucketName, gcsFile, from, rangeEnd, targetInfo);
+  }
+
+  /**
+   * Returns the error to throw for {@code e}, which a download failed with: {@link
+   * BasicErrorId#GCS_DOWNLOAD_FILE_NO_SPACE_ERROR} when the local disk is full, otherwise {@link
+   * BasicErrorId#GCS_DOWNLOAD_FILE_ERROR} with {@code message}.
+   */
+  protected static MobileHarnessException toDownloadError(IOException e, String message) {
+    if (Strings.nullToEmpty(e.getMessage()).contains(OUTPUT_NO_SPACE)) {
+      return new MobileHarnessException(
+          BasicErrorId.GCS_DOWNLOAD_FILE_NO_SPACE_ERROR,
+          "Please clean the lab machine to make space for GCS file downloading",
+          e);
+    }
+    return new MobileHarnessException(BasicErrorId.GCS_DOWNLOAD_FILE_ERROR, message, e);
+  }
+
+  /** Returns an {@link InterruptedException} with {@code message} and {@code cause}. */
+  protected static InterruptedException toInterruptedException(String message, Throwable cause) {
+    InterruptedException interrupted = new InterruptedException(message);
+    interrupted.initCause(cause);
+    return interrupted;
+  }
 
   /**
    * Copies {@code gcsFile} from Google Cloud Storage to local {@code localFile}. file {@code
@@ -589,9 +667,25 @@ public abstract class GcsUtil {
   /**
    * Copies {@code gcsFile} from Google Cloud Storage to local {@code localFile}. file {@code
    * gcsFile} will be split into shards with size {@code shardSize} and copied in parallel.
+   *
+   * <p>When {@code --gcs_util_parallel_download_use_pwrite} is enabled, a file of more than one
+   * shard is downloaded to a private temporary file next to {@code localFile} ({@link
+   * Files#createTempFile}) and moved over it once complete, so a failed download leaves an existing
+   * {@code localFile} as it was.
    */
-  @SuppressWarnings("Interruption")
   public void copyFileToLocalInParallel(GcsApiObject gcsFile, Path localFile, long shardSize)
+      throws MobileHarnessException, InterruptedException {
+    if (Flags.gcsUtilParallelDownloadUsePwrite.getNonNull()) {
+      copyFileToLocalInParallelWithPwrite(gcsFile, localFile, shardSize);
+      return;
+    }
+    copyFileToLocalInParallelByMergingShards(gcsFile, localFile, shardSize);
+  }
+
+  // Interrupts shard download futures on failure or cancellation.
+  @SuppressWarnings("Interruption")
+  private void copyFileToLocalInParallelByMergingShards(
+      GcsApiObject gcsFile, Path localFile, long shardSize)
       throws MobileHarnessException, InterruptedException {
     long fileSize = getGcsFileSize(gcsFile.path());
     if (shardSize <= 0) {
@@ -692,6 +786,290 @@ public abstract class GcsUtil {
     }
   }
 
+  private void copyFileToLocalInParallelWithPwrite(
+      GcsApiObject gcsFile, Path localFile, long shardSize)
+      throws MobileHarnessException, InterruptedException {
+    StorageObject metadata =
+        getMetadata(gcsFile)
+            .orElseThrow(() ->
+                new MobileHarnessException(
+                    BasicErrorId.GCS_NO_METADATA,
+                    String.format(
+                        "GCS file gs://%s/%s doesn't exist.", storageParams.bucketName, gcsFile)));
+    if (shardSize <= 0) {
+      logger.atWarning().log(
+          "The shard size %s should not be a negative value. So copy with only one shard",
+          shardSize);
+      copyFileToLocal(gcsFile, localFile, 0, -1);
+      return;
+    }
+
+    for (int generationRefresh = 0; ; generationRefresh++) {
+      if (!Strings.isNullOrEmpty(metadata.getContentEncoding())) {
+        // Transcoded objects can deliver a decoded byte length that differs from stored size or
+        // ignore Range headers, so download them in a single stream.
+        logger.atInfo().log(
+            "GCS file gs://%s/%s has content-encoding %s; downloading in a single stream",
+            storageParams.bucketName, gcsFile, metadata.getContentEncoding());
+        copyFileToLocal(gcsFile, localFile, 0, -1);
+        return;
+      }
+      long fileSize = metadata.getSize() != null ? metadata.getSize().longValue() : -1L;
+      if (fileSize <= shardSize) {
+        copyFileToLocal(gcsFile, localFile, 0, -1);
+        return;
+      }
+
+      GcsApiObject pinnedGcsFile = pinGeneration(gcsFile, metadata);
+      boolean autoPinnedGeneration =
+          gcsFile.generationNumber().isEmpty() && pinnedGcsFile.generationNumber().isPresent();
+      try {
+        downloadShardsToLocal(pinnedGcsFile, localFile, fileSize, shardSize);
+        return;
+      } catch (MobileHarnessException e) {
+        if (!autoPinnedGeneration || !isCausedByObjectNotFound(e)) {
+          throw e;
+        }
+        StorageObject refreshedMetadata =
+            getMetadata(gcsFile)
+                .orElseThrow(() ->
+                    new MobileHarnessException(
+                        BasicErrorId.GCS_NO_METADATA,
+                        String.format(
+                            "GCS file gs://%s/%s doesn't exist.",
+                            storageParams.bucketName, gcsFile),
+                        e));
+        Long failedGeneration = pinnedGcsFile.generationNumber().get();
+        Long refreshedGeneration = refreshedMetadata.getGeneration();
+        if (failedGeneration.equals(refreshedGeneration)) {
+          throw e;
+        }
+        if (generationRefresh >= MAX_GENERATION_REFRESH_ATTEMPTS) {
+          // The object exists and a later download can succeed, so the error is not the shard's
+          // not-found error, which reads as a missing object.
+          MobileHarnessException replaced =
+              retryableDownloadError(
+                  String.format(
+                      "GCS file gs://%s/%s was replaced during each of %d parallel downloads",
+                      storageParams.bucketName, gcsFile, generationRefresh + 1));
+          replaced.addSuppressed(e);
+          throw replaced;
+        }
+        logger.atInfo().log(
+            "GCS file gs://%s/%s generation %d was replaced (now %s) during parallel download;"
+                + " restarting download (refresh %d/%d)",
+            storageParams.bucketName,
+            gcsFile,
+            failedGeneration,
+            refreshedGeneration,
+            generationRefresh + 1,
+            MAX_GENERATION_REFRESH_ATTEMPTS);
+        metadata = refreshedMetadata;
+      }
+    }
+  }
+
+  // Interrupts the combined shard future on failure or cancellation before unlinking the temp file.
+  @SuppressWarnings("Interruption")
+  private void downloadShardsToLocal(
+      GcsApiObject pinnedGcsFile, Path localFile, long fileSize, long shardSize)
+      throws MobileHarnessException, InterruptedException {
+    long shardCountLong = (fileSize - 1) / shardSize + 1;
+    if (shardCountLong > Integer.MAX_VALUE) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_DOWNLOAD_FILE_ERROR,
+          String.format(
+              "Too many shards (%d) to download gs://%s/%s (size %d, shardSize %d)",
+              shardCountLong, storageParams.bucketName, pinnedGcsFile, fileSize, shardSize));
+    }
+    int shardCount = (int) shardCountLong;
+    logger.atInfo().log(
+        "Copying GCS file gs://%s/%s(size %d) to local %s in %s shards,",
+        storageParams.bucketName, pinnedGcsFile, fileSize, localFile, shardCount);
+
+    localFileUtil.prepareParentDir(localFile);
+    Path tempFile = createParallelDownloadTempFile(localFile);
+    Instant startTime = currentTime();
+    AtomicBoolean cancelled = new AtomicBoolean(false);
+    List<ListenableFuture<?>> results = new ArrayList<>(shardCount);
+    ListenableFuture<?> future = null;
+    boolean moved = false;
+    try {
+      for (int i = 0; i < shardCount; i++) {
+        long from = (long) i * shardSize;
+        long shardLen = i < shardCount - 1 ? shardSize : fileSize - from;
+        results.add(
+            Holder.copyFileToLocalThreadpool.submit(() -> {
+              downloadShardToFile(pinnedGcsFile, tempFile, from, shardLen, cancelled);
+              return null;
+            }));
+      }
+
+      future = Futures.whenAllSucceed(results).call(() -> null, directExecutor());
+      future.get();
+      logger.atInfo().log(
+          "Downloaded the gcs file %s with %d shards to %s in %s",
+          pinnedGcsFile, shardCount, localFile, Duration.between(startTime, currentTime()));
+
+      if (Thread.interrupted()) {
+        throw new InterruptedException(
+            "Interrupted before moving downloaded GCS file " + pinnedGcsFile);
+      }
+      moveTempFileAtomically(tempFile, localFile);
+      moved = true;
+      logger.atInfo().log("Moved the downloaded gcs file %s to %s", pinnedGcsFile, localFile);
+    } catch (ExecutionException e) {
+      // A shard that ran out of local disk space keeps its error ID, as a single-stream download
+      // reports it.
+      boolean diskFull =
+          e.getCause() instanceof MobileHarnessException shardFailure
+              && shardFailure.getErrorId() == BasicErrorId.GCS_DOWNLOAD_FILE_NO_SPACE_ERROR;
+      throw new MobileHarnessException(
+          diskFull
+              ? BasicErrorId.GCS_DOWNLOAD_FILE_NO_SPACE_ERROR
+              : BasicErrorId.GCS_DOWNLOAD_FILE_ERROR,
+          String.format(
+              "Failed to download GCS file gs://%s/%s to %s in parallel",
+              storageParams.bucketName, pinnedGcsFile, localFile),
+          e.getCause());
+    } catch (RuntimeException e) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_DOWNLOAD_FILE_ERROR,
+          String.format(
+              "Failed to download GCS file gs://%s/%s to %s in parallel",
+              storageParams.bucketName, pinnedGcsFile, localFile),
+          e);
+    } finally {
+      if (!moved) {
+        cancelled.set(true);
+        if (future != null && !future.isDone()) {
+          future.cancel(true);
+        }
+        cancelIncompleteFutures(results);
+        tryDeleteTempFile(tempFile);
+      }
+    }
+  }
+
+  private boolean isCausedByObjectNotFound(Throwable throwable) {
+    for (Throwable cause : Throwables.getCausalChain(throwable)) {
+      if (isObjectNotFound(cause)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static GcsApiObject pinGeneration(GcsApiObject gcsFile, StorageObject metadata) {
+    if (gcsFile.generationNumber().isPresent()) {
+      return gcsFile;
+    }
+    Long generation = metadata.getGeneration();
+    return generation != null ? GcsApiObject.create(gcsFile.path(), generation) : gcsFile;
+  }
+
+  private Path createParallelDownloadTempFile(Path localFile) throws MobileHarnessException {
+    Path absolutePath = localFile.toAbsolutePath();
+    Path parentDir = absolutePath.getParent();
+    if (parentDir == null) {
+      throw new MobileHarnessException(
+          BasicErrorId.GCS_DOWNLOAD_FILE_ERROR,
+          String.format("Local destination path %s has no parent directory", localFile));
+    }
+    // Use Files.createTempFile for SecureRandom naming, exclusive creation (O_EXCL), and
+    // owner-only permissions.
+    try {
+      return createTempFile(parentDir, "." + absolutePath.getFileName() + ".", ".tmp");
+    } catch (IOException e) {
+      throw toDownloadError(e, String.format("Failed to create temporary file for %s", localFile));
+    }
+  }
+
+  @VisibleForTesting
+  Path createTempFile(Path parentDir, String prefix, String suffix) throws IOException {
+    return Files.createTempFile(parentDir, prefix, suffix);
+  }
+
+  private void downloadShardToFile(
+      GcsApiObject gcsFile, Path tempFile, long from, long expectedLength, AtomicBoolean cancelled)
+      throws MobileHarnessException, InterruptedException {
+    AtomicReference<PositionalFileChannelOutputStream> lastAttemptStream = new AtomicReference<>();
+    copyFileRangeToStream(
+        gcsFile,
+        tempFile.toString(),
+        from,
+        expectedLength,
+        () -> {
+          if (Thread.interrupted() || cancelled.get()) {
+            throw new InterruptedException("Cancelled before opening shard at offset " + from);
+          }
+          return openPositionalOutputStream(tempFile, from, expectedLength, lastAttemptStream);
+        });
+    PositionalFileChannelOutputStream completedStream = lastAttemptStream.get();
+    long actualBytes = completedStream != null ? completedStream.bytesWritten() : 0L;
+    if (actualBytes != expectedLength) {
+      throw retryableDownloadError(
+          String.format(
+              "Incomplete shard download for gs://%s/%s [%d, %d): expected %d bytes, wrote %d",
+              storageParams.bucketName,
+              gcsFile,
+              from,
+              from + expectedLength,
+              expectedLength,
+              actualBytes));
+    }
+  }
+
+  /**
+   * Returns a {@link BasicErrorId#GCS_DOWNLOAD_FILE_ERROR} for a download that is worth trying
+   * again. Callers tell that by its {@link IOException} cause, as for a stream that a backend
+   * failed to read.
+   */
+  private static MobileHarnessException retryableDownloadError(String detail) {
+    return new MobileHarnessException(
+        BasicErrorId.GCS_DOWNLOAD_FILE_ERROR, detail, new IOException(detail));
+  }
+
+  private static BufferedOutputStream openPositionalOutputStream(
+      Path tempFile,
+      long from,
+      long expectedLength,
+      AtomicReference<PositionalFileChannelOutputStream> lastAttemptStream)
+      throws IOException {
+    PositionalFileChannelOutputStream positionalStream =
+        new PositionalFileChannelOutputStream(tempFile, from, expectedLength);
+    lastAttemptStream.set(positionalStream);
+    return new BufferedOutputStream(positionalStream, POSITIONAL_WRITE_BUFFER_BYTES);
+  }
+
+  // Interrupts remaining shard download futures on failure or cancellation.
+  @SuppressWarnings("Interruption")
+  private static void cancelIncompleteFutures(List<? extends Future<?>> futures) {
+    for (Future<?> future : futures) {
+      if (!future.isDone()) {
+        future.cancel(true);
+      }
+    }
+  }
+
+  private static void moveTempFileAtomically(Path tempFile, Path localFile)
+      throws MobileHarnessException {
+    try {
+      try {
+        Files.move(
+            tempFile,
+            localFile,
+            StandardCopyOption.ATOMIC_MOVE,
+            StandardCopyOption.REPLACE_EXISTING);
+      } catch (AtomicMoveNotSupportedException e) {
+        Files.move(tempFile, localFile, StandardCopyOption.REPLACE_EXISTING);
+      }
+    } catch (IOException e) {
+      throw toDownloadError(
+          e, String.format("Failed to move temporary file %s to %s", tempFile, localFile));
+    }
+  }
+
   /** Gets the size of the GCS file {@code gcsFile}. */
   public long getGcsFileSize(Path gcsFile) throws MobileHarnessException, InterruptedException {
     StorageObject metadata =
@@ -722,6 +1100,81 @@ public abstract class GcsUtil {
       if (interrupted) {
         Thread.currentThread().interrupt();
       }
+    }
+  }
+
+  /** Deletes {@code file} without throwing an exception. */
+  private static void tryDeleteTempFile(Path file) {
+    try {
+      Files.deleteIfExists(file);
+    } catch (IOException e) {
+      logger.atWarning().withCause(e).log("Failed to remove temporary file: %s", file);
+    }
+  }
+
+  /**
+   * {@link OutputStream} that writes a single shard sequentially into {@code [startPosition,
+   * startPosition + maxBytes)} of an independent {@link FileChannel} via positional writes ({@code
+   * pwrite}).
+   */
+  private static final class PositionalFileChannelOutputStream extends OutputStream {
+    private final FileChannel channel;
+    private final long startPosition;
+    private final long maxBytes;
+    private long bytesWritten;
+
+    PositionalFileChannelOutputStream(Path file, long startPosition, long maxBytes)
+        throws IOException {
+      // Open without CREATE so a late shard cannot recreate an unlinked temp file, and give each
+      // shard its own channel so interrupting one shard cannot close another's channel.
+      this.channel = FileChannel.open(file, StandardOpenOption.WRITE);
+      this.startPosition = startPosition;
+      this.maxBytes = maxBytes;
+    }
+
+    long bytesWritten() {
+      return bytesWritten;
+    }
+
+    @Override
+    public void write(int b) throws IOException {
+      write(new byte[] {(byte) b}, 0, 1);
+    }
+
+    @Override
+    public void write(byte[] b, int off, int len) throws IOException {
+      Objects.checkFromIndexSize(off, len, b.length);
+      if (len == 0) {
+        return;
+      }
+      if (len > maxBytes - bytesWritten) {
+        throw new IOException(
+            String.format(
+                "Shard write overflow at offset %d: attempted to write %d bytes with %d of %d"
+                    + " bytes remaining",
+                startPosition + bytesWritten, len, maxBytes - bytesWritten, maxBytes));
+      }
+      int offset = off;
+      int remaining = len;
+      while (remaining > 0) {
+        int chunkLen = Math.min(remaining, POSITIONAL_WRITE_BUFFER_BYTES);
+        ByteBuffer buffer = ByteBuffer.wrap(b, offset, chunkLen);
+        while (buffer.hasRemaining()) {
+          int written = channel.write(buffer, startPosition + bytesWritten);
+          if (written <= 0) {
+            throw new IOException(
+                "FileChannel.write made no progress at offset " + (startPosition + bytesWritten));
+          }
+          bytesWritten += written;
+        }
+        offset += chunkLen;
+        remaining -= chunkLen;
+      }
+    }
+
+    @Override
+    public void close() throws IOException {
+      channel.close();
     }
   }
 
@@ -1654,6 +2107,11 @@ public abstract class GcsUtil {
 
   /** Returns true if {@code e} is caused by GCS network issue. */
   protected abstract boolean isNetworkIssue(MobileHarnessException e);
+
+  /** Returns true if {@code cause} indicates GCS reported that the object was not found. */
+  protected boolean isObjectNotFound(Throwable cause) {
+    return false;
+  }
 
   /**
    * Deletes a file on the cloud.

@@ -43,7 +43,6 @@ import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
-import com.google.devtools.mobileharness.api.model.error.MobileHarnessExceptions;
 import com.google.devtools.mobileharness.shared.util.file.checksum.ChecksumUtil;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.system.SystemUtil;
@@ -55,6 +54,7 @@ import java.io.IOException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.nio.channels.ClosedByInterruptException;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
@@ -186,23 +186,19 @@ public class ApiaryBasedGcsUtil extends GcsUtil {
   }
 
   @Override
-  protected void copyFileToLocal(GcsApiObject gcsFile, Path localFile, long from, long size)
+  protected void copyFileRangeToStream(
+      GcsApiObject gcsFile,
+      String targetInfo,
+      long from,
+      long size,
+      OutputStreamOpener outputStreamOpener)
       throws MobileHarnessException, InterruptedException {
     Stopwatch stopwatch = Stopwatch.createStarted();
-    MobileHarnessExceptions.check(
-        from >= 0,
-        BasicErrorId.GCS_ILLEGAL_OFFSET,
-        () -> "file offset should be a non negative position, but get " + from);
-    localFileUtil.prepareParentDir(localFile);
-
-    String fileInfo =
-        String.format(
-            "file gs://%s/%s [%s, %s) to %s",
-            storageParams.bucketName, gcsFile, from, from + size, localFile);
+    String fileInfo = formatDownloadRangeInfo(gcsFile, targetInfo, from, size);
 
     retryIfMeetQuotaOrNetworkIssue(
         () -> {
-          try (BufferedOutputStream bufferedOutputStream = getOutputStream(localFile)) {
+          try (BufferedOutputStream bufferedOutputStream = outputStreamOpener.open()) {
             Storage.Objects.Get get =
                 client.objects().get(storageParams.bucketName, gcsFile.path().toString());
 
@@ -226,25 +222,18 @@ public class ApiaryBasedGcsUtil extends GcsUtil {
               downloader.setBytesDownloaded(from);
             }
             get.executeMediaAndDownloadTo(bufferedOutputStream);
+          } catch (ClosedByInterruptException e) {
+            boolean unusedInterrupted = Thread.interrupted();
+            throw toInterruptedException("Interrupted while copying " + fileInfo, e);
           } catch (IOException e) {
-            if (e.getMessage().contains(OUTPUT_NO_SPACE)) {
-              throw new MobileHarnessException(
-                  BasicErrorId.GCS_DOWNLOAD_FILE_NO_SPACE_ERROR,
-                  "Please clean the lab machine to make space for GCS file downloading",
-                  e);
-            }
-            throw new MobileHarnessException(
-                BasicErrorId.GCS_DOWNLOAD_FILE_ERROR,
-                String.format("Fail to copy %s: %s", fileInfo, e.getMessage()),
-                e);
+            throw toDownloadError(
+                e, String.format("Fail to copy %s: %s", fileInfo, e.getMessage()));
           }
           return null;
         },
         "copy " + fileInfo);
 
-    logger.atInfo().log(
-        "Copied file gs://%s/%s [%s, %s) to %s in %s",
-        storageParams.bucketName, gcsFile, from, from + size, localFile, stopwatch.stop());
+    logger.atInfo().log("Copied %s in %s", fileInfo, stopwatch.stop());
   }
 
   @Override
@@ -529,6 +518,11 @@ public class ApiaryBasedGcsUtil extends GcsUtil {
         || errorMessage.contains("Error writing request body to server") /* b/111561615 */
         || errorMessage.contains("Connection closed prematurely") /* b/123259718 */
         || errorMessage.contains("Premature EOF"); /* b/521500478 */
+  }
+
+  @Override
+  protected boolean isObjectNotFound(Throwable cause) {
+    return cause instanceof IOException ioException && isObjectNoFound(ioException);
   }
 
   private static boolean isObjectNoFound(IOException e) {
