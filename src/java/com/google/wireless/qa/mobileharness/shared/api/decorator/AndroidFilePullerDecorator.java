@@ -20,6 +20,7 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Splitter;
+import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
@@ -44,6 +45,7 @@ import com.google.wireless.qa.mobileharness.shared.model.job.in.spec.SpecConfiga
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidFilePullerDecoratorSpec;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -63,6 +65,8 @@ public class AndroidFilePullerDecorator extends LifecycleDecorator
 
   /** Finding metadata key of the missing paths, joined by {@link #PATH_DELIMITER}. */
   private static final String FINDING_METADATA_KEY_PATHS = "paths";
+
+  private static final Duration FILE_EXISTS_TIMEOUT = Duration.ofSeconds(30);
 
   private record PullTarget(String devicePath, Path hostPath) {}
 
@@ -163,15 +167,31 @@ public class AndroidFilePullerDecorator extends LifecycleDecorator
     // Pulls the device files to PUBLIC_TMP dir of the test. MobileHarness client will get and
     // send them to Sponge automatically.
     List<String> missingPaths = new ArrayList<>();
-    for (PullTarget target : pullTargets) {
+    for (int i = 0; i < pullTargets.size(); i++) {
+      PullTarget target = pullTargets.get(i);
       String path = target.devicePath();
       String targetPath = target.hostPath().toString();
       boolean isPathExist = false;
 
       // First check if file existed on device.
       try {
-        isPathExist = androidFileUtil.isFileOrDirExisted(deviceId, path);
+        isPathExist = androidFileUtil.isFileOrDirExisted(deviceId, path, FILE_EXISTS_TIMEOUT);
       } catch (MobileHarnessException e) {
+        if (hasAdbTimeout(e)) {
+          testInfo
+              .log()
+              .atWarning()
+              .alsoTo(logger)
+              .withCause(e)
+              .log(
+                  "Timed out checking if file %s existed after %s; skipping current and %d"
+                      + " remaining path(s).",
+                  path, FILE_EXISTS_TIMEOUT, pullTargets.size() - i - 1);
+          for (PullTarget remaining : pullTargets.subList(i, pullTargets.size())) {
+            missingPaths.add(remaining.devicePath());
+          }
+          break;
+        }
         testInfo.log().atInfo().alsoTo(logger).withCause(e).log("Failed to check if file existed");
       }
       if (!isPathExist) {
@@ -219,6 +239,18 @@ public class AndroidFilePullerDecorator extends LifecycleDecorator
         testInfo.resultWithCause().setNonPassing(Test.TestResult.FAIL, exception);
       }
     }
+  }
+
+  private static boolean hasAdbTimeout(Throwable throwable) {
+    for (Throwable cause : Throwables.getCausalChain(throwable)) {
+      if (cause instanceof MobileHarnessException mhException
+          && mhException
+              .getErrorId()
+              .equals(AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_TIMEOUT)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Returns the device/host pull targets, rejecting {@code ..} segments in all path parameters. */

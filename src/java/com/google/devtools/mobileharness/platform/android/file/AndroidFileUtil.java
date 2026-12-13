@@ -625,8 +625,25 @@ public class AndroidFileUtil {
   @CanIgnoreReturnValue
   public boolean isFileOrDirExisted(String serial, String fileOrDirPath)
       throws MobileHarnessException, InterruptedException {
+    return isFileOrDirExisted(serial, fileOrDirPath, /* timeout= */ null);
+  }
+
+  /**
+   * Checks whether the given file/dir exists on the device, bounding each ADB attempt with {@code
+   * timeout} when non-null.
+   *
+   * @param serial serial number of the device
+   * @param fileOrDirPath path of the file or directory to check
+   * @param timeout max execution time for each ADB attempt, or null for the default timeout
+   * @return true only if the file/dir exists
+   * @throws MobileHarnessException if the ADB check fails or times out
+   * @throws InterruptedException if the thread executing the command is interrupted
+   */
+  @CanIgnoreReturnValue
+  public boolean isFileOrDirExisted(String serial, String fileOrDirPath, @Nullable Duration timeout)
+      throws MobileHarnessException, InterruptedException {
     try {
-      String output = listFiles(serial, fileOrDirPath, /* showDetails= */ false);
+      String output = listFilesInternal(serial, fileOrDirPath, /* showDetails= */ false, timeout);
       return !output.contains(OUTPUT_NO_FILE_OR_DIR);
     } catch (MobileHarnessException e) {
       throw new MobileHarnessException(
@@ -679,24 +696,7 @@ public class AndroidFileUtil {
   public String listFiles(
       String serial, String fileOrDirPath, boolean showDetails, String... extraArgs)
       throws MobileHarnessException, InterruptedException {
-    List<String> cmd = new ArrayList<>();
-    cmd.add(ADB_SHELL_LIST_FILES);
-    cmd.add(showDetails ? "-l" : null);
-    Collections.addAll(cmd, extraArgs);
-    cmd.add(fileOrDirPath);
-    try {
-      return adb.runShellWithRetry(serial, Joiner.on(' ').skipNulls().join(cmd));
-    } catch (MobileHarnessException e) {
-      if (e.getMessage().contains(OUTPUT_NO_FILE_OR_DIR)) {
-        return fileOrDirPath + ": " + OUTPUT_NO_FILE_OR_DIR;
-      }
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_FILE_UTIL_LIST_FILE_ERROR,
-          String.format(
-              "Failed to list file or dir %s from device %s%n%s",
-              fileOrDirPath, serial, e.getMessage()),
-          e);
-    }
+    return listFilesInternal(serial, fileOrDirPath, showDetails, /* timeout= */ null, extraArgs);
   }
 
   /**
@@ -720,6 +720,36 @@ public class AndroidFileUtil {
         .omitEmptyStrings()
         .splitToStream(output)
         .collect(toCollection(TreeSet::new));
+  }
+
+  private String listFilesInternal(
+      String serial,
+      String fileOrDirPath,
+      boolean showDetails,
+      @Nullable Duration timeout,
+      String... extraArgs)
+      throws MobileHarnessException, InterruptedException {
+    List<String> cmd = new ArrayList<>();
+    cmd.add(ADB_SHELL_LIST_FILES);
+    cmd.add(showDetails ? "-l" : null);
+    Collections.addAll(cmd, extraArgs);
+    cmd.add(fileOrDirPath);
+    String joinedCmd = Joiner.on(' ').skipNulls().join(cmd);
+    try {
+      return timeout == null
+          ? adb.runShellWithRetry(serial, joinedCmd)
+          : adb.runShellWithRetry(serial, joinedCmd, timeout);
+    } catch (MobileHarnessException e) {
+      if (e.getMessage().contains(OUTPUT_NO_FILE_OR_DIR)) {
+        return fileOrDirPath + ": " + OUTPUT_NO_FILE_OR_DIR;
+      }
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_FILE_UTIL_LIST_FILE_ERROR,
+          String.format(
+              "Failed to list file or dir %s from device %s%n%s",
+              fileOrDirPath, serial, e.getMessage()),
+          e);
+    }
   }
 
   /**
@@ -876,9 +906,34 @@ public class AndroidFileUtil {
   @CanIgnoreReturnValue
   public String pull(String serial, String srcFileOrDirOnDevice, String desFileOrDirOnHost)
       throws MobileHarnessException, InterruptedException {
+    return pull(serial, srcFileOrDirOnDevice, desFileOrDirOnHost, /* timeout= */ null);
+  }
+
+  /**
+   * Pulls the file or the folder from the device to lab server host machine, bounding each ADB
+   * attempt with {@code timeout} when non-null.
+   *
+   * <p>For command output, Adb uses "\r\n" as line separator on SDK<=23, while uses "\n" as line
+   * separator on SDK>23. It's callers' responsibility to parse it correctly.
+   *
+   * @param serial serial number of the device
+   * @param srcFileOrDirOnDevice source file path on the device, could be a file or directory
+   * @param desFileOrDirOnHost destination file path on lab server host machine
+   * @param timeout max execution time for each ADB attempt, or null for the default timeout
+   * @return log message
+   */
+  @CanIgnoreReturnValue
+  public String pull(
+      String serial,
+      String srcFileOrDirOnDevice,
+      String desFileOrDirOnHost,
+      @Nullable Duration timeout)
+      throws MobileHarnessException, InterruptedException {
+    String[] args = new String[] {ADB_ARG_PULL, srcFileOrDirOnDevice, desFileOrDirOnHost};
     try {
-      return adb.runWithRetry(
-          serial, new String[] {ADB_ARG_PULL, srcFileOrDirOnDevice, desFileOrDirOnHost});
+      return timeout == null
+          ? adb.runWithRetry(serial, args)
+          : adb.runWithRetry(serial, args, timeout);
     } catch (MobileHarnessException e) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_FILE_UTIL_PULL_FILE_ERROR,

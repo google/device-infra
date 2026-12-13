@@ -97,6 +97,7 @@ public class AndroidNetworkActivityLoggingDecorator extends LifecycleDecorator
   private static final String REPORT_FILE_NAME = "network_activity_logging_report.pb";
 
   private static final Duration SHORT_COMMAND_TIMEOUT = Duration.ofSeconds(20);
+  private static final Duration PULL_TIMEOUT = Duration.ofSeconds(60);
 
   private final Adb adb;
   private final AndroidAdbUtil adbUtil;
@@ -106,7 +107,7 @@ public class AndroidNetworkActivityLoggingDecorator extends LifecycleDecorator
   private final AndroidSystemSettingUtil systemSettingUtil;
   private final Sleeper sleeper;
 
-  private boolean deviceAdminAvailable;
+  private boolean loggingEnabled;
   private AndroidNetworkActivityLoggingDecoratorSpec spec;
 
   @Inject
@@ -136,10 +137,9 @@ public class AndroidNetworkActivityLoggingDecorator extends LifecycleDecorator
     TestInfo testInfo = context.testInfo();
     spec = testInfo.jobInfo().combinedSpec(this, getDevice().getDeviceId());
 
-    deviceAdminAvailable = checkDeviceAdminAvailability();
+    loggingEnabled = checkDeviceAdminAvailability() && enableLogging(testInfo);
 
-    if (deviceAdminAvailable) {
-      enableLogging(testInfo);
+    if (loggingEnabled) {
       tryDismissNotification();
     }
     return SetupResult.continueDecorated();
@@ -149,8 +149,7 @@ public class AndroidNetworkActivityLoggingDecorator extends LifecycleDecorator
   protected void tearDown(TeardownContext context)
       throws MobileHarnessException, InterruptedException {
     TestInfo testInfo = context.testInfo();
-    if (deviceAdminAvailable) {
-      triggerLogDump(testInfo);
+    if (loggingEnabled && triggerLogDump(testInfo)) {
       Path hostDumpFile = Path.of(testInfo.getTmpFileDir(), "network_events.dpb");
       try {
         pullDumpFile(testInfo, hostDumpFile);
@@ -176,7 +175,7 @@ public class AndroidNetworkActivityLoggingDecorator extends LifecycleDecorator
     }
   }
 
-  private void enableLogging(TestInfo testInfo) throws InterruptedException {
+  private boolean enableLogging(TestInfo testInfo) throws InterruptedException {
     try {
       int deviceSdkVersion = systemSettingUtil.getDeviceSdkVersion(getDevice().getDeviceId());
       String result =
@@ -195,16 +194,18 @@ public class AndroidNetworkActivityLoggingDecorator extends LifecycleDecorator
                   /* useTestStorageService= */ false,
                   /* enableCoverage= */ false),
               /* timeout= */ SHORT_COMMAND_TIMEOUT);
-      if (!result.contains("INSTRUMENTATION_CODE: -1")) {
-        testInfo
-            .log()
-            .atWarning()
-            .alsoTo(logger)
-            .log("Enabling network logging failed. Result: %s", result);
+      if (result.contains("INSTRUMENTATION_CODE: -1")) {
+        return true;
       }
-
+      testInfo
+          .log()
+          .atWarning()
+          .alsoTo(logger)
+          .log("Enabling network logging failed. Result: %s", result);
+      return false;
     } catch (MobileHarnessException e) {
       testInfo.log().atWarning().withCause(e).alsoTo(logger).log("Enabling network logging failed");
+      return false;
     }
   }
 
@@ -252,19 +253,31 @@ public class AndroidNetworkActivityLoggingDecorator extends LifecycleDecorator
     }
   }
 
-  private void triggerLogDump(TestInfo testInfo) throws InterruptedException {
+  /** Returns false only when forcing the dump hits an ADB timeout; other errors still pull. */
+  private boolean triggerLogDump(TestInfo testInfo) throws InterruptedException {
     logger.atInfo().log("Triggering network log dump");
     try {
       String unused =
           adb.runShellWithRetry(
               getDevice().getDeviceId(), "dpm force-network-logs", SHORT_COMMAND_TIMEOUT);
+      return true;
     } catch (MobileHarnessException e) {
+      if (hasAdbTimeout(e)) {
+        testInfo
+            .log()
+            .atWarning()
+            .withCause(e)
+            .alsoTo(logger)
+            .log("Timed out forcing dump of network logs; skipping pull");
+        return false;
+      }
       testInfo
           .log()
           .atWarning()
           .withCause(e)
           .alsoTo(logger)
           .log("Failed to force dump of network logs");
+      return true;
     }
   }
 
@@ -282,10 +295,12 @@ public class AndroidNetworkActivityLoggingDecorator extends LifecycleDecorator
                     fileUtil.pull(
                         getDevice().getDeviceId(),
                         DEVICE_LOG_PATH,
-                        destPath.toAbsolutePath().toString());
+                        destPath.toAbsolutePath().toString(),
+                        PULL_TIMEOUT);
                     return null;
                   },
               strategy)
+          .setPredicate(e -> !hasAdbTimeout(e))
           .setThrowStrategy(RetryingCallable.ThrowStrategy.THROW_LAST)
           .build()
           .call();
@@ -295,6 +310,15 @@ public class AndroidNetworkActivityLoggingDecorator extends LifecycleDecorator
         Thread.currentThread().interrupt();
         throw new InterruptedException(Throwables.getStackTraceAsString(cause));
       }
+      if (cause != null && hasAdbTimeout(cause)) {
+        testInfo
+            .log()
+            .atWarning()
+            .withCause(cause)
+            .alsoTo(logger)
+            .log("Timed out pulling network dump file after %s.", PULL_TIMEOUT);
+        return;
+      }
       testInfo
           .log()
           .atInfo()
@@ -303,6 +327,18 @@ public class AndroidNetworkActivityLoggingDecorator extends LifecycleDecorator
               "Pulling network dump file failed. This can be expected if no network requests were"
                   + " made during the test.");
     }
+  }
+
+  private static boolean hasAdbTimeout(Throwable throwable) {
+    for (Throwable cause : Throwables.getCausalChain(throwable)) {
+      if (cause instanceof MobileHarnessException mhException
+          && mhException
+              .getErrorId()
+              .equals(AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_TIMEOUT)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private void writeReportFile(
