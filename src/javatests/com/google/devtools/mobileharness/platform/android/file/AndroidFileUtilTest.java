@@ -690,6 +690,38 @@ public final class AndroidFileUtilTest {
   }
 
   @Test
+  public void isFileOrDirExisted_withTimeout_forwardsTimeout() throws Exception {
+    String fileOrDirPath = "/sdcard/test";
+    Duration timeout = Duration.ofSeconds(30);
+    when(adb.runShellWithRetry(
+            SERIAL, AndroidFileUtil.ADB_SHELL_LIST_FILES + " " + fileOrDirPath, timeout))
+        .thenReturn(fileOrDirPath);
+
+    assertThat(androidFileUtil.isFileOrDirExisted(SERIAL, fileOrDirPath, timeout)).isTrue();
+  }
+
+  @Test
+  public void isFileOrDirExisted_withTimeout_wrapsExceptionPreservingCause() throws Exception {
+    String fileOrDirPath = "/sdcard/test";
+    Duration timeout = Duration.ofSeconds(30);
+    MobileHarnessException timeoutCause =
+        new MobileHarnessException(
+            AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_TIMEOUT, "timed out");
+    when(adb.runShellWithRetry(
+            SERIAL, AndroidFileUtil.ADB_SHELL_LIST_FILES + " " + fileOrDirPath, timeout))
+        .thenThrow(timeoutCause);
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> androidFileUtil.isFileOrDirExisted(SERIAL, fileOrDirPath, timeout));
+
+    assertThat(thrown.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_FILE_UTIL_CHECK_FILE_OR_DIR_EXIST_ERROR);
+    assertThat(thrown).hasCauseThat().hasCauseThat().isSameInstanceAs(timeoutCause);
+  }
+
+  @Test
   public void listFilesInOrder() throws Exception {
     String fileOrDirPath = "/sdcard/test";
     when(adb.runShellWithRetry(SERIAL, AndroidFileUtil.ADB_SHELL_LIST_FILES + " " + fileOrDirPath))
@@ -868,6 +900,50 @@ public final class AndroidFileUtilTest {
                 })))
         .thenReturn("");
     androidFileUtil.pull(SERIAL, srcFileOrDirOnDevice, desFileOrDirOnHost);
+  }
+
+  @Test
+  public void pull_withTimeout_forwardsTimeout() throws Exception {
+    String srcFileOrDirOnDevice = "/sdcard/screenshot";
+    String desFileOrDirOnHost = "/var/www/tmp";
+    Duration timeout = Duration.ofSeconds(60);
+    when(adb.runWithRetry(
+            eq(SERIAL),
+            aryEq(
+                new String[] {
+                  AndroidFileUtil.ADB_ARG_PULL, srcFileOrDirOnDevice, desFileOrDirOnHost
+                }),
+            eq(timeout)))
+        .thenReturn("pulled");
+
+    assertThat(androidFileUtil.pull(SERIAL, srcFileOrDirOnDevice, desFileOrDirOnHost, timeout))
+        .isEqualTo("pulled");
+  }
+
+  @Test
+  public void pull_withTimeout_wrapsExceptionPreservingCause() throws Exception {
+    String srcFileOrDirOnDevice = "/sdcard/screenshot";
+    String desFileOrDirOnHost = "/var/www/tmp";
+    Duration timeout = Duration.ofSeconds(60);
+    MobileHarnessException timeoutCause =
+        new MobileHarnessException(
+            AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_TIMEOUT, "timed out");
+    when(adb.runWithRetry(
+            eq(SERIAL),
+            aryEq(
+                new String[] {
+                  AndroidFileUtil.ADB_ARG_PULL, srcFileOrDirOnDevice, desFileOrDirOnHost
+                }),
+            eq(timeout)))
+        .thenThrow(timeoutCause);
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> androidFileUtil.pull(SERIAL, srcFileOrDirOnDevice, desFileOrDirOnHost, timeout));
+
+    assertThat(thrown.getErrorId()).isEqualTo(AndroidErrorId.ANDROID_FILE_UTIL_PULL_FILE_ERROR);
+    assertThat(thrown).hasCauseThat().isSameInstanceAs(timeoutCause);
   }
 
   @Test
