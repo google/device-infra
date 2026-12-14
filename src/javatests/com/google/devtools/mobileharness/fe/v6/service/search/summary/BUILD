@@ -15,10 +15,7 @@
 
 load("@rules_java//java:java_test.bzl", "java_test")
 
-package(
-    default_applicable_licenses = ["//:license"],
-    default_visibility = ["//src/devtools/mobileharness/fe/v6:visibility"],
-)
+package(default_applicable_licenses = ["//:license"])
 
 java_test(
     name = "SmallTests",
