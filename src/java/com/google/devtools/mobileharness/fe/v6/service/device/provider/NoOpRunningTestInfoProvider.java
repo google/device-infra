@@ -28,4 +28,9 @@ public final class NoOpRunningTestInfoProvider implements RunningTestInfoProvide
   public ListenableFuture<Optional<RunningTestInfo>> getRunningTest(String deviceSerial) {
     return immediateFuture(Optional.empty());
   }
+
+  @Override
+  public RunningTestInfoProvider captureContext() {
+    return this;
+  }
 }

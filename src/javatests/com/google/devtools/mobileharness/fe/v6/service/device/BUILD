@@ -45,6 +45,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/master/rpc/stub:job_sync",
         "//src/javatests/com/google/devtools/mobileharness/builddefs:truth",
         "@maven//:com_google_guava_guava",
+        "@maven//:com_google_guava_guava_testlib",
         "@maven//:com_google_inject_extensions_guice_testlib",
         "@maven//:com_google_inject_guice",
         "@maven//:junit_junit",

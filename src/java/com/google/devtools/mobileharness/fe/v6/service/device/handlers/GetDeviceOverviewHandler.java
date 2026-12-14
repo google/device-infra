@@ -19,6 +19,7 @@ package com.google.devtools.mobileharness.fe.v6.service.device.handlers;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static com.google.common.collect.ImmutableSet.toImmutableSet;
+import static com.google.devtools.mobileharness.fe.v6.service.util.FutureAdapters.toListenableFuture;
 
 import com.github.benmanes.caffeine.cache.AsyncCacheLoader;
 import com.github.benmanes.caffeine.cache.AsyncLoadingCache;
@@ -33,12 +34,12 @@ import com.google.common.flogger.FluentLogger;
 import com.google.common.primitives.Ints;
 import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
-import com.google.common.util.concurrent.JdkFutureAdapters;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
+import com.google.devtools.mobileharness.fe.v6.service.device.provider.RunningTestInfoProvider;
 import com.google.devtools.mobileharness.fe.v6.service.proto.common.DeviceDimension;
 import com.google.devtools.mobileharness.fe.v6.service.proto.common.PermissionInfo;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.BasicDeviceInfo;
@@ -82,9 +83,13 @@ public final class GetDeviceOverviewHandler {
   private final DeviceDataLoader deviceDataLoader;
   private final ListeningExecutorService executor;
   private final HealthAndActivityBuilder healthAndActivityBuilder;
+  private final RunningTestInfoProvider runningTestInfoProvider;
   private final DeviceHeaderInfoBuilder deviceHeaderInfoBuilder;
   private final SubDeviceInfoListFactory subDeviceInfoListFactory;
-  private final AsyncLoadingCache<DeviceCacheKey, DeviceOverviewPageData> overviewCache;
+  private final AsyncLoadingCache<DeviceCacheKey, CachedOverview> overviewCache;
+
+  private record CachedOverview(
+      DeviceOverviewPageData pageData, String deviceSerial, boolean isRecovering) {}
 
   @AutoValue
   abstract static class DeviceCacheKey {
@@ -104,12 +109,14 @@ public final class GetDeviceOverviewHandler {
       DeviceDataLoader deviceDataLoader,
       ListeningExecutorService executor,
       HealthAndActivityBuilder healthAndActivityBuilder,
+      RunningTestInfoProvider runningTestInfoProvider,
       DeviceHeaderInfoBuilder deviceHeaderInfoBuilder,
       SubDeviceInfoListFactory subDeviceInfoListFactory) {
     this.deviceDataLoader = deviceDataLoader;
     this.deviceHeaderInfoBuilder = deviceHeaderInfoBuilder;
     this.executor = executor;
     this.healthAndActivityBuilder = healthAndActivityBuilder;
+    this.runningTestInfoProvider = runningTestInfoProvider;
     this.subDeviceInfoListFactory = subDeviceInfoListFactory;
     this.overviewCache =
         Caffeine.newBuilder()
@@ -127,15 +134,40 @@ public final class GetDeviceOverviewHandler {
       logger.atInfo().log("Force refreshing cache for %s", cacheKey);
       overviewCache.synchronous().invalidate(cacheKey);
     }
-    return JdkFutureAdapters.listenInPoolThread(overviewCache.get(cacheKey), executor);
+    // Capture caller context before crossing cache/async boundaries so running-test lookups are
+    // evaluated per request rather than shared across callers through overviewCache.
+    RunningTestInfoProvider requestRunningTestProvider = runningTestInfoProvider.captureContext();
+    ListenableFuture<CachedOverview> cachedOverviewFuture =
+        toListenableFuture(overviewCache.get(cacheKey));
+    return Futures.transformAsync(
+        cachedOverviewFuture,
+        cachedOverview -> attachRunningTest(cachedOverview, requestRunningTestProvider),
+        executor);
   }
 
-  private class DeviceOverviewLoader
-      implements AsyncCacheLoader<DeviceCacheKey, DeviceOverviewPageData> {
+  private ListenableFuture<DeviceOverviewPageData> attachRunningTest(
+      CachedOverview cachedOverview, RunningTestInfoProvider requestRunningTestProvider) {
+    DeviceOverviewPageData pageData = cachedOverview.pageData();
+    return Futures.transform(
+        healthAndActivityBuilder.populateRunningTestAsync(
+            pageData.getOverview().getHealthAndActivity(),
+            cachedOverview.deviceSerial(),
+            cachedOverview.isRecovering(),
+            requestRunningTestProvider,
+            executor),
+        updatedHealthAndActivity ->
+            pageData.toBuilder()
+                .setOverview(
+                    pageData.getOverview().toBuilder()
+                        .setHealthAndActivity(updatedHealthAndActivity))
+                .build(),
+        executor);
+  }
+
+  private class DeviceOverviewLoader implements AsyncCacheLoader<DeviceCacheKey, CachedOverview> {
     @Override
-    public CompletableFuture<DeviceOverviewPageData> asyncLoad(
-        DeviceCacheKey key, Executor executor) {
-      ListenableFuture<DeviceOverviewPageData> loadFuture = loadDeviceOverviewPageData(key);
+    public CompletableFuture<CachedOverview> asyncLoad(DeviceCacheKey key, Executor executor) {
+      ListenableFuture<CachedOverview> loadFuture = loadCachedOverview(key);
       return toCompletableFuture(loadFuture);
     }
   }
@@ -159,7 +191,7 @@ public final class GetDeviceOverviewHandler {
     return completableFuture;
   }
 
-  private ListenableFuture<DeviceOverviewPageData> loadDeviceOverviewPageData(DeviceCacheKey key) {
+  private ListenableFuture<CachedOverview> loadCachedOverview(DeviceCacheKey key) {
     UniverseScope universe = key.universe();
     String deviceId = key.deviceId();
     logger.atInfo().log("Loading device overview for %s", key);
@@ -168,12 +200,12 @@ public final class GetDeviceOverviewHandler {
         deviceDataLoader.loadDeviceData(deviceId, key.hostName(), universe),
         deviceData -> {
           logger.atInfo().log("Building DeviceOverview for %s", key);
-          return buildDeviceOverviewPageData(deviceId, deviceData, universe);
+          return buildCachedOverview(deviceId, deviceData, universe);
         },
         executor);
   }
 
-  private DeviceOverviewPageData buildDeviceOverviewPageData(
+  private CachedOverview buildCachedOverview(
       String deviceId, DeviceData deviceData, UniverseScope universe) {
     DeviceInfo deviceInfo = deviceData.deviceInfo();
 
@@ -185,10 +217,13 @@ public final class GetDeviceOverviewHandler {
             universe);
 
     DeviceOverview overview = buildDeviceOverview(deviceId, deviceData, headerInfo);
-    return DeviceOverviewPageData.newBuilder()
-        .setOverview(overview)
-        .setHeaderInfo(headerInfo)
-        .build();
+    DeviceOverviewPageData pageData =
+        DeviceOverviewPageData.newBuilder().setOverview(overview).setHeaderInfo(headerInfo).build();
+    String canonicalDeviceId = deviceInfo.getDeviceLocator().getId();
+    return new CachedOverview(
+        pageData,
+        canonicalDeviceId.isEmpty() ? deviceId : canonicalDeviceId,
+        HealthAndActivityBuilder.isAutoRecovering(deviceInfo));
   }
 
   /**
@@ -235,8 +270,9 @@ public final class GetDeviceOverviewHandler {
     // Dimensions
     builder.setDimensions(buildDimensions(deviceData));
 
-    // HealthAndActivityInfo
-    builder.setHealthAndActivity(healthAndActivityBuilder.buildHealthAndActivityInfo(deviceInfo));
+    // HealthAndActivityInfo (current_task is attached per request outside overviewCache)
+    builder.setHealthAndActivity(
+        healthAndActivityBuilder.buildHealthAndActivityInfoWithoutRunningTest(deviceInfo));
 
     // subDevices for testbeds
     if (deviceInfo.getDeviceFeature().getTypeList().contains("TestbedDevice")) {

@@ -24,11 +24,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.common.util.concurrent.ListeningScheduledExecutorService;
+import com.google.common.util.concurrent.testing.TestingExecutors;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCompositeDimension;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCondition;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceDimension;
@@ -43,7 +44,6 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult.LabView;
 import com.google.devtools.mobileharness.fe.v6.service.device.handlers.DeviceActionsBuilder;
-import com.google.devtools.mobileharness.fe.v6.service.device.provider.RunningTestInfoProvider;
 import com.google.devtools.mobileharness.fe.v6.service.proto.common.ActionButtonState;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.DeviceActions;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.DeviceType;
@@ -139,7 +139,11 @@ public final class GetHostDeviceSummariesHandlerTest {
   @Bind @Mock private RemoteControlEligibilityChecker remoteControlEligibilityChecker;
   @Bind @Mock private DeviceActionsBuilder deviceActionsBuilder;
   @Bind @Mock private DeviceSummaryCustomizer deviceSummaryCustomizer;
-  @Bind @Mock private RunningTestInfoProvider runningTestInfoProvider;
+
+  @Bind
+  private final ListeningScheduledExecutorService scheduledExecutor =
+      TestingExecutors.noOpScheduledExecutor();
+
   @Bind private InstantSource instantSource = InstantSource.fixed(NOW);
 
   @Inject private GetHostDeviceSummariesHandler getHostDeviceSummariesHandler;
@@ -275,7 +279,6 @@ public final class GetHostDeviceSummariesHandlerTest {
     assertThat(response.getDeviceSummaries(1).getRequiredDims()).isEmpty();
     assertThat(response.getDeviceSummaries(1).getModel()).isEqualTo("iphone10");
     assertThat(response.getDeviceSummaries(1).getVersion()).isEqualTo("15");
-    verifyNoInteractions(runningTestInfoProvider);
     assertThat(response.getHealthBreakdown())
         .isEqualTo(
             new DeviceHealthBreakdownBuilder()
@@ -283,7 +286,7 @@ public final class GetHostDeviceSummariesHandlerTest {
   }
 
   @Test
-  public void getHostDeviceSummaries_busyDevices_skipsRunningTestLookup() throws Exception {
+  public void getHostDeviceSummaries_busyDevices_populatesHealthStates() throws Exception {
     DeviceInfo busyHealthyDevice =
         DeviceInfo.newBuilder()
             .setDeviceLocator(DeviceLocator.newBuilder().setId("busy_healthy"))
@@ -324,7 +327,6 @@ public final class GetHostDeviceSummariesHandlerTest {
         .isEqualTo(HealthState.OUT_OF_SERVICE_RECOVERING);
     assertThat(response.getDeviceSummaries(1).getHealthState().getTitle())
         .isEqualTo("In Auto Recovery");
-    verifyNoInteractions(runningTestInfoProvider);
   }
 
   @Test
