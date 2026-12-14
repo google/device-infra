@@ -19,6 +19,7 @@ import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {MatStepperModule} from '@angular/material/stepper';
 
 import {Dialog} from '../../dialog/dialog';
+import {Footer} from '../footer/footer';
 
 /**
  * Wizard step.
@@ -49,6 +50,7 @@ export interface WizardStep {
     MatProgressSpinnerModule,
     MatStepperModule,
     Dialog,
+    Footer,
   ],
 })
 export class WizardStepper implements OnInit, OnChanges {

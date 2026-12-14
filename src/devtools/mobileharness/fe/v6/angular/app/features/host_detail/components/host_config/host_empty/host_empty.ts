@@ -19,6 +19,7 @@ import {MatIconModule} from '@angular/material/icon';
 import {MatInputModule} from '@angular/material/input';
 
 import {CONFIG_SERVICE} from '../../../../../core/services/config/config_service';
+import {Footer} from '../../../../../shared/components/config_common/footer/footer';
 import {Dialog} from '../../../../../shared/components/dialog/dialog';
 
 /**
@@ -42,6 +43,7 @@ import {Dialog} from '../../../../../shared/components/dialog/dialog';
     MatFormFieldModule,
     MatInputModule,
     Dialog,
+    Footer,
   ],
 })
 export class HostEmpty implements OnInit {

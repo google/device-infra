@@ -26,6 +26,7 @@ import {CONFIG_SERVICE} from '../../../../../core/services/config/config_service
 import {Environment} from '../../../../../core/services/environment';
 import {normalizeDeviceConfig} from '../../../../../core/utils/device_config_utils';
 import {ActionErrorContent} from '../../../../../shared/components/action_error_content/action_error_content';
+import {Footer} from '../../../../../shared/components/config_common/footer/footer';
 import {
   ReviewTable,
   type ReviewTableRow,
@@ -70,6 +71,7 @@ export interface DeviceWizardDialogData {
     MatProgressSpinnerModule,
     WizardStepper,
     Dialog,
+    Footer,
     Permissions,
     Wifi,
     Dimensions,

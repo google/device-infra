@@ -1,9 +1,7 @@
 <app-dialog
   dialogTitle="Configure Host"
   subtitle="Host Name: {{ hostName }}"
-  type="host"
-  [param]="{deviceId: '', hostName: hostName}"
-  (onPermissionChange)="handlePermissionChange($event)"
+  footerType="none"
 >
   <mat-dialog-content class="config-content">
     <div class="config-empty-container">
@@ -47,9 +45,16 @@
     }
   </mat-dialog-content>
 
-  <ng-template #actionsTemplate>
-    <button mat-button mat-dialog-close class="cancel-button">
-      Cancel
-    </button>
-  </ng-template>
+  <app-footer
+    dialog-footer
+    type="host"
+    [param]="{deviceId: '', hostName: hostName}"
+    (onPermissionChange)="handlePermissionChange($event)"
+  >
+    <ng-container footer-buttons>
+      <button mat-button mat-dialog-close class="cancel-button">
+        Cancel
+      </button>
+    </ng-container>
+  </app-footer>
 </app-dialog>

@@ -32,6 +32,7 @@ import {normalizeHostConfig} from '../../../../../core/utils/host_config_utils';
 
 import {Permissions} from '../../../../../features/device_detail/components/device_config/steps/permissions/permissions';
 import {Wifi} from '../../../../../features/device_detail/components/device_config/steps/wifi/wifi';
+import {Footer} from '../../../../../shared/components/config_common/footer/footer';
 import {
   ReviewTable,
   type ReviewTableRow,
@@ -68,6 +69,7 @@ import {HostPermissionList} from '../steps/host_permissions/host_permissions';
     Permissions,
     Wifi,
     Dialog,
+    Footer,
     ReviewTable,
     ActionErrorContent,
   ],
