@@ -12,7 +12,7 @@ import {
   DeviceWifi,
 } from '../../../core/models/device_config_models';
 import {Row} from '../../../core/models/search';
-import {BulkConfigReviewSummary} from '../models';
+import {BulkConfigReviewSummary} from '../models/bulk_config_models';
 
 /** Scans a search result row's cells to extract the primary deviceId, hostName, and universe. */
 function scanRowLinkTarget(row: Pick<Row, 'id' | 'cells'>): {

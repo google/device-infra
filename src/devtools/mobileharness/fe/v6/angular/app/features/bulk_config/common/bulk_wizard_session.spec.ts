@@ -5,8 +5,8 @@ import {of, Subject, throwError} from 'rxjs';
 import {
   DeviceConfigChangeStatus,
   DeviceTarget,
-} from '../../../../../core/models/device_config_models';
-import {BulkConfigDialogResult} from '../../../models';
+} from '../../../core/models/device_config_models';
+import {BulkConfigDialogResult} from '../models/bulk_config_models';
 import {useBulkWizardSession, useInlineTask} from './bulk_wizard_session';
 
 describe('useBulkWizardSession', () => {

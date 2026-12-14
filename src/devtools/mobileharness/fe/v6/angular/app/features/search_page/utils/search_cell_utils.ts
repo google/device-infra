@@ -11,9 +11,9 @@ import {
   Row,
   UtilizationCell,
 } from '../../../core/models/search';
+import {getDeviceTargetKey} from '../../bulk_config/utils/bulk_config_utils';
 import {calcUtilizationMetrics} from '../../home/utils';
 import {CellKind, SelectableRowItem, UtilizationViewModel} from '../models';
-import {getDeviceTargetKey} from './bulk_config_utils';
 
 /** Identifies the cell variant conforming to protobuf Cell oneof kind. */
 export function computeCellKind(c?: Cell | null): CellKind {

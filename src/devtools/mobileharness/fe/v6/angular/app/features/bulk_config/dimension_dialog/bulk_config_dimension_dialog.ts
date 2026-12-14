@@ -26,10 +26,20 @@ import {
   DeviceTarget,
   DimensionList,
   TargetDimensionValues,
-} from '../../../../../core/models/device_config_models';
-import {CONFIG_SERVICE} from '../../../../../core/services/config/config_service';
-import {Dialog} from '../../../../../shared/components/dialog/dialog';
-import {BulkConfigDialogData} from '../../../models';
+} from '../../../core/models/device_config_models';
+import {CONFIG_SERVICE} from '../../../core/services/config/config_service';
+import {Dialog} from '../../../shared/components/dialog/dialog';
+import {BulkClearBanner} from '../common/bulk_clear_banner';
+import {BulkPanelStatus} from '../common/bulk_panel_status';
+import {BulkReviewHeaderBanner} from '../common/bulk_review_header_banner';
+import {BulkReviewTable} from '../common/bulk_review_table';
+import {BulkWizardFooterActions} from '../common/bulk_wizard_footer_actions';
+import {
+  useBulkWizardSession,
+  useInlineTask,
+} from '../common/bulk_wizard_session';
+import {BulkWizardStatusView} from '../common/bulk_wizard_status_view';
+import {BulkConfigDialogData} from '../models/bulk_config_models';
 import {
   buildDimensionReviewRows,
   buildDimensionSuggestionRows,
@@ -42,17 +52,7 @@ import {
   getDeviceTargetKey,
   hasClosedQuotes,
   validateCustomDimensionKey,
-} from '../../../utils';
-import {BulkClearBanner} from '../common/bulk_clear_banner';
-import {BulkPanelStatus} from '../common/bulk_panel_status';
-import {BulkReviewHeaderBanner} from '../common/bulk_review_header_banner';
-import {BulkReviewTable} from '../common/bulk_review_table';
-import {BulkWizardFooterActions} from '../common/bulk_wizard_footer_actions';
-import {
-  useBulkWizardSession,
-  useInlineTask,
-} from '../common/bulk_wizard_session';
-import {BulkWizardStatusView} from '../common/bulk_wizard_status_view';
+} from '../utils/bulk_config_utils';
 
 /**
  * Bulk Dimension Configuration Dialog (2-step or 3-step wizard) for OmniLab Console FE v6.

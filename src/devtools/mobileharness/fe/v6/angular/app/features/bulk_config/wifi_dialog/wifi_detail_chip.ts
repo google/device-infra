@@ -13,8 +13,8 @@ import {
 } from '@angular/core';
 import {MatIconModule} from '@angular/material/icon';
 
-import {DeviceWifi} from '../../../../../core/models/device_config_models';
-import {ClipboardService} from '../../../../../shared/services/clipboard_service';
+import {DeviceWifi} from '../../../core/models/device_config_models';
+import {ClipboardService} from '../../../shared/services/clipboard_service';
 
 const TIP_POSITIONS: ConnectedPosition[] = [
   {

@@ -6,7 +6,7 @@ import {ChangeDetectionStrategy, Component, input} from '@angular/core';
 import {MatIconModule} from '@angular/material/icon';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 
-import {BulkInlineTask} from '../../../models';
+import {BulkInlineTask} from '../models/bulk_config_models';
 
 /**
  * Shared non-blocking inline status row for Step 1 suggestion panels in bulk

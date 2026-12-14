@@ -30,6 +30,8 @@ import {useCopyToClipboard} from '../../../../../shared/composables/copy';
 import {KeyDescriptionTooltipDirective} from '../../../../../shared/directives/key_description_tooltip/key_description_tooltip';
 import {TooltipIfTruncatedDirective} from '../../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
 import {SnackBarService} from '../../../../../shared/services/snackbar_service';
+import {useBulkConfigActions} from '../../../../bulk_config/bulk_config_actions';
+import {extractDeviceTarget} from '../../../../bulk_config/utils/bulk_config_utils';
 import {
   ColumnSelectorDialogData,
   ColumnSelectorResult,
@@ -43,13 +45,11 @@ import {
   buildCsvString,
   buildExportFileName,
   buildTsvString,
-  extractDeviceTarget,
   FleetColumnClassPipe,
   getEntityNoun,
   toSelectableRows,
   triggerCsvDownload,
 } from '../../../utils';
-import {useBulkConfigActions} from '../../bulk_config/bulk_config_actions';
 import {ColumnSelectorComponent} from '../common/column_selector/column_selector';
 import {DensityDropdownComponent} from '../common/density_dropdown/density_dropdown';
 import {SearchCellComponent} from '../common/search_cell/search_cell';

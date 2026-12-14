@@ -13,7 +13,7 @@ import {
 import {MatTableModule} from '@angular/material/table';
 import {MatTooltipModule} from '@angular/material/tooltip';
 
-import {DeviceConfigChangeStatus} from '../../../../../core/models/device_config_models';
+import {DeviceConfigChangeStatus} from '../../../core/models/device_config_models';
 
 /**
  * Shared Step 2/3 device review table for bulk configuration wizards.

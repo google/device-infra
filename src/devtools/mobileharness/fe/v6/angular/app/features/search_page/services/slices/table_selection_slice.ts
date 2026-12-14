@@ -5,11 +5,8 @@
 import {computed, linkedSignal, Signal} from '@angular/core';
 
 import {Row} from '../../../../core/models/search';
-import {
-  getDeviceTargetKey,
-  getRowsSelectionState,
-  isRowSelected,
-} from '../../utils';
+import {getDeviceTargetKey} from '../../../bulk_config/utils/bulk_config_utils';
+import {getRowsSelectionState, isRowSelected} from '../../utils';
 
 /** Composable managing row selection state and bulk toggle/deselect actions. */
 export function useTableSelection(

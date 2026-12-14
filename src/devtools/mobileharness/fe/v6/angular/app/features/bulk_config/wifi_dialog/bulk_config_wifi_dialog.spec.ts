@@ -14,12 +14,12 @@ import {
   BatchUpdateDeviceWifiConfigsResponse,
   DeviceConfigChangeStatus,
   GetWifiSuggestionsResponse,
-} from '../../../../../core/models/device_config_models';
+} from '../../../core/models/device_config_models';
 import {
   CONFIG_SERVICE,
   ConfigService,
-} from '../../../../../core/services/config/config_service';
-import {BulkConfigDialogData} from '../../../models';
+} from '../../../core/services/config/config_service';
+import {BulkConfigDialogData} from '../models/bulk_config_models';
 import {BulkConfigWifiDialog} from './bulk_config_wifi_dialog';
 
 describe('BulkConfigWifiDialog', () => {
@@ -122,7 +122,7 @@ describe('BulkConfigWifiDialog', () => {
 
     overlayContainer = TestBed.inject(OverlayContainer);
     overlayElement = overlayContainer.getContainerElement();
-    overlayElement.innerHTML = '';
+    overlayElement.replaceChildren();
 
     fixture = TestBed.createComponent(
       MatTestDialogOpener.withComponent(BulkConfigWifiDialog, {
@@ -138,14 +138,12 @@ describe('BulkConfigWifiDialog', () => {
   });
 
   afterEach(() => {
-    overlayElement.innerHTML = '';
+    overlayElement.replaceChildren();
   });
 
   it('should initialize and load Step 1 candidate suggestions', () => {
     expect(mockConfigService.getWifiSuggestions).toHaveBeenCalledWith();
-    expect(
-      mockConfigService.batchGetDeviceWifiConfigs,
-    ).not.toHaveBeenCalled();
+    expect(mockConfigService.batchGetDeviceWifiConfigs).not.toHaveBeenCalled();
     expect(component.wizard.viewMode()).toBe('network');
     expect(component.networkTask.hasLoaded()).toBeTrue();
     expect(component.candidateWifis().length).toBe(2);
@@ -155,9 +153,7 @@ describe('BulkConfigWifiDialog', () => {
   });
 
   it('should call batchGetDeviceWifiConfigs with target when moving to review and display backend review items', () => {
-    expect(
-      mockConfigService.batchGetDeviceWifiConfigs,
-    ).not.toHaveBeenCalled();
+    expect(mockConfigService.batchGetDeviceWifiConfigs).not.toHaveBeenCalled();
 
     component.updateTargetWifi({ssid: 'target-office-wifi'});
     component.goToReview();

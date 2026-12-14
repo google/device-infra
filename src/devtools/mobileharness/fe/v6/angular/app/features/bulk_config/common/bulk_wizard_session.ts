@@ -12,19 +12,19 @@ import {
   DeviceConfigChangeStatus,
   DeviceTarget,
   UpdateError,
-} from '../../../../../core/models/device_config_models';
-import {getErrorMessage} from '../../../../../shared/utils/error_utils';
+} from '../../../core/models/device_config_models';
+import {getErrorMessage} from '../../../shared/utils/error_utils';
 import {
   BulkApplyError,
   BulkApplyState,
   BulkConfigDialogResult,
   BulkConfigReviewSummary,
   BulkInlineTask,
-} from '../../../models';
+} from '../models/bulk_config_models';
 import {
   computeBulkReviewSummary,
   extractWillUpdateTargets,
-} from '../../../utils';
+} from '../utils/bulk_config_utils';
 
 /** Reactive wizard session returned by `useBulkWizardSession`. */
 export type BulkWizardSession<

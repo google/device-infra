@@ -1,6 +1,6 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 
-import {ClipboardService} from '../../../../../shared/services/clipboard_service';
+import {ClipboardService} from '../../../shared/services/clipboard_service';
 import {WifiDetailChip} from './wifi_detail_chip';
 
 describe('WifiDetailChip', () => {

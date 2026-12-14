@@ -5,7 +5,7 @@
 import {ChangeDetectionStrategy, Component, input} from '@angular/core';
 import {MatIconModule} from '@angular/material/icon';
 
-import {BulkConfigReviewSummary} from '../../../models';
+import {BulkConfigReviewSummary} from '../models/bulk_config_models';
 
 /**
  * Shared Step 2 review summary banner for bulk configuration wizards.
