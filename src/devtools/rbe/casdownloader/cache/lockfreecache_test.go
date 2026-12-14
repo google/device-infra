@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	execMode    = os.FileMode(0o750)
-	nonExecMode = os.FileMode(0o640)
+	execMode    = os.FileMode(0o755)
+	nonExecMode = os.FileMode(0o644)
 )
 
 func hashOf(content string) string {
@@ -525,7 +525,7 @@ func TestLockFreeCache_WithoutHardlinksChmodsInPlace(t *testing.T) {
 	dir := t.TempDir()
 	c := newTestCache(t, filepath.Join(dir, "cache"), false)
 
-	// stage writes 0600 and an executable tree node wants 0750, so this is a
+	// stage writes 0600 and an executable tree node wants 0755, so this is a
 	// mismatch that has to be resolved one way or the other.
 	path, item := stage(t, dir, "work/tool", "already an inode of its own", true)
 	before := inodeOf(t, path)
@@ -1036,8 +1036,10 @@ func TestLockFreeCache_PullCleansUpWhenItCannotStatAPulledFile(t *testing.T) {
 }
 
 // TestLockFreeCache_NonCanonicalHits covers what a hit does with a blob whose
-// permission bits are not canonical for the tree node: link it when the
-// executable bit agrees, copy when it does not, and count each once.
+// permission bits are not canonical for the tree node and not a subset of the
+// canonical ones: link it when the executable bit agrees, copy when it does
+// not, and count each once. Blobs with a subset of the canonical bits are
+// upgraded instead; see TestLockFreeCache_SubsetModeIsUpgradedInPlace.
 //
 // The blob is ingested as a regular file. Drift is simulated the way it
 // happens in the field: by chmod'ing a pulled file, which on the hard link path
@@ -1059,8 +1061,8 @@ func TestLockFreeCache_NonCanonicalHits(t *testing.T) {
 			wantLinked: true, wantMode: nonExecMode, want: ModeCopyStats{}},
 		{name: "canonical, other executable bit", executable: true,
 			wantLinked: false, wantMode: execMode, want: ModeCopyStats{ExecMismatchCopies: 1, ExecMismatchBytes: size}},
-		{name: "drifted, same executable bit", drift: 0o600, executable: false,
-			wantLinked: true, wantMode: 0o600, want: ModeCopyStats{PermDriftHits: 1}},
+		{name: "drifted, same executable bit", drift: 0o664, executable: false,
+			wantLinked: true, wantMode: 0o664, want: ModeCopyStats{PermDriftHits: 1}},
 		{name: "drifted to 0777, wanted executable", drift: 0o777, executable: true,
 			wantLinked: true, wantMode: 0o777, want: ModeCopyStats{PermDriftHits: 1}},
 		{name: "drifted to 0777, wanted regular", drift: 0o777, executable: false,
@@ -1233,5 +1235,105 @@ func TestLockFreeCache_UnfixableUnreadableBlobIsDiscarded(t *testing.T) {
 	assertAbsent(t, blobPath(cacheDir, out.Digest.Hash), "The unusable blob")
 	if got := c.ModeCopies(); got != (ModeCopyStats{}) {
 		t.Errorf("ModeCopies() = %+v, want none", got)
+	}
+}
+
+// TestLockFreeCache_SubsetModeIsUpgradedInPlace checks that a blob whose
+// executable bit matches and whose permission bits are a subset of the
+// canonical ones, such as one cached as 0640/0750 before the canonical modes
+// became 0644/0755, is chmod'ed to the canonical mode in place and linked.
+// That changes the mode for every path already linked to the blob, which is
+// safe because it only adds access. A blob with the other executable bit is
+// still copied and left alone.
+func TestLockFreeCache_SubsetModeIsUpgradedInPlace(t *testing.T) {
+	const content = "cached before 0644"
+	for _, tc := range []struct {
+		name       string
+		ingestExec bool
+		cached     os.FileMode
+		wantExec   bool
+		wantBlob   os.FileMode
+		wantLinked bool
+		want       ModeCopyStats
+	}{
+		{name: "legacy regular, wanted regular", ingestExec: false, cached: 0o640, wantExec: false,
+			wantBlob: nonExecMode, wantLinked: true, want: ModeCopyStats{PermUpgrades: 1}},
+		{name: "legacy executable, wanted executable", ingestExec: true, cached: 0o750, wantExec: true,
+			wantBlob: execMode, wantLinked: true, want: ModeCopyStats{PermUpgrades: 1}},
+		{name: "owner only, wanted regular", ingestExec: false, cached: 0o600, wantExec: false,
+			wantBlob: nonExecMode, wantLinked: true, want: ModeCopyStats{PermUpgrades: 1}},
+		{name: "legacy regular, wanted executable", ingestExec: false, cached: 0o640, wantExec: true,
+			wantBlob: 0o640, wantLinked: false, want: ModeCopyStats{ExecMismatchCopies: 1, ExecMismatchBytes: int64(len(content))}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cacheDir := filepath.Join(dir, "cache")
+			c := newTestCache(t, cacheDir, true)
+			holder, out := stage(t, dir, "work/file", content, tc.ingestExec)
+			push(t, c, out)
+			if err := os.Chmod(holder, tc.cached); err != nil {
+				t.Fatalf("Failed to chmod %s: %v", holder, err)
+			}
+			blob := blobPath(cacheDir, out.Digest.Hash)
+			before := inodeOf(t, blob)
+
+			dest := filepath.Join(dir, "out", "file")
+			if !pullOne(t, c, &client.TreeOutput{Digest: out.Digest, Path: dest, IsExecutable: tc.wantExec}) {
+				t.Fatal("Pull missed a blob that was just pushed")
+			}
+			if inodeOf(t, blob) != before {
+				t.Error("Cached blob was replaced, want it changed in place or left alone")
+			}
+			if got := permOf(t, blob); got != tc.wantBlob {
+				t.Errorf("Cached blob mode = %#o, want %#o", got, tc.wantBlob)
+			}
+			if got := permOf(t, holder); got != tc.wantBlob {
+				t.Errorf("Mode of the path already linked to the blob = %#o, want %#o", got, tc.wantBlob)
+			}
+			if linked := inodeOf(t, dest) == before; linked != tc.wantLinked {
+				t.Errorf("Pulled file shares the cached inode = %v, want %v", linked, tc.wantLinked)
+			}
+			if got := permOf(t, dest); got != FileMode(tc.wantExec) {
+				t.Errorf("Pulled file mode = %#o, want %#o", got, FileMode(tc.wantExec))
+			}
+			if got := c.ModeCopies(); got != tc.want {
+				t.Errorf("ModeCopies() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLockFreeCache_FailedUpgradeLinksAsIs checks that a blob that would be
+// upgraded to the canonical mode but cannot be chmod'ed, as when another user
+// owns it, is linked as is and counted as drift rather than discarded: unlike
+// an unreadable blob, it is still usable.
+func TestLockFreeCache_FailedUpgradeLinksAsIs(t *testing.T) {
+	dir := t.TempDir()
+	cacheDir := filepath.Join(dir, "cache")
+	c := newTestCache(t, cacheDir, true)
+	holder, out := stage(t, dir, "work/file", "owned by someone else", false)
+	push(t, c, out)
+	if err := os.Chmod(holder, 0o640); err != nil {
+		t.Fatalf("Failed to chmod %s: %v", holder, err)
+	}
+	orig := chmodBlob
+	t.Cleanup(func() { chmodBlob = orig })
+	chmodBlob = func(path string, mode os.FileMode) error {
+		return &os.PathError{Op: "chmod", Path: path, Err: syscall.EPERM}
+	}
+
+	blob := blobPath(cacheDir, out.Digest.Hash)
+	dest := filepath.Join(dir, "out", "file")
+	if !pullOne(t, c, &client.TreeOutput{Digest: out.Digest, Path: dest}) {
+		t.Fatal("Pull missed a blob it could use as is, want a hit")
+	}
+	if inodeOf(t, dest) != inodeOf(t, blob) {
+		t.Error("Pulled file does not share the cached inode, want it linked as is")
+	}
+	if got := permOf(t, dest); got != 0o640 {
+		t.Errorf("Pulled file mode = %#o, want %#o", got, os.FileMode(0o640))
+	}
+	if got, want := c.ModeCopies(), (ModeCopyStats{PermDriftHits: 1}); got != want {
+		t.Errorf("ModeCopies() = %+v, want %+v", got, want)
 	}
 }

@@ -98,10 +98,11 @@ type LockFreeCache struct {
 	// ModeCopyStats.
 	execMismatchCopies, execMismatchBytes atomic.Int64
 	permDriftHits, unreadableRepairs      atomic.Int64
+	permUpgrades                          atomic.Int64
 	// The first of each is logged with its path, so that a host reporting
 	// them also says which file to look at. Later ones are only counted: a
 	// drifted blob can produce one per hit.
-	execMismatchLogged, permDriftLogged, unreadableLogged atomic.Bool
+	execMismatchLogged, permDriftLogged, unreadableLogged, permUpgradeLogged atomic.Bool
 
 	// startEvictor starts casdownloader -trim-only in the background for
 	// this cache through startTrim, and says what it did; why is for the
@@ -345,16 +346,22 @@ func (c *LockFreeCache) StorageStats() storage.Stats {
 //
 //   - A blob its owner cannot read is broken for every path linked to it and
 //     every future hit, so it is fixed in place first: chmod'ed to the
-//     canonical permission bits for its current executable bit. This is the
-//     one case where a shared inode is chmod'ed. It is safe because it can
-//     only add owner access, never remove access anyone relies on, and it is
-//     the only repair available: replacing the blob would mean reading it.
-//     If the chmod fails, the blob is discarded.
-//   - A blob whose executable bit matches the tree node's is linked as is,
-//     even if its other bits are not canonical. Those bits only differ when
-//     a consumer chmod'ed a materialized file, and through the shared inode
-//     the blob, typically to add permissions; they do not change what the
-//     file is for. The drift is counted, not copied or repaired.
+//     canonical permission bits for its current executable bit. It is safe
+//     because it can only add owner access, never remove access anyone relies
+//     on, and it is the only repair available: replacing the blob would mean
+//     reading it. If the chmod fails, the blob is discarded.
+//   - A blob whose executable bit matches the tree node's and whose bits are
+//     a subset of the canonical ones is upgraded in place: chmod'ed to the
+//     canonical mode. That is how blobs cached as 0640/0750, the canonical
+//     modes before 0644/0755, reach the current modes on their next hit
+//     instead of when they are evicted. Like the repair, it only adds access.
+//     If the chmod fails, as it does for a blob another user owns, the blob
+//     is treated as drifted.
+//   - Any other blob whose executable bit matches the tree node's is linked as
+//     is. Its bits only differ when a consumer chmod'ed a materialized file,
+//     and through the shared inode the blob, typically to add permissions;
+//     they do not change what the file is for. The drift is counted, not
+//     copied or repaired.
 //   - A blob whose executable bit differs gets this destination a private
 //     copy with the canonical permission bits, and is itself left alone.
 //     LocalCache instead chmod'ed the link it had just made, which flipped
@@ -407,6 +414,21 @@ func (c *LockFreeCache) applyFileMode(item *client.TreeOutput, info os.FileInfo)
 	}
 
 	if IsExecutableMode(have) == item.IsExecutable {
+		if have&^want == 0 {
+			err := chmodBlob(item.Path, want)
+			if err == nil {
+				c.permUpgrades.Add(1)
+				if !c.permUpgradeLogged.Swap(true) {
+					log.Infof("Cached blob %s pulled to %s had mode %#o; upgraded it to the canonical %#o. Further upgrades are counted, not logged.",
+						item.Digest.Hash, item.Path, have, want)
+				}
+				return false, nil
+			}
+			if !c.permUpgradeLogged.Swap(true) {
+				log.Infof("Could not upgrade cached blob %s pulled to %s from mode %#o to the canonical %#o; linking it as is: %v. Further failures are not logged.",
+					item.Digest.Hash, item.Path, have, want, err)
+			}
+		}
 		c.permDriftHits.Add(1)
 		if !c.permDriftLogged.Swap(true) {
 			log.Infof("Linked cached blob %s to %s with mode %#o, changed after it was cached; canonical is %#o. Further drifted hits are counted, not logged.",
@@ -440,6 +462,7 @@ func (c *LockFreeCache) ModeCopies() ModeCopyStats {
 		ExecMismatchBytes:  c.execMismatchBytes.Load(),
 		PermDriftHits:      c.permDriftHits.Load(),
 		UnreadableRepairs:  c.unreadableRepairs.Load(),
+		PermUpgrades:       c.permUpgrades.Load(),
 	}
 }
 
@@ -534,7 +557,7 @@ var ingestBlob = (*storage.Storage).HardlinkFrom
 // Close reports what the cache did. There is no index to flush.
 func (c *LockFreeCache) Close() error {
 	m := c.ModeCopies()
-	log.Infof("lock-free cache: %s; non-canonical hits: %d exec mismatch copies (%d bytes), %d perm drift linked as is, %d unreadable blobs repaired",
-		c.store.Stats().Summary(), m.ExecMismatchCopies, m.ExecMismatchBytes, m.PermDriftHits, m.UnreadableRepairs)
+	log.Infof("lock-free cache: %s; non-canonical hits: %d exec mismatch copies (%d bytes), %d perm drift linked as is, %d unreadable blobs repaired, %d upgraded to the canonical mode",
+		c.store.Stats().Summary(), m.ExecMismatchCopies, m.ExecMismatchBytes, m.PermDriftHits, m.UnreadableRepairs, m.PermUpgrades)
 	return nil
 }

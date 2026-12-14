@@ -87,6 +87,12 @@ type ModeCopyStats struct {
 	// UnreadableRepairs are hits on a blob its owner could not read, chmod'ed
 	// back to the canonical mode in place before use.
 	UnreadableRepairs int64
+	// PermUpgrades are hits on a blob whose executable bit matches and whose
+	// permission bits are a subset of the canonical ones, such as a blob
+	// cached as 0640 before the canonical modes became 0644/0755, chmod'ed
+	// to the canonical mode in place before use. They are not counted in
+	// PermDriftHits.
+	PermUpgrades int64
 }
 
 // ModeCopyReporter is implemented by caches that give a hit its own inode when
@@ -135,12 +141,21 @@ func Impl(c Cache) string {
 // The canonical modes of casdownloader's files, by the executable bit of their
 // tree node. REAPI specifies only that bit, so these fix the rest: every file
 // casdownloader materializes or caches gets exactly one of them, on every path,
-// independent of the umask. They are the modes LocalCache has always given
-// files, so switching between the two caches does not change what a
-// destination looks like, and both share this one definition.
+// independent of the umask. Both caches share this one definition, so
+// switching between them does not change what a destination looks like.
+//
+// They are the modes Soong gives build outputs and their zip entries, so a file
+// reads the same whether it came from a CAS tree, was restored from a chunked
+// artifact's index, or was extracted from the zip on a non-CAS fallback. They
+// let every user on the host read the files: casdownloader's outputs are
+// read-only build artifacts, and its directories are already world-readable.
+//
+// Until this was 0644/0755 they were 0640/0750, and caches on lab hosts still
+// hold blobs with those modes. LockFreeCache upgrades such a blob in place on
+// its next hit; see applyFileMode.
 const (
-	ExecutableMode = os.FileMode(0o750)
-	RegularMode    = os.FileMode(0o640)
+	ExecutableMode = os.FileMode(0o755)
+	RegularMode    = os.FileMode(0o644)
 )
 
 // FileMode returns the canonical mode of a file whose tree node has the given
