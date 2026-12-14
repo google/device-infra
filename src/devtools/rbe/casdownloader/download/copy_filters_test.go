@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/client"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
@@ -150,26 +151,34 @@ func TestDoDownload_CopyFilters(t *testing.T) {
 
 // A single-chunk member is restored as a hardlink to _chunks/<sha256>, which is
 // linked to the cache, and is not in the tree under its own name. For a chunked
-// artifact the filters apply to the restored files.
+// artifact the filters apply to the restored files. This holds for indexes
+// with and without the mode and mtime of each file.
 func TestDoDownload_CopyFilters_ChunkRestoredMember(t *testing.T) {
 	vbmeta := bytes.Repeat([]byte("c"), 4096)
 	sum := sha256.Sum256(vbmeta)
 	sha := hex.EncodeToString(sum[:])
-	index, _ := json.Marshal([]map[string]any{{
-		"path": "IMAGES/vbmeta.img", "chunks": []map[string]any{{"sha256": sha, "offset": 0}},
-	}})
-	c := &hardlinkCache{dir: t.TempDir()}
-	if err := os.WriteFile(c.blob(vbmeta), vbmeta, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	job := newCopyFiltersJob(t, c, map[string][]byte{"_chunks/" + sha: vbmeta, "_chunks/_chunks_index.json": index})
-	job.CopyFilters = []string{`^IMAGES/vbmeta.*\.img$`}
+	for _, legacy := range []bool{true, false} {
+		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
+			entry := map[string]any{"path": "IMAGES/vbmeta.img", "chunks": []map[string]any{{"sha256": sha, "offset": 0}}}
+			if !legacy {
+				entry["mod_time"] = time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+				entry["mode"] = 0o644
+			}
+			index, _ := json.Marshal([]map[string]any{entry})
+			c := &hardlinkCache{dir: t.TempDir()}
+			if err := os.WriteFile(c.blob(vbmeta), vbmeta, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			job := newCopyFiltersJob(t, c, map[string][]byte{"_chunks/" + sha: vbmeta, "_chunks/_chunks_index.json": index})
+			job.CopyFilters = []string{`^IMAGES/vbmeta.*\.img$`}
 
-	if err := job.DoDownload(context.Background()); err != nil {
-		t.Fatalf("DoDownload failed: %v", err)
-	}
-	if got := nlink(t, filepath.Join(job.Dir, "IMAGES/vbmeta.img")); got != 1 {
-		t.Errorf("IMAGES/vbmeta.img has %d links, want 1", got)
+			if err := job.DoDownload(context.Background()); err != nil {
+				t.Fatalf("DoDownload failed: %v", err)
+			}
+			if got := nlink(t, filepath.Join(job.Dir, "IMAGES/vbmeta.img")); got != 1 {
+				t.Errorf("IMAGES/vbmeta.img has %d links, want 1", got)
+			}
+		})
 	}
 }
 

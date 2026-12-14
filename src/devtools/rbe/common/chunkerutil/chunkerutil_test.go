@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -390,15 +391,16 @@ func TestRestoreFiles_MalformedIndex(t *testing.T) {
 	}
 }
 
-// writeOneFileIndex writes an index for a single file made of one chunk, with
-// a mode and mtime, in srcDir.
+// writeOneFileIndex writes an index for a single executable file made of one
+// chunk, with a mode and mtime, in srcDir. Its chunk is not executable, so
+// restoring it with either RestoreFiles or RestoreFilesTo takes a chmod.
 func writeOneFileIndex(t *testing.T, srcDir string) {
 	t.Helper()
 	sha := writeChunk(t, filepath.Join(srcDir, ChunksDirName), "content")
 	index := []ChunksIndex{{
 		Path:    "restored",
 		ModTime: time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC),
-		Mode:    0644,
+		Mode:    0755,
 		Chunks:  []chunker.ChunkInfo{{SHA256: sha, Offset: 0}},
 	}}
 	if err := CreateIndexFile(srcDir, index); err != nil {
@@ -490,7 +492,7 @@ func TestCreateIndexFile_NoChunksDir(t *testing.T) {
 	if !exists(t, filepath.Join(dir, ChunksIndexFileName)) {
 		t.Error("CreateIndexFile did not write the index")
 	}
-	restored, err := RestoreFilesTo(dir, t.TempDir(), tmpNameFor("run1"), false)
+	restored, err := RestoreFilesTo(dir, t.TempDir(), tmpNameFor("run1"), canonicalMode, false)
 	if err != nil || len(restored) != 0 {
 		t.Errorf("RestoreFilesTo on empty index = %v, %v, want [], nil", restored, err)
 	}
@@ -550,10 +552,19 @@ func tmpNameFor(runID string) func(string) string {
 	}
 }
 
+// canonicalMode is a mode function for RestoreFilesTo that maps modes the way
+// casdownloader does, by the owner executable bit.
+func canonicalMode(m os.FileMode) os.FileMode {
+	if m&0o100 != 0 {
+		return 0755
+	}
+	return 0644
+}
+
 // TestRestoreFilesTo_RestoresToTmpNames checks that RestoreFilesTo restores
-// each file, with its mode and mtime, under its temporary name, leaves the
-// existing file at the final path and the chunk data alone, and returns the
-// pairs to commit.
+// each file, with the mode given by the mode function but not the mtime in
+// the index, under its temporary name, leaves the existing file at the final
+// path and the chunk data alone, and returns the pairs to commit.
 func TestRestoreFilesTo_RestoresToTmpNames(t *testing.T) {
 	srcDir := t.TempDir()
 	dstDir := t.TempDir()
@@ -578,7 +589,7 @@ func TestRestoreFilesTo_RestoresToTmpNames(t *testing.T) {
 	}
 
 	tmpName := tmpNameFor("run1")
-	restored, err := RestoreFilesTo(srcDir, dstDir, tmpName, false)
+	restored, err := RestoreFilesTo(srcDir, dstDir, tmpName, canonicalMode, false)
 	if err != nil {
 		t.Fatalf("RestoreFilesTo failed: %v", err)
 	}
@@ -587,11 +598,10 @@ func TestRestoreFilesTo_RestoresToTmpNames(t *testing.T) {
 		path    string
 		content string
 		mode    os.FileMode
-		modTime time.Time
 	}{
-		{"single", "single chunk", 0755, modTime},
-		{filepath.Join("sub", "multi"), "first second", 0444, modTime},
-		{"legacy", "legacy", 0, time.Time{}},
+		{"single", "single chunk", 0755},
+		{filepath.Join("sub", "multi"), "first second", 0644},
+		{"legacy", "legacy", 0644},
 	}
 	if len(restored) != len(want) {
 		t.Fatalf("RestoreFilesTo returned %d files, want %d", len(restored), len(want))
@@ -608,9 +618,6 @@ func TestRestoreFilesTo_RestoresToTmpNames(t *testing.T) {
 		if string(got) != w.content {
 			t.Errorf("Restored %s = %q, want %q", w.path, got, w.content)
 		}
-		if w.modTime.IsZero() {
-			continue
-		}
 		info, err := os.Stat(tmpName(finalPath))
 		if err != nil {
 			t.Fatalf("Failed to stat restored file: %v", err)
@@ -618,8 +625,8 @@ func TestRestoreFilesTo_RestoresToTmpNames(t *testing.T) {
 		if info.Mode().Perm() != w.mode {
 			t.Errorf("Restored %s mode = %#o, want %#o", w.path, info.Mode().Perm(), w.mode)
 		}
-		if !info.ModTime().Equal(w.modTime) {
-			t.Errorf("Restored %s mtime = %v, want %v", w.path, info.ModTime(), w.modTime)
+		if info.ModTime().Equal(modTime) {
+			t.Errorf("Restored %s mtime = %v, the index's, want it not restored", w.path, info.ModTime())
 		}
 	}
 
@@ -637,9 +644,122 @@ func TestRestoreFilesTo_RestoresToTmpNames(t *testing.T) {
 }
 
 func TestRestoreFilesTo_NoIndex(t *testing.T) {
-	restored, err := RestoreFilesTo(t.TempDir(), t.TempDir(), tmpNameFor("run1"), false)
+	restored, err := RestoreFilesTo(t.TempDir(), t.TempDir(), tmpNameFor("run1"), canonicalMode, false)
 	if err != nil || restored != nil {
 		t.Errorf("RestoreFilesTo without an index = %v, %v, want nil, nil", restored, err)
+	}
+}
+
+func TestRestoreFilesTo_NilMode(t *testing.T) {
+	srcDir := t.TempDir()
+	dstDir := t.TempDir()
+	writeOneFileIndex(t, srcDir)
+	if _, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), nil, false); err == nil {
+		t.Error("RestoreFilesTo with a nil mode function succeeded, want an error")
+	}
+	if got := listFiles(t, dstDir); len(got) != 0 {
+		t.Errorf("RestoreFilesTo with a nil mode function wrote %v, want nothing", got)
+	}
+}
+
+// TestRestoreFilesTo_SingleChunkLinks checks when RestoreFilesTo links a file
+// to its chunk rather than copying it, with the chunk hard linked into a
+// cache as casdownloader's are: only a single-chunk file, without verify, and
+// whose chunk has the owner executable bit of the file's mode. A linked file
+// has the chunk's permission bits; a copy has the mode function's. Neither
+// gets the index's mtime, and the cached blob's mode and mtime are left
+// alone either way.
+func TestRestoreFilesTo_SingleChunkLinks(t *testing.T) {
+	tests := []struct {
+		name      string
+		chunkMode os.FileMode
+		indexMode os.FileMode
+		multi     bool
+		verify    bool
+		wantLink  bool
+		wantMode  os.FileMode
+	}{
+		{name: "regular", chunkMode: 0644, indexMode: 0644, wantLink: true, wantMode: 0644},
+		{name: "executable", chunkMode: 0755, indexMode: 0755, wantLink: true, wantMode: 0755},
+		{name: "read-only index mode", chunkMode: 0644, indexMode: 0444, wantLink: true, wantMode: 0644},
+		{name: "drifted chunk mode", chunkMode: 0640, indexMode: 0644, wantLink: true, wantMode: 0640},
+		{name: "executable from regular chunk", chunkMode: 0644, indexMode: 0755, wantMode: 0755},
+		{name: "regular from executable chunk", chunkMode: 0755, indexMode: 0644, wantMode: 0644},
+		{name: "verify", chunkMode: 0644, indexMode: 0644, verify: true, wantMode: 0644},
+		{name: "multi-chunk", chunkMode: 0644, indexMode: 0755, multi: true, wantMode: 0755},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srcDir := t.TempDir()
+			dstDir := t.TempDir()
+			cacheDir := t.TempDir()
+			chunksDir := filepath.Join(srcDir, ChunksDirName)
+			parts := []string{"single chunk"}
+			if tc.multi {
+				parts = []string{"first ", "second"}
+			}
+			var chunks []chunker.ChunkInfo
+			var content strings.Builder
+			for _, part := range parts {
+				sha := writeChunk(t, chunksDir, part)
+				chunkPath := filepath.Join(chunksDir, sha)
+				if err := os.Chmod(chunkPath, tc.chunkMode); err != nil {
+					t.Fatalf("Failed to chmod chunk: %v", err)
+				}
+				if err := os.Link(chunkPath, filepath.Join(cacheDir, sha)); err != nil {
+					t.Fatalf("Failed to link chunk into cache: %v", err)
+				}
+				chunks = append(chunks, chunker.ChunkInfo{SHA256: sha, Offset: int64(content.Len())})
+				content.WriteString(part)
+			}
+			// Backdate the cached blob, so that a restore that set its mtime,
+			// to the index's or to now, would show.
+			blobPath := filepath.Join(cacheDir, chunks[0].SHA256)
+			blobTime := time.Date(2021, 6, 7, 8, 9, 10, 0, time.UTC)
+			if err := os.Chtimes(blobPath, blobTime, blobTime); err != nil {
+				t.Fatalf("Failed to set blob times: %v", err)
+			}
+			modTime := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+			index := []ChunksIndex{{Path: filepath.Join("a", "f"), ModTime: modTime, Mode: tc.indexMode, Chunks: chunks}}
+			if err := CreateIndexFile(srcDir, index); err != nil {
+				t.Fatalf("CreateIndexFile failed: %v", err)
+			}
+
+			tmpName := tmpNameFor("run1")
+			restored, err := RestoreFilesTo(srcDir, dstDir, tmpName, canonicalMode, tc.verify)
+			if err != nil {
+				t.Fatalf("RestoreFilesTo failed: %v", err)
+			}
+			if len(restored) != 1 {
+				t.Fatalf("RestoreFilesTo returned %v, want one file", restored)
+			}
+			if got, err := os.ReadFile(restored[0].TmpPath); err != nil || string(got) != content.String() {
+				t.Errorf("Restored content = %q, %v, want %q", got, err, content.String())
+			}
+			info, err := os.Stat(restored[0].TmpPath)
+			if err != nil {
+				t.Fatalf("Failed to stat restored file: %v", err)
+			}
+			blob, err := os.Stat(blobPath)
+			if err != nil {
+				t.Fatalf("Failed to stat blob: %v", err)
+			}
+			if got := os.SameFile(info, blob); got != tc.wantLink {
+				t.Errorf("Restored file is a link to its chunk = %v, want %v", got, tc.wantLink)
+			}
+			if got := info.Mode().Perm(); got != tc.wantMode {
+				t.Errorf("Restored mode = %#o, want %#o", got, tc.wantMode)
+			}
+			if info.ModTime().Equal(modTime) {
+				t.Errorf("Restored mtime = %v, the index's, want it not restored", info.ModTime())
+			}
+			if got := blob.Mode().Perm(); got != tc.chunkMode {
+				t.Errorf("Cached blob mode = %#o after restore, want it unchanged as %#o", got, tc.chunkMode)
+			}
+			if !blob.ModTime().Equal(blobTime) {
+				t.Errorf("Cached blob mtime = %v after restore, want it unchanged as %v", blob.ModTime(), blobTime)
+			}
+		})
 	}
 }
 
@@ -648,7 +768,7 @@ func TestRestoreFilesTo_MalformedIndex(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(srcDir, ChunksIndexFileName), []byte("{not json"), 0644); err != nil {
 		t.Fatalf("Failed to write index: %v", err)
 	}
-	if _, err := RestoreFilesTo(srcDir, t.TempDir(), tmpNameFor("run1"), false); err == nil {
+	if _, err := RestoreFilesTo(srcDir, t.TempDir(), tmpNameFor("run1"), canonicalMode, false); err == nil {
 		t.Error("RestoreFilesTo with a malformed index succeeded, want an error")
 	}
 }
@@ -676,9 +796,145 @@ func listFiles(t *testing.T, dir string) []string {
 	return files
 }
 
+// TestRestore_WhereFilesAreWritten pauses a restore part way through a
+// multi-chunk file, by making its second chunk a FIFO, and checks where the
+// file is being written. RestoreFiles writes to a temporary sibling, so the
+// final path never holds a partial file. RestoreFilesTo writes straight to
+// the private path tmpName returns, with no other temporary file.
+func TestRestore_WhereFilesAreWritten(t *testing.T) {
+	const first, second = "first ", "second"
+	tests := []struct {
+		name    string
+		restore func(srcDir, dstDir string) error
+		// wantPrefix starts the name of the only file in dstDir while the
+		// restore is paused.
+		wantPrefix string
+	}{
+		{
+			name:       "RestoreFiles",
+			restore:    func(srcDir, dstDir string) error { return RestoreFiles(srcDir, dstDir, true) },
+			wantPrefix: ".f.restore.",
+		},
+		{
+			name: "RestoreFilesTo",
+			restore: func(srcDir, dstDir string) error {
+				_, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), canonicalMode, false)
+				return err
+			},
+			wantPrefix: ".tmp.run1.f",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srcDir := t.TempDir()
+			dstDir := t.TempDir()
+			chunksDir := filepath.Join(srcDir, ChunksDirName)
+			firstSHA := writeChunk(t, chunksDir, first)
+			secondSHA := writeChunk(t, chunksDir, second)
+			fifo := filepath.Join(chunksDir, secondSHA)
+			if err := os.Remove(fifo); err != nil {
+				t.Fatalf("Failed to remove chunk: %v", err)
+			}
+			if err := syscall.Mkfifo(fifo, 0644); err != nil {
+				t.Fatalf("Failed to make FIFO: %v", err)
+			}
+			index := []ChunksIndex{{
+				Path:    "f",
+				ModTime: time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC),
+				Mode:    0644,
+				Chunks:  []chunker.ChunkInfo{{SHA256: firstSHA, Offset: 0}, {SHA256: secondSHA, Offset: int64(len(first))}},
+			}}
+			if err := CreateIndexFile(srcDir, index); err != nil {
+				t.Fatalf("CreateIndexFile failed: %v", err)
+			}
+
+			done := make(chan error, 1)
+			go func() { done <- tc.restore(srcDir, dstDir) }()
+
+			// Opening the FIFO for writing succeeds once the restore has
+			// opened it for reading, after it has written the first chunk.
+			var w *os.File
+			for deadline := time.Now().Add(time.Minute); w == nil; {
+				f, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+				switch {
+				case err == nil:
+					w = f
+				case !errors.Is(err, syscall.ENXIO):
+					t.Fatalf("Failed to open FIFO for writing: %v", err)
+				case time.Now().After(deadline):
+					t.Fatal("The restore did not open the FIFO chunk")
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("The restore returned %v before reading the FIFO chunk", err)
+				case <-time.After(time.Millisecond):
+				}
+			}
+			t.Cleanup(func() { w.Close() })
+
+			if got := listFiles(t, dstDir); len(got) != 1 || !strings.HasPrefix(got[0], tc.wantPrefix) {
+				t.Errorf("Files in dstDir during the restore = %v, want only one named %s...", got, tc.wantPrefix)
+			}
+
+			if _, err := w.WriteString(second); err != nil {
+				t.Fatalf("Failed to write FIFO: %v", err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatalf("Failed to close FIFO: %v", err)
+			}
+			if err := <-done; err != nil {
+				t.Fatalf("%s failed: %v", tc.name, err)
+			}
+		})
+	}
+}
+
+// TestRestoreFilesTo_SymlinkedChunkIsNotLinked restores a single-chunk file
+// whose chunk file is a symlink. link(2) would link the symlink itself, which
+// would make the restored file a symlink; it must be restored as a regular
+// file instead.
+func TestRestoreFilesTo_SymlinkedChunkIsNotLinked(t *testing.T) {
+	srcDir := t.TempDir()
+	dstDir := t.TempDir()
+	chunksDir := filepath.Join(srcDir, ChunksDirName)
+	const content = "single chunk"
+	sha := writeChunk(t, chunksDir, content)
+	chunkPath := filepath.Join(chunksDir, sha)
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.Rename(chunkPath, target); err != nil {
+		t.Fatalf("Failed to move chunk: %v", err)
+	}
+	if err := os.Symlink(target, chunkPath); err != nil {
+		t.Fatalf("Failed to symlink chunk: %v", err)
+	}
+	index := []ChunksIndex{{Path: "f", ModTime: time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC), Mode: 0644, Chunks: []chunker.ChunkInfo{{SHA256: sha, Offset: 0}}}}
+	if err := CreateIndexFile(srcDir, index); err != nil {
+		t.Fatalf("CreateIndexFile failed: %v", err)
+	}
+
+	restored, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), canonicalMode, false)
+	if err != nil {
+		t.Fatalf("RestoreFilesTo failed: %v", err)
+	}
+	if len(restored) != 1 {
+		t.Fatalf("RestoreFilesTo returned %v, want one file", restored)
+	}
+	info, err := os.Lstat(restored[0].TmpPath)
+	if err != nil {
+		t.Fatalf("Failed to lstat restored file: %v", err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Errorf("Restored file mode = %v, want a regular file", info.Mode())
+	}
+	if got, err := os.ReadFile(restored[0].TmpPath); err != nil || string(got) != content {
+		t.Errorf("Restored content = %q, %v, want %q", got, err, content)
+	}
+}
+
 // TestRestoreFilesTo_FailureRemovesRestoredFiles fails a restore part way
-// and checks that the files already restored under temporary names are
-// removed, and that the existing file at a final path is untouched.
+// and checks that the files already restored under temporary names, linked
+// or copied, are removed, and that the existing file at a final path is
+// untouched.
 func TestRestoreFilesTo_FailureRemovesRestoredFiles(t *testing.T) {
 	errInjected := errors.New("injected")
 	tests := []struct {
@@ -688,14 +944,6 @@ func TestRestoreFilesTo_FailureRemovesRestoredFiles(t *testing.T) {
 		inject       func()
 	}{
 		{name: "missing chunk", missingChunk: true},
-		{name: "chtimes", inject: func() {
-			chtimes = func(path string, atime, mtime time.Time) error {
-				if filepath.Base(path) == ".tmp.run1.last" {
-					return errInjected
-				}
-				return os.Chtimes(path, atime, mtime)
-			}
-		}},
 		{name: "chmod", inject: func() {
 			chmod = func(path string, mode os.FileMode) error {
 				if filepath.Base(path) == ".tmp.run1.last" {
@@ -707,8 +955,8 @@ func TestRestoreFilesTo_FailureRemovesRestoredFiles(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			origChtimes, origChmod := chtimes, chmod
-			t.Cleanup(func() { chtimes, chmod = origChtimes, origChmod })
+			origChmod := chmod
+			t.Cleanup(func() { chmod = origChmod })
 			if tc.inject != nil {
 				tc.inject()
 			}
@@ -726,7 +974,8 @@ func TestRestoreFilesTo_FailureRemovesRestoredFiles(t *testing.T) {
 			index := []ChunksIndex{
 				{Path: "legacy", Chunks: []chunker.ChunkInfo{{SHA256: a, Offset: 0}}},
 				{Path: filepath.Join("sub", "b"), ModTime: modTime, Mode: 0644, Chunks: []chunker.ChunkInfo{{SHA256: b, Offset: 0}}},
-				{Path: "last", ModTime: modTime, Mode: 0644, Chunks: []chunker.ChunkInfo{{SHA256: last, Offset: 0}}},
+				// Executable, so that its chunk is copied and chmod'ed.
+				{Path: "last", ModTime: modTime, Mode: 0755, Chunks: []chunker.ChunkInfo{{SHA256: last, Offset: 0}}},
 			}
 			if err := CreateIndexFile(srcDir, index); err != nil {
 				t.Fatalf("CreateIndexFile failed: %v", err)
@@ -736,7 +985,7 @@ func TestRestoreFilesTo_FailureRemovesRestoredFiles(t *testing.T) {
 				t.Fatalf("Failed to write existing file: %v", err)
 			}
 
-			restored, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), false)
+			restored, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), canonicalMode, false)
 			if err == nil {
 				t.Fatal("RestoreFilesTo succeeded, want an error")
 			}
@@ -779,7 +1028,7 @@ func TestRestoreFilesTo_CleanupFailure(t *testing.T) {
 		return errInjected
 	}
 
-	if _, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), false); !errors.Is(err, errInjected) {
+	if _, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), canonicalMode, false); !errors.Is(err, errInjected) {
 		t.Errorf("RestoreFilesTo = %v, want an error wrapping %v", err, errInjected)
 	}
 }
@@ -800,7 +1049,7 @@ func TestRestore_RejectsNonLocalPaths(t *testing.T) {
 			return RestoreFiles(srcDir, dstDir, false)
 		},
 		"RestoreFilesTo": func(srcDir, dstDir string) error {
-			_, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), false)
+			_, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), canonicalMode, false)
 			return err
 		},
 	}
@@ -907,7 +1156,7 @@ func TestRestoreFilesTo_ParallelOrderAndCleanup(t *testing.T) {
 			return baseTmp(path)
 		}
 
-		restored, err := RestoreFilesTo(srcDir, dstDir, tmpName, false)
+		restored, err := RestoreFilesTo(srcDir, dstDir, tmpName, canonicalMode, false)
 		if err != nil {
 			t.Fatalf("RestoreFilesTo failed: %v", err)
 		}
@@ -959,7 +1208,7 @@ func TestRestoreFilesTo_ParallelOrderAndCleanup(t *testing.T) {
 			t.Fatalf("CreateIndexFile failed: %v", err)
 		}
 
-		restored, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), false)
+		restored, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), canonicalMode, false)
 		if err == nil {
 			t.Fatal("RestoreFilesTo succeeded with a missing chunk, want an error")
 		}
@@ -1025,7 +1274,7 @@ func TestRestore_DuplicatePathsRestoreLastEntry(t *testing.T) {
 		dstDir := t.TempDir()
 		newIndex(t, srcDir)
 		tmpName := tmpNameFor("run1")
-		restored, err := RestoreFilesTo(srcDir, dstDir, tmpName, false)
+		restored, err := RestoreFilesTo(srcDir, dstDir, tmpName, canonicalMode, false)
 		if err != nil {
 			t.Fatalf("RestoreFilesTo failed: %v", err)
 		}
@@ -1088,7 +1337,7 @@ func TestRestoreFilesTo_CorruptChunkFails(t *testing.T) {
 	dstDir := t.TempDir()
 	corrupt, _ := writeCorruptChunkIndex(t, srcDir)
 
-	restored, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), true)
+	restored, err := RestoreFilesTo(srcDir, dstDir, tmpNameFor("run1"), canonicalMode, true)
 	var mismatch *chunker.ChunkMismatchError
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("RestoreFilesTo with a corrupt chunk = %v, want a *chunker.ChunkMismatchError", err)
@@ -1114,7 +1363,7 @@ func TestRestoreFilesTo_UnverifiedRestoresCorruptChunk(t *testing.T) {
 	_, badContent := writeCorruptChunkIndex(t, srcDir)
 	tmpName := tmpNameFor("run1")
 
-	restored, err := RestoreFilesTo(srcDir, dstDir, tmpName, false)
+	restored, err := RestoreFilesTo(srcDir, dstDir, tmpName, canonicalMode, false)
 	if err != nil {
 		t.Fatalf("RestoreFilesTo without verify with a corrupt chunk = %v, want it to copy the chunk unchecked", err)
 	}

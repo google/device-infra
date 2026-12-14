@@ -254,6 +254,10 @@ func TestDoDownload_CommitFailure(t *testing.T) {
 	assertNoTmpFiles(t, job.Dir)
 }
 
+// TestDoDownload_ChunkedArtifact downloads a chunked artifact twice. Its files
+// are restored with the canonical mode but not the mtime in the index. The
+// single-chunk file is linked to its chunk, and so to the cache if there is
+// one, and the multi-chunk file is a copy.
 func TestDoDownload_ChunkedArtifact(t *testing.T) {
 	modTime := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
 	tree := chunkedArtifact(t, modTime, map[string][]string{
@@ -283,14 +287,76 @@ func TestDoDownload_ChunkedArtifact(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if info.Mode().Perm() != 0o644 || !info.ModTime().Equal(modTime) {
-						t.Errorf("%s mode, mtime = %v, %v, want 0644, %v", path, info.Mode().Perm(), info.ModTime(), modTime)
+					if info.Mode().Perm() != 0o644 {
+						t.Errorf("%s mode = %#o, want 0644", path, info.Mode().Perm())
+					}
+					if info.ModTime().Equal(modTime) {
+						t.Errorf("%s mtime = %v, the index's, want it not restored", path, info.ModTime())
+					}
+				}
+				if got := nlink(t, filepath.Join(job.Dir, "multi.img")); got != 1 {
+					t.Errorf("multi.img has %d links, want 1", got)
+				}
+				if c != nil {
+					if got := nlink(t, filepath.Join(job.Dir, "IMAGES", "single.img")); got < 2 {
+						t.Errorf("IMAGES/single.img has %d links, want it to share the cached chunk's inode", got)
 					}
 				}
 				if exists(t, filepath.Join(job.Dir, "_chunks")) {
 					t.Error("_chunks was left behind after restoring")
 				}
 				assertNoTmpFiles(t, job.Dir)
+			}
+		})
+	}
+}
+
+// TestDoDownload_ChunkedArtifactModes checks that files restored from a
+// chunked artifact get the canonical mode for the executable bit of the mode
+// in the index, whether they are linked to their chunk or copied.
+func TestDoDownload_ChunkedArtifactModes(t *testing.T) {
+	tree := map[string][]byte{}
+	var index []map[string]any
+	for _, f := range []struct {
+		path   string
+		mode   os.FileMode
+		chunks []string
+	}{
+		{"bin/tool", 0o750, []string{"tool"}},
+		{"lib.so", 0o600, []string{"lib"}},
+		{"multi.sh", 0o700, []string{"first ", "second"}},
+	} {
+		var infos []map[string]any
+		var offset int
+		for _, c := range f.chunks {
+			sum := sha256.Sum256([]byte(c))
+			sha := hex.EncodeToString(sum[:])
+			tree["_chunks/"+sha] = []byte(c)
+			infos = append(infos, map[string]any{"sha256": sha, "offset": offset})
+			offset += len(c)
+		}
+		index = append(index, map[string]any{"path": f.path, "mod_time": time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC), "mode": f.mode, "chunks": infos})
+	}
+	b, err := json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree["_chunks/_chunks_index.json"] = b
+	for _, cv := range cacheVariants {
+		t.Run(cv.name, func(t *testing.T) {
+			job := newTreeJob(t, tree)
+			job.Cache = cv.cache(t)
+			if err := job.DoDownload(context.Background()); err != nil {
+				t.Fatalf("DoDownload failed: %v", err)
+			}
+			for path, want := range map[string]os.FileMode{"bin/tool": 0o755, "lib.so": 0o644, "multi.sh": 0o755} {
+				info, err := os.Stat(filepath.Join(job.Dir, path))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := info.Mode().Perm(); got != want {
+					t.Errorf("%s mode = %#o, want %#o", path, got, want)
+				}
 			}
 		})
 	}

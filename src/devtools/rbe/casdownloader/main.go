@@ -63,7 +63,7 @@ var (
 
 	// Flags for download jobs
 	rootDigest       = flag.String("digest", "", `Digest of root directory proto "<digest hash>/<size bytes>".`)
-	dir              = flag.String("dir", "", "Directory to download the tree. Files already in it at paths the tree writes are replaced, unless -disable-overwrite is set; if the download fails, they are left untouched.")
+	dir              = flag.String("dir", "", "Directory to download the tree. Files already in it at paths the tree writes are replaced, unless -disable-overwrite is set; if the download fails, they are left untouched. Downloaded files, including those restored from chunked artifacts, do not keep any original modification time: a file linked to the local cache shares the cached blob's mtime, which the cache updates as it uses the blob.")
 	disableOverwrite = flag.Bool("disable-overwrite", false, "Fail the download if a file it would write is already in -dir, rather than replace it.")
 	dumpJSON         = flag.String("dump-json", "", "Dump download stats to json file.")
 	enableStreamz    = flag.Bool("enable-streamz", false, "Enable direct Streamz metrics collection via murdockd.")
@@ -362,7 +362,7 @@ func main() {
 func runMain() int {
 	flag.Var(&excludeFilters, "exclude-filters", "Regular expression of paths to be excluded from uploading.")
 	flag.Var(&includeFilters, "include-filters", "Regular expression of paths to be excluded from uploading.")
-	flag.Var(&copyFilters, "copy-filters", "Regular expression of paths, relative to -dir, that must be materialized as private copies instead of hardlinks to the local cache or to other files, so they can safely be modified in place. Repeatable. Needed even with -use-hardlink=false or no cache: files of one download with the same content and mode are hardlinked to each other regardless.")
+	flag.Var(&copyFilters, "copy-filters", "Regular expression of paths, relative to -dir, that must be materialized as private copies instead of hardlinks to the local cache or to other files, so they can safely be modified in place and their mtime does not change when other downloads use the cache. Repeatable. Needed even with -use-hardlink=false or no cache: files of one download with the same content and mode are hardlinked to each other regardless.")
 
 	flag.Set("silent_init", "true")
 	flag.Set("logtostderr", "true")

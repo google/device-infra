@@ -37,8 +37,15 @@ import (
 // to DoDownload, which may consult it more than once -- a proxy failure is
 // retried directly -- so it describes the work rather than the attempt.
 type DownloadJob struct {
-	Client   *client.Client
-	Digest   string
+	Client *client.Client
+	Digest string
+	// Dir is where the tree is downloaded. Files get the canonical modes of
+	// cache.FileMode, short of the drift Stats.PermDriftHits counts, but no
+	// particular mtime, whether or not they are restored from a chunked
+	// artifact: a file linked to the cache or to a chunk shares the blob's
+	// mtime, which the cache changes whenever the blob is used, and any other
+	// file has the time it was written. In particular, the mtime a chunks
+	// index records for a file is not restored.
 	Dir      string
 	DumpJSON string
 	Cache    cache.Cache
@@ -70,10 +77,11 @@ type DownloadJob struct {
 	// its SHA-256 while files are restored from it. A chunk that does not
 	// match fails the download with a *chunker.ChunkMismatchError and is
 	// removed from the local cache, so that the next run fetches it again;
-	// see Stats.CorruptChunks. It makes every restored byte pass through user
-	// space and SHA-256; otherwise chunks are copied unread, by the kernel
-	// where it can. A single-chunk file restored as a hard link is not read
-	// either way. Blobs the SDK may have fetched with BatchReadBlobs are
+	// see Stats.CorruptChunks. It makes every restored file a copy, and every
+	// restored byte pass through user space and SHA-256. Otherwise chunks are
+	// copied unread, by the kernel where it can, and a single-chunk file is
+	// hard linked to its chunk if its executable bit allows, which reads
+	// nothing. Blobs the SDK may have fetched with BatchReadBlobs are
 	// verified whatever this is set to.
 	VerifyRestoredChunks bool
 	// DisableOverwrite fails the download if a file it would write, other
@@ -1306,7 +1314,7 @@ func (d *DownloadJob) doDownloadInternal(ctx context.Context) error {
 					madeDirs[dir] = true
 				}
 				return s.tmpName(final)
-			}, d.VerifyRestoredChunks)
+			}, restoredFileMode, d.VerifyRestoredChunks)
 			if err != nil {
 				// On a full disk this starts a trim. The cache is closed by
 				// now, which does not stop it from doing that.
@@ -1396,6 +1404,13 @@ func (d *DownloadJob) removeChunkTrash(trashed string) {
 // restoreFilesTo is chunkerutil.RestoreFilesTo. It is a variable so that tests
 // can make the restore fail as a full disk would.
 var restoreFilesTo = chunkerutil.RestoreFilesTo
+
+// restoredFileMode is the mode of a file restored from a chunked artifact
+// whose chunks index gives it the mode m: the canonical mode of every other
+// file this package downloads, by the same executable bit.
+func restoredFileMode(m os.FileMode) os.FileMode {
+	return cache.FileMode(cache.IsExecutableMode(m))
+}
 
 // evictCorruptChunk looks at err, from restoring files from the chunk data in
 // outputs, for a chunk whose bytes did not match its SHA-256. If there is

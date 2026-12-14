@@ -101,14 +101,17 @@ var (
 )
 
 // RestoreFiles restores files to dstDir with chunks index file and chunks file in srcDir.
-// Chunks are not verified against their SHA-256; see RestoreFilesTo.
+// Each file gets the mode and mtime in its index entry, and so is a private
+// copy, except for entries of legacy indexes that have no mtime, which are
+// restored with chunker.RestoreFile. Chunks are not verified against their
+// SHA-256; see RestoreFilesTo.
 func RestoreFiles(srcDir string, dstDir string, keepChunks bool) error {
 	chunksIndexEntries, found, err := readChunksIndex(srcDir)
 	if err != nil || !found {
 		return err
 	}
 
-	if _, err := restoreEntries(srcDir, dstDir, chunksIndexEntries, nil, false); err != nil {
+	if _, err := restoreEntries(srcDir, dstDir, chunksIndexEntries, restoreOptions{}); err != nil {
 		return err
 	}
 
@@ -132,9 +135,24 @@ type Restored struct {
 }
 
 // RestoreFilesTo restores the files in the chunks index in srcDir without
-// putting them in place. Each file is restored, with its mode and mtime, to
-// tmpName(path), where path is its final path under dstDir, and the
-// (temporary, final) pairs are returned for the caller to rename into place.
+// putting them in place. Each file is restored to tmpName(path), where path is
+// its final path under dstDir, and the (temporary, final) pairs are returned
+// for the caller to rename into place.
+//
+// A restored file has the mode mode(m), where m is the mode in its index
+// entry, but not the mtime in the entry, which is ignored: a copy has the time
+// it was written, and a hard link the time its chunk has, which a cache may
+// change whenever the chunk is used. Setting the mtime would take a private
+// copy of every file, a single chunk included, for a time that callers do not
+// get for files that are not chunked either. mode must not be nil.
+//
+// A file made of a single chunk is hard linked to the chunk, rather than
+// copied, if verify is not set and the chunk file has the same owner
+// executable bit, the one CAS trees carry, as mode(m). It then shares the
+// chunk's inode, which may be shared with a cache, and must be treated as
+// read-only; see chunker.RestoreFile. Its permission bits are the chunk's,
+// which differ from mode(m) only if the chunk's did. Every other file is a
+// private copy.
 //
 // tmpName must return a path, in an existing directory or one that can be
 // created, that is not otherwise in use, since a failed call removes the
@@ -145,17 +163,20 @@ type Restored struct {
 // nothing is restored. If several entries have the same path, only the last
 // is restored and returned.
 //
-// With verify, each chunk that is copied is checked against its SHA-256 as it
-// is copied, and a chunk that does not match fails the call with a
-// *chunker.ChunkMismatchError; see chunker.RestoreFile. Without it, chunks are
-// copied unread by the kernel where it can.
-func RestoreFilesTo(srcDir, dstDir string, tmpName func(path string) string, verify bool) ([]Restored, error) {
+// With verify, every file is copied, and each chunk is checked against its
+// SHA-256 as it is copied, and a chunk that does not match fails the call with
+// a *chunker.ChunkMismatchError; see chunker.RestoreFile. Without it, chunks
+// are copied unread by the kernel where it can.
+func RestoreFilesTo(srcDir, dstDir string, tmpName func(path string) string, mode func(os.FileMode) os.FileMode, verify bool) ([]Restored, error) {
+	if mode == nil {
+		return nil, errors.New("RestoreFilesTo needs a mode function")
+	}
 	chunksIndexEntries, found, err := readChunksIndex(srcDir)
 	if err != nil || !found {
 		return nil, err
 	}
 
-	restored, err := restoreEntries(srcDir, dstDir, chunksIndexEntries, tmpName, verify)
+	restored, err := restoreEntries(srcDir, dstDir, chunksIndexEntries, restoreOptions{tmpName: tmpName, mode: mode, verify: verify})
 	if err != nil {
 		for _, r := range restored {
 			if rmErr := os.Remove(r.TmpPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
@@ -194,7 +215,7 @@ func readChunksIndex(dir string) (entries []ChunksIndex, found bool, err error) 
 
 // maxRestoreConcurrency caps the number of files restoreEntries restores in
 // parallel. File restoration is dominated by per-file metadata syscalls
-// (open, chmod, utimensat, close) rather than copy_file_range bandwidth, so
+// (open, link, chmod, close) rather than copy_file_range bandwidth, so
 // moderate concurrency overlaps syscall latency without exhausting file
 // descriptors.
 const maxRestoreConcurrency = 16
@@ -206,14 +227,28 @@ var restoreConcurrency = func() int {
 	return max(1, min(runtime.NumCPU(), maxRestoreConcurrency))
 }
 
-// restoreEntries restores each of chunksIndexEntries to tmpName(path), or to
-// path if tmpName is nil, where path is its final path under dstDir, verifying
-// the chunks it copies if verify is set. It returns the files restored so far,
-// including when it fails.
+// restoreOptions says how restoreEntries restores files.
+type restoreOptions struct {
+	// tmpName, if set, names the private path a file is restored to from its
+	// final path under dstDir. Otherwise files are restored to their final
+	// paths.
+	tmpName func(string) string
+	// mode, if set, gives the mode of a restored file from the mode in its
+	// index entry, and the mtime in the entry is ignored, as RestoreFilesTo
+	// describes. Otherwise each file gets the mode and mtime in its entry, as
+	// RestoreFiles describes.
+	mode func(os.FileMode) os.FileMode
+	// verify checks every chunk that is copied against its SHA-256.
+	verify bool
+}
+
+// restoreEntries restores each of chunksIndexEntries to opts.tmpName(path), or
+// to path if opts.tmpName is nil, where path is its final path under dstDir.
+// It returns the files restored so far, including when it fails.
 //
 // If several entries restore to the same path, only the last is restored, as
 // it was the one left in place when entries were restored one at a time.
-func restoreEntries(srcDir, dstDir string, chunksIndexEntries []ChunksIndex, tmpName func(string) string, verify bool) ([]Restored, error) {
+func restoreEntries(srcDir, dstDir string, chunksIndexEntries []ChunksIndex, opts restoreOptions) ([]Restored, error) {
 	// Check every path before restoring anything, so a bad index leaves no
 	// files behind. A path that is absolute or climbs out with ".." would
 	// otherwise be written outside dstDir.
@@ -244,8 +279,8 @@ func restoreEntries(srcDir, dstDir string, chunksIndexEntries []ChunksIndex, tmp
 			continue
 		}
 		dstPath := finalPath
-		if tmpName != nil {
-			dstPath = tmpName(finalPath)
+		if opts.tmpName != nil {
+			dstPath = opts.tmpName(finalPath)
 		}
 		targets[i] = Restored{TmpPath: dstPath, Path: finalPath}
 		order = append(order, i)
@@ -259,41 +294,62 @@ func restoreEntries(srcDir, dstDir string, chunksIndexEntries []ChunksIndex, tmp
 	chunksDir := filepath.Join(srcDir, ChunksDirName)
 	restoredMask := make([]bool, len(chunksIndexEntries))
 
+	// Every mode and time set below lands on a private copy. A hard link to
+	// the chunk would share its inode with the chunk, which casdownloader
+	// links into its shared cache, so a chmod or chtimes would rewrite the
+	// cached blob's mode for every user, or backdate its mtime so that the
+	// evictor drops it early.
+	restoreCopy := chunker.RestoreFileCopy
+	if opts.tmpName != nil {
+		// tmpName names a path nobody else reads, so the file may be written
+		// there directly rather than through another temporary file and
+		// rename.
+		restoreCopy = chunker.RestorePrivateFileCopy
+	}
+
 	restoreOne := func(i int) error {
 		chunksIndex := chunksIndexEntries[i]
 		dstPath := targets[i].TmpPath
-		if chunksIndex.ModTime.IsZero() { // for backward compatibility
+		if opts.mode == nil && chunksIndex.ModTime.IsZero() { // for backward compatibility
 			// Nothing is applied to the restored file afterwards, so it may
 			// share an inode with its chunk.
-			if err := chunker.RestoreFile(dstPath, chunksDir, chunksIndex.Chunks, verify); err != nil {
+			if err := chunker.RestoreFile(dstPath, chunksDir, chunksIndex.Chunks, opts.verify); err != nil {
 				return err
 			}
 			restoredMask[i] = true
 			return nil
 		}
-		// The mode and times below must land on a private inode. A hard link
-		// to the chunk would share it with the chunk, which casdownloader
-		// links into its shared cache, so the chmod and chtimes would rewrite
-		// the cached blob's mode for every user and backdate its mtime so the
-		// evictor drops it early.
-		restoreCopy := chunker.RestoreFileCopy
-		if tmpName != nil {
-			// tmpName names a path nobody else reads, so the file may be
-			// written there directly rather than through another temporary
-			// file and rename.
-			restoreCopy = chunker.RestorePrivateFileCopy
+
+		if opts.mode == nil {
+			if err := restoreCopy(dstPath, chunksDir, chunksIndex.Chunks, opts.verify); err != nil {
+				return err
+			}
+			restoredMask[i] = true
+			// Set the times while the file is still writable: once a
+			// read-only mode is applied, utimensat can fail on some
+			// filesystems, e.g. NFS.
+			if err := chtimes(dstPath, chunksIndex.ModTime, chunksIndex.ModTime); err != nil {
+				return fmt.Errorf("failed to set times of restored file %s: %w", dstPath, err)
+			}
+			if err := chmod(dstPath, chunksIndex.Mode); err != nil {
+				return fmt.Errorf("failed to set mode of restored file %s: %w", dstPath, err)
+			}
+			return nil
 		}
-		if err := restoreCopy(dstPath, chunksDir, chunksIndex.Chunks, verify); err != nil {
+
+		mode := opts.mode(chunksIndex.Mode)
+		if !opts.verify && len(chunksIndex.Chunks) == 1 && linkChunk(dstPath, chunksDir, chunksIndex.Chunks[0], mode) {
+			restoredMask[i] = true
+			return nil
+		}
+		if err := restoreCopy(dstPath, chunksDir, chunksIndex.Chunks, opts.verify); err != nil {
 			return err
 		}
 		restoredMask[i] = true
-		// Set the times while the file is still writable: once a read-only
-		// mode is applied, utimensat can fail on some filesystems, e.g. NFS.
-		if err := chtimes(dstPath, chunksIndex.ModTime, chunksIndex.ModTime); err != nil {
-			return fmt.Errorf("failed to set times of restored file %s: %w", dstPath, err)
-		}
-		if err := chmod(dstPath, chunksIndex.Mode); err != nil {
-			return fmt.Errorf("failed to set mode of restored file %s: %w", dstPath, err)
+		if mode != chunker.RestoredFileMode {
+			if err := chmod(dstPath, mode); err != nil {
+				return fmt.Errorf("failed to set mode of restored file %s: %w", dstPath, err)
+			}
 		}
 		return nil
 	}
@@ -342,6 +398,26 @@ func restoreEntries(srcDir, dstDir string, chunksIndexEntries []ChunksIndex, tmp
 		}
 	}
 	return restored, firstErr
+}
+
+// linkChunk makes path a hard link to chunk, a file's only chunk, and reports
+// whether it did. It does not link a chunk whose owner executable bit differs
+// from mode's, which would need a chmod that must not touch the chunk's inode,
+// a chunk file that is not a regular file, such as a symlink, which link(2)
+// would link rather than follow, or one that cannot be linked, for example
+// because it already has as many links as the filesystem allows; the caller
+// copies it instead.
+func linkChunk(path, chunksDir string, chunk chunker.ChunkInfo, mode os.FileMode) bool {
+	// chunk.SHA256 is not checked to be a SHA-256 in hex before it is joined
+	// to chunksDir. casuploader names each chunk by its SHA-256 when it writes
+	// the index, and the index is restored as it was uploaded, as are the
+	// chunk files named by it, so checking the name would only cost time.
+	info, err := os.Lstat(filepath.Join(chunksDir, chunk.SHA256))
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&0o100 != mode&0o100 {
+		// A chunk that is missing fails the copy, with the reason.
+		return false
+	}
+	return chunker.LinkChunk(path, chunksDir, chunk) == nil
 }
 
 // FindChunksIndex returns the path of ChunksIndex file in the dir.

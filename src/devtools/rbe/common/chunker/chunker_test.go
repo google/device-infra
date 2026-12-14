@@ -217,8 +217,8 @@ func TestRestoreFileCopy_SingleChunkDoesNotShareInode(t *testing.T) {
 	if os.SameFile(restoredInfo, chunkInfo) {
 		t.Error("RestoreFileCopy shares an inode with the chunk, want an independent copy")
 	}
-	if got := restoredInfo.Mode().Perm(); got != restoredFileMode {
-		t.Errorf("Restored file mode = %#o, want %#o", got, restoredFileMode)
+	if got := restoredInfo.Mode().Perm(); got != RestoredFileMode {
+		t.Errorf("Restored file mode = %#o, want %#o", got, RestoredFileMode)
 	}
 }
 
@@ -459,8 +459,8 @@ func TestChunkFile_RoundTrip(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Failed to stat restored file: %v", err)
 				}
-				if got := info.Mode().Perm(); got != restoredFileMode {
-					t.Errorf("Restored empty file mode = %#o, want %#o", got, restoredFileMode)
+				if got := info.Mode().Perm(); got != RestoredFileMode {
+					t.Errorf("Restored empty file mode = %#o, want %#o", got, RestoredFileMode)
 				}
 			}
 		})
@@ -982,4 +982,68 @@ func TestRestoreFile_SingleChunkLinkIsNotRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestLinkChunk checks that LinkChunk links a path to its chunk, creating the
+// directories above it and replacing a file already there without writing
+// through it, and that a chunk that is missing fails it and leaves nothing at
+// a path that was free.
+func TestLinkChunk(t *testing.T) {
+	tempDir := t.TempDir()
+	chunksDir := filepath.Join(tempDir, "chunks")
+	chunks := writeChunks(t, chunksDir, "only chunk")
+	chunkPath := filepath.Join(chunksDir, chunks[0].SHA256)
+	chunkInfo, err := os.Stat(chunkPath)
+	if err != nil {
+		t.Fatalf("Failed to stat chunk: %v", err)
+	}
+
+	t.Run("new path", func(t *testing.T) {
+		path := filepath.Join(tempDir, "new", "sub", "restored")
+		if err := LinkChunk(path, chunksDir, chunks[0]); err != nil {
+			t.Fatalf("LinkChunk failed: %v", err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("Failed to stat linked file: %v", err)
+		}
+		if !os.SameFile(info, chunkInfo) {
+			t.Error("LinkChunk did not hard link the path to the chunk")
+		}
+	})
+
+	t.Run("existing path", func(t *testing.T) {
+		path := filepath.Join(tempDir, "existing")
+		other := filepath.Join(tempDir, "other")
+		const oldContent = "old content"
+		if err := os.WriteFile(other, []byte(oldContent), 0644); err != nil {
+			t.Fatalf("Failed to write existing file: %v", err)
+		}
+		if err := os.Link(other, path); err != nil {
+			t.Fatalf("Failed to link existing file: %v", err)
+		}
+		if err := LinkChunk(path, chunksDir, chunks[0]); err != nil {
+			t.Fatalf("LinkChunk failed: %v", err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("Failed to stat linked file: %v", err)
+		}
+		if !os.SameFile(info, chunkInfo) {
+			t.Error("LinkChunk did not replace the existing file with a link to the chunk")
+		}
+		if got, err := os.ReadFile(other); err != nil || string(got) != oldContent {
+			t.Errorf("Other link to the replaced file = %q, %v, want it unchanged as %q", got, err, oldContent)
+		}
+	})
+
+	t.Run("missing chunk", func(t *testing.T) {
+		path := filepath.Join(tempDir, "missing", "restored")
+		if err := LinkChunk(path, chunksDir, ChunkInfo{SHA256: strings.Repeat("0", 64)}); err == nil {
+			t.Error("LinkChunk of a missing chunk succeeded, want an error")
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Lstat(%s) after LinkChunk of a missing chunk = %v, want it not to exist", path, err)
+		}
+	})
 }

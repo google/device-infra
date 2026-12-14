@@ -85,10 +85,10 @@ func writeChunkToFile(dir string, sha256 string, chunk fastcdc.Chunk) error {
 	return os.WriteFile(path, chunk.Data, 0644)
 }
 
-// restoredFileMode is the permission given to a file restored by copying. It
+// RestoredFileMode is the permission given to a file restored by copying. It
 // matches what os.Create produced under the usual 022 umask, which is what
 // this package did before restores were written to a temporary file first.
-const restoredFileMode = 0644
+const RestoredFileMode = 0644
 
 // ChunkMismatchError is the error a restore returns when the bytes it read
 // from a chunk file do not hash to the SHA-256 the chunk is named after.
@@ -177,21 +177,36 @@ func RestorePrivateFileCopy(path string, chunksDir string, chunks []ChunkInfo, v
 	return restoreFile(path, chunksDir, chunks, false, true, verify)
 }
 
+// LinkChunk makes path a hard link to the file of chunk in chunksDir, which is
+// how RestoreFile restores a file made of that single chunk, creating the
+// directories above path if needed. Whatever was at path before is replaced,
+// never modified in place.
+//
+// The restored file shares the chunk's inode, and with it the chunk's mode
+// and mtime, so it must be treated as read-only; see RestoreFile. If linking
+// fails, for example because the chunk already has as many links as the
+// filesystem allows, the error is returned and nothing is left at a path that
+// was free; callers that need the file regardless can copy it instead.
+func LinkChunk(path string, chunksDir string, chunk ChunkInfo) error {
+	// chunk.SHA256 is trusted to be the SHA-256 in hex that ChunkFile named
+	// the chunk with, as it is everywhere chunks are restored, so it is joined
+	// to chunksDir unchecked.
+	src := filepath.Join(chunksDir, chunk.SHA256)
+	err := linkFile(src, path)
+	if errors.Is(err, os.ErrNotExist) {
+		if mkdirErr := os.MkdirAll(filepath.Dir(path), 0755); mkdirErr != nil {
+			return fmt.Errorf("error creating directories: %w", mkdirErr)
+		}
+		err = linkFile(src, path)
+	}
+	return err
+}
+
 func restoreFile(path string, chunksDir string, chunks []ChunkInfo, allowLink, private, verify bool) error {
-	if allowLink && len(chunks) == 1 {
-		// Hard link the file if there is only one chunk. If linking fails,
-		// fall back to copying the data.
-		src := filepath.Join(chunksDir, chunks[0].SHA256)
-		err := linkFile(src, path)
-		if errors.Is(err, os.ErrNotExist) {
-			if mkdirErr := os.MkdirAll(filepath.Dir(path), 0755); mkdirErr != nil {
-				return fmt.Errorf("error creating directories: %w", mkdirErr)
-			}
-			err = linkFile(src, path)
-		}
-		if err == nil {
-			return nil
-		}
+	// Hard link the file if there is only one chunk. If linking fails, fall
+	// back to copying the data.
+	if allowLink && len(chunks) == 1 && LinkChunk(path, chunksDir, chunks[0]) == nil {
+		return nil
 	}
 
 	// Restore into a temporary sibling and rename it into place, so path never
@@ -203,7 +218,7 @@ func restoreFile(path string, chunksDir string, chunks []ChunkInfo, allowLink, p
 	dir, base := filepath.Dir(path), filepath.Base(path)
 	openDst := func() (*os.File, bool, error) {
 		if private {
-			f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, restoredFileMode)
+			f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, RestoredFileMode)
 			if !errors.Is(err, os.ErrExist) {
 				return f, false, err
 			}
@@ -232,7 +247,7 @@ func restoreFile(path string, chunksDir string, chunks []ChunkInfo, allowLink, p
 
 	// CreateTemp creates the file 0600, and OpenFile filters its mode through
 	// the umask. Chmod on the descriptor is not filtered through the umask.
-	if err := dst.Chmod(restoredFileMode); err != nil {
+	if err := dst.Chmod(RestoredFileMode); err != nil {
 		return fmt.Errorf("failed to set mode on %s: %w", dstName, err)
 	}
 
