@@ -181,7 +181,8 @@ export declare interface DeviceSummary {
   readonly hasDeviceError?: boolean;
 
   // The columns of the ATS legacy host page's device list that no field above
-  // covers. As there, each is the last value of a supported dimension.
+  // covers. As there, each but the last check-in time is the last value of a
+  // supported dimension.
 
   /** Run target: the product_board dimension, e.g. "panther". */
   readonly runTarget?: string;
@@ -194,6 +195,11 @@ export declare interface DeviceSummary {
    * does not report a valid battery level.
    */
   readonly batteryLevel?: number | null;
+  /**
+   * Last check-in time, in RFC 3339 format: when the lab last reported the
+   * device. Absent if the server does not report it.
+   */
+  readonly lastCheckInTime?: string;
 }
 
 /**

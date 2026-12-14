@@ -343,8 +343,8 @@ message DeviceSummary {
   bool has_device_error = 11;
 
   // The fields below are the columns of the ATS legacy host page's device list
-  // that no field above covers. As there, each is the last value of a supported
-  // dimension.
+  // that no field above covers. As there, each but the last check-in time is
+  // the last value of a supported dimension.
 
   // Run target: the product_board dimension, e.g. "panther".
   string run_target = 12;
@@ -355,6 +355,10 @@ message DeviceSummary {
   // Battery level percentage: the battery_level dimension. Unset if the device
   // does not report a valid battery level.
   optional int32 battery_level = 15;
+  // Last check-in time: when the lab last reported the device
+  // (DeviceCondition.last_update_from_lab_time). Unset if the server does not
+  // report it.
+  google.protobuf.Timestamp last_check_in_time = 16;
 }
 
 // How many of a host's devices are in each health category, for the Device

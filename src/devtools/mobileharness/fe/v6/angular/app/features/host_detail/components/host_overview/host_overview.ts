@@ -409,11 +409,13 @@ export class HostOverviewPage {
     'expand',
     'id',
     // ATS adds the ATS legacy host page's device columns at their places there:
-    // the run target after the ID, and the build, SDK and battery at the end.
+    // the run target after the ID, the last check-in after the status, and the
+    // build, SDK and battery at the end.
     ...(this.isAts ? ['runTarget'] : []),
     'health',
     'type',
     'status',
+    ...(this.isAts ? ['lastCheckIn'] : []),
     'label',
     'requiredDims',
     'model',
