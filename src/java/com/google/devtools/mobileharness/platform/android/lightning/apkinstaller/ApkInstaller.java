@@ -386,7 +386,7 @@ public class ApkInstaller {
   @CanIgnoreReturnValue
   public String installApk(Device device, ApkInstallArgs installArgs, @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
-    return installApk(device.info(), installArgs, log);
+    return installApk(device.info(), device.getDeviceId(), installArgs, log);
   }
 
   /**
@@ -404,11 +404,14 @@ public class ApkInstaller {
   @CanIgnoreReturnValue
   public String installApk(DeviceInfo deviceInfo, ApkInstallArgs installArgs)
       throws MobileHarnessException, InterruptedException {
-    return installApk(deviceInfo, installArgs, /* log= */ null);
+    return installApk(deviceInfo, deviceInfo.deviceId().controlId(), installArgs, /* log= */ null);
   }
 
   private String installApk(
-      DeviceInfo deviceInfo, ApkInstallArgs installArgs, @Nullable LogCollector<?> log)
+      DeviceInfo deviceInfo,
+      String deviceId,
+      ApkInstallArgs installArgs,
+      @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
     String firstApkFile = installArgs.apkPaths().get(0);
     boolean clearAppData = installArgs.clearAppData().orElse(false);
@@ -416,7 +419,10 @@ public class ApkInstaller {
     boolean skipIfCached = installArgs.skipIfCached().orElse(true);
     boolean skipIfVersionMatch = installArgs.skipIfVersionMatch().orElse(false);
 
-    String deviceId = deviceInfo.deviceId().controlId();
+    // Some Device subclasses (e.g., AndroidDesktopExecutorDevice) override getDeviceId() per test
+    // without updating DeviceInfo; skip DeviceInfo.properties()/dimensions() state when deviceId
+    // differs from controlId.
+    boolean isControlDeviceId = deviceInfo.deviceId().controlId().equals(deviceId);
     int deviceSdkVersion = systemSettingUtil.getDeviceSdkVersion(deviceId);
     String userId =
         installArgs.userId().isPresent() ? installArgs.userId().get() : getCurrentUser(deviceId);
@@ -430,7 +436,7 @@ public class ApkInstaller {
       logger.atInfo().log("Md5 for apk %s is: %s", firstApkFile, apkMd5);
       if (skipIfCached
           && checkApkInstalledByMd5(
-              deviceInfo, deviceSdkVersion, apkMd5, apkName, packageName, userId, log)) {
+              deviceInfo, deviceId, deviceSdkVersion, apkMd5, apkName, packageName, userId, log)) {
         return packageName;
       }
     }
@@ -476,7 +482,7 @@ public class ApkInstaller {
     boolean isGms = packageName.equals(PackageConstants.PACKAGE_NAME_GMS);
     if (isGms) {
       String apkVersionName = aapt.getApkVersionName(firstApkFile);
-      if (!installArgs.skipGmsCompatCheck().orElse(false)) {
+      if (!installArgs.skipGmsCompatCheck().orElse(false) && isControlDeviceId) {
         checkGmsCompatibility(
             deviceInfo, deviceSdkVersion, firstApkFile, apkVersionCode, apkVersionName, log);
       } else {
@@ -533,7 +539,7 @@ public class ApkInstaller {
       SharedLogUtil.logMsg(
           logger, log, "Successfully installed package %s on device %s", packageName, deviceId);
     } finally {
-      if (Flags.cacheInstalledApks.get()) {
+      if (Flags.cacheInstalledApks.get() && isControlDeviceId) {
         String propertyName =
             String.format(DEVICE_PROP_INSTALLED_APK_KEY_TEMPLATE, userId) + packageName;
         if (success && apkMd5 != null) {
@@ -551,7 +557,7 @@ public class ApkInstaller {
       sleeper.sleep(installArgs.sleepAfterInstall().get());
     }
 
-    if (isGms) {
+    if (isGms && isControlDeviceId) {
       // Update Dimension "gms_version" after installation (b/30948987)
       updateGmsDimension(deviceInfo, log);
     }
@@ -606,7 +612,7 @@ public class ApkInstaller {
       Device device, ApkInstallArgs installArgs, @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
     return installApk(
-        device.info(), installArgs.withSkipIfCached(true).withSkipIfVersionMatch(false), log);
+        device, installArgs.withSkipIfCached(true).withSkipIfVersionMatch(false), log);
   }
 
   /**
@@ -627,6 +633,7 @@ public class ApkInstaller {
       throws MobileHarnessException, InterruptedException {
     return installApk(
         deviceInfo,
+        deviceInfo.deviceId().controlId(),
         installArgs.withSkipIfCached(true).withSkipIfVersionMatch(false),
         /* log= */ null);
   }
@@ -675,7 +682,7 @@ public class ApkInstaller {
   public void uninstallApk(
       Device device, String packageName, boolean logFailures, @Nullable LogCollector<?> log)
       throws InterruptedException {
-    uninstallApk(device.info(), packageName, logFailures, log);
+    uninstallApk(device.info(), device.getDeviceId(), packageName, logFailures, log);
   }
 
   /**
@@ -691,17 +698,21 @@ public class ApkInstaller {
    */
   public void uninstallApk(DeviceInfo deviceInfo, String packageName, boolean logFailures)
       throws InterruptedException {
-    uninstallApk(deviceInfo, packageName, logFailures, /* log= */ null);
+    uninstallApk(
+        deviceInfo, deviceInfo.deviceId().controlId(), packageName, logFailures, /* log= */ null);
   }
 
   private void uninstallApk(
-      DeviceInfo deviceInfo, String packageName, boolean logFailures, @Nullable LogCollector<?> log)
+      DeviceInfo deviceInfo,
+      String deviceId,
+      String packageName,
+      boolean logFailures,
+      @Nullable LogCollector<?> log)
       throws InterruptedException {
-    String deviceId = deviceInfo.deviceId().controlId();
     try {
       int deviceSdkVersion = systemSettingUtil.getDeviceSdkVersion(deviceId);
       String userId = getCurrentUser(deviceId);
-      uninstallApk(deviceInfo, userId, deviceSdkVersion, packageName, logFailures, log);
+      uninstallApk(deviceInfo, deviceId, userId, deviceSdkVersion, packageName, logFailures, log);
     } catch (MobileHarnessException e) {
       if (logFailures) {
         SharedLogUtil.logMsg(
@@ -731,10 +742,10 @@ public class ApkInstaller {
       @Nullable LogCollector<?> log)
       throws InterruptedException {
     DeviceInfo deviceInfo = device.info();
-    String deviceId = deviceInfo.deviceId().controlId();
+    String deviceId = device.getDeviceId();
     try {
       int deviceSdkVersion = systemSettingUtil.getDeviceSdkVersion(deviceId);
-      uninstallApk(deviceInfo, userId, deviceSdkVersion, packageName, logFailures, log);
+      uninstallApk(deviceInfo, deviceId, userId, deviceSdkVersion, packageName, logFailures, log);
     } catch (MobileHarnessException e) {
       if (logFailures) {
         SharedLogUtil.logMsg(
@@ -751,6 +762,7 @@ public class ApkInstaller {
    * package will always be cleaned, so force to reinstall the APK in future tests.
    *
    * @param deviceInfo the device info of the Android device
+   * @param deviceId the device ID to run ADB commands against
    * @param userId the user id to uninstall APK
    * @param deviceSdkVersion the target device sdk version
    * @param packageName the package of the APK to uninstall
@@ -759,13 +771,14 @@ public class ApkInstaller {
    */
   private void uninstallApk(
       DeviceInfo deviceInfo,
+      String deviceId,
       String userId,
       int deviceSdkVersion,
       String packageName,
       boolean logFailures,
       @Nullable LogCollector<?> log)
       throws InterruptedException {
-    String deviceId = deviceInfo.deviceId().controlId();
+    boolean isControlDeviceId = deviceInfo.deviceId().controlId().equals(deviceId);
     try {
       SharedLogUtil.logMsg(logger, log, "Start to uninstall: %s for user: %s", packageName, userId);
       androidPackageManagerUtil.uninstallApk(
@@ -773,7 +786,7 @@ public class ApkInstaller {
       SharedLogUtil.logMsg(
           logger, log, "Successfully uninstalled: %s for user: %s", packageName, userId);
 
-      if (packageName.equals(PackageConstants.PACKAGE_NAME_GMS)) {
+      if (packageName.equals(PackageConstants.PACKAGE_NAME_GMS) && isControlDeviceId) {
         updateGmsDimension(deviceInfo, log);
       }
     } catch (MobileHarnessException e) {
@@ -791,7 +804,7 @@ public class ApkInstaller {
         SharedLogUtil.logMsg(logger, log, "Skip uninstalling %s", packageName);
       }
     } finally {
-      if (Flags.cacheInstalledApks.get()) {
+      if (Flags.cacheInstalledApks.get() && isControlDeviceId) {
         SharedLogUtil.logMsg(
             logger, log, "Clear device property for cached installed apk: %s", packageName);
         deviceInfo
@@ -816,6 +829,7 @@ public class ApkInstaller {
   /** Checks whether the exact same apk has been installed before or not by comparing MD5s. */
   private boolean checkApkInstalledByMd5(
       DeviceInfo deviceInfo,
+      String deviceId,
       int sdkVersion,
       String apkMd5,
       String apkName,
@@ -824,11 +838,11 @@ public class ApkInstaller {
       @Nullable LogCollector<?> log)
       throws InterruptedException {
     // Tries to get md5 from device property, if failed, calculates it from the installed apk file.
-    String deviceId = deviceInfo.deviceId().controlId();
+    boolean isControlDeviceId = deviceInfo.deviceId().controlId().equals(deviceId);
     String installedApkMd5 = null;
     String propertyName =
         String.format(DEVICE_PROP_INSTALLED_APK_KEY_TEMPLATE, userId) + packageName;
-    if (Flags.cacheInstalledApks.get()) {
+    if (Flags.cacheInstalledApks.get() && isControlDeviceId) {
       installedApkMd5 = deviceInfo.properties().get(propertyName).orElse(null);
       SharedLogUtil.logMsg(
           logger,
@@ -863,6 +877,7 @@ public class ApkInstaller {
     // Skips installation if MD5s match.
     if (apkMd5.equals(installedApkMd5)) {
       if (Flags.cacheInstalledApks.get()
+          && isControlDeviceId
           && Strings.isNullOrEmpty(deviceInfo.properties().get(propertyName).orElse(null))) {
         deviceInfo.properties().put(propertyName, apkMd5);
       }

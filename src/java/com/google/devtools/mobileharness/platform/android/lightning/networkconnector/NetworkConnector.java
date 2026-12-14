@@ -117,7 +117,7 @@ public class NetworkConnector {
       WifiConnectArgs connectArgs,
       @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
-    String deviceId = deviceInfo.deviceId().controlId();
+    String deviceId = device != null ? device.getDeviceId() : deviceInfo.deviceId().controlId();
     if (Flags.disableWifiUtilFunc.getNonNull()) {
       SharedLogUtil.logMsg(
           logger,

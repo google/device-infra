@@ -58,6 +58,7 @@ public final class NetworkConnectorTest {
   @Rule public final SetFlags flags = new SetFlags();
 
   private static final String DEVICE_ID = "363005dc750400ec";
+  private static final String OVERRIDDEN_DEVICE_ID = "127.0.0.1:5555";
   private static final String PATH_TO_WIFI_UTIL_APK = "/path/to/wifiutil.apk";
   private static final int DEFAULT_SDK_VERSION = 28;
 
@@ -476,5 +477,52 @@ public final class NetworkConnectorTest {
 
     verifyNoInteractions(wifiUtil, apkInstaller);
     verify(connectivityUtil, never()).connectToWifi(any(), any());
+  }
+
+  @Test
+  public void connectToWifi_whenDeviceIdDiffersFromControlId_usesDeviceId() throws Exception {
+    when(device.getDeviceId()).thenReturn(OVERRIDDEN_DEVICE_ID);
+    when(systemSettingUtil.getDeviceSdkVersion(OVERRIDDEN_DEVICE_ID))
+        .thenReturn(DEFAULT_SDK_VERSION);
+    when(connectivityUtil.getNetworkSsid(OVERRIDDEN_DEVICE_ID, DEFAULT_SDK_VERSION)).thenReturn("");
+    when(wifiUtil.getWifiUtilApkPath()).thenReturn(PATH_TO_WIFI_UTIL_APK);
+    ConnectToWifiArgs wifiArgs =
+        ConnectToWifiArgs.builder()
+            .setSerial(OVERRIDDEN_DEVICE_ID)
+            .setSdkVersion(DEFAULT_SDK_VERSION)
+            .setWifiSsid("ssid")
+            .setWifiPsk("psk")
+            .setScanSsid(false)
+            .setWaitTimeout(Duration.ofMinutes(1))
+            .build();
+    when(connectivityUtil.connectToWifi(wifiArgs, testLog)).thenReturn(true);
+
+    assertThat(
+            networkConnector.connectToWifi(
+                device,
+                WifiConnectArgs.builder()
+                    .setWifiSsid("ssid")
+                    .setWifiPsk("psk")
+                    .setLogFailuresOnly(false)
+                    .setWaitTimeout(Duration.ofMinutes(1))
+                    .build(),
+                testLog))
+        .isTrue();
+
+    verify(systemSettingUtil, never()).getDeviceSdkVersion(DEVICE_ID);
+    verify(connectivityUtil, never()).getNetworkSsid(DEVICE_ID, DEFAULT_SDK_VERSION);
+    InOrder order = inOrder(connectivityUtil, wifiUtil, apkInstaller);
+    order.verify(connectivityUtil).getNetworkSsid(OVERRIDDEN_DEVICE_ID, DEFAULT_SDK_VERSION);
+    order.verify(wifiUtil).getWifiUtilApkPath();
+    order
+        .verify(apkInstaller)
+        .installApkIfNotExist(
+            device,
+            ApkInstallArgs.builder()
+                .addApkPaths(PATH_TO_WIFI_UTIL_APK)
+                .setGrantPermissions(true)
+                .build(),
+            testLog);
+    order.verify(connectivityUtil).connectToWifi(wifiArgs, testLog);
   }
 }
