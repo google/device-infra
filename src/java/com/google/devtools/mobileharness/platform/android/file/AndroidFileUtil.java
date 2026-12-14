@@ -19,6 +19,7 @@ package com.google.devtools.mobileharness.platform.android.file;
 import static java.util.stream.Collectors.toCollection;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.CharMatcher;
 import com.google.common.base.Joiner;
 import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableList;
@@ -44,7 +45,6 @@ import java.io.StringReader;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -118,6 +118,14 @@ public class AndroidFileUtil {
           "^(?<fileOrDirAttr>[\\s\\S]{10})[\\s\\S]*\\d{2}:\\d{2}\\s+(?<fileOrDirName>[\\s\\S]*)");
 
   private static final Pattern MD5_OUTPUT_PATTERN = Pattern.compile("^([0-9a-fA-F]{32}) .*");
+  private static final Splitter GLOB_SPLITTER = Splitter.on('*');
+  private static final Splitter COMMA_SPLITTER = Splitter.on(',');
+  private static final CharMatcher SAFE_BRACE_GLOB_ALT_CHAR =
+      CharMatcher.inRange('a', 'z')
+          .or(CharMatcher.inRange('A', 'Z'))
+          .or(CharMatcher.inRange('0', '9'))
+          .or(CharMatcher.anyOf("_.*-"));
+  private static final CharMatcher QUOTED_SHELL_EXPANSION_CHAR = CharMatcher.anyOf("{}?[$~");
 
   /** ADB shell command to make the file executable. */
   @VisibleForTesting static final String ADB_SHELL_MAKE_FILE_EXECUTABLE = "chmod 777 %s";
@@ -223,7 +231,7 @@ public class AndroidFileUtil {
   public String catFile(String serial, String filePath)
       throws MobileHarnessException, InterruptedException {
     try {
-      return adb.runShell(serial, "cat " + filePath);
+      return adb.runShell(serial, "cat " + escapePath(filePath));
     } catch (MobileHarnessException e) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_FILE_UTIL_CAT_FILE_EXE_ERROR, e.getMessage(), e);
@@ -247,9 +255,18 @@ public class AndroidFileUtil {
    */
   public Map<String, String> getSharedPrefs(String serial, String packageName, String fileName)
       throws MobileHarnessException, InterruptedException {
+    if (packageName.isEmpty() || packageName.startsWith("-")) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_FILE_UTIL_ILLEGAL_ARGUMENT,
+          String.format(
+              "Invalid package name [%s]: must be non-empty and not start with '-'", packageName));
+    }
     String cmd =
         String.format(
-            "run-as %s cat /data/data/%s/shared_prefs/%s", packageName, packageName, fileName);
+            "run-as %s cat %s",
+            ShellUtils.shellEscape(packageName),
+            ShellUtils.shellEscape(
+                String.format("/data/data/%s/shared_prefs/%s", packageName, fileName)));
     String output = "";
     try {
       output = adb.runShell(serial, cmd);
@@ -382,7 +399,7 @@ public class AndroidFileUtil {
       output =
           adb.runShell(
               serial,
-              "ls -l " + targetParentDirPath,
+              "ls -l " + escapePath(targetParentDirPath),
               DEFAULT_LS_COMMAND_TIMEOUT,
               LineCallback.does(line -> listFilesOutput.append(line).append("\n")));
     } catch (MobileHarnessException e) {
@@ -519,8 +536,9 @@ public class AndroidFileUtil {
       invalidStorageInfoErrorId = AndroidErrorId.ANDROID_FILE_UTIL_INVALID_DISK_INFO;
       runCommand =
           "df "
-              + getExternalStoragePath(
-                  serial, androidSystemSettingUtil.getDeviceSdkVersion(serial));
+              + escapePath(
+                  getExternalStoragePath(
+                      serial, androidSystemSettingUtil.getDeviceSdkVersion(serial)));
       externalOrInternal = "EXTERNAL";
     } else {
       getStorageInfoErrorId = AndroidErrorId.ANDROID_FILE_UTIL_GET_INTERNAL_STORAGE_INFO_ERROR;
@@ -618,7 +636,11 @@ public class AndroidFileUtil {
   }
 
   /**
-   * Checks whether the given file/dir exits on the device.
+   * Checks whether the given file/dir exists on the device.
+   *
+   * <p>{@code *} wildcards (and a single flat brace group in a {@code *} pattern such as {@code
+   * {a*,b*}} or {@code {a,b}*}) in {@code fileOrDirPath} are expanded by the device shell; all
+   * other shell metacharacters are escaped.
    *
    * @return true only if the file/dir exists
    */
@@ -671,10 +693,15 @@ public class AndroidFileUtil {
    *
    * <p>The result will have different kinds of results on the different systems/API level.
    *
+   * <p>{@code *} wildcards (and a single flat brace group in a {@code *} pattern such as {@code
+   * {a*,b*}} or {@code {a,b}*}) in {@code fileOrDirPath} are expanded by the device shell; all
+   * other shell metacharacters are escaped.
+   *
    * @param serial serial number of the device
    * @param fileOrDirPath path of the file or directory to be listed
    * @param showDetails whether using a long listing format.
-   * @param extraArgs extra arguments to "ls" command
+   * @param extraArgs extra arguments to "ls" command; each non-null, non-empty element is
+   *     shell-escaped as a single literal argument (do not pack multiple flags into one string)
    */
   public String listFiles(
       String serial, String fileOrDirPath, boolean showDetails, String... extraArgs)
@@ -682,8 +709,12 @@ public class AndroidFileUtil {
     List<String> cmd = new ArrayList<>();
     cmd.add(ADB_SHELL_LIST_FILES);
     cmd.add(showDetails ? "-l" : null);
-    Collections.addAll(cmd, extraArgs);
-    cmd.add(fileOrDirPath);
+    for (String extraArg : extraArgs) {
+      if (extraArg != null && !extraArg.isEmpty()) {
+        cmd.add(ShellUtils.shellEscape(extraArg));
+      }
+    }
+    cmd.add(escapeGlobPattern(fileOrDirPath, /* warnOnNonAsteriskExpansion= */ true));
     try {
       return adb.runShellWithRetry(serial, Joiner.on(' ').skipNulls().join(cmd));
     } catch (MobileHarnessException e) {
@@ -732,7 +763,7 @@ public class AndroidFileUtil {
       throws MobileHarnessException, InterruptedException {
     String info = "";
     Exception exception = null;
-    String escapedDirectory = ShellUtils.shellEscape(dirPathOnDevice);
+    String escapedDirectory = escapePath(dirPathOnDevice);
     try {
       info =
           adb.runShellWithRetry(
@@ -781,7 +812,7 @@ public class AndroidFileUtil {
       throws MobileHarnessException, InterruptedException {
     try {
       return adb.runShellWithRetry(
-          serial, String.format(ADB_SHELL_MAKE_FILE_EXECUTABLE, binFilePath));
+          serial, String.format(ADB_SHELL_MAKE_FILE_EXECUTABLE, escapePath(binFilePath)));
     } catch (MobileHarnessException e) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_FILE_UTIL_MAKE_FILE_EXECUTABLE_ERROR, e.getMessage(), e);
@@ -809,7 +840,8 @@ public class AndroidFileUtil {
     try {
       return adb.runShellWithRetry(
           serial,
-          String.format(ADB_SHELL_MAKE_FILE_EXECUTABLE_READABLE_NON_WRITEABLE, binFilePath));
+          String.format(
+              ADB_SHELL_MAKE_FILE_EXECUTABLE_READABLE_NON_WRITEABLE, escapePath(binFilePath)));
     } catch (MobileHarnessException e) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_FILE_MAKE_EXECUTABLE_READABLE_NOT_WRITEABLE_ERROR,
@@ -841,7 +873,7 @@ public class AndroidFileUtil {
   public String md5(String serial, String path)
       throws MobileHarnessException, InterruptedException {
     String output;
-    String shellCmd = String.format("%s %s", ADB_SHELL_MD5SUM, path);
+    String shellCmd = String.format("%s %s", ADB_SHELL_MD5SUM, escapePath(path));
     try {
       output = adb.runShellWithRetry(serial, shellCmd).trim();
     } catch (MobileHarnessException e) {
@@ -1069,6 +1101,10 @@ public class AndroidFileUtil {
   /**
    * Deletes files or directories by name pattern in device.
    *
+   * <p>{@code *} wildcards (and a single flat brace group in a {@code *} pattern such as {@code
+   * {a*,b*}} or {@code {a,b}*}) in {@code fileOrDirPathPattern} are expanded by the device shell;
+   * all other shell metacharacters are escaped.
+   *
    * @param serial serial number of the device
    * @param fileOrDirPathPattern path pattern of the files or directories to be deleted
    */
@@ -1080,6 +1116,10 @@ public class AndroidFileUtil {
   /**
    * Deletes files or directories by name pattern in device.
    *
+   * <p>{@code *} wildcards (and a single flat brace group in a {@code *} pattern such as {@code
+   * {a*,b*}} or {@code {a,b}*}) in {@code fileOrDirPathPattern} are expanded by the device shell;
+   * all other shell metacharacters are escaped.
+   *
    * @param serial serial number of the device
    * @param fileOrDirPathPattern path pattern of the files or directories to be deleted
    * @param timeout max execution time of each attempt
@@ -1089,14 +1129,10 @@ public class AndroidFileUtil {
     String output = null;
     Exception exception = null;
 
-    if (fileOrDirPathPattern.indexOf('*') >= 0 && fileOrDirPathPattern.indexOf('(') == -1) {
-      logger.atWarning().log(
-          "Skip to use shell escape %s , because disable globbing.", fileOrDirPathPattern);
-    } else {
-      fileOrDirPathPattern = ShellUtils.shellEscape(fileOrDirPathPattern);
-    }
-
-    String command = String.format(ADB_SHELL_TEMPLATE_REMOVE_FILES_PATTERN, fileOrDirPathPattern);
+    String command =
+        String.format(
+            ADB_SHELL_TEMPLATE_REMOVE_FILES_PATTERN,
+            escapeGlobPattern(fileOrDirPathPattern, /* warnOnNonAsteriskExpansion= */ false));
     try {
       output = adb.runShellWithRetry(serial, command, timeout).trim();
     } catch (MobileHarnessException e) {
@@ -1136,7 +1172,12 @@ public class AndroidFileUtil {
     try {
       info =
           adb.runShellWithRetry(
-                  serial, ADB_SHELL_RENAME_FILES + " " + srcFileOrDirPath + " " + desFileOrDirPath)
+                  serial,
+                  ADB_SHELL_RENAME_FILES
+                      + " "
+                      + escapePath(srcFileOrDirPath)
+                      + " "
+                      + escapePath(desFileOrDirPath))
               .trim();
     } catch (MobileHarnessException e) {
       exception = e;
@@ -1161,7 +1202,10 @@ public class AndroidFileUtil {
       throws MobileHarnessException, InterruptedException {
     String info = "";
     String command =
-        String.format(ADB_SHELL_TEMPLATE_CREATE_SYMLINK, srcFileOrDirPath, desFileOrDirPath);
+        String.format(
+            ADB_SHELL_TEMPLATE_CREATE_SYMLINK,
+            escapePath(srcFileOrDirPath),
+            escapePath(desFileOrDirPath));
 
     try {
       info = adb.runShellWithRetry(serial, command).trim();
@@ -1245,7 +1289,7 @@ public class AndroidFileUtil {
     String targetParentDirPath = targetDirName.equals("/") ? "/" : targetDirName + "/";
     String targetBasename = PathUtil.basename(targetPath);
     String output;
-    String followSymlinkCmd = "ls -l -L " + targetParentDirPath;
+    String followSymlinkCmd = "ls -l -L " + escapePath(targetParentDirPath);
     StringBuilder lsFollowSymlinkOutput = new StringBuilder();
     // Dereference symbolic link to show information for the linked file/dir
     try {
@@ -1317,7 +1361,99 @@ public class AndroidFileUtil {
   @CanIgnoreReturnValue
   public String setFileSecurityContext(String serial, String filePath, String securityContext)
       throws MobileHarnessException, InterruptedException {
-    String command = String.format("chcon -R %s %s", securityContext, filePath);
+    if (securityContext.isEmpty() || securityContext.startsWith("-")) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_FILE_UTIL_ILLEGAL_ARGUMENT,
+          String.format(
+              "Invalid SELinux security context [%s]: must be non-empty and not start with '-'",
+              securityContext));
+    }
+    String command =
+        String.format(
+            "chcon -R %s %s", ShellUtils.shellEscape(securityContext), escapePath(filePath));
     return adb.runShellWithRetry(serial, command);
+  }
+
+  private static String escapePath(String path) {
+    return ShellUtils.shellEscape(path.startsWith("-") ? "./" + path : path);
+  }
+
+  /**
+   * Shell-escapes {@code pattern} while leaving {@code *} unquoted so filename globbing continues
+   * to work without unescaped shell metacharacters. Relative patterns starting with {@code -} are
+   * prefixed with {@code ./} so target commands do not parse them as options.
+   *
+   * <p>For backwards compatibility with pre-built lab plugins that pass wildcard brace patterns
+   * (such as {@code /dir/{a*,b*}} or {@code /dir/{a,b}*}), a single flat brace group inside a
+   * {@code *} pattern whose comma-separated alternatives consist only of {@code [A-Za-z0-9_.*-]},
+   * do not start with {@code -}, and are not {@code .} or contain {@code ..} is also kept unquoted
+   * while escaping the surrounding segments.
+   */
+  private static String escapeGlobPattern(String pattern, boolean warnOnNonAsteriskExpansion) {
+    String safePattern = pattern.startsWith("-") ? "./" + pattern : pattern;
+    boolean hasAsterisk = safePattern.indexOf('*') >= 0;
+    int openBrace = safePattern.indexOf('{');
+    int closeBrace = safePattern.indexOf('}');
+    if (hasAsterisk
+        && openBrace >= 0
+        && closeBrace > openBrace
+        && openBrace == safePattern.lastIndexOf('{')
+        && closeBrace == safePattern.lastIndexOf('}')
+        && isSafeBraceGlobContent(safePattern.substring(openBrace + 1, closeBrace))) {
+      String prefix = safePattern.substring(0, openBrace);
+      String braceGroup = safePattern.substring(openBrace, closeBrace + 1);
+      String suffix = safePattern.substring(closeBrace + 1);
+      if (QUOTED_SHELL_EXPANSION_CHAR.matchesAnyOf(prefix)
+          || QUOTED_SHELL_EXPANSION_CHAR.matchesAnyOf(suffix)) {
+        logger.atWarning().log(
+            "Quoted non-'*' shell expansion characters in pattern [%s]; only '*' and a single flat"
+                + " wildcard brace group are expanded.",
+            pattern);
+      }
+      return (prefix.isEmpty() ? "" : escapeAsteriskGlob(prefix))
+          + braceGroup
+          + (suffix.isEmpty() ? "" : escapeAsteriskGlob(suffix));
+    }
+    if ((hasAsterisk || warnOnNonAsteriskExpansion)
+        && QUOTED_SHELL_EXPANSION_CHAR.matchesAnyOf(safePattern)) {
+      logger.atWarning().log(
+          "Quoted non-'*' shell expansion characters in pattern [%s]; only '*' and a single flat"
+              + " wildcard brace group are expanded.",
+          pattern);
+    }
+    return escapeAsteriskGlob(safePattern);
+  }
+
+  private static boolean isSafeBraceGlobContent(String content) {
+    int altCount = 0;
+    for (String alt : COMMA_SPLITTER.split(content)) {
+      if (alt.isEmpty()
+          || alt.startsWith("-")
+          || alt.equals(".")
+          || alt.contains("..")
+          || !SAFE_BRACE_GLOB_ALT_CHAR.matchesAllOf(alt)) {
+        return false;
+      }
+      altCount++;
+    }
+    return altCount >= 2;
+  }
+
+  private static String escapeAsteriskGlob(String pattern) {
+    if (pattern.indexOf('*') == -1) {
+      return ShellUtils.shellEscape(pattern);
+    }
+    StringBuilder escaped = new StringBuilder();
+    boolean first = true;
+    for (String segment : GLOB_SPLITTER.split(pattern)) {
+      if (!first) {
+        escaped.append('*');
+      }
+      first = false;
+      if (!segment.isEmpty()) {
+        escaped.append(ShellUtils.shellEscape(segment));
+      }
+    }
+    return escaped.toString();
   }
 }
