@@ -81,7 +81,6 @@ java_library(
         "//src/java/com/google/wireless/qa/mobileharness/shared/api/driver:tradefed_test",
         "//src/java/com/google/wireless/qa/mobileharness/shared/api/module:tradefed_test_module",
         "//src/java/com/google/wireless/qa/mobileharness/shared/api/validator/env:android_aflags_decorator_env_validator",
-        "//src/java/com/google/wireless/qa/mobileharness/shared/api/validator/env:android_device_settings_decorator_env_validator",
         "//src/java/com/google/wireless/qa/mobileharness/shared/api/validator/env:android_switch_user_decorator_env_validator",
     ],
 )
