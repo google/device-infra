@@ -187,7 +187,7 @@ public class AndroidAccountManager {
       boolean forceInstallSigned,
       @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
-    String deviceId = deviceInfo.deviceId().controlId();
+    String deviceId = resolveDeviceId(deviceInfo, device);
     String email = accountArgs.accountSetting().email();
     int maxAttempts = accountArgs.maxAttempts().orElse(DEFAULT_ADD_ACCOUNT_ATTEMPTS);
     boolean ignoreLoginError = accountArgs.ignoreLoginError().orElse(false);
@@ -273,7 +273,7 @@ public class AndroidAccountManager {
       @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
     DeviceInfo deviceInfo = device.info();
-    String deviceId = deviceInfo.deviceId().controlId();
+    String deviceId = device.getDeviceId();
     prepareAddAndroidAccount(deviceInfo, device, forceInstallSignedVersion, log);
     SharedLogUtil.logMsg(
         logger, log, "Successfully prepared device %s before removing Google account.", deviceId);
@@ -360,7 +360,7 @@ public class AndroidAccountManager {
       boolean forceInstallSigned,
       @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
-    String deviceId = deviceInfo.deviceId().controlId();
+    String deviceId = resolveDeviceId(deviceInfo, device);
     // Makes sure the supporting apk files is installed.
     boolean installSignedVersion = installSignedVersion(deviceId, forceInstallSigned, log);
 
@@ -372,8 +372,10 @@ public class AndroidAccountManager {
           deviceId);
     }
 
-    installApkHelper(deviceInfo, device, ApkType.ACCOUNT_MANAGER, installSignedVersion, log);
-    installApkHelper(deviceInfo, device, ApkType.AUTH_TEST_SUPPORT, installSignedVersion, log);
+    installApkHelper(
+        deviceInfo, device, deviceId, ApkType.ACCOUNT_MANAGER, installSignedVersion, log);
+    installApkHelper(
+        deviceInfo, device, deviceId, ApkType.AUTH_TEST_SUPPORT, installSignedVersion, log);
   }
 
   // Determine whether to install signed version by detecting production build.
@@ -399,11 +401,11 @@ public class AndroidAccountManager {
   private void installApkHelper(
       DeviceInfo deviceInfo,
       @Nullable Device device,
+      String deviceId,
       ApkType apkType,
       boolean installSignedVersion,
       @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
-    String deviceId = deviceInfo.deviceId().controlId();
     try {
       ApkInstallArgs installArgs =
           ApkInstallArgs.builder().addApkPaths(getApkPath(apkType, installSignedVersion)).build();
@@ -432,6 +434,12 @@ public class AndroidAccountManager {
       }
       throw new MobileHarnessException(errorId, e.getMessage(), e);
     }
+  }
+
+  private static String resolveDeviceId(DeviceInfo deviceInfo, @Nullable Device device) {
+    // Some Device subclasses (e.g., AndroidDesktopExecutorDevice) override getDeviceId() per test
+    // without updating DeviceInfo.
+    return device != null ? device.getDeviceId() : deviceInfo.deviceId().controlId();
   }
 
   private static String resolveDeviceType(DeviceInfo deviceInfo) {
