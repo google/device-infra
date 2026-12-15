@@ -1395,6 +1395,8 @@ describe('HostOverview Component', () => {
 
       const idIndex = headers.indexOf('ID');
       expect(headers[idIndex + 1]).toBe('Run Target');
+      const statusIndex = headers.indexOf('Status');
+      expect(headers[statusIndex + 1]).toBe('Last Check-in');
       const versionIndex = headers.findIndex((h) => h.startsWith('Version'));
       expect(headers.slice(versionIndex + 1, versionIndex + 4)).toEqual([
         'Build Alias',
@@ -1414,6 +1416,17 @@ describe('HostOverview Component', () => {
       expect(cellTexts(compiled, 'batteryLevel')).toEqual(['0%']);
     });
 
+    it('renders the last check-in time relative to now', () => {
+      // Computed here rather than with the devices above, so that the time it
+      // takes to reach this test doesn't change the expected text.
+      const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+      const compiled = renderDevices(true, [
+        {...reportingDevice, lastCheckInTime: fiveMinutesAgo},
+      ]);
+
+      expect(cellTexts(compiled, 'lastCheckIn')).toEqual(['5m ago']);
+    });
+
     it('renders a dash for values that are not reported', () => {
       const compiled = renderDevices(true, [silentDevice]);
 
@@ -1421,6 +1434,7 @@ describe('HostOverview Component', () => {
       expect(cellTexts(compiled, 'buildAlias')).toEqual(['—']);
       expect(cellTexts(compiled, 'sdkVersion')).toEqual(['—']);
       expect(cellTexts(compiled, 'batteryLevel')).toEqual(['—']);
+      expect(cellTexts(compiled, 'lastCheckIn')).toEqual(['—']);
     });
 
     it('does not show them outside ATS', () => {
@@ -1431,6 +1445,7 @@ describe('HostOverview Component', () => {
       expect(headers).not.toContain('Build Alias');
       expect(headers).not.toContain('SDK');
       expect(headers).not.toContain('Battery');
+      expect(headers).not.toContain('Last Check-in');
     });
   });
 
