@@ -198,6 +198,16 @@ public abstract class GcsUtil {
     UNSUPPORTED,
   }
 
+  /**
+   * The live version of an object, as {@link #getObjectVersion} reads it.
+   *
+   * @param generation identifies this version among all versions the object has had
+   * @param size number of bytes the object stores
+   * @param hasContentEncoding whether the object has a content encoding, in which case a reader can
+   *     get it decoded, so neither {@code size} nor a byte range has to match the bytes read
+   */
+  public record ObjectVersion(long generation, long size, boolean hasContentEncoding) {}
+
   /** Thread pools for uploading/downloading GCS files in parallel. */
   protected static final class Holder {
     // Daemon threads do not block JVM exit; do not shut these pools down in a JVM shutdown hook,
@@ -431,11 +441,20 @@ public abstract class GcsUtil {
           BasicErrorId.GCS_ILLEGAL_PATH_ERROR,
           String.format("Illegal GCS file path: %s", gcsFileOrDir));
     }
-    if (!gcsFileOrDir.endsWith("/") && isFile(gcsPathStr)) {
+    if (isSingleFile(gcsFileOrDir)) {
       copyFileToLocal(gcsPath, localFileOrDir);
     } else {
       copyDirectoryToLocal(gcsPath, localFileOrDir);
     }
+  }
+
+  /**
+   * Returns whether {@link #copyFileOrDirectoryToLocal} copies {@code gcsFileOrDir} as one object
+   * rather than as a directory of objects.
+   */
+  public boolean isSingleFile(String gcsFileOrDir) throws MobileHarnessException {
+    return !gcsFileOrDir.endsWith("/")
+        && isFile(GcsUri.parseUri(gcsFileOrDir).objectPath().toString());
   }
 
   /**
@@ -951,7 +970,10 @@ public abstract class GcsUtil {
     }
   }
 
-  private boolean isCausedByObjectNotFound(Throwable throwable) {
+  /**
+   * Returns whether {@code throwable} or any of its causes reports that the object was not found.
+   */
+  public boolean isCausedByObjectNotFound(Throwable throwable) {
     for (Throwable cause : Throwables.getCausalChain(throwable)) {
       if (isObjectNotFound(cause)) {
         return true;
@@ -1227,6 +1249,26 @@ public abstract class GcsUtil {
   public Optional<String> getCrc32c(GcsApiObject gcsFile)
       throws MobileHarnessException, InterruptedException {
     return getMetadata(gcsFile).map(StorageObject::getCrc32c);
+  }
+
+  /**
+   * Gets the live version of GCS file {@code gcsFile}.
+   *
+   * @return empty if there is no such object, or its metadata carries no generation or no size
+   */
+  public Optional<ObjectVersion> getObjectVersion(Path gcsFile)
+      throws MobileHarnessException, InterruptedException {
+    Optional<StorageObject> metadata = getMetadata(GcsApiObject.create(gcsFile));
+    if (metadata.isEmpty()
+        || metadata.get().getGeneration() == null
+        || metadata.get().getSize() == null) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        new ObjectVersion(
+            metadata.get().getGeneration(),
+            metadata.get().getSize().longValue(),
+            !Strings.isNullOrEmpty(metadata.get().getContentEncoding())));
   }
 
   /**
@@ -2001,6 +2043,28 @@ public abstract class GcsUtil {
       GcsUri source, Path gcsFile, String contentType, Optional<Path> localCopy)
       throws MobileHarnessException, InterruptedException {
     return ServerCopyResult.UNSUPPORTED;
+  }
+
+  /**
+   * Passes bytes {@code [offset, offset + length)} of {@code gcsFile} to {@code sink} as one
+   * stream, so they are not written to local disk. {@code sink} has to read all of them, and is
+   * called again with a new stream of them if reading one fails in a way worth a retry.
+   *
+   * <p>Safe to call concurrently for disjoint ranges. Pin {@code gcsFile} to a generation for the
+   * ranges to come from one version of the object.
+   *
+   * @throws MobileHarnessException with {@link BasicErrorId#GCS_DOWNLOAD_FILE_ERROR} if {@code
+   *     gcsFile} cannot be read, also when {@code sink} wrapped the failed read into a failure of
+   *     its own, or if this implementation cannot stream an object. Any other failure of {@code
+   *     sink} is thrown unchanged.
+   */
+  public void streamFileRange(GcsApiObject gcsFile, long offset, long length, StreamSink sink)
+      throws MobileHarnessException, InterruptedException {
+    throw new MobileHarnessException(
+        BasicErrorId.GCS_DOWNLOAD_FILE_ERROR,
+        String.format(
+            "Cannot stream GCS file gs://%s/%s: not supported by this implementation",
+            storageParams.bucketName, gcsFile));
   }
 
   /** Returns whether an object created at {@code createdTime} is older than {@code threshold}. */

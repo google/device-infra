@@ -16,6 +16,8 @@
 
 package com.google.devtools.mobileharness.shared.file.resolver;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import com.google.auto.value.AutoValue;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.cache.CacheBuilder;
@@ -24,6 +26,7 @@ import com.google.common.cache.LoadingCache;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.flogger.FluentLogger;
+import com.google.common.hash.Hashing;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.deviceinfra.shared.util.file.remote.constant.RemoteFileType;
 import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
@@ -35,7 +38,9 @@ import com.google.devtools.mobileharness.shared.util.file.checksum.proto.Checksu
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsCredentialUtil;
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsUri;
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsUtil;
+import com.google.devtools.mobileharness.shared.util.file.remote.GcsUtil.GcsApiObject;
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsUtil.GcsParams;
+import com.google.devtools.mobileharness.shared.util.file.remote.GcsUtil.ObjectVersion;
 import com.google.devtools.mobileharness.shared.util.file.remote.GcsUtilFactory;
 import com.google.devtools.mobileharness.shared.util.path.PathUtil;
 import com.google.devtools.mobileharness.shared.util.path.PathValidator;
@@ -55,6 +60,27 @@ public class GcsFileResolver extends AbstractFileResolver {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   public static final String PARAM_GCS_SERVICE_ACCOUNT = "gcs_service_account";
+
+  /**
+   * The resolving parameter which has the fingerprint of a single object name the version of the
+   * object that was resolved: a hash of its bucket, name and generation, which no other object and
+   * no other version of it has. Without it the fingerprint is the CRC32C of the bytes, which
+   * different files can share.
+   */
+  public static final String PARAM_VERSION_FINGERPRINT = "version_fingerprint";
+
+  /**
+   * The resolving parameter which leaves a single object where it is, resolved to its own path and
+   * the fingerprint of {@link #PARAM_VERSION_FINGERPRINT}, for a caller that reads it with {@link
+   * #resolveStreamableObject}. A directory, and an object that cannot be streamed, is downloaded.
+   */
+  public static final String PARAM_LAZY_RESOLVE = "lazy_resolve";
+
+  /** Tells the fingerprint of a version from the checksums other resolvers report. */
+  private static final String VERSION_FINGERPRINT_PREFIX = "gcs_";
+
+  /** Downloads of an object that is replaced while each of them runs, before giving up. */
+  private static final int MAX_VERSION_DOWNLOAD_ATTEMPTS = 2;
 
   private static final Pattern GCS_PATH_PATTERN =
       Pattern.compile("^gs://(?<bucket>[^/]+)/(?<path>.+)$");
@@ -82,6 +108,63 @@ public class GcsFileResolver extends AbstractFileResolver {
     static ParseResult create(GcsKey gcsKey, String objectPath) {
       return new AutoValue_GcsFileResolver_ParseResult(gcsKey, objectPath);
     }
+  }
+
+  /**
+   * A single object whose bytes can be read as streams, as {@link #resolveStreamableObject} finds
+   * it.
+   *
+   * @param description names the object and its version, for logs
+   * @param size number of bytes of the object
+   * @param fingerprint the fingerprint of the version that {@code opener} reads, as {@link
+   *     #PARAM_VERSION_FINGERPRINT} has it
+   * @param opener streams byte ranges of that version, and fails once the object is replaced
+   */
+  public record StreamableObject(
+      String description, long size, String fingerprint, GcsUtil.RangeStreamOpener opener) {}
+
+  /** A single object and the version of it that was live when it was looked up. */
+  private record VersionedObject(String bucket, Path objectPath, ObjectVersion version) {
+
+    String fingerprint() {
+      return versionFingerprint(bucket, objectPath.toString(), version.generation());
+    }
+
+    GcsApiObject pinned() {
+      return GcsApiObject.create(objectPath, version.generation());
+    }
+
+    /** Returns whether byte ranges of the object are the bytes its {@code size} counts. */
+    boolean isStreamable() {
+      return version.size() > 0 && !version.hasContentEncoding();
+    }
+
+    @Override
+    public String toString() {
+      return String.format("gs://%s/%s#%d", bucket, objectPath, version.generation());
+    }
+  }
+
+  /**
+   * Returns the parameters to resolve a GCS file with.
+   *
+   * @param serviceAccount the service account to read the file as, null or empty for the default
+   * @param versionFingerprint see {@link #PARAM_VERSION_FINGERPRINT}
+   * @param lazyResolve see {@link #PARAM_LAZY_RESOLVE}
+   */
+  public static ImmutableMap<String, String> createParameters(
+      @Nullable String serviceAccount, boolean versionFingerprint, boolean lazyResolve) {
+    ImmutableMap.Builder<String, String> parameters = ImmutableMap.builder();
+    if (serviceAccount != null && !serviceAccount.isEmpty()) {
+      parameters.put(PARAM_GCS_SERVICE_ACCOUNT, serviceAccount);
+    }
+    if (versionFingerprint) {
+      parameters.put(PARAM_VERSION_FINGERPRINT, "true");
+    }
+    if (lazyResolve) {
+      parameters.put(PARAM_LAZY_RESOLVE, "true");
+    }
+    return parameters.buildOrThrow();
   }
 
   @Inject
@@ -115,6 +198,27 @@ public class GcsFileResolver extends AbstractFileResolver {
     String gcsPath = String.format("gs://%s/%s", bucket, filePath);
     GcsUtil gcsUtil = getGcsUtil(parseResult.gcsKey());
 
+    boolean lazyResolve = isSet(resolveSource, PARAM_LAZY_RESOLVE);
+    if (lazyResolve || isSet(resolveSource, PARAM_VERSION_FINGERPRINT)) {
+      Optional<VersionedObject> object = findSingleObject(gcsUtil, parseResult, gcsPath);
+      if (object.isPresent()) {
+        if (lazyResolve && object.get().isStreamable()) {
+          logger.atInfo().log("Leaving GCS file %s where it is", object.get());
+          return ResolveResult.of(
+              ImmutableList.of(
+                  ResolvedFile.create(
+                      resolveSource.path(), object.get().fingerprint(), resolveSource.path())),
+              ImmutableMap.of(),
+              resolveSource);
+        }
+        String fingerprint = downloadVersion(gcsUtil, object.get(), localFilePath);
+        return ResolveResult.of(
+            ImmutableList.of(ResolvedFile.create(localPath, fingerprint, resolveSource.path())),
+            ImmutableMap.of(),
+            resolveSource);
+      }
+    }
+
     logger.atInfo().log("Downloading GCS file %s to %s", gcsPath, localPath);
     gcsUtil.copyFileOrDirectoryToLocal(gcsPath, localFilePath);
     Optional<String> checksum = gcsUtil.getDecodedCrc32c(Path.of(filePath));
@@ -134,6 +238,133 @@ public class GcsFileResolver extends AbstractFileResolver {
         .getCrc32cBytes(Path.of(parseResult.objectPath()))
         .map(crc32c ->
             Checksum.newBuilder().setAlgorithm(Algorithm.GCS_CRC32C).setData(crc32c).build());
+  }
+
+  /**
+   * Returns the generation of the object under {@link #PARAM_VERSION_FINGERPRINT} or {@link
+   * #PARAM_LAZY_RESOLVE}, so that a cached result is not served for an object replaced since.
+   */
+  @Override
+  protected Optional<String> computeVersion(ResolveSource resolveSource)
+      throws MobileHarnessException, InterruptedException {
+    if (!isSet(resolveSource, PARAM_VERSION_FINGERPRINT)
+        && !isSet(resolveSource, PARAM_LAZY_RESOLVE)) {
+      return Optional.empty();
+    }
+    ParseResult parseResult = parseGcsPath(resolveSource);
+    return findObject(getGcsUtil(parseResult.gcsKey()), parseResult)
+        .map(object -> Long.toString(object.version().generation()));
+  }
+
+  /**
+   * Returns the object that {@code resolveSource} names, with an opener that streams its bytes
+   * without writing them to local disk, or empty if there is no such object or it cannot be
+   * streamed, in which case the caller is to resolve it instead.
+   *
+   * <p>The object is not told from a directory of its name. A caller that streams what {@link
+   * #PARAM_LAZY_RESOLVE} left where it is has the fingerprint of a single object, and is to stream
+   * the object only if this is still its fingerprint.
+   */
+  public Optional<StreamableObject> resolveStreamableObject(ResolveSource resolveSource)
+      throws MobileHarnessException, InterruptedException {
+    ParseResult parseResult = parseGcsPath(resolveSource);
+    GcsUtil gcsUtil = getGcsUtil(parseResult.gcsKey());
+    return findObject(gcsUtil, parseResult)
+        .filter(VersionedObject::isStreamable)
+        .map(object ->
+            new StreamableObject(
+                object.toString(),
+                object.version().size(),
+                object.fingerprint(),
+                (offset, length, totalLength, sink) ->
+                    gcsUtil.streamFileRange(object.pinned(), offset, length, sink)));
+  }
+
+  /**
+   * Returns a fingerprint that only version {@code generation} of object {@code objectName} of
+   * {@code bucket} has. A version never changes, so the fingerprint stands for its bytes.
+   */
+  @VisibleForTesting
+  static String versionFingerprint(String bucket, String objectName, long generation) {
+    return VERSION_FINGERPRINT_PREFIX
+        + Hashing.sha256()
+            .hashString(String.format("%s/%s#%d", bucket, objectName, generation), UTF_8);
+  }
+
+  private static boolean isSet(ResolveSource resolveSource, String parameter) {
+    return Boolean.parseBoolean(resolveSource.parameters().get(parameter));
+  }
+
+  /**
+   * Returns the object {@code gcsPath} names and its live version if it is resolved as a single
+   * object rather than as a directory, or empty.
+   */
+  private static Optional<VersionedObject> findSingleObject(
+      GcsUtil gcsUtil, ParseResult parseResult, String gcsPath)
+      throws MobileHarnessException, InterruptedException {
+    return toObjectPath(parseResult).isPresent() && gcsUtil.isSingleFile(gcsPath)
+        ? findObject(gcsUtil, parseResult)
+        : Optional.empty();
+  }
+
+  /**
+   * Returns the object {@code parseResult} names and its live version, or empty if there is no such
+   * object, or its name or version cannot be pinned.
+   */
+  private static Optional<VersionedObject> findObject(GcsUtil gcsUtil, ParseResult parseResult)
+      throws MobileHarnessException, InterruptedException {
+    Optional<Path> objectPath = toObjectPath(parseResult);
+    if (objectPath.isEmpty()) {
+      return Optional.empty();
+    }
+    return gcsUtil
+        .getObjectVersion(objectPath.get())
+        .map(version ->
+            new VersionedObject(parseResult.gcsKey().bucket(), objectPath.get(), version));
+  }
+
+  /**
+   * Returns the name of the object as a path, or empty if a path does not keep the name as it is,
+   * e.g. "a//b", and so would be read as another object.
+   */
+  private static Optional<Path> toObjectPath(ParseResult parseResult) {
+    Path objectPath = Path.of(parseResult.objectPath());
+    return objectPath.toString().equals(parseResult.objectPath())
+        ? Optional.of(objectPath)
+        : Optional.empty();
+  }
+
+  /**
+   * Downloads {@code object} to {@code localFile} and returns the fingerprint of the version
+   * downloaded, which is a later one if the object is replaced while it is downloaded.
+   */
+  private static String downloadVersion(GcsUtil gcsUtil, VersionedObject object, Path localFile)
+      throws MobileHarnessException, InterruptedException {
+    VersionedObject current = object;
+    for (int attempt = 1; ; attempt++) {
+      logger.atInfo().log("Downloading GCS file %s to %s", current, localFile);
+      try {
+        gcsUtil.copyFileToLocal(current.pinned(), localFile);
+        return current.fingerprint();
+      } catch (MobileHarnessException e) {
+        if (attempt >= MAX_VERSION_DOWNLOAD_ATTEMPTS || !gcsUtil.isCausedByObjectNotFound(e)) {
+          throw e;
+        }
+        Optional<ObjectVersion> live;
+        try {
+          live = gcsUtil.getObjectVersion(current.objectPath());
+        } catch (MobileHarnessException versionFailure) {
+          e.addSuppressed(versionFailure);
+          throw e;
+        }
+        if (live.isEmpty() || live.get().generation() == current.version().generation()) {
+          throw e;
+        }
+        logger.atInfo().withCause(e).log(
+            "GCS file %s was replaced while it was downloaded", current);
+        current = new VersionedObject(current.bucket(), current.objectPath(), live.get());
+      }
+    }
   }
 
   private ParseResult parseGcsPath(ResolveSource resolveSource) throws MobileHarnessException {
