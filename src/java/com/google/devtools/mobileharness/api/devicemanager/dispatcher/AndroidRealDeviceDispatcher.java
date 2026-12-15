@@ -40,11 +40,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /** Dispatcher for Android real devices. */
 public class AndroidRealDeviceDispatcher extends CacheableDispatcher {
 
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
+
+  // Mirror AndroidRealDeviceConstants device type names without introducing a circular dep on
+  // shared/api.
+  private static final String ANDROID_ONLINE_DEVICE = "AndroidOnlineDevice";
+  private static final String ANDROID_FASTBOOT_DEVICE = "AndroidFastbootDevice";
+  private static final String ANDROID_RECOVERY_DEVICE = "AndroidRecoveryDevice";
 
   private final DeviceIdGenerator deviceIdGenerator;
 
@@ -104,5 +111,52 @@ public class AndroidRealDeviceDispatcher extends CacheableDispatcher {
   @Override
   public DeviceId generateDeviceId(String deviceControlId) {
     return deviceIdGenerator.getAndroidDeviceId(deviceControlId);
+  }
+
+  @Override
+  public boolean isDeviceModeChanged(
+      String deviceControlId, Set<String> currentDeviceTypes, DetectionResults detectionResults) {
+    if (!Flags.shouldManageDevices.getNonNull()
+        || !Flags.enableDeviceStateChangeRecover.getNonNull()) {
+      return false;
+    }
+
+    boolean hasOnlineDetection =
+        hasDetection(detectionResults, deviceControlId, DetectionType.ADB, DeviceState.DEVICE);
+    boolean hasRecoveryDetection =
+        hasDetection(detectionResults, deviceControlId, DetectionType.ADB, DeviceState.RECOVERY);
+    boolean hasFastbootDetection =
+        Flags.enableFastbootInAndroidRealDevice.getNonNull()
+            && hasDetection(
+                detectionResults,
+                deviceControlId,
+                DetectionType.FASTBOOT,
+                FastbootDeviceState.FASTBOOT);
+
+    // Online, fastboot, and recovery modes all dispatch to AndroidRealDevice. Restart the runner
+    // as soon as an active detection confirms a different mode rather than waiting for the
+    // periodic 5-minute checkDevice() cycle (and never treat transient empty detections as
+    // changed).
+    if (currentDeviceTypes.contains(ANDROID_ONLINE_DEVICE)) {
+      return !hasOnlineDetection && (hasFastbootDetection || hasRecoveryDetection);
+    }
+    if (currentDeviceTypes.contains(ANDROID_FASTBOOT_DEVICE)) {
+      return !hasFastbootDetection && (hasOnlineDetection || hasRecoveryDetection);
+    }
+    if (currentDeviceTypes.contains(ANDROID_RECOVERY_DEVICE)) {
+      return !hasRecoveryDetection && (hasOnlineDetection || hasFastbootDetection);
+    }
+    return false;
+  }
+
+  private static boolean hasDetection(
+      DetectionResults detectionResults,
+      String deviceControlId,
+      DetectionType detectionType,
+      Object detail) {
+    return detectionResults.getByDeviceControlId(deviceControlId).stream()
+        .anyMatch(result ->
+            result.detectionType().equals(detectionType)
+                && result.detectionDetail().equals(Optional.of(detail)));
   }
 }

@@ -194,6 +194,9 @@ public class LocalDeviceDispatch {
   public boolean dispatchDevices(DetectionResults detectionResults) throws InterruptedException {
     boolean isChanged = false;
 
+    // Snapshot raw detection results before realtimeDispatch() removes consumed control IDs.
+    DetectionResults rawDetectionResults = new DetectionResults(detectionResults);
+
     // Dispatches the devices. Merges the previous round of dispatch result to tolerate a short time
     // of disconnection.
     DispatchResults realtimeDispatchResults = realtimeDispatch(detectionResults);
@@ -228,6 +231,9 @@ public class LocalDeviceDispatch {
                   .getCachedDevices(runner.getDevice().getClass().getSimpleName())
                   .contains(id))) {
         deadReason = "not detected";
+      } else if (isDeviceModeChanged(
+          id, runner, dispatchResult, realtimeDispatchResults.get(id), rawDetectionResults)) {
+        deadReason = "device mode changed";
       } else if (!runner.isAlive()) {
         deadReason = "not alive";
       } else if (future.isCancelled()) {
@@ -386,11 +392,14 @@ public class LocalDeviceDispatch {
         // Found the device.
         LocalDeviceRunner runner = device.getKey();
         if (runner.isAlive()) {
+          DetectionResults rawDetectionResults = new DetectionResults(detectionResults);
           DispatchResult dispatchResult = realtimeDispatch(detectionResults).get(deviceControlId);
           if (dispatchResult != null
               && (dispatchResult.dispatchType().equals(DispatchType.LIVE)
                   || dispatchResult.dispatchType().equals(DispatchType.CACHE))
-              && runner.getDevice().getClass().equals(dispatchResult.deviceType())) {
+              && runner.getDevice().getClass().equals(dispatchResult.deviceType())
+              && !isDeviceModeChanged(
+                  deviceControlId, runner, dispatchResult, dispatchResult, rawDetectionResults)) {
             return true;
           } else {
             logger.atInfo().log(
@@ -501,5 +510,42 @@ public class LocalDeviceDispatch {
       }
     }
     return dispatchResults;
+  }
+
+  /**
+   * Returns whether an idle, uncached device runner should be restarted because the underlying
+   * physical device transitioned to a different mode (e.g., online ADB to fastboot).
+   */
+  private boolean isDeviceModeChanged(
+      String deviceControlId,
+      LocalDeviceRunner runner,
+      DispatchResult mergedDispatchResult,
+      @Nullable DispatchResult realtimeDispatchResult,
+      DetectionResults rawDetectionResults) {
+    // Preserve intentional mode transitions (e.g. flashing/wiping) while cached or busy/allocated.
+    boolean isCached =
+        mergedDispatchResult.dispatchType().equals(DispatchType.CACHE)
+            || (realtimeDispatchResult != null
+                && realtimeDispatchResult.dispatchType().equals(DispatchType.CACHE))
+            || DeviceCacheManager.getInstance()
+                .getCachedDevices(runner.getDevice().getClass().getSimpleName())
+                .contains(deviceControlId);
+    if (isCached || !runner.isReady() || runner.getTest() != null || runner.isAllocated()) {
+      return false;
+    }
+    Dispatcher dispatcher = getDispatcher(runner.getDevice().getClass());
+    return dispatcher != null
+        && dispatcher.isDeviceModeChanged(
+            deviceControlId, runner.getDevice().getDeviceTypes(), rawDetectionResults);
+  }
+
+  @Nullable
+  private Dispatcher getDispatcher(Class<? extends Device> deviceClass) {
+    for (Dispatcher dispatcher : dispatchers) {
+      if (deviceClass.equals(dispatcherToDevice.get(dispatcher.getClass()))) {
+        return dispatcher;
+      }
+    }
+    return null;
   }
 }

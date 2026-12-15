@@ -23,6 +23,7 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.lab.DeviceId;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /** Device dispatcher for dispatching devices. */
 public interface Dispatcher {
@@ -46,4 +47,17 @@ public interface Dispatcher {
 
   /** Generates the device id for a device. */
   DeviceId generateDeviceId(String deviceControlId) throws MobileHarnessException;
+
+  /**
+   * Returns whether an idle, uncached device runner initialized with {@code currentDeviceTypes} has
+   * transitioned to a different physical mode according to {@code detectionResults}.
+   *
+   * <p>Dispatchers that map multiple physical device modes (such as online ADB, fastboot, and
+   * recovery) to the same {@code Device} class can override this so {@code LocalDeviceDispatch}
+   * restarts the stale runner instead of keeping it alive across a fast mode transition.
+   */
+  default boolean isDeviceModeChanged(
+      String deviceControlId, Set<String> currentDeviceTypes, DetectionResults detectionResults) {
+    return false;
+  }
 }
