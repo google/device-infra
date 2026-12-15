@@ -160,6 +160,14 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
   /** Multiple event buses to handle events in different scopes with different handlers. */
   private final EventBus globalInternalBus;
 
+  /**
+   * Guards test reservation and wakes up the idle runner thread when a test is reserved.
+   *
+   * <p>It is private, unlike the monitor of this runner, so that other classes cannot hold it or
+   * wait on it.
+   */
+  private final Object stateLock = new Object();
+
   private final Object interruptLock = new Object();
 
   @GuardedBy("interruptLock")
@@ -357,8 +365,8 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
           deviceReservation = null;
         }
         extendExpireTime();
-        synchronized (this) {
-          wait(WAIT_INTERVAL_MS);
+        synchronized (stateLock) {
+          stateLock.wait(WAIT_INTERVAL_MS);
         }
       }
     } catch (InterruptedException e) {
@@ -627,16 +635,18 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
   }
 
   @Override
-  public synchronized void cancel(LocalDeviceTestExecutor test) {
-    if (this.test != test) {
-      logger.atWarning().log(
-          "Current device is not running test %s, skip canceling",
-          test.getTestRunner().getTestExecutionUnit().locator());
-    } else {
-      logger.atInfo().log(
-          "Stopping device runner with test %s...",
-          test.getTestRunner().getTestExecutionUnit().locator());
-      cancelled = true;
+  public void cancel(LocalDeviceTestExecutor test) {
+    synchronized (stateLock) {
+      if (this.test != test) {
+        logger.atWarning().log(
+            "Current device is not running test %s, skip canceling",
+            test.getTestRunner().getTestExecutionUnit().locator());
+      } else {
+        logger.atInfo().log(
+            "Stopping device runner with test %s...",
+            test.getTestRunner().getTestExecutionUnit().locator());
+        cancelled = true;
+      }
     }
   }
 
@@ -672,37 +682,39 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
   }
 
   @Override
-  public synchronized void reserve(LocalDeviceTestExecutor test) throws MobileHarnessException {
-    if (!isReady()) {
-      throw new MobileHarnessException(
-          InfraErrorId.DM_RESERVE_NON_READY_DEVICE, "Device is not ready");
-    }
-    if (!waitIdleInExternalDeviceManager(WAIT_IDLE_IN_EXTERNAL_DEVICE_MANAGER_EXPIRE)) {
-      throw new MobileHarnessException(
-          InfraErrorId.DM_RESERVE_NON_DUAL_STACK_READY_DEVICE,
-          String.format("Device %s is not idle in the dual stack DM", device.getDeviceId()));
-    }
-    if (this.test == null) {
-      this.test = test;
-    } else {
-      throw new MobileHarnessException(
-          InfraErrorId.DM_RESERVE_BUSY_DEVICE,
-          String.format(
-              "Device is not available with test %s, can not add new test %s",
-              this.test.getTestRunner().getTestExecutionUnit().locator(),
-              test.getTestRunner().getTestExecutionUnit().locator()));
-    }
+  public void reserve(LocalDeviceTestExecutor test) throws MobileHarnessException {
+    synchronized (stateLock) {
+      if (!isReady()) {
+        throw new MobileHarnessException(
+            InfraErrorId.DM_RESERVE_NON_READY_DEVICE, "Device is not ready");
+      }
+      if (!waitIdleInExternalDeviceManager(WAIT_IDLE_IN_EXTERNAL_DEVICE_MANAGER_EXPIRE)) {
+        throw new MobileHarnessException(
+            InfraErrorId.DM_RESERVE_NON_DUAL_STACK_READY_DEVICE,
+            String.format("Device %s is not idle in the dual stack DM", device.getDeviceId()));
+      }
+      if (this.test == null) {
+        this.test = test;
+      } else {
+        throw new MobileHarnessException(
+            InfraErrorId.DM_RESERVE_BUSY_DEVICE,
+            String.format(
+                "Device is not available with test %s, can not add new test %s",
+                this.test.getTestRunner().getTestExecutionUnit().locator(),
+                test.getTestRunner().getTestExecutionUnit().locator()));
+      }
 
-    if (Flags.enableCachingReservedDevice.getNonNull()) {
-      containerDeviceCache.cache(
-          device.getDeviceControlId(),
-          device.getClass().getSimpleName(),
-          ChronoUnit.YEARS.getDuration());
-    }
+      if (Flags.enableCachingReservedDevice.getNonNull()) {
+        containerDeviceCache.cache(
+            device.getDeviceControlId(),
+            device.getClass().getSimpleName(),
+            ChronoUnit.YEARS.getDuration());
+      }
 
-    logger.atInfo().log(
-        "Reserved to test %s", test.getTestRunner().getTestExecutionUnit().locator());
-    notifyAll();
+      logger.atInfo().log(
+          "Reserved to test %s", test.getTestRunner().getTestExecutionUnit().locator());
+      stateLock.notifyAll();
+    }
   }
 
   /**
@@ -794,7 +806,7 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
   /** Updates the device status and billing statistic. */
   public void updateStatusStat() {
     DeviceStatus status;
-    synchronized (this) {
+    synchronized (stateLock) {
       status = getDeviceStatus();
     }
 
