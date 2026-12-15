@@ -181,7 +181,9 @@ message JobSummary {
   optional mobileharness.shared.JobType type = 4;
   optional JobSetting setting = 5;
   optional mobileharness.shared.TestStatus status = 6;
-  optional mobileharness.shared.TestResult result = 7 [deprecated = true];
+  // Deprecated. Use result_type instead.
+  optional mobileharness.shared.TestResult deprecated_result = 7
+      [deprecated = true];
   optional mobileharness.api.model.TestResult result_type = 21;
   optional TimeDetail time_detail = 8;
   optional string log = 10;
