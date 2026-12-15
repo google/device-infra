@@ -42,7 +42,6 @@ import com.google.wireless.qa.mobileharness.shared.proto.Common.StrPair;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +50,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.GuardedBy;
 import javax.inject.Inject;
 
@@ -139,9 +139,8 @@ public class ApiConfigV5 implements ApiConfig {
                   : LabConfig.newBuilder()
                       .setHostName(hostName)
                       .setDefaultDeviceConfig(
-                          isDefaultPublic
-                              ? getPublicBasicDeviceConfig()
-                              : getBasicDeviceConfigWithDefaultOwner())
+                          addDefaultOwnerAndExecutorIfNeeded(
+                              BasicDeviceConfig.getDefaultInstance()))
                       .build();
         }
       }
@@ -182,32 +181,35 @@ public class ApiConfigV5 implements ApiConfig {
 
   @Override
   public List<StrPair> getSupportedDimensions(String deviceControlId) {
-    Optional<DeviceId> deviceId = deviceIdManager.getDeviceIdFromControlId(deviceControlId);
-    List<StrPair> deviceExtraDimensions = new ArrayList<>();
-    List<String> labels = Flags.extraDeviceLabels.getNonNull();
-    if (!labels.isEmpty()) {
-      labels.forEach(label ->
-          deviceExtraDimensions.add(StrPair.newBuilder().setName("label").setValue(label).build()));
-    }
-    if (deviceId.isPresent() && getMonitoredDeviceUuids().contains(deviceId.get().uuid())) {
-      deviceExtraDimensions.add(StrPair.newBuilder().setName("monitored").setValue("true").build());
-    }
-
     ImmutableList<StrPair> dimensions =
         Stream.concat(
-                StrPairUtil.convertFromDeviceDimension(
+                resolveDeviceDimensions(
                     getBasicDeviceConfig(deviceControlId)
                         .getCompositeDimension()
-                        .getSupportedDimensionList()
-                        .stream()
-                        .map(this::replaceEnvVariableInDimension)
-                        .collect(toImmutableList()))
+                        .getSupportedDimensionList())
                     .stream(),
-                deviceExtraDimensions.stream())
+                getExtraSupportedDimensions(deviceControlId).stream())
             .distinct()
             .collect(toImmutableList());
     logger.atFine().log("Get supported dimensions for %s: %s", deviceControlId, dimensions);
     return dimensions;
+  }
+
+  private ImmutableList<StrPair> resolveDeviceDimensions(List<DeviceDimension> dimensions) {
+    return StrPairUtil.convertFromDeviceDimension(
+        dimensions.stream().map(this::replaceEnvVariableInDimension).collect(toImmutableList()));
+  }
+
+  private ImmutableList<StrPair> getExtraSupportedDimensions(String deviceControlId) {
+    Optional<DeviceId> deviceId = deviceIdManager.getDeviceIdFromControlId(deviceControlId);
+    ImmutableList.Builder<StrPair> deviceExtraDimensions = ImmutableList.builder();
+    for (String label : Flags.extraDeviceLabels.getNonNull()) {
+      deviceExtraDimensions.add(StrPair.newBuilder().setName("label").setValue(label).build());
+    }
+    if (deviceId.isPresent() && getMonitoredDeviceUuids().contains(deviceId.get().uuid())) {
+      deviceExtraDimensions.add(StrPair.newBuilder().setName("monitored").setValue("true").build());
+    }
+    return deviceExtraDimensions.build();
   }
 
   private DeviceDimension replaceEnvVariableInDimension(DeviceDimension dimension) {
@@ -224,13 +226,10 @@ public class ApiConfigV5 implements ApiConfig {
   @Override
   public List<StrPair> getRequiredDimensions(String deviceControlId) {
     ImmutableList<StrPair> dimensions =
-        StrPairUtil.convertFromDeviceDimension(
+        resolveDeviceDimensions(
             getBasicDeviceConfig(deviceControlId)
                 .getCompositeDimension()
-                .getRequiredDimensionList()
-                .stream()
-                .map(this::replaceEnvVariableInDimension)
-                .collect(toImmutableList()));
+                .getRequiredDimensionList());
     logger.atFine().log("Get required dimensions for %s: %s", deviceControlId, dimensions);
     return dimensions;
   }
@@ -317,24 +316,29 @@ public class ApiConfigV5 implements ApiConfig {
     if (deviceConfig != null) {
       return Optional.of(deviceConfig);
     }
-    DeviceConfig tenantConfig = tenantDeviceConfigs.get(deviceControlId);
-    if (tenantConfig != null) {
-      BasicDeviceConfig basic = tenantConfig.getBasicConfig();
-      if (basic.getOwnerCount() > 0 || basic.getExecutorCount() > 0) {
-        return Optional.empty();
-      }
+    if (isControlledByTenantConfig(deviceControlId)) {
+      return Optional.empty();
     }
-    Optional<DeviceId> deviceId = deviceIdManager.getDeviceIdFromControlId(deviceControlId);
     // For the device with stable UUID, need to store default device config if it has not been
     // configured before.
-    if (deviceId.isPresent() && !deviceId.get().isUuidVolatile()) {
-      return Optional.of(
-          DeviceConfig.newBuilder()
-              .setUuid(deviceId.get().uuid())
-              .setBasicConfig(getDefaultBasicDeviceConfig())
-              .build());
-    }
-    return Optional.empty();
+    return getStableDeviceId(deviceControlId)
+        .map(deviceId ->
+            DeviceConfig.newBuilder()
+                .setUuid(deviceId.uuid())
+                .setBasicConfig(getDefaultBasicDeviceConfig())
+                .build());
+  }
+
+  /** Returns whether the device is controlled by a tenant config with owners or executors. */
+  private boolean isControlledByTenantConfig(String deviceControlId) {
+    DeviceConfig tenantConfig = tenantDeviceConfigs.get(deviceControlId);
+    return tenantConfig != null && hasOwnersOrExecutors(tenantConfig.getBasicConfig());
+  }
+
+  private Optional<DeviceId> getStableDeviceId(String deviceControlId) {
+    return deviceIdManager
+        .getDeviceIdFromControlId(deviceControlId)
+        .filter(deviceId -> !deviceId.isUuidVolatile());
   }
 
   @Override
@@ -414,65 +418,65 @@ public class ApiConfigV5 implements ApiConfig {
 
   private BasicDeviceConfig getBasicDeviceConfig(String deviceControlId) {
     Optional<DeviceId> deviceId = deviceIdManager.getDeviceIdFromControlId(deviceControlId);
-    if (basicDeviceConfigMerger.enabled() && tenantDeviceConfigs.containsKey(deviceControlId)) {
-      BasicDeviceConfig defaultLabConfig =
-          (isHostMode()
-                  || (deviceId.isPresent() && deviceId.get().isUuidVolatile())
-                  || deviceConfigs.containsKey(deviceControlId))
-              ? labConfig.getDefaultDeviceConfig()
-              : getDefaultBasicDeviceConfig();
-      BasicDeviceConfigSet.Builder basicDeviceConfigSetBuilder =
-          BasicDeviceConfigSet.builder().setLabConfig(defaultLabConfig);
-      if (tenantDeviceConfigs.containsKey(deviceControlId)) {
-        basicDeviceConfigSetBuilder.setTenantConfig(
-            tenantDeviceConfigs.get(deviceControlId).getBasicConfig());
+    DeviceConfig deviceConfig = deviceConfigs.get(deviceControlId);
+    if (basicDeviceConfigMerger.enabled()) {
+      DeviceConfig tenantConfig = tenantDeviceConfigs.get(deviceControlId);
+      if (tenantConfig != null) {
+        return mergeBasicDeviceConfig(deviceId, deviceConfig, tenantConfig);
       }
-      if (deviceConfigs.containsKey(deviceControlId)) {
-        basicDeviceConfigSetBuilder.setDeviceConfig(
-            deviceConfigs.get(deviceControlId).getBasicConfig());
-      }
-      return basicDeviceConfigMerger.merge(basicDeviceConfigSetBuilder.build());
     }
     // Legacy implementation below
-    DeviceConfig deviceConfig = deviceConfigs.get(deviceControlId);
-
     if (isHostMode()) {
       return labConfig.getDefaultDeviceConfig();
     } else if (deviceConfig != null) {
       return deviceConfig.getBasicConfig();
-    } else if (deviceId.isPresent() && deviceId.get().isUuidVolatile()) {
+    } else if (isUuidVolatile(deviceId)) {
       return labConfig.getDefaultDeviceConfig();
     } else {
       return getDefaultBasicDeviceConfig();
     }
   }
 
-  private BasicDeviceConfig getDefaultBasicDeviceConfig() {
-    if (!labConfig.getDefaultDeviceConfig().equals(BasicDeviceConfig.getDefaultInstance())) {
-      BasicDeviceConfig.Builder defaultDeviceConfig =
-          labConfig.getDefaultDeviceConfig().toBuilder();
-      if (!isDefaultPublic
-          && defaultDeviceConfig.getOwnerCount() == 0
-          && defaultDeviceConfig.getExecutorCount() == 0) {
-        defaultDeviceConfig.addOwner(DEVICE_DEFAULT_OWNER);
-        defaultDeviceConfig.addExecutor(DEVICE_DEFAULT_EXECUTOR);
-      }
-      return defaultDeviceConfig.build();
-    } else if (isDefaultPublic) {
-      return getPublicBasicDeviceConfig();
-    } else {
-      return getBasicDeviceConfigWithDefaultOwner();
+  private BasicDeviceConfig mergeBasicDeviceConfig(
+      Optional<DeviceId> deviceId, @Nullable DeviceConfig deviceConfig, DeviceConfig tenantConfig) {
+    BasicDeviceConfig defaultLabConfig =
+        (isHostMode() || isUuidVolatile(deviceId) || deviceConfig != null)
+            ? labConfig.getDefaultDeviceConfig()
+            : getDefaultBasicDeviceConfig();
+    BasicDeviceConfigSet.Builder basicDeviceConfigSetBuilder =
+        BasicDeviceConfigSet.builder()
+            .setLabConfig(defaultLabConfig)
+            .setTenantConfig(tenantConfig.getBasicConfig());
+    if (deviceConfig != null) {
+      basicDeviceConfigSetBuilder.setDeviceConfig(deviceConfig.getBasicConfig());
     }
+    return basicDeviceConfigMerger.merge(basicDeviceConfigSetBuilder.build());
   }
 
-  private BasicDeviceConfig getBasicDeviceConfigWithDefaultOwner() {
-    return BasicDeviceConfig.newBuilder()
+  private static boolean isUuidVolatile(Optional<DeviceId> deviceId) {
+    return deviceId.map(DeviceId::isUuidVolatile).orElse(false);
+  }
+
+  private BasicDeviceConfig getDefaultBasicDeviceConfig() {
+    return addDefaultOwnerAndExecutorIfNeeded(labConfig.getDefaultDeviceConfig());
+  }
+
+  /**
+   * Returns {@code basicDeviceConfig} with the default owner and executor added if the lab is not
+   * public and the config has neither owners nor executors.
+   */
+  private BasicDeviceConfig addDefaultOwnerAndExecutorIfNeeded(
+      BasicDeviceConfig basicDeviceConfig) {
+    if (isDefaultPublic || hasOwnersOrExecutors(basicDeviceConfig)) {
+      return basicDeviceConfig;
+    }
+    return basicDeviceConfig.toBuilder()
         .addOwner(DEVICE_DEFAULT_OWNER)
         .addExecutor(DEVICE_DEFAULT_EXECUTOR)
         .build();
   }
 
-  private BasicDeviceConfig getPublicBasicDeviceConfig() {
-    return BasicDeviceConfig.getDefaultInstance();
+  private static boolean hasOwnersOrExecutors(BasicDeviceConfig basicDeviceConfig) {
+    return basicDeviceConfig.getOwnerCount() > 0 || basicDeviceConfig.getExecutorCount() > 0;
   }
 }
