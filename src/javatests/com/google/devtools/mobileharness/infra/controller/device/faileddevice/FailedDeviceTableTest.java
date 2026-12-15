@@ -24,7 +24,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.google.common.util.concurrent.MoreExecutors;
-import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.ScheduledExecutorService;
 import org.junit.Before;
@@ -45,11 +45,17 @@ public class FailedDeviceTableTest {
   private static final String DEVICE_CONTROL_ID = "device_control_id";
   private static final int DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL = 3;
 
+  private Instant now;
   private FailedDeviceTable table;
 
   @Before
   public void setUp() {
-    table = new FailedDeviceTable(MoreExecutors.listeningDecorator(service));
+    now = Instant.parse("2026-01-01T00:00:00Z");
+    table = new FailedDeviceTable(MoreExecutors.listeningDecorator(service), () -> now);
+  }
+
+  private void advanceTime(Duration duration) {
+    now = now.plus(duration);
   }
 
   @Test
@@ -114,9 +120,7 @@ public class FailedDeviceTableTest {
   @SuppressWarnings("GuardedBy")
   @Test
   public void doesNotCleanUpFreshEntriesWith1Cnt() {
-    table.failedDevices.put(
-        DEVICE_CONTROL_ID,
-        FailedDeviceTable.FailedDeviceEntryInfo.of(Clock.systemUTC().instant(), 1));
+    table.failedDevices.put(DEVICE_CONTROL_ID, FailedDeviceTable.FailedDeviceEntryInfo.of(now, 1));
     assertThat(table.failedDevices).containsKey(DEVICE_CONTROL_ID);
     table.cleanUp();
     assertThat(table.failedDevices).containsKey(DEVICE_CONTROL_ID);
@@ -128,8 +132,7 @@ public class FailedDeviceTableTest {
   public void doesNotCleanUpFreshEntriesWith2Cnts() {
     table.failedDevices.put(
         DEVICE_CONTROL_ID,
-        FailedDeviceTable.FailedDeviceEntryInfo.of(
-            Clock.systemUTC().instant(), DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL - 1));
+        FailedDeviceTable.FailedDeviceEntryInfo.of(now, DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL - 1));
     assertThat(table.failedDevices).containsKey(DEVICE_CONTROL_ID);
     table.cleanUp();
     assertThat(table.failedDevices).containsKey(DEVICE_CONTROL_ID);
@@ -141,8 +144,7 @@ public class FailedDeviceTableTest {
   public void doesNotCleanUpFreshFailedDeviceEntries() {
     table.failedDevices.put(
         DEVICE_CONTROL_ID,
-        FailedDeviceTable.FailedDeviceEntryInfo.of(
-            Clock.systemUTC().instant(), DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL));
+        FailedDeviceTable.FailedDeviceEntryInfo.of(now, DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL));
     assertThat(table.failedDevices).containsKey(DEVICE_CONTROL_ID);
     table.cleanUp();
     assertThat(table.failedDevices).containsKey(DEVICE_CONTROL_ID);
@@ -193,6 +195,155 @@ public class FailedDeviceTableTest {
             Instant.MIN, DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL));
     assertThat(table.failedDevices).containsKey(DEVICE_CONTROL_ID);
     assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+    assertThat(table.failedDevices).doesNotContainKey(DEVICE_CONTROL_ID);
+  }
+
+  @Test
+  public void slowInitFailuresExceedingTenMinutes_stillReachFailedDevice() {
+    table.add(DEVICE_CONTROL_ID);
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+
+    advanceTime(Duration.ofMinutes(15));
+    table.add(DEVICE_CONTROL_ID);
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+
+    advanceTime(Duration.ofMinutes(15));
+    table.add(DEVICE_CONTROL_ID);
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+  }
+
+  @Test
+  public void belowThresholdFailures_resetToOneAfterEntryExpiration() {
+    for (int i = 0; i < DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL - 1; i++) {
+      table.add(DEVICE_CONTROL_ID);
+    }
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+
+    // Advance past ENTRY_EXPIRATION_TIME without calling cleanUp(); count should reset to 1.
+    advanceTime(FailedDeviceTable.ENTRY_EXPIRATION_TIME.plusSeconds(1));
+    table.add(DEVICE_CONTROL_ID);
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+
+    table.add(DEVICE_CONTROL_ID);
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+
+    table.add(DEVICE_CONTROL_ID);
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+  }
+
+  @Test
+  public void addDuringActiveFailedCooldown_doesNotEscalateBackoff() {
+    for (int i = 0; i < DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL; i++) {
+      table.add(DEVICE_CONTROL_ID);
+    }
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+
+    // Repeated add() calls during active 20m cooldown should neither extend nor double cooldown.
+    advanceTime(Duration.ofMinutes(5));
+    table.add(DEVICE_CONTROL_ID);
+    table.add(DEVICE_CONTROL_ID);
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+
+    advanceTime(Duration.ofMinutes(15));
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+  }
+
+  @Test
+  public void exponentialBackoff_doublesUpToTwoHourCap() {
+    // Cycle 1: 3 failures -> stays failed for 20m.
+    for (int i = 0; i < DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL; i++) {
+      table.add(DEVICE_CONTROL_ID);
+    }
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+    advanceTime(Duration.ofMinutes(19));
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+    advanceTime(Duration.ofMinutes(1));
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+
+    // Cycle 2: retry fails -> immediately stays failed for 40m.
+    advanceTime(Duration.ofMinutes(1));
+    table.add(DEVICE_CONTROL_ID);
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+    advanceTime(Duration.ofMinutes(39));
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+    advanceTime(Duration.ofMinutes(1));
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+
+    // Cycle 3: retry fails -> stays failed for 80m.
+    advanceTime(Duration.ofMinutes(1));
+    table.add(DEVICE_CONTROL_ID);
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+    advanceTime(Duration.ofMinutes(79));
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+    advanceTime(Duration.ofMinutes(1));
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+
+    // Cycle 4: retry fails -> capped at 2h (120m).
+    advanceTime(Duration.ofMinutes(1));
+    table.add(DEVICE_CONTROL_ID);
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+    advanceTime(Duration.ofMinutes(119));
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+    advanceTime(Duration.ofMinutes(1));
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+
+    // Subsequent retries remain capped at 2h without overflow.
+    assertThat(table.getTimeToStayFailed(7)).isEqualTo(FailedDeviceTable.MAX_TIME_TO_STAY_FAILED);
+    assertThat(table.getTimeToStayFailed(100)).isEqualTo(FailedDeviceTable.MAX_TIME_TO_STAY_FAILED);
+  }
+
+  @Test
+  public void remove_resetsBackoffToInitialDuration() {
+    for (int i = 0; i < DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL; i++) {
+      table.add(DEVICE_CONTROL_ID);
+    }
+    // Advance past initial 20m cooldown and fail again to escalate backoff to 40m.
+    advanceTime(Duration.ofMinutes(21));
+    table.add(DEVICE_CONTROL_ID);
+    advanceTime(Duration.ofMinutes(25));
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+
+    table.remove(DEVICE_CONTROL_ID);
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+
+    for (int i = 0; i < DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL; i++) {
+      table.add(DEVICE_CONTROL_ID);
+    }
+    assertThat(table.has(DEVICE_CONTROL_ID)).isTrue();
+    advanceTime(Duration.ofMinutes(20));
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+  }
+
+  @Test
+  public void addAfterCooldownAndEntryExpiration_resetsBackoffToOne() {
+    for (int i = 0; i < DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL; i++) {
+      table.add(DEVICE_CONTROL_ID);
+    }
+
+    // Advance past cooldown + ENTRY_EXPIRATION_TIME without calling cleanUp() or has().
+    advanceTime(
+        FailedDeviceTable.INITIAL_TIME_TO_STAY_FAILED
+            .plus(FailedDeviceTable.ENTRY_EXPIRATION_TIME)
+            .plusSeconds(1));
+    table.add(DEVICE_CONTROL_ID);
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+  }
+
+  @SuppressWarnings("GuardedBy")
+  @Test
+  public void cleanUp_retainsEntryDuringRetryWindowAndEvictsAfterExpiration() {
+    for (int i = 0; i < DEFAULT_MAX_INIT_FAILURES_BEFORE_FAIL; i++) {
+      table.add(DEVICE_CONTROL_ID);
+    }
+
+    // After 20m cooldown, device is eligible to retry, but entry is retained for backoff.
+    advanceTime(Duration.ofMinutes(25));
+    assertThat(table.has(DEVICE_CONTROL_ID)).isFalse();
+    assertThat(table.failedDevices).containsKey(DEVICE_CONTROL_ID);
+
+    // After cooldown + ENTRY_EXPIRATION_TIME, stale entry is evicted to avoid memory leaks.
+    advanceTime(FailedDeviceTable.ENTRY_EXPIRATION_TIME);
+    table.cleanUp();
     assertThat(table.failedDevices).doesNotContainKey(DEVICE_CONTROL_ID);
   }
 }

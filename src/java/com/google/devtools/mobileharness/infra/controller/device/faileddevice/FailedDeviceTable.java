@@ -31,9 +31,9 @@ import com.google.common.util.concurrent.MoreExecutors;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -48,9 +48,15 @@ public class FailedDeviceTable {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   // ENTRY_EXPIRATION_TIME defines the period beyond which previous init failures are forgotten.
-  static final Duration ENTRY_EXPIRATION_TIME = Duration.ofMinutes(10);
-  // TIME_TO_STAY_FAILED defines how long a device stays as a FailedDevice.
-  static final Duration TIME_TO_STAY_FAILED = Duration.ofMinutes(20);
+  // Must exceed long device setup timeouts (e.g. factory reset during setup) so consecutive slow
+  // init failures still accumulate toward maxInitFailuresBeforeFail.
+  static final Duration ENTRY_EXPIRATION_TIME = Duration.ofHours(2);
+  // INITIAL_TIME_TO_STAY_FAILED defines the base duration a device stays as a FailedDevice.
+  // Subsequent consecutive failed retries double this duration up to MAX_TIME_TO_STAY_FAILED.
+  static final Duration INITIAL_TIME_TO_STAY_FAILED = Duration.ofMinutes(20);
+  // MAX_TIME_TO_STAY_FAILED caps the exponential backoff duration a device stays as a
+  // FailedDevice.
+  static final Duration MAX_TIME_TO_STAY_FAILED = Duration.ofHours(2);
   // CLEANUP_INTERVAL defines how long expired entries are cleared.
   static final Duration CLEANUP_INTERVAL = Duration.ofMinutes(15);
 
@@ -83,6 +89,7 @@ public class FailedDeviceTable {
   final Map<String, FailedDeviceEntryInfo> failedDevices = new HashMap<>();
 
   private final ListeningScheduledExecutorService threadPool;
+  private final InstantSource instantSource;
 
   @GuardedBy("lock")
   private ListenableFuture<?> cleanUpTaskFuture;
@@ -91,12 +98,19 @@ public class FailedDeviceTable {
     this(
         MoreExecutors.listeningDecorator(
             Executors.newSingleThreadScheduledExecutor(
-                new ThreadFactoryBuilder().setNameFormat("failed-device-table-%d").build())));
+                new ThreadFactoryBuilder().setNameFormat("failed-device-table-%d").build())),
+        InstantSource.system());
   }
 
   @VisibleForTesting
   FailedDeviceTable(ListeningScheduledExecutorService threadPool) {
+    this(threadPool, InstantSource.system());
+  }
+
+  @VisibleForTesting
+  FailedDeviceTable(ListeningScheduledExecutorService threadPool, InstantSource instantSource) {
     this.threadPool = threadPool;
+    this.instantSource = instantSource;
   }
 
   /**
@@ -107,11 +121,12 @@ public class FailedDeviceTable {
   @VisibleForTesting
   void cleanUp() {
     synchronized (lock) {
+      Instant now = instantSource.instant();
       for (Iterator<Map.Entry<String, FailedDeviceEntryInfo>> iterator =
               failedDevices.entrySet().iterator();
           iterator.hasNext(); ) {
         Map.Entry<String, FailedDeviceEntryInfo> entry = iterator.next();
-        if (isExpired(entry.getValue())) {
+        if (isExpired(entry.getValue(), now)) {
           iterator.remove();
         }
       }
@@ -124,14 +139,9 @@ public class FailedDeviceTable {
       if (failedDevices.keySet().isEmpty()) {
         return ImmutableSet.of();
       }
+      Instant now = instantSource.instant();
       return failedDevices.entrySet().stream()
-          .filter(entry -> entry.getValue().failedCount() >= maxInitFailuresBeforeFail)
-          .filter(entry ->
-              entry
-                  .getValue()
-                  .lastFailedTime()
-                  .plus(TIME_TO_STAY_FAILED)
-                  .isAfter(Clock.systemUTC().instant()))
+          .filter(entry -> isInFailedCooldown(entry.getValue(), now))
           .map(Map.Entry::getKey)
           .collect(toImmutableSet());
     }
@@ -141,37 +151,61 @@ public class FailedDeviceTable {
     return getFailedDeviceIds().contains(deviceControlId);
   }
 
-  // Exclude the expired entries.
-  private boolean isExpired(FailedDeviceEntryInfo entry) {
-    if (entry.failedCount() >= maxInitFailuresBeforeFail) {
-      // If it has been a FailedDevice, use TIME_TO_STAY_FAILED as time limit.
-      if (entry.lastFailedTime().plus(TIME_TO_STAY_FAILED).isBefore(Clock.systemUTC().instant())) {
-        return true;
-      }
-    } else {
-      if (entry
-          .lastFailedTime()
-          .plus(ENTRY_EXPIRATION_TIME)
-          .isBefore(Clock.systemUTC().instant())) {
-        return true;
-      }
+  @VisibleForTesting
+  Duration getTimeToStayFailed(int failedCount) {
+    int backoffSteps = Math.max(0, failedCount - maxInitFailuresBeforeFail);
+    Duration duration = INITIAL_TIME_TO_STAY_FAILED;
+    for (int i = 0; i < backoffSteps && duration.compareTo(MAX_TIME_TO_STAY_FAILED) < 0; i++) {
+      duration = duration.multipliedBy(2);
     }
-    return false;
+    return duration.compareTo(MAX_TIME_TO_STAY_FAILED) > 0 ? MAX_TIME_TO_STAY_FAILED : duration;
+  }
+
+  private boolean isInFailedCooldown(FailedDeviceEntryInfo entry, Instant now) {
+    return entry.failedCount() >= maxInitFailuresBeforeFail
+        && entry.lastFailedTime().plus(getTimeToStayFailed(entry.failedCount())).isAfter(now);
+  }
+
+  // Exclude the expired entries.
+  private boolean isExpired(FailedDeviceEntryInfo entry, Instant now) {
+    if (entry.failedCount() >= maxInitFailuresBeforeFail) {
+      // Retain the entry for ENTRY_EXPIRATION_TIME after its failed cooldown ends so a retry that
+      // fails again continues exponential backoff, while still evicting disconnected devices.
+      return entry
+          .lastFailedTime()
+          .plus(getTimeToStayFailed(entry.failedCount()))
+          .plus(ENTRY_EXPIRATION_TIME)
+          .isBefore(now);
+    }
+    return entry.lastFailedTime().plus(ENTRY_EXPIRATION_TIME).isBefore(now);
   }
 
   public void add(String controlId) {
     checkNotNull(controlId);
     synchronized (lock) {
-      if (failedDevices.containsKey(controlId) && !isExpired(failedDevices.get(controlId))) {
-        FailedDeviceEntryInfo newEntry =
-            FailedDeviceEntryInfo.of(
-                Clock.systemUTC().instant(), failedDevices.get(controlId).failedCount() + 1);
+      Instant now = instantSource.instant();
+      FailedDeviceEntryInfo existingEntry = failedDevices.get(controlId);
+      if (existingEntry != null && isInFailedCooldown(existingEntry, now)) {
+        logger.atInfo().log(
+            "Device %s is already in FailedDevice cooldown: %s (stay_failed_duration=%s)",
+            controlId, existingEntry, getTimeToStayFailed(existingEntry.failedCount()));
+        return;
+      }
+      FailedDeviceEntryInfo newEntry;
+      if (existingEntry != null && !isExpired(existingEntry, now)) {
+        newEntry = FailedDeviceEntryInfo.of(now, existingEntry.failedCount() + 1);
         failedDevices.replace(controlId, newEntry);
       } else {
-        failedDevices.put(controlId, FailedDeviceEntryInfo.of(Clock.systemUTC().instant(), 1));
+        newEntry = FailedDeviceEntryInfo.of(now, 1);
+        failedDevices.put(controlId, newEntry);
       }
-      logger.atInfo().log(
-          "Updated device %s in Failed Device Table: %s", controlId, failedDevices.get(controlId));
+      if (newEntry.failedCount() >= maxInitFailuresBeforeFail) {
+        logger.atInfo().log(
+            "Updated device %s in Failed Device Table: %s (stay_failed_duration=%s)",
+            controlId, newEntry, getTimeToStayFailed(newEntry.failedCount()));
+      } else {
+        logger.atInfo().log("Updated device %s in Failed Device Table: %s", controlId, newEntry);
+      }
       if (cleanUpTaskFuture != null) {
         return;
       }
