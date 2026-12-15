@@ -32,7 +32,7 @@ java_library(
     ),
     deps = [
         ":test_data",
-        "//src/devtools/mobileharness/infra/ats/console/tradefed/proto:record_java_proto",
+        "//src/devtools/mobileharness/infra/ats/tradefed/proto:record_java_proto",
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/util/tradefed:test_record_helper",
         "//src/java/com/google/devtools/mobileharness/shared/util/inject:common_module",
         "//src/javatests/com/google/devtools/mobileharness/builddefs:truth",
@@ -47,7 +47,7 @@ java_library(
     name = "test_data",
     srcs = ["TestRecordHelperTestData.java"],
     deps = [
-        "//src/devtools/mobileharness/infra/ats/console/tradefed/proto:record_java_proto",
+        "//src/devtools/mobileharness/infra/ats/tradefed/proto:record_java_proto",
         "@maven//:com_google_protobuf_protobuf_java",
     ],
 )

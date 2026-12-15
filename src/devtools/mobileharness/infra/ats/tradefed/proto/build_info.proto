@@ -18,7 +18,7 @@ syntax = "proto3";
 
 package tradefed.build;
 
-option java_package = "com.google.devtools.mobileharness.infra.ats.console.tradefed.proto";
+option java_package = "com.google.devtools.mobileharness.infra.ats.tradefed.proto";
 option java_outer_classname = "BuildInformation";
 
 // The representation of a versioned build file

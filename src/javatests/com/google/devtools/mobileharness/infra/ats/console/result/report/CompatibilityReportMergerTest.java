@@ -32,11 +32,11 @@ import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportPr
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportMerger.ParseResult;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportMerger.TradefedResultBundle;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.MoblyReportParser.MoblyReportInfo;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.MetricMeasurement.Measurements;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.MetricMeasurement.Metric;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.DebugInfo;
-import com.google.devtools.mobileharness.infra.ats.console.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.infra.ats.console.util.TestRunfilesUtil;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.MetricMeasurement.Measurements;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.MetricMeasurement.Metric;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.DebugInfo;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.shared.util.inject.CommonModule;
 import com.google.inject.Guice;
 import com.google.protobuf.TextFormat;

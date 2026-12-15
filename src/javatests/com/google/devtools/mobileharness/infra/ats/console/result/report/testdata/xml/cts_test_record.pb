@@ -1,5 +1,5 @@
-# proto-file: third_party/deviceinfra/src/devtools/mobileharness/infra/ats/console/tradefed/proto/test_record.proto
-# proto-message: mobileharness.infra.ats.console.tradefed.TestRecord
+# proto-file: third_party/deviceinfra/src/devtools/mobileharness/infra/ats/tradefed/proto/test_record.proto
+# proto-message: mobileharness.infra.ats.tradefed.TestRecord
 
 children {
   inline_test_record {
