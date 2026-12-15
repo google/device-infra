@@ -41,7 +41,10 @@ java_library(
 
 java_library(
     name = "cloud_file_transfer_service_impl",
-    srcs = ["CloudFileTransferServiceImpl.java"],
+    srcs = [
+        "CloudFileTransferPathGuard.java",
+        "CloudFileTransferServiceImpl.java",
+    ],
     deps = [
         "//src/devtools/mobileharness/shared/util/comm/filetransfer/cloud/proto:cloud_file_transfer_java_proto",
         "//src/devtools/mobileharness/shared/util/comm/filetransfer/common/proto:file_info_java_proto",
@@ -79,6 +82,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/lab/controller:job_manager",
         "//src/java/com/google/devtools/mobileharness/shared/util/comm/filetransfer/common:tagged_file_handler",
         "//src/java/com/google/wireless/qa/mobileharness/shared/constant:dir",
+        "@maven//:com_google_guava_guava",
         "@maven//:com_google_inject_guice",
         "@maven//:javax_inject_jsr330_api",
     ],

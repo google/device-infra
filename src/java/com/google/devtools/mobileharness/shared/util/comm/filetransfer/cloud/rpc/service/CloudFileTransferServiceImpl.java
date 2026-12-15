@@ -25,6 +25,7 @@ import com.google.common.base.Ticker;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.RemovalListener;
+import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
@@ -54,6 +55,8 @@ import com.google.devtools.mobileharness.shared.util.comm.filetransfer.cloud.pro
 import com.google.devtools.mobileharness.shared.util.comm.filetransfer.cloud.proto.CloudFileTransfer.StartUploadingFileResponse;
 import com.google.devtools.mobileharness.shared.util.comm.filetransfer.cloud.proto.CloudFileTransfer.UploadFileRequest;
 import com.google.devtools.mobileharness.shared.util.comm.filetransfer.cloud.proto.CloudFileTransfer.UploadFileResponse;
+import com.google.devtools.mobileharness.shared.util.comm.filetransfer.cloud.rpc.service.CloudFileTransferPathGuard.ResolvedPath;
+import com.google.devtools.mobileharness.shared.util.comm.filetransfer.cloud.rpc.service.CloudFileTransferPathGuard.ResolvedPublicDirectory;
 import com.google.devtools.mobileharness.shared.util.comm.filetransfer.common.FileHandlers;
 import com.google.devtools.mobileharness.shared.util.comm.filetransfer.common.FileHandlers.Handler;
 import com.google.devtools.mobileharness.shared.util.comm.filetransfer.common.proto.FileInfoProto.FileInfo;
@@ -74,6 +77,7 @@ import com.google.protobuf.Message;
 import com.google.protobuf.TextFormat;
 import java.io.File;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -147,6 +151,8 @@ public class CloudFileTransferServiceImpl {
 
   private final Path publicDir;
 
+  private final ImmutableList<Path> additionalAllowedReadDirs;
+
   /** Directory for temp file. */
   private final Path tmpDir;
 
@@ -164,8 +170,23 @@ public class CloudFileTransferServiceImpl {
    */
   public CloudFileTransferServiceImpl(Path homeDir, Path publicDir)
       throws MobileHarnessException, InterruptedException {
+    this(homeDir, publicDir, ImmutableList.of());
+  }
+
+  /**
+   * Creates a file transfer service based on Google Cloud storage with additional allowed read
+   * roots for {@code GetFile} and {@code UploadFile}.
+   *
+   * @param homeDir directory for local cached files
+   * @param publicDir primary directory accessible by clients (including {@code ListFiles})
+   * @param additionalAllowedReadDirs additional directories accessible by {@code GetFile} and
+   *     {@code UploadFile}
+   */
+  public CloudFileTransferServiceImpl(
+      Path homeDir, Path publicDir, ImmutableList<Path> additionalAllowedReadDirs) {
     this(
         publicDir,
+        additionalAllowedReadDirs,
         homeDir.resolve("gcs"),
         new LocalFileUtil(),
         DEFAULT_PROCESS_STATUS_CACHE_TTL,
@@ -181,9 +202,29 @@ public class CloudFileTransferServiceImpl {
       Duration processStatusCacheTtl,
       Ticker processStatusCacheTicker,
       Path tmpDir) {
+    this(
+        publicDir,
+        ImmutableList.of(),
+        gcsHomeDir,
+        localFileUtil,
+        processStatusCacheTtl,
+        processStatusCacheTicker,
+        tmpDir);
+  }
+
+  @VisibleForTesting
+  CloudFileTransferServiceImpl(
+      Path publicDir,
+      ImmutableList<Path> additionalAllowedReadDirs,
+      Path gcsHomeDir,
+      LocalFileUtil localFileUtil,
+      Duration processStatusCacheTtl,
+      Ticker processStatusCacheTicker,
+      Path tmpDir) {
     this.gcsHomeDir = gcsHomeDir.toAbsolutePath().normalize();
     this.localFileUtil = localFileUtil;
     this.publicDir = publicDir;
+    this.additionalAllowedReadDirs = additionalAllowedReadDirs;
     this.processStatusCache =
         CacheBuilder.newBuilder()
             .expireAfterWrite(processStatusCacheTtl)
@@ -386,9 +427,25 @@ public class CloudFileTransferServiceImpl {
       throws MobileHarnessException {
     logger.atInfo().log(
         "%sUploading file %s to GCS. request: %s", logPrefix, request.getPath(), request);
-    Path src = Path.of(request.getPath());
-    if (!localFileUtil.isFileOrDirExist(src)) {
-      throw new MobileHarnessException(InfraErrorId.FT_FILE_NOT_EXIST, "File doesn't exist:" + src);
+    resolveBucketHomeDir(request.getBucket());
+    boolean enforceContainment = Flags.cloudFileTransferEnforcePathContainment.getNonNull();
+    ResolvedPath resolved =
+        CloudFileTransferPathGuard.resolveReadPath(
+            request.getPath(), publicDir, additionalAllowedReadDirs, enforceContainment);
+    Path src = resolved.path();
+    boolean isDir = localFileUtil.isDirExist(src);
+    if (enforceContainment) {
+      if (isDir) {
+        CloudFileTransferPathGuard.checkDirectoryTreeContained(src, resolved.canonicalRoots());
+      } else if (!Files.isRegularFile(src, LinkOption.NOFOLLOW_LINKS)) {
+        if (!Files.exists(src, LinkOption.NOFOLLOW_LINKS)) {
+          throw new MobileHarnessException(
+              InfraErrorId.FT_FILE_NOT_EXIST, "File doesn't exist: " + src);
+        }
+        throw new MobileHarnessException(
+            InfraErrorId.FT_FILE_PATH_ERROR,
+            "Permission denied: target is not a regular file: " + src);
+      }
     }
 
     String checksum;
@@ -417,7 +474,7 @@ public class CloudFileTransferServiceImpl {
     logger.atInfo().log("%sUploaded file %s to GCS file %s", logPrefix, src, checksum);
     return UploadFileResponse.newBuilder()
         .setGcsFile(checksum)
-        .setIsCompressed(localFileUtil.isDirExist(src))
+        .setIsCompressed(isDir)
         .setChecksum(checksum)
         .build();
   }
@@ -427,8 +484,11 @@ public class CloudFileTransferServiceImpl {
     String dir = request.getDirPath();
     logger.atInfo().log("List files in: %s", request.getDirPath());
 
-    validatePath(Path.of(dir));
-    List<File> files = new ArrayList<>(localFileUtil.listFiles(dir, false));
+    boolean enforceContainment = Flags.cloudFileTransferEnforcePathContainment.getNonNull();
+    ResolvedPublicDirectory resolvedDir =
+        CloudFileTransferPathGuard.resolvePublicDirectory(dir, publicDir, enforceContainment);
+    Path targetDir = resolvedDir.directory();
+    List<File> files = new ArrayList<>(localFileUtil.listFiles(targetDir.toString(), false));
 
     // Sort the files according to their last modified date.
     files.sort(
@@ -436,13 +496,31 @@ public class CloudFileTransferServiceImpl {
             File::lastModified,
             (Long leftProperty, Long rightProperty) -> leftProperty > rightProperty ? -1 : 1));
     ListFilesResponse.Builder listFilesResponseBuilder = ListFilesResponse.newBuilder();
+    int skippedEntries = 0;
+    String firstSkippedEntry = null;
     for (File file : files) {
+      String entryPath = file.getAbsolutePath();
+      if (enforceContainment
+          && !CloudFileTransferPathGuard.isEntryContainedInPublicDir(
+              entryPath, resolvedDir.normalizedPublicDir(), resolvedDir.canonicalPublicDir())) {
+        skippedEntries++;
+        if (firstSkippedEntry == null) {
+          firstSkippedEntry = entryPath;
+        }
+        continue;
+      }
       listFilesResponseBuilder.addFile(
           FileInfo.newBuilder()
-              .setFilepath(file.getAbsolutePath())
+              .setFilepath(entryPath)
               .setModifiedtime(
                   DATE_TIME_FORMATTER.format(Instant.ofEpochMilli(file.lastModified())))
               .setSize(StrUtil.getHumanReadableSize(file.length())));
+    }
+    if (skippedEntries > 0) {
+      logger.atWarning().log(
+          "Skipped %d entries resolving outside or unresolvable within public directory %s while"
+              + " listing %s (firstSkipped=%s)",
+          skippedEntries, resolvedDir.canonicalPublicDir(), targetDir, firstSkippedEntry);
     }
     return listFilesResponseBuilder.build();
   }
@@ -450,6 +528,11 @@ public class CloudFileTransferServiceImpl {
   public StartUploadingFileResponse startUploadingFile(StartUploadingFileRequest request)
       throws MobileHarnessException {
     resolveBucketHomeDir(request.getRequest().getBucket());
+    CloudFileTransferPathGuard.validateReadPathBeforeAsyncUpload(
+        request.getRequest().getPath(),
+        publicDir,
+        additionalAllowedReadDirs,
+        Flags.cloudFileTransferEnforcePathContainment.getNonNull());
     String processId = nextProcessId();
     String actionInfo = String.format("upload file %s to GCS", request.getRequest().getPath());
     logger.atInfo().log("[%s] Starting %s. request: %s", processId, actionInfo, request);
@@ -628,11 +711,11 @@ public class CloudFileTransferServiceImpl {
   public GetFileResponse getFile(GetFileRequest request) throws MobileHarnessException {
     logger.atInfo().log("Getting file %s directly. request: %s", request.getPath(), request);
 
-    Path src = Path.of(request.getPath());
-    if (!localFileUtil.isFileOrDirExist(src)) {
-      throw new MobileHarnessException(
-          InfraErrorId.FT_FILE_NOT_EXIST, "File doesn't exist: " + src);
-    }
+    boolean enforceContainment = Flags.cloudFileTransferEnforcePathContainment.getNonNull();
+    ResolvedPath resolved =
+        CloudFileTransferPathGuard.resolveReadPath(
+            request.getPath(), publicDir, additionalAllowedReadDirs, enforceContainment);
+    Path src = resolved.path();
 
     GetFileResponse.Builder response = GetFileResponse.newBuilder();
     if (request.getFileSizeByteLimit() < 0) {
@@ -642,6 +725,9 @@ public class CloudFileTransferServiceImpl {
       return response.setSizeExceed(true).build();
     }
     if (localFileUtil.isDirExist(src)) {
+      if (enforceContainment) {
+        CloudFileTransferPathGuard.checkDirectoryTreeContained(src, resolved.canonicalRoots());
+      }
       long totalFileSize = 0;
       // Skip non-regular files such as dangling symlinks so getFileSize() does not fail.
       for (Path file :
@@ -694,6 +780,16 @@ public class CloudFileTransferServiceImpl {
           }
         }
       }
+    } else if (enforceContainment) {
+      Optional<byte[]> content =
+          CloudFileTransferPathGuard.readSingleFileNoFollow(src, request.getFileSizeByteLimit());
+      if (content.isEmpty()) {
+        logger.atInfo().log(
+            "Failed to get file %s directly, because total size exceed limitation %s",
+            request.getPath(), request.getFileSizeByteLimit());
+        return response.setSizeExceed(true).build();
+      }
+      response.setContent(ByteString.copyFrom(content.get()));
     } else {
       if (localFileUtil.getFileSize(src) > request.getFileSizeByteLimit()) {
         logger.atInfo().log(
@@ -759,24 +855,6 @@ public class CloudFileTransferServiceImpl {
                 "Resolved bucket cache directory [%s] must be a direct child of [%s]",
                 bucketHomeDir, gcsHomeDir));
     return bucketHomeDir;
-  }
-
-  /** Validates directory that client requires. */
-  @CanIgnoreReturnValue
-  private Path validatePath(Path path) throws MobileHarnessException {
-    if (!path.isAbsolute()) {
-      throw new MobileHarnessException(
-          InfraErrorId.FT_FILE_PATH_ERROR, "Path is not absolute: " + path);
-    }
-    if (!path.startsWith(publicDir.toString())) {
-      throw new MobileHarnessException(
-          InfraErrorId.FT_FILE_PATH_ERROR, "Permission denied: can not access directory " + path);
-    }
-    if (!localFileUtil.isDirExist(path)) {
-      throw new MobileHarnessException(
-          InfraErrorId.FT_FILE_NOT_EXIST, "Required path doesn't exist: " + path);
-    }
-    return path;
   }
 
   private static ZoneId googleTimeZone() {

@@ -16,6 +16,7 @@
 
 package com.google.devtools.mobileharness.shared.util.comm.filetransfer.cloud.rpc.service;
 
+import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.lab.common.dir.DirUtil;
 import com.google.devtools.mobileharness.infra.lab.controller.FileClassifier;
@@ -35,7 +36,9 @@ public final class CloudFileTransferServiceModule extends AbstractModule {
   CloudFileTransferServiceImpl provideCloudFileTransferServiceImpl()
       throws MobileHarnessException, InterruptedException {
     return new CloudFileTransferServiceImpl(
-        Path.of(DirUtil.getCloudReceivedDir()), Path.of(DirCommon.getPublicDirRoot()));
+        Path.of(DirUtil.getCloudReceivedDir()),
+        Path.of(DirCommon.getPublicDirRoot()),
+        ImmutableList.of(Path.of(DirUtil.getPrivateGenDir())));
   }
 
   @Provides

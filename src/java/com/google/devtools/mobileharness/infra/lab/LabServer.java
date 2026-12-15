@@ -335,7 +335,9 @@ public class LabServer {
       if (Flags.enableCloudFileTransfer.getNonNull()) {
         CloudFileTransferServiceImpl cloudFileTransferServiceImpl =
             new CloudFileTransferServiceImpl(
-                Path.of(DirUtil.getCloudReceivedDir()), Path.of(DirCommon.getPublicDirRoot()));
+                Path.of(DirUtil.getCloudReceivedDir()),
+                Path.of(DirCommon.getPublicDirRoot()),
+                ImmutableList.of(Path.of(DirUtil.getPrivateGenDir())));
         BindableService cloudFileTransferService =
             new CloudFileTransferServiceGrpcImpl(cloudFileTransferServiceImpl)
                 .addHandler(

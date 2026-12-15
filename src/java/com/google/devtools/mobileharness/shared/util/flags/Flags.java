@@ -435,6 +435,13 @@ public class Flags {
   public static final Flag<Integer> cloudFileTransferDownloadShardSize = Flag.value(200);
 
   @FlagSpec(
+      name = "cloud_file_transfer_enforce_path_containment",
+      help =
+          "Whether CloudFileTransferService enforces normalized and canonical directory containment"
+              + " on GetFile, UploadFile, StartUploadingFile, and ListFiles.")
+  public static final Flag<Boolean> cloudFileTransferEnforcePathContainment = Flag.value(true);
+
+  @FlagSpec(
       name = "cloud_file_transfer_initial_timeout",
       help = "Timeout while starting uploading/downloading.")
   public static final Flag<Duration> cloudFileTransferInitialTimeout = DurationFlag.seconds(5L);
