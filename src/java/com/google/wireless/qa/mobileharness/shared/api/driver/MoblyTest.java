@@ -41,7 +41,6 @@ import com.google.devtools.mobileharness.platform.testbed.mobly.MoblyConstant;
 import com.google.devtools.mobileharness.platform.testbed.mobly.util.MoblyConfigGenerator;
 import com.google.devtools.mobileharness.shared.constant.LogRecordImportance.Importance;
 import com.google.devtools.mobileharness.shared.util.command.Command;
-import com.google.devtools.mobileharness.shared.util.command.CommandExecutionException;
 import com.google.devtools.mobileharness.shared.util.command.CommandExecutor;
 import com.google.devtools.mobileharness.shared.util.command.CommandFailureException;
 import com.google.devtools.mobileharness.shared.util.command.CommandProcess;
@@ -74,7 +73,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.TimeoutException;
 import javax.annotation.Nullable;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -552,15 +550,18 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
     // Run! :)
     String[] cmd = generateTestCommand(testInfo, configFile);
     CommandProcess moblyProcess = null;
+    boolean passed;
+    boolean interruptedDuringRun = false;
+    InterruptedException stopInterruptedException = null;
     try {
       moblyProcess = runCommand(testInfo, envVars, cmd);
-      return moblyProcess.await().exitCode() == 0;
+      passed = moblyProcess.await().exitCode() == 0;
     } catch (CommandFailureException e) {
       // This will be thrown when Mobly returns a non-zero exit code which will happen when there
       // are any failed tests. Instead of propagating this as an exception (which will be considered
       // device/driver errors by MH instead of test failures), transform this into a boolean
       // indicating that there were test failures.
-      return false;
+      passed = false;
     } catch (CommandTimeoutException e) {
       testInfo
           .resultWithCause()
@@ -568,7 +569,7 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
               TestResult.TIMEOUT,
               new MobileHarnessException(
                   ExtErrorId.MOBLY_TEST_TIMEOUT, "Mobly test timed out.", e));
-      return false;
+      passed = false;
     } catch (InterruptedException e) {
       testInfo
           .log()
@@ -576,17 +577,31 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
           .alsoTo(logger)
           .withCause(e)
           .log("Mobly was interrupted by Mobile Harness");
+      interruptedDuringRun = true;
       throw e;
     } finally {
       if (moblyProcess != null && moblyProcess.isAlive()) {
-        logger.atInfo().log("Sending SIGINT to Mobly process");
-        moblyProcess.killWithSignal(SystemUtil.KillSignal.SIGINT.value());
+        Duration cleanupTimeout = getCleanupTimeout(testInfo);
+        logger.atInfo().log(
+            "Stopping Mobly process with SIGINT (cleanup timeout: %s)", cleanupTimeout);
         try {
-          CommandResult unusedResult = moblyProcess.await(getCleanupTimeout(testInfo));
-        } catch (TimeoutException | InterruptedException | CommandExecutionException e) {
-          if (moblyProcess != null && moblyProcess.isAlive()) {
-            logger.atInfo().log("Forcibly killing Mobly process");
-            moblyProcess.killForcibly();
+          moblyProcess.killWithDescendantsAndThenKillForcibly(
+              CommandProcess.KillOptions.builder()
+                  .setInitialSignal(SystemUtil.KillSignal.SIGINT.value())
+                  .setKillDescendantsDelay(cleanupTimeout)
+                  .setKillForciblyDelay(Duration.ZERO)
+                  // Mobly's file-redirected children (such as sh + adb logcat) do not keep
+                  // isAlive() true, so clean them up even if Mobly exits on SIGINT without
+                  // stopping them.
+                  .setKillDescendantsAfterCleanExit(true)
+                  .build());
+        } catch (InterruptedException e) {
+          stopInterruptedException = e;
+          if (!interruptedDuringRun) {
+            // Restore the interrupt status in case the try block is exiting with another throwable
+            // (so the post-finally throw does not execute). When the try block already threw
+            // InterruptedException, leave the flag cleared so that exception propagates cleanly.
+            Thread.currentThread().interrupt();
           }
         }
       }
@@ -596,6 +611,12 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
         logger.atWarning().withCause(e).log("Failed to clean up temp directory alias: %s", tempDir);
       }
     }
+    if (stopInterruptedException != null) {
+      // Clear the interrupt status restored above for abnormal-exit paths before rethrowing.
+      boolean unusedInterrupted = Thread.interrupted();
+      throw stopInterruptedException;
+    }
+    return passed;
   }
 
   @VisibleForTesting
