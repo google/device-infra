@@ -16,6 +16,7 @@
 
 package com.google.devtools.mobileharness.infra.controller.device;
 
+import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.devtools.mobileharness.shared.util.error.MoreThrowables.shortDebugStackTrace;
 import static java.util.concurrent.TimeUnit.MINUTES;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -50,6 +51,7 @@ import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.devtools.mobileharness.shared.util.logging.MobileHarnessLogTag;
 import com.google.devtools.mobileharness.shared.util.message.StrPairUtil;
 import com.google.devtools.mobileharness.shared.util.time.Sleeper;
+import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.wireless.qa.mobileharness.shared.api.annotation.RetainDeviceInfoAnnotation;
 import com.google.wireless.qa.mobileharness.shared.api.device.Device;
 import com.google.wireless.qa.mobileharness.shared.api.device.DeviceFactory;
@@ -139,9 +141,13 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
   private volatile Instant allocationEndTime = null;
 
   /**
-   * Whether the device is under checking ({@code checkDevice} or {@code preAllocationCheckDevice}).
+   * Whether the device is under checking ({@code checkDevice} or {@code preAllocationCheckDevice})
+   * or being prepared on request.
    */
   private final AtomicBoolean checking = new AtomicBoolean(false);
+
+  /** Whether an external request asked this runner to re-prepare the device. */
+  private volatile boolean prepareRequested = false;
 
   /** The running test on this device. */
   @Nullable private volatile LocalDeviceTestExecutor test = null;
@@ -156,6 +162,8 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
   private final Clock clock;
 
   private final Sleeper sleeper;
+
+  private final long waitIntervalMs;
 
   /** Multiple event buses to handle events in different scopes with different handlers. */
   private final EventBus globalInternalBus;
@@ -201,6 +209,7 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
     deviceStat.onShowUp();
     clock = Clock.systemUTC();
     sleeper = Sleeper.defaultSleeper();
+    waitIntervalMs = WAIT_INTERVAL_MS;
     extendExpireTime();
     this.globalInternalBus = globalInternalBus;
     this.deviceRebootUtil = new DeviceRebootUtil();
@@ -219,20 +228,24 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
       Sleeper sleeper,
       Thread runningThread,
       ExternalDeviceManager externalDeviceManager,
-      ContainerDeviceCache containerDeviceCache) {
+      ContainerDeviceCache containerDeviceCache,
+      Duration waitInterval,
+      EventBus globalInternalBus) {
+    checkArgument(waitInterval.toMillis() > 0, "waitInterval must be at least 1ms");
     this.device = device;
     DeviceIdUtil.addDeviceIdAndClassNameToDimension(deviceId, this.device);
     this.deviceStat = stat;
     this.apiConfig = apiConfig;
     this.clock = clock;
     this.sleeper = sleeper;
+    this.waitIntervalMs = waitInterval.toMillis();
     this.runningThread = runningThread;
 
     running = true;
     initialized = true;
     extendExpireTime();
 
-    globalInternalBus = new EventBus();
+    this.globalInternalBus = globalInternalBus;
     this.deviceRebootUtil = new DeviceRebootUtil();
     this.externalDeviceManager = externalDeviceManager;
     this.containerDeviceCache = containerDeviceCache;
@@ -317,32 +330,39 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
                   .put(DEVICE_PROPERTY_RESERVATION_ID, deviceReservation.getReservationId());
             }
 
-            // Check if the device is allocated before checking the device state. This will prevent
-            // devices allocated for remote use from cleaning up or interfering with the remote
-            // usage.
-            if (!isAllocated()) {
-              // Core step 1 of the loop: the periodical device check. It runs Device.checkDevice()
-              // once check_device_interval has passed since the last check, and returns immediately
-              // otherwise.
-              boolean deviceChanged = checkDevice();
+            // A pending prepare request replaces the check and the test of this iteration.
+            if (!prepareOnRequestIfIdle()) {
+              // Check if the device is allocated before checking the device state. This will
+              // prevent devices allocated for remote use from cleaning up or interfering with the
+              // remote usage.
+              if (!isAllocated()) {
+                // Core step 1 of the loop: the periodical device check. It runs
+                // Device.checkDevice() once check_device_interval has passed since the last check,
+                // and returns immediately otherwise.
+                boolean deviceChanged = checkDevice();
 
-              if (deviceChanged) {
-                postDeviceChangeEvent("changed detected");
+                if (deviceChanged) {
+                  postDeviceChangeEvent("changed detected");
+                }
               }
-            }
 
-            if (test != null) {
-              deviceReservation.markRunningTest();
+              if (test != null) {
+                deviceReservation.markRunningTest();
 
-              // Core step 2 of the loop: runs the test reserved on this device. It blocks until the
-              // test finishes, so this single call is where the runner spends the whole test.
-              boolean needRebootAfterTest = checkNRunTest();
+                // Core step 2 of the loop: runs the test reserved on this device. It blocks until
+                // the test finishes, so this single call is where the runner spends the whole test.
+                boolean needRebootAfterTest = checkNRunTest();
 
-              if (needRebootAfterTest) {
-                needReboot = true;
+                if (needRebootAfterTest) {
+                  needReboot = true;
+                }
+                // prepare the device if needed.
+                mayPrepareDeviceAfterTest(needReboot);
               }
-              // prepare the device if needed.
-              mayPrepareDeviceAfterTest(needReboot);
+
+              // A prepare request may have arrived during the check or the test. If the device was
+              // just prepared, the request has been cleared and this does nothing.
+              prepareOnRequestIfIdle();
             }
           }
         } finally {
@@ -351,6 +371,7 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
         if (!isReady()) {
           break;
         }
+        boolean reservedInThisIteration = deviceReservation != null;
         // Release the reservation if there's another round of iteration.
         if (deviceReservation != null) {
           deviceReservation.close();
@@ -358,7 +379,14 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
         }
         extendExpireTime();
         synchronized (this) {
-          wait(WAIT_INTERVAL_MS);
+          // Skip the wait if the next iteration can run a test or a prepare request right away:
+          // their notifyAll() may have been called before this wait, e.g., while the reservation
+          // was being released. Always wait if the reservation failed in this iteration, so the
+          // runner doesn't keep calling the external device manager without a pause.
+          boolean skipWait = reservedInThisIteration && hasWorkForNextIteration();
+          if (!skipWait) {
+            wait(waitIntervalMs);
+          }
         }
       }
     } catch (InterruptedException e) {
@@ -708,16 +736,31 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
   /**
    * Sets the end time of the current allocation.
    *
-   * <p>A time in the future will reserve the device. Set to {@link Instant#MIN} to immediately
+   * <p>A time in the future will reserve the device. Set to {@link Instant#EPOCH} to immediately
    * deallocate.
    */
   public void reserve(Instant allocationEndTime)
       throws InterruptedException, MobileHarnessException {
-    this.allocationEndTime = allocationEndTime;
     if (allocationEndTime.equals(Instant.EPOCH)) {
-      // It's deallocated, do nothing.
+      synchronized (this) {
+        this.allocationEndTime = allocationEndTime;
+        if (prepareRequested) {
+          // The allocation deferred a prepare request. Wake up the runner so it prepares the device
+          // now instead of after the rest of its idle wait.
+          notifyAll();
+        }
+      }
       postDeviceChangeEvent("Deallocated.");
       return;
+    }
+    synchronized (this) {
+      // Check and set under lock, as tryAcquireForPrepareRequest() does, so an allocation cannot
+      // succeed on a device that is being prepared on request.
+      if (!isReady()) {
+        throw new MobileHarnessException(
+            InfraErrorId.DM_RESERVE_NON_READY_DEVICE, "Device is not ready");
+      }
+      this.allocationEndTime = allocationEndTime;
     }
     if (checking.compareAndSet(false, true)) {
       try {
@@ -732,6 +775,28 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
     }
   }
 
+  /**
+   * Requests the runner to prepare the device again.
+   *
+   * <p>This method only records the request and returns. It does not wait for the prepare, and it
+   * does not report when the prepare starts or finishes. The runner thread prepares the device the
+   * next time the device is idle, i.e., it is ready, has no test, is not remotely allocated and is
+   * not being pre-allocation checked. Until then the request stays pending. The request is lost if
+   * the runner stops first.
+   *
+   * <p>The request is cleared when a prepare starts. So any number of requests made before a
+   * prepare starts are served by that one prepare, which may also be a prepare after a test. A
+   * request made while a prepare is running leads to one more prepare.
+   *
+   * <p>This method can be called from any thread. It acquires the runner's monitor to wake up the
+   * idle wait, which may block while {@link #reserve(LocalDeviceTestExecutor)} is waiting on the
+   * external device manager. Latency-sensitive RPC handlers should invoke this asynchronously.
+   */
+  public synchronized void requestPrepare() {
+    prepareRequested = true;
+    notifyAll();
+  }
+
   /** Gets the current running test. */
   @Nullable
   @Override
@@ -743,6 +808,8 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
   @VisibleForTesting
   @SuppressWarnings("LogAndThrow")
   void prepareDevice() throws InterruptedException, MobileHarnessException {
+    // Clear at the start so requests arriving during prepare() trigger another prepare afterwards.
+    prepareRequested = false;
     // Initializes the device.
     logger.atInfo().log("Initializing...");
     try {
@@ -986,6 +1053,10 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
    * <p>Does nothing if the runner is about to leave the main loop, e.g., it is no longer alive
    * because it has been cancelled to force a reboot after test. Such a runner posts the "dying"
    * event when it exits, and the next runner prepares the device anyway.
+   *
+   * <p>If {@code --prepare_device_after_test} is false but a prepare request arrived during the
+   * test, prepares the device on request instead of posting the "device is idle" event, so Master
+   * doesn't see the device IDLE right before it becomes INIT.
    */
   @VisibleForTesting
   void mayPrepareDeviceAfterTest(boolean needReboot)
@@ -994,17 +1065,88 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
       if (prepareDeviceAfterTest()) {
         logger.atWarning().log("Prepare the device after test.");
         initialized = false;
-        // Clear the device info.
-        device.info().clearAll();
-        // Post the event to notify Master it's INIT
-        postDeviceChangeEvent("prepare the device after test");
-        DeviceIdUtil.addDeviceIdAndClassNameToDimension(device.info().deviceId(), device);
-        prepareDevice();
-      } else {
+        reprepareDevice("prepare the device after test");
+      } else if (!prepareOnRequestIfIdle()) {
         // Post device status to sync the device status manually if no need to reboot.
         postDeviceChangeEvent("Test finished, Device is idle");
       }
     }
+  }
+
+  /**
+   * Prepares the device if a prepare request is pending and the device is idle.
+   *
+   * @return whether the device was prepared on request
+   */
+  @CanIgnoreReturnValue
+  private boolean prepareOnRequestIfIdle() throws MobileHarnessException, InterruptedException {
+    if (!tryAcquireForPrepareRequest()) {
+      return false;
+    }
+    try {
+      logger.atInfo().log("Prepare the device on request.");
+      reprepareDevice("prepare the device on request");
+    } finally {
+      checking.set(false);
+    }
+    return true;
+  }
+
+  /** Clears the device info, notifies Master that the device is INIT and prepares it again. */
+  private void reprepareDevice(String reason) throws MobileHarnessException, InterruptedException {
+    // Clear the device info.
+    device.info().clearAll();
+    // Post the event to notify Master it's INIT
+    postDeviceChangeEvent(reason);
+    DeviceIdUtil.addDeviceIdAndClassNameToDimension(device.info().deviceId(), device);
+    prepareDevice();
+  }
+
+  /**
+   * Tries to start a prepare on request in this iteration. If the device is idle, it takes the
+   * {@link #checking} flag, which also keeps {@link #reserve(Instant)} from running a
+   * pre-allocation check during the prepare, and marks the device as not ready. Returns true only
+   * if it did both; the caller must then prepare the device and release {@link #checking}, as
+   * {@link #prepareOnRequestIfIdle()} does.
+   *
+   * <p>The check and the mark happen under the runner's monitor, which {@link
+   * #reserve(LocalDeviceTestExecutor)} and {@link #reserve(Instant)} also take. So a test or an
+   * allocation that arrives at the same time either gets the device first, in which case this
+   * method returns false, or fails because the device is not ready.
+   *
+   * <p>Returns false and keeps the pending request for a later iteration if the device is not
+   * ready, has a test, is allocated, or is being pre-allocation checked.
+   */
+  private boolean tryAcquireForPrepareRequest() {
+    if (!prepareRequested) {
+      return false;
+    }
+    synchronized (this) {
+      if (!canPrepareOnRequestNow() || !checking.compareAndSet(false, true)) {
+        return false;
+      }
+      initialized = false;
+      return true;
+    }
+  }
+
+  /**
+   * Returns whether a prepare request is pending and the device is idle: it is ready, has no test,
+   * is not remotely allocated and is not being checked.
+   */
+  @GuardedBy("this")
+  private boolean canPrepareOnRequestNow() {
+    return prepareRequested && isReady() && test == null && !isAllocated() && !checking.get();
+  }
+
+  /**
+   * Returns whether the next iteration can run a reserved test or a prepare request right away, so
+   * the runner can skip the idle wait. The runner's monitor is also taken by {@link
+   * #reserve(LocalDeviceTestExecutor)} and {@link #requestPrepare()}.
+   */
+  @GuardedBy("this")
+  private boolean hasWorkForNextIteration() {
+    return test != null || canPrepareOnRequestNow();
   }
 
   private static boolean disableDeviceReboot() {
