@@ -619,6 +619,22 @@ public class SessionRequestHandlerUtil {
   public ImmutableList<String> getFilteredTradefedModules(
       SessionRequestInfo sessionRequestInfo, ImmutableSet<String> dynamicMctsModules)
       throws MobileHarnessException {
+    return getFilteredTradefedModules(sessionRequestInfo, dynamicMctsModules, /* subPlan= */ null);
+  }
+
+  /**
+   * Gets a list of filtered tradefed modules.
+   *
+   * <p>The list of modules is filtered by include/exclude filters and the given module names. When
+   * {@code subPlan} declares TF strict include filters, its TF include and strict include filters
+   * replace the include filters from the test plan and command line while exclude filters still
+   * apply.
+   */
+  public ImmutableList<String> getFilteredTradefedModules(
+      SessionRequestInfo sessionRequestInfo,
+      ImmutableSet<String> dynamicMctsModules,
+      @Nullable SubPlan subPlan)
+      throws MobileHarnessException {
     Path xtsRootDir = Path.of(sessionRequestInfo.getXtsRootDir());
     if (!localFileUtil.isDirExist(xtsRootDir)) {
       throw MobileHarnessExceptionFactory.createUserFacingException(
@@ -667,19 +683,33 @@ public class SessionRequestHandlerUtil {
     // Filter modules by include/exclude filters.
     // For "run with strict include filters" (--strict-include-filter set), the include filters
     // and exclude filters will be ignored.
-    ImmutableList<SuiteTestFilter> includeFilters =
-        sessionRequestInfo.getStrictIncludeFiltersList().isEmpty()
-            ? Streams.concat(
-                    sessionRequestInfo.getIncludeFiltersList().stream(),
-                    isTfRetryWithModules
-                        ? sessionRequestInfo.getModuleNamesList().stream()
-                        : Stream.empty(),
-                    testPlanFilter.includeFilters().stream())
-                .map(SuiteTestFilter::create)
-                .collect(toImmutableList())
-            : sessionRequestInfo.getStrictIncludeFiltersList().stream()
-                .map(SuiteTestFilter::create)
-                .collect(toImmutableList());
+    // For a subplan with strict_include entries, the include filters from the test plan and
+    // command line are replaced by the subplan's TF include and strict_include filters while
+    // exclude filters still apply.
+    ImmutableList<SuiteTestFilter> includeFilters;
+    if (!sessionRequestInfo.getStrictIncludeFiltersList().isEmpty()) {
+      includeFilters =
+          sessionRequestInfo.getStrictIncludeFiltersList().stream()
+              .map(SuiteTestFilter::create)
+              .collect(toImmutableList());
+    } else if (subPlan != null && subPlan.hasAnyTfStrictIncludeFilters()) {
+      includeFilters =
+          Stream.concat(
+                  subPlan.getStrictIncludeFiltersMultimap().keySet().stream(),
+                  subPlan.getIncludeFiltersMultimap().keySet().stream())
+              .map(SuiteTestFilter::create)
+              .collect(toImmutableList());
+    } else {
+      includeFilters =
+          Streams.concat(
+                  sessionRequestInfo.getIncludeFiltersList().stream(),
+                  isTfRetryWithModules
+                      ? sessionRequestInfo.getModuleNamesList().stream()
+                      : Stream.empty(),
+                  testPlanFilter.includeFilters().stream())
+              .map(SuiteTestFilter::create)
+              .collect(toImmutableList());
+    }
     ImmutableList<SuiteTestFilter> excludeFilters =
         sessionRequestInfo.getStrictIncludeFiltersList().isEmpty()
             ? Stream.concat(

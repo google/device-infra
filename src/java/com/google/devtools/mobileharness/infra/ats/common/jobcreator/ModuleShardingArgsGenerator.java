@@ -28,8 +28,10 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.common.ShardConstants;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteTestFilter;
+import com.google.devtools.mobileharness.platform.android.xts.suite.subplan.SubPlan;
 import java.util.HashMap;
 import java.util.stream.Stream;
+import javax.annotation.Nullable;
 
 /** A generator to generate sharding args for the sharding mode - {@code ShardingMode.MODULE}. */
 class ModuleShardingArgsGenerator {
@@ -51,12 +53,28 @@ class ModuleShardingArgsGenerator {
   ImmutableListMultimap<String, String> generateShardingArgsMap(
       SessionRequestInfo sessionRequestInfo, ImmutableList<String> tfModules)
       throws MobileHarnessException {
+    return generateShardingArgsMap(sessionRequestInfo, tfModules, /* subPlan= */ null);
+  }
+
+  ImmutableListMultimap<String, String> generateShardingArgsMap(
+      SessionRequestInfo sessionRequestInfo,
+      ImmutableList<String> tfModules,
+      @Nullable SubPlan subPlan)
+      throws MobileHarnessException {
     ImmutableSet<String> targetModules = ImmutableSet.copyOf(tfModules);
 
     ImmutableList<SuiteTestFilter> originalIncludeFilters =
-        sessionRequestInfo.getIncludeFiltersList().stream()
-            .map(SuiteTestFilter::create)
-            .collect(toImmutableList());
+        sessionRequestInfo.getStrictIncludeFiltersList().isEmpty()
+                && subPlan != null
+                && subPlan.hasAnyTfStrictIncludeFilters()
+            ? Stream.concat(
+                    subPlan.getAllStrictIncludeFilters().stream(),
+                    subPlan.getAllTfIncludeFilters().stream())
+                .map(SuiteTestFilter::create)
+                .collect(toImmutableList())
+            : sessionRequestInfo.getIncludeFiltersList().stream()
+                .map(SuiteTestFilter::create)
+                .collect(toImmutableList());
     ImmutableList<SuiteTestFilter> originalExcludeFilters =
         sessionRequestInfo.getExcludeFiltersList().stream()
             .map(SuiteTestFilter::create)

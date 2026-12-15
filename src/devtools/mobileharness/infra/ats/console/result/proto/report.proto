@@ -39,6 +39,8 @@ message Result {
   optional string test_filter = 10;
   // Include filters from the command line. Not showing in xml report.
   repeated string include_filter = 7;
+  // Strict include filters from the subplan. Not showing in xml report.
+  repeated string strict_include_filter = 11;
   // Exclude filters from the command line. Not showing in xml report.
   repeated string exclude_filter = 8;
   // Whether the result is a retry result.

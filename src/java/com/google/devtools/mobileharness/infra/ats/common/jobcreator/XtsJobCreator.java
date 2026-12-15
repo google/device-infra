@@ -30,6 +30,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableMultimap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ListMultimap;
+import com.google.common.collect.Sets;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.ErrorId;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
@@ -199,11 +200,12 @@ public abstract class XtsJobCreator {
             .filter(module -> !NON_MODULE_TESTCASES_DIRS.contains(module))
             .collect(toImmutableSet());
 
+    Optional<ResolvedSubPlan> subPlan = resolveSubPlan(sessionRequestInfo);
+
     // When dynamic MCTS modules are provided (e.g. after the setup job downloads the canonical
     // test list), filter against those modules; otherwise, fallback to the static MCTS module list.
     ImmutableList<String> tfModules =
-        sessionRequestHandlerUtil.getFilteredTradefedModules(
-            sessionRequestInfo, filteredDynamicMctsModules);
+        getFilteredTradefedModules(sessionRequestInfo, filteredDynamicMctsModules, subPlan);
 
     // If the dynamic MCTS job is skipped (e.g. the device has no preloaded Mainline modules),
     // create
@@ -211,7 +213,7 @@ public abstract class XtsJobCreator {
     // modules (expecting the dynamic MCTS job to run them), and those modules would never run.
     if (!isDynamicMctsEnabled(sessionRequestInfo) || skipDynamicMctsJob) {
       ImmutableList<TradefedJobInfo> tradefedJobInfoList =
-          createXtsTradefedTestJobInfo(sessionRequestInfo, tfModules);
+          createXtsTradefedTestJobInfo(sessionRequestInfo, tfModules, subPlan);
       ImmutableList.Builder<JobInfo> jobInfos = ImmutableList.builder();
       for (TradefedJobInfo tradefedJobInfo : tradefedJobInfoList) {
         JobInfo jobInfo =
@@ -240,7 +242,7 @@ public abstract class XtsJobCreator {
       // per module: a DYNAMIC_MCTS job if the module is in effectiveMctsModules, or a STATIC_XTS
       // job otherwise.
       ImmutableList<TradefedJobInfo> tradefedJobInfoList =
-          createXtsTradefedTestJobInfo(sessionRequestInfo, tfModules);
+          createXtsTradefedTestJobInfo(sessionRequestInfo, tfModules, subPlan);
       for (TradefedJobInfo tradefedJobInfo : tradefedJobInfoList) {
         String moduleName =
             tradefedJobInfo.extraJobProperties().get(XtsPropertyName.Job.FILTERED_TRADEFED_MODULES);
@@ -266,7 +268,7 @@ public abstract class XtsJobCreator {
           tfModules.stream().filter(effectiveMctsModules::contains).collect(toImmutableList());
       if (!Flags.runDynamicDownloadMctsOnly.getNonNull() && !staticTfModules.isEmpty()) {
         for (TradefedJobInfo tradefedJobInfo :
-            createXtsTradefedTestJobInfo(sessionRequestInfo, staticTfModules)) {
+            createXtsTradefedTestJobInfo(sessionRequestInfo, staticTfModules, subPlan)) {
           jobInfos.add(
               createDynamicJobInfo(
                   sessionRequestInfo,
@@ -277,7 +279,7 @@ public abstract class XtsJobCreator {
       }
       if (!dynamicTfModules.isEmpty()) {
         for (TradefedJobInfo tradefedJobInfo :
-            createXtsTradefedTestJobInfo(sessionRequestInfo, dynamicTfModules)) {
+            createXtsTradefedTestJobInfo(sessionRequestInfo, dynamicTfModules, subPlan)) {
           jobInfos.add(
               createDynamicJobInfo(
                   sessionRequestInfo,
@@ -292,7 +294,7 @@ public abstract class XtsJobCreator {
       // ensuring the static job completes before the dynamic jobs and skipping the dynamic jobs if
       // the static job failed.
       ImmutableList<TradefedJobInfo> tradefedJobInfoList =
-          createXtsTradefedTestJobInfo(sessionRequestInfo, tfModules);
+          createXtsTradefedTestJobInfo(sessionRequestInfo, tfModules, subPlan);
       ImmutableList<String> dynamicDownloadJobNames;
       if (Flags.runDynamicDownloadMctsOnly.getNonNull()) {
         dynamicDownloadJobNames = ImmutableList.of(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
@@ -312,16 +314,37 @@ public abstract class XtsJobCreator {
     return jobInfos.build();
   }
 
+  private ImmutableList<String> getFilteredTradefedModules(
+      SessionRequestInfo sessionRequestInfo,
+      ImmutableSet<String> dynamicMctsModules,
+      Optional<ResolvedSubPlan> subPlan)
+      throws MobileHarnessException {
+    if (subPlan.isPresent() && subPlan.get().subPlan().hasAnyTfStrictIncludeFilters()) {
+      return sessionRequestHandlerUtil.getFilteredTradefedModules(
+          sessionRequestInfo, dynamicMctsModules, subPlan.get().subPlan());
+    }
+    return sessionRequestHandlerUtil.getFilteredTradefedModules(
+        sessionRequestInfo, dynamicMctsModules);
+  }
+
   @VisibleForTesting
   ImmutableList<TradefedJobInfo> createXtsTradefedTestJobInfo(
       SessionRequestInfo sessionRequestInfo, ImmutableList<String> tfModules)
+      throws MobileHarnessException, InterruptedException {
+    return createXtsTradefedTestJobInfo(
+        sessionRequestInfo, tfModules, resolveSubPlan(sessionRequestInfo));
+  }
+
+  private ImmutableList<TradefedJobInfo> createXtsTradefedTestJobInfo(
+      SessionRequestInfo sessionRequestInfo,
+      ImmutableList<String> tfModules,
+      Optional<ResolvedSubPlan> subPlan)
       throws MobileHarnessException, InterruptedException {
     String testPlan = sessionRequestInfo.getTestPlan();
     Path xtsRootDir = Path.of(sessionRequestInfo.getXtsRootDir());
     String xtsType = sessionRequestInfo.getXtsType();
     ImmutableMap.Builder<XtsPropertyName, String> extraJobProperties = ImmutableMap.builder();
 
-    Optional<ResolvedSubPlan> subPlan = resolveSubPlan(sessionRequestInfo);
     String filteredTradefedModules =
         subPlan
             .map(sp -> filterTradefedModulesBySubPlan(tfModules, sp.subPlan()))
@@ -411,8 +434,14 @@ public abstract class XtsJobCreator {
       // In MODULE sharding mode, generate shard command args mapped by target module name so that
       // each module-level job can be created with its corresponding module name attached in extra
       // job properties.
+      // TODO: Split subplan_xml per module under MODULE sharding when a
+      // strict_include subplan covers multiple modules (or -m narrows tfModules) so each sharded
+      // job only runs its own module.
       ImmutableListMultimap<String, String> shardingArgsMap =
-          moduleShardingArgsGenerator.generateShardingArgsMap(sessionRequestInfo, tfModules);
+          subPlan.isPresent() && subPlan.get().subPlan().hasAnyTfStrictIncludeFilters()
+              ? moduleShardingArgsGenerator.generateShardingArgsMap(
+                  sessionRequestInfo, tfModules, subPlan.get().subPlan())
+              : moduleShardingArgsGenerator.generateShardingArgsMap(sessionRequestInfo, tfModules);
 
       if (shardingArgsMap.isEmpty()) {
         throw MobileHarnessExceptionFactory.createUserFacingException(
@@ -465,7 +494,11 @@ public abstract class XtsJobCreator {
   }
 
   private String filterTradefedModulesBySubPlan(ImmutableList<String> tfModules, SubPlan subPlan) {
-    Set<String> includeFilters = subPlan.getIncludeFiltersMultimap().keySet();
+    // Strict include filters replace other include filters in TF, but their modules still run.
+    Set<String> includeFilters =
+        Sets.union(
+            subPlan.getIncludeFiltersMultimap().keySet(),
+            subPlan.getStrictIncludeFiltersMultimap().keySet());
     Set<String> excludeFilters = subPlan.getExcludeFiltersMultimap().keySet();
     return tfModules.stream()
         .filter(module ->
@@ -529,7 +562,7 @@ public abstract class XtsJobCreator {
       ResolvedSubPlan resolvedSubPlan, Path xtsRootDir, String xtsType, String subPlanName)
       throws MobileHarnessException, InterruptedException {
     SubPlan subPlan = resolvedSubPlan.subPlan();
-    if (!subPlan.hasAnyTfIncludeFilters() && !subPlan.hasAnyTfExcludeFilters()) {
+    if (!subPlan.hasAnyTfFilters()) {
       throw MobileHarnessExceptionFactory.createUserFacingException(
           InfraErrorId.OLCS_NO_CORRESPONDING_FILTER_FOUND_IN_SUBPLAN,
           "No include or exclude filters found for TF modules and tests",
@@ -694,13 +727,12 @@ public abstract class XtsJobCreator {
       return false;
     }
     try {
-      ImmutableList<String> tfModules =
-          sessionRequestHandlerUtil.getFilteredTradefedModules(
-              sessionRequestInfo, /* dynamicMctsModules= */ ImmutableSet.of());
       Optional<ResolvedSubPlan> subPlan = resolveSubPlan(sessionRequestInfo);
+      ImmutableList<String> tfModules =
+          getFilteredTradefedModules(
+              sessionRequestInfo, /* dynamicMctsModules= */ ImmutableSet.of(), subPlan);
       if (subPlan.isPresent()) {
-        if (!subPlan.get().subPlan().hasAnyTfIncludeFilters()
-            && !subPlan.get().subPlan().hasAnyTfExcludeFilters()) {
+        if (!subPlan.get().subPlan().hasAnyTfFilters()) {
           return false;
         }
         String filteredTradefedModules =

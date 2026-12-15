@@ -1066,6 +1066,55 @@ public final class SessionRequestHandlerUtilTest {
   }
 
   @Test
+  public void getFilteredTradefedModules_subPlanStrictInclude_replacesPlanAndCliIncludeFilters()
+      throws Exception {
+    Configuration config1 =
+        defaultConfigurationBuilder()
+            .setMetadata(
+                ConfigurationMetadata.newBuilder().setXtsModule("module1").setIsConfigV2(false))
+            .build();
+    Configuration config2 =
+        defaultConfigurationBuilder()
+            .setMetadata(
+                ConfigurationMetadata.newBuilder().setXtsModule("module2").setIsConfigV2(false))
+            .build();
+    Configuration config3 =
+        defaultConfigurationBuilder()
+            .setMetadata(
+                ConfigurationMetadata.newBuilder().setXtsModule("module3").setIsConfigV2(false))
+            .build();
+    when(configurationUtil.getConfigsFromDirs(any()))
+        .thenReturn(
+            ImmutableMap.of(
+                "/path/to/config1", config1,
+                "/path/to/config2", config2,
+                "/path/to/config3", config3));
+    when(localFileUtil.isDirExist(Path.of(XTS_ROOT_DIR_PATH))).thenReturn(true);
+    when(testPlanParser.parseFilters(any(), anyString(), eq("plan_with_include_and_exclude")))
+        .thenReturn(
+            TestPlanFilter.create(
+                ImmutableSet.of("module1"),
+                ImmutableSet.of("module3"),
+                ImmutableMultimap.of(),
+                ImmutableMultimap.of(),
+                ImmutableSet.of()));
+
+    SubPlan subPlan = new SubPlan();
+    subPlan.addStrictIncludeFilter("arm64-v8a module2 TestClass#test1");
+    subPlan.addIncludeFilter("module3");
+
+    assertThat(
+            sessionRequestHandlerUtil.getFilteredTradefedModules(
+                SessionRequestInfoUtil.buildAndValidate(
+                    defaultSessionRequestInfoBuilder()
+                        .setTestPlan("plan_with_include_and_exclude")
+                        .addIncludeFilters("module1")),
+                /* dynamicMctsModules= */ ImmutableSet.of(),
+                subPlan))
+        .containsExactly("module2");
+  }
+
+  @Test
   public void getFilteredTradefedModules_testPlanMetadataFilters() throws Exception {
     Configuration config1 =
         defaultConfigurationBuilder()

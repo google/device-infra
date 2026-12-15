@@ -32,6 +32,7 @@ import com.google.devtools.mobileharness.infra.ats.common.proto.FilterValues;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
 import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.ShardingMode;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteTestFilter;
+import com.google.devtools.mobileharness.platform.android.xts.suite.subplan.SubPlan;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -398,5 +399,37 @@ public final class ModuleShardingArgsGeneratorTest {
 
     assertThat(shardingArgsMap.get("mock_module"))
         .containsExactly("-m mock_module --skip-preconditions");
+  }
+
+  @Test
+  public void generateShardingArgsMap_withStrictIncludeSubPlan_replacesCliIncludeFilters()
+      throws Exception {
+    String largeModule = ShardConstants.LARGE_MODULES.iterator().next();
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            SessionRequestInfo.newBuilder()
+                .setTestPlan("cts")
+                .setCommandLineArgs("cts --include-filter mock_module1 --subplan strict")
+                .setXtsType("cts")
+                .setXtsRootDir(XTS_ROOT_DIR_PATH)
+                .setShardingMode(ShardingMode.MODULE)
+                .addIncludeFilters("mock_module1")
+                .setSubPlanName("strict"));
+    SubPlan subPlan = new SubPlan();
+    subPlan.addStrictIncludeFilter(largeModule + " TestClass#test1");
+    subPlan.addIncludeFilter("mock_module2");
+    subPlan.addNonTfIncludeFilter("non_tf_module");
+
+    ImmutableListMultimap<String, String> shardingArgsMap =
+        moduleShardingArgsGenerator.generateShardingArgsMap(
+            sessionRequestInfo, ImmutableList.of(largeModule, "mock_module2"), subPlan);
+
+    assertThat(shardingArgsMap.keySet()).containsExactly(largeModule, "mock_module2");
+    assertThat(shardingArgsMap.get(largeModule))
+        .containsExactly(
+            String.format(
+                "--include-filter \"%s TestClass#test1\" --skip-preconditions", largeModule));
+    assertThat(shardingArgsMap.get("mock_module2"))
+        .containsExactly("--include-filter \"mock_module2\" --skip-preconditions");
   }
 }

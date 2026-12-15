@@ -500,15 +500,10 @@ public class SessionResultHandlerUtil {
         finalReportBuilder.setTestFilter(sessionRequestInfo.getTestName());
       }
       ImmutableSet.Builder<String> includeFilters = ImmutableSet.builder();
+      ImmutableSet.Builder<String> strictIncludeFilters = ImmutableSet.builder();
       ImmutableSet.Builder<String> excludeFilters = ImmutableSet.builder();
-      if (!sessionRequestInfo.getIncludeFiltersList().isEmpty()) {
-        includeFilters.addAll(sessionRequestInfo.getIncludeFiltersList());
-      }
-      if (!sessionRequestInfo.getExcludeFiltersList().isEmpty()) {
-        excludeFilters.addAll(sessionRequestInfo.getExcludeFiltersList());
-      }
+      SubPlan subPlan = null;
       if (sessionRequestInfo.hasSubPlanName()) {
-        // Add all filters in the sub-plan so these filters are loaded in retry
         Path subPlanPath =
             SessionHandlerHelper.getSubPlanFilePath(
                 Path.of(sessionRequestInfo.getXtsRootDir()),
@@ -517,13 +512,26 @@ public class SessionResultHandlerUtil {
                     ? sessionRequestInfo.getSubPlanNameBackup()
                     : sessionRequestInfo.getSubPlanName());
         logger.atInfo().log("Loading subplan file from %s", subPlanPath);
-        SubPlan subPlan = SessionHandlerHelper.loadSubPlan(subPlanPath.toFile());
+        subPlan = SessionHandlerHelper.loadSubPlan(subPlanPath.toFile());
+      }
+      // The strict include filters of a subplan replace the include filters of the command line,
+      // so don't add the latter to the report, otherwise they are loaded in retry.
+      if (subPlan == null || !subPlan.hasAnyTfStrictIncludeFilters()) {
+        includeFilters.addAll(sessionRequestInfo.getIncludeFiltersList());
+      }
+      if (!sessionRequestInfo.getExcludeFiltersList().isEmpty()) {
+        excludeFilters.addAll(sessionRequestInfo.getExcludeFiltersList());
+      }
+      if (subPlan != null) {
+        // Add all filters in the sub-plan so these filters are loaded in retry
         includeFilters.addAll(subPlan.getAllIncludeFilters());
+        strictIncludeFilters.addAll(subPlan.getAllStrictIncludeFilters());
         excludeFilters.addAll(subPlan.getAllExcludeFilters());
       }
       finalReport =
           finalReportBuilder
               .addAllIncludeFilter(includeFilters.build())
+              .addAllStrictIncludeFilter(strictIncludeFilters.build())
               .addAllExcludeFilter(excludeFilters.build())
               .build();
       Result userfacingReport = preprocessReport(finalReport, sessionRequestInfo);
