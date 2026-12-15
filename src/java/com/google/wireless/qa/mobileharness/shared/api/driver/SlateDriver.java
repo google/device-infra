@@ -151,6 +151,7 @@ public class SlateDriver extends BaseDriver implements SpecConfigable<SlateDrive
         args.add("--config", configPath);
       }
       args.add("--output_base_dir", slateHistoryDir.toString());
+      args.addAll(spec.getExtraArgList());
       ImmutableList<String> argsList = args.build();
 
       int timeoutMins = spec.getTimeoutMins() > 0 ? spec.getTimeoutMins() : 60;

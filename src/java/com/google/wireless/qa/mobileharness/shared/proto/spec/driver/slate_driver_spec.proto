@@ -45,4 +45,10 @@ message SlateDriverSpec {
   optional int32 timeout_mins = 4 [(field_detail) = {
     help: "The timeout for the slate binary execution in minutes. Default is 60 mins."
   }];
+
+  repeated string extra_arg = 5 [(field_detail) = {
+    help: "Additional command-line arguments passed to the slate binary as is, "
+          "e.g. --enable_auto_mode or --runs 2. Must not include --target, "
+          "--device, --config or --output_base_dir, which the driver sets."
+  }];
 }

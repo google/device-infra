@@ -222,6 +222,36 @@ public final class SlateDriverTest {
   }
 
   @Test
+  public void run_appendsExtraArgs() throws Exception {
+    // Arrange
+    spec =
+        SlateDriverSpec.newBuilder()
+            .addTarget(SAMPLE_TARGET)
+            .addExtraArg("--enable_auto_mode")
+            .addExtraArg("--runs")
+            .addExtraArg("2")
+            .setSlateBinary(Google3File.newBuilder().addOutput(SLATE_BINARY_PATH))
+            .build();
+    when(jobInfo.combinedSpec(any())).thenReturn(spec);
+
+    // Act
+    slateDriver.run(testInfo);
+
+    // Assert
+    ArgumentCaptor<Command> commandCaptor = ArgumentCaptor.forClass(Command.class);
+    verify(cmdExecutor).exec(commandCaptor.capture());
+    Command command = commandCaptor.getValue();
+    assertThat(command.getCommand())
+        .containsAtLeast(
+            "--output_base_dir",
+            Path.of(testInfo.getGenFileDir(), "slate_history").toString(),
+            "--enable_auto_mode",
+            "--runs",
+            "2")
+        .inOrder();
+  }
+
+  @Test
   public void run_emptyTargets_throwsException() throws Exception {
     // Arrange
     spec =
