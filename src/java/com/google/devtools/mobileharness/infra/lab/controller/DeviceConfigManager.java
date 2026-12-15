@@ -40,11 +40,12 @@ import com.google.wireless.qa.mobileharness.shared.api.device.Device;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The lab/device config manager which loads configs from config server and change local configs.
@@ -117,78 +118,37 @@ public abstract class DeviceConfigManager implements Runnable {
   @VisibleForTesting
   void refreshDeviceConfigs() throws MobileHarnessException, InterruptedException {
     logger.atFine().log("Start to load device configs from config service.");
-    // Get the active device UUID.
-    ImmutableSet<String> activeDeviceUuids =
-        localDeviceManager.getAllDeviceStatus(false).keySet().stream()
-            .map(Device::getDeviceUuid)
-            .collect(toImmutableSet());
-    logger.atFine().log("There are %s devices in device id map", activeDeviceUuids.size());
-
-    // Map from UUID to Control ID for all local devices with UUID.
-    Map<String, String> deviceUuidToControlDeviceIdMap = new HashMap<>();
-    deviceIdManager.getUuidToDeviceIdMap().entrySet().stream()
-        .filter(uuid -> activeDeviceUuids.contains(uuid.getKey()))
-        .forEach(e -> deviceUuidToControlDeviceIdMap.put(e.getKey(), e.getValue().controlId()));
-    apiConfig.getTestbedUuidList().stream()
-        .filter(uuid -> !deviceUuidToControlDeviceIdMap.containsKey(uuid))
-        .forEach(uuid -> deviceUuidToControlDeviceIdMap.put(uuid, uuid));
-    logger.atFine().log(
-        "Try to load %d devices config after filtering", deviceUuidToControlDeviceIdMap.size());
-
-    ImmutableList<DeviceLocator> deviceLocators =
-        deviceUuidToControlDeviceIdMap.keySet().stream()
-            .map(
-                uuid -> DeviceLocator.newBuilder().setDeviceUuid(uuid).setLabHost(hostName).build())
-            .collect(toImmutableList());
-    if (deviceLocators.isEmpty()) {
+    ImmutableSet<String> activeDeviceUuids = collectActiveDeviceUuids();
+    ImmutableMap<String, String> deviceUuidToControlId =
+        buildDeviceUuidToControlIdMap(activeDeviceUuids);
+    if (deviceUuidToControlId.isEmpty()) {
       return;
     }
-    try {
-      List<DeviceConfig> deviceConfigs = loadDeviceConfigs(deviceLocators);
-      // Map from UUID to device config. If one device with UUID doesn't have config in device
-      // config server, it will not be in this map.
-      ImmutableMap<String, DeviceConfig> remoteDeviceUuidToConfigMap =
-          deviceConfigs.stream().collect(toImmutableMap(DeviceConfig::getUuid, identity()));
 
-      // The first element in Pair is Control ID.
-      Map<String, DeviceConfig> deviceConfigsNeedToUpdateToLocal = new HashMap<>();
-      List<DeviceLocatorConfigPair> deviceConfigsNeedToStore = new ArrayList<>();
-      for (Map.Entry<String, String> device : deviceUuidToControlDeviceIdMap.entrySet()) {
+    try {
+      ImmutableMap<String, DeviceConfig> remoteConfigsByUuid =
+          loadRemoteDeviceConfigs(deviceUuidToControlId.keySet());
+
+      // Map from control ID to remote device config to apply locally.
+      Map<String, DeviceConfig> configsToApplyLocally = new HashMap<>();
+      // Map from UUID to control ID for active devices without a remote config.
+      Map<String, String> missingActiveDevices = new LinkedHashMap<>();
+      for (Map.Entry<String, String> device : deviceUuidToControlId.entrySet()) {
         String deviceUuid = device.getKey();
         String deviceControlId = device.getValue();
-
-        // If a device config exists in server, prepare to update local device config from
-        // the config in server; If not exists, prepare to update server from local device config.
-        DeviceConfig remoteDeviceConfig = remoteDeviceUuidToConfigMap.get(deviceUuid);
+        DeviceConfig remoteDeviceConfig = remoteConfigsByUuid.get(deviceUuid);
         if (remoteDeviceConfig != null) {
-          deviceConfigsNeedToUpdateToLocal.put(deviceControlId, remoteDeviceConfig);
-        } else {
-          Optional<DeviceConfig> localDeviceConfig =
-              apiConfig.getDeviceConfigToStore(deviceControlId);
-          if (localDeviceConfig.isPresent() && activeDeviceUuids.contains(deviceUuid)) {
-            deviceConfigsNeedToStore.add(
-                DeviceLocatorConfigPair.newBuilder()
-                    .setDeviceLocator(DeviceLocator.newBuilder().setDeviceUuid(deviceUuid).build())
-                    .setDeviceConfig(localDeviceConfig.get().toBuilder().setUuid(deviceUuid))
-                    .build());
-          }
+          configsToApplyLocally.put(deviceControlId, remoteDeviceConfig);
+        } else if (activeDeviceUuids.contains(deviceUuid)) {
+          missingActiveDevices.put(deviceUuid, deviceControlId);
         }
       }
-      if (!deviceConfigsNeedToUpdateToLocal.isEmpty()) {
-        logger.atInfo().log(
-            "Update local device configs: %s.",
-            deviceConfigsNeedToUpdateToLocal.entrySet().stream()
-                .map(e -> String.format("%s: %s", e.getKey(), e.getValue()))
-                .collect(joining(", ")));
-        apiConfig.setDeviceConfigs(deviceConfigsNeedToUpdateToLocal);
-        onDeviceConfigUpdatedToLocal();
-      }
-      if (!deviceConfigsNeedToStore.isEmpty()) {
-        storeDeviceConfigs(deviceConfigsNeedToStore);
-      }
+
+      applyLocalDeviceConfigs(configsToApplyLocally);
+      storeMissingDeviceConfigs(missingActiveDevices);
     } finally {
-      for (String deviceValue : deviceUuidToControlDeviceIdMap.values()) {
-        apiConfig.setDeviceConfigSynced(deviceValue);
+      for (String deviceControlId : deviceUuidToControlId.values()) {
+        apiConfig.setDeviceConfigSynced(deviceControlId);
       }
     }
   }
@@ -237,6 +197,86 @@ public abstract class DeviceConfigManager implements Runnable {
   /** Do extra work after device config is updated to local. */
   protected abstract void onDeviceConfigUpdatedToLocal()
       throws MobileHarnessException, InterruptedException;
+
+  private ImmutableSet<String> collectActiveDeviceUuids() throws InterruptedException {
+    ImmutableSet<String> activeDeviceUuids =
+        localDeviceManager.getAllDeviceStatus(/* realtimeDispatch= */ false).keySet().stream()
+            .map(Device::getDeviceUuid)
+            .collect(toImmutableSet());
+    logger.atFine().log("There are %s devices in device id map", activeDeviceUuids.size());
+    return activeDeviceUuids;
+  }
+
+  private ImmutableMap<String, String> buildDeviceUuidToControlIdMap(
+      ImmutableSet<String> activeDeviceUuids) {
+    // Map from UUID to Control ID for all local devices with UUID.
+    Map<String, String> deviceUuidToControlId = new LinkedHashMap<>();
+    deviceIdManager.getUuidToDeviceIdMap().entrySet().stream()
+        .filter(entry -> activeDeviceUuids.contains(entry.getKey()))
+        .forEach(entry -> deviceUuidToControlId.put(entry.getKey(), entry.getValue().controlId()));
+    apiConfig.getTestbedUuidList().stream()
+        .filter(uuid -> !deviceUuidToControlId.containsKey(uuid))
+        .forEach(uuid -> deviceUuidToControlId.put(uuid, uuid));
+    logger.atFine().log(
+        "Try to load %d devices config after filtering", deviceUuidToControlId.size());
+    return ImmutableMap.copyOf(deviceUuidToControlId);
+  }
+
+  private ImmutableMap<String, DeviceConfig> loadRemoteDeviceConfigs(Set<String> deviceUuids)
+      throws MobileHarnessException {
+    ImmutableList<DeviceLocator> deviceLocators =
+        deviceUuids.stream()
+            .map(
+                uuid -> DeviceLocator.newBuilder().setDeviceUuid(uuid).setLabHost(hostName).build())
+            .collect(toImmutableList());
+    List<DeviceConfig> deviceConfigs = loadDeviceConfigs(deviceLocators);
+    // Map from UUID to device config. If one device with UUID doesn't have config in device
+    // config server, it will not be in this map.
+    return deviceConfigs.stream().collect(toImmutableMap(DeviceConfig::getUuid, identity()));
+  }
+
+  private void applyLocalDeviceConfigs(Map<String, DeviceConfig> configsToApplyLocally)
+      throws MobileHarnessException, InterruptedException {
+    if (configsToApplyLocally.isEmpty()) {
+      return;
+    }
+    logger.atInfo().log(
+        "Update local device configs: %s.",
+        configsToApplyLocally.entrySet().stream()
+            .map(entry -> String.format("%s: %s", entry.getKey(), entry.getValue()))
+            .collect(joining(", ")));
+    apiConfig.setDeviceConfigs(configsToApplyLocally);
+    onDeviceConfigUpdatedToLocal();
+  }
+
+  private void storeMissingDeviceConfigs(Map<String, String> missingActiveDevices)
+      throws MobileHarnessException {
+    if (missingActiveDevices.isEmpty()) {
+      return;
+    }
+    ImmutableList.Builder<DeviceLocatorConfigPair> configsToStoreBuilder = ImmutableList.builder();
+    for (Map.Entry<String, String> device : missingActiveDevices.entrySet()) {
+      String deviceUuid = device.getKey();
+      String deviceControlId = device.getValue();
+      Optional<DeviceConfig> localDeviceConfig = apiConfig.getDeviceConfigToStore(deviceControlId);
+      if (localDeviceConfig.isPresent()) {
+        configsToStoreBuilder.add(
+            toDeviceLocatorConfigPair(
+                localDeviceConfig.get().toBuilder().setUuid(deviceUuid).build()));
+      }
+    }
+    ImmutableList<DeviceLocatorConfigPair> configsToStore = configsToStoreBuilder.build();
+    if (!configsToStore.isEmpty()) {
+      storeDeviceConfigs(configsToStore);
+    }
+  }
+
+  private static DeviceLocatorConfigPair toDeviceLocatorConfigPair(DeviceConfig deviceConfig) {
+    return DeviceLocatorConfigPair.newBuilder()
+        .setDeviceLocator(DeviceLocator.newBuilder().setDeviceUuid(deviceConfig.getUuid()))
+        .setDeviceConfig(deviceConfig)
+        .build();
+  }
 
   private void addHostGroupToLabDimensions(LabConfig labConfig) {
     logger.atFine().log("Update host_group to lab dimensions.");
