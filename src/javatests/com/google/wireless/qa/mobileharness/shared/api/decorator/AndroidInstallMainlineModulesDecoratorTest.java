@@ -24,7 +24,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.ImmutableSetMultimap;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.job.in.Files;
@@ -39,11 +41,19 @@ import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.path.PathUtil;
 import com.google.wireless.qa.mobileharness.shared.api.device.Device;
 import com.google.wireless.qa.mobileharness.shared.api.driver.Driver;
+import com.google.wireless.qa.mobileharness.shared.model.allocation.Allocation;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
+import com.google.wireless.qa.mobileharness.shared.model.job.JobLocator;
 import com.google.wireless.qa.mobileharness.shared.model.job.TestInfo;
+import com.google.wireless.qa.mobileharness.shared.model.job.TestLocator;
 import com.google.wireless.qa.mobileharness.shared.model.job.in.Params;
+import com.google.wireless.qa.mobileharness.shared.model.job.in.ParamsJobSpec;
 import com.google.wireless.qa.mobileharness.shared.model.job.out.Log;
 import com.google.wireless.qa.mobileharness.shared.model.job.out.Timing;
+import com.google.wireless.qa.mobileharness.shared.model.lab.DeviceLocator;
+import com.google.wireless.qa.mobileharness.shared.proto.Job.JobType;
+import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidInstallMainlineModulesDecoratorSpec;
+import java.io.File;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.SortedSet;
@@ -51,6 +61,7 @@ import java.util.TreeSet;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 import org.mockito.Mock;
@@ -63,6 +74,7 @@ public final class AndroidInstallMainlineModulesDecoratorTest {
 
   public static final String TAG_BUNDLETOOL = "bundletool";
   @Rule public final MockitoRule mocks = MockitoJUnit.rule();
+  @Rule public final TemporaryFolder tmpFolder = new TemporaryFolder();
 
   private static final String TEST_GEN_DIR = "/usr/local/test/gen/";
   private static final String TEST_TMP_DIR = "/usr/local/test/tmp/";
@@ -128,6 +140,9 @@ public final class AndroidInstallMainlineModulesDecoratorTest {
             androidPackageManagerUtil,
             systemStateManager,
             bundletool);
+    when(jobInfo.combinedSpec(decorator, DEVICE_ID))
+        .thenAnswer(invocation ->
+            new ParamsJobSpec(params).getSpec(AndroidInstallMainlineModulesDecoratorSpec.class));
   }
 
   @Test
@@ -456,5 +471,229 @@ public final class AndroidInstallMainlineModulesDecoratorTest {
         .contains(
             "Failed to parse package info from apk file:"
                 + " /usr/local/test/gen/module1.apks/base1.apk");
+  }
+
+  @Test
+  public void run_perDeviceModuleFileTags_selectsDifferentModulesPerDevice() throws Exception {
+    File unsignedApex = tmpFolder.newFile("com.google.android.wifi.apex");
+    File releaseSignedApks = tmpFolder.newFile("com.google.android.wifi.apks");
+    File tetheringApex = tmpFolder.newFile("com.google.android.tethering.apex");
+
+    JobInfo realJobInfo =
+        JobInfo.newBuilder()
+            .setLocator(new JobLocator("job_id", "job_name"))
+            .setType(
+                JobType.newBuilder()
+                    .setDevice("AdhocTestbedDevice")
+                    .setDriver("MoblyAospTest")
+                    .build())
+            .build();
+    realJobInfo.subDeviceSpecs().clearSubDevices();
+    var subDevice1 =
+        realJobInfo
+            .subDeviceSpecs()
+            .addSubDevice(
+                "AndroidDevice",
+                ImmutableMap.of(),
+                ImmutableList.of("AndroidInstallMainlineModulesDecorator"));
+    subDevice1
+        .scopedSpecs()
+        .add(
+            AndroidInstallMainlineModulesDecoratorSpec.class.getSimpleName(),
+            AndroidInstallMainlineModulesDecoratorSpec.newBuilder()
+                .setMainlineModuleFileTags("tethering_apex, wifi_unsigned_apex")
+                .setRebootAfterInstallation(false)
+                .build());
+    var subDevice2 =
+        realJobInfo
+            .subDeviceSpecs()
+            .addSubDevice(
+                "AndroidDevice",
+                ImmutableMap.of(),
+                ImmutableList.of("AndroidInstallMainlineModulesDecorator"));
+    subDevice2
+        .scopedSpecs()
+        .add(
+            AndroidInstallMainlineModulesDecoratorSpec.class.getSimpleName(),
+            AndroidInstallMainlineModulesDecoratorSpec.newBuilder()
+                .setMainlineModuleFileTags("wifi_release_signed_apks")
+                .setRebootAfterInstallation(false)
+                .build());
+    realJobInfo
+        .subDeviceSpecs()
+        .setAllocation(
+            new Allocation(
+                new TestLocator("test_id", "test_name", realJobInfo.locator()),
+                ImmutableList.of(new DeviceLocator("device_1"), new DeviceLocator("device_2")),
+                ImmutableList.of(ImmutableSetMultimap.of(), ImmutableSetMultimap.of())));
+
+    realJobInfo.inputFiles().add("tethering_apex", tetheringApex.getAbsolutePath());
+    realJobInfo.inputFiles().add("wifi_unsigned_apex", unsignedApex.getAbsolutePath());
+    realJobInfo.inputFiles().add("wifi_release_signed_apks", releaseSignedApks.getAbsolutePath());
+
+    String extractedApk =
+        PathUtil.join(TEST_GEN_DIR, releaseSignedApks.getName(), "base-master.apk");
+    when(localFileUtil.listFilePaths(
+            PathUtil.join(TEST_GEN_DIR, releaseSignedApks.getName()), true))
+        .thenReturn(ImmutableList.of(extractedApk));
+
+    when(testInfo.jobInfo()).thenReturn(realJobInfo);
+
+    // Run on device_1 (unsigned .apex files, no bundletool extraction needed).
+    when(device.getDeviceControlId()).thenReturn("device_1");
+    AndroidInstallMainlineModulesDecorator decorator1 =
+        new AndroidInstallMainlineModulesDecorator(
+            driver,
+            testInfo,
+            localFileUtil,
+            androidPackageManagerUtil,
+            systemStateManager,
+            bundletool);
+    decorator1.run(testInfo);
+
+    verify(bundletool, never()).getDeviceSpec(any(), any());
+    verify(bundletool, never()).extractApks(any(), any());
+    verify(androidPackageManagerUtil)
+        .installMultiPackage(
+            "device_1",
+            ImmutableList.of(
+                PathUtil.join(TEST_GEN_DIR, tetheringApex.getName(), tetheringApex.getName()),
+                PathUtil.join(TEST_GEN_DIR, unsignedApex.getName(), unsignedApex.getName())),
+            Duration.ofSeconds(2),
+            Duration.ofMinutes(6));
+
+    // Run on device_2 (release-signed .apks, extracted via bundletool).
+    when(device.getDeviceControlId()).thenReturn("device_2");
+    AndroidInstallMainlineModulesDecorator decorator2 =
+        new AndroidInstallMainlineModulesDecorator(
+            driver,
+            testInfo,
+            localFileUtil,
+            androidPackageManagerUtil,
+            systemStateManager,
+            bundletool);
+    decorator2.run(testInfo);
+
+    verify(bundletool)
+        .getDeviceSpec(
+            GetDeviceSpecArgs.builder()
+                .setDeviceId("device_2")
+                .setOutput(Path.of(TEST_GEN_DIR, "device-spec.json"))
+                .build(),
+            JavaSystemProperties.builder().setJavaTmpDir(Path.of(TEST_TMP_DIR)).build());
+    verify(bundletool)
+        .extractApks(
+            ExtractApksArgs.builder()
+                .setApks(releaseSignedApks.toPath())
+                .setOutputDir(Path.of(TEST_GEN_DIR, releaseSignedApks.getName()))
+                .setDeviceSpec(Path.of(TEST_GEN_DIR, "device-spec.json"))
+                .build(),
+            JavaSystemProperties.builder().setJavaTmpDir(Path.of(TEST_TMP_DIR)).build());
+    verify(androidPackageManagerUtil)
+        .installMultiPackage(
+            "device_2",
+            ImmutableList.of(extractedApk),
+            Duration.ofSeconds(2),
+            Duration.ofMinutes(6));
+    verify(systemStateManager, never()).reboot(any(), any(), any());
+  }
+
+  @Test
+  public void run_perDeviceDefaultFallbackWhenUnsetOnOneDevice() throws Exception {
+    File defaultModule = tmpFolder.newFile("default.apex");
+    File oemModule = tmpFolder.newFile("oem.apex");
+
+    JobInfo realJobInfo =
+        JobInfo.newBuilder()
+            .setLocator(new JobLocator("job_id", "job_name"))
+            .setType(
+                JobType.newBuilder()
+                    .setDevice("AdhocTestbedDevice")
+                    .setDriver("MoblyAospTest")
+                    .build())
+            .build();
+    realJobInfo.subDeviceSpecs().clearSubDevices();
+    realJobInfo
+        .subDeviceSpecs()
+        .addSubDevice(
+            "AndroidDevice",
+            ImmutableMap.of(),
+            ImmutableList.of("AndroidInstallMainlineModulesDecorator"));
+    var subDevice2 =
+        realJobInfo
+            .subDeviceSpecs()
+            .addSubDevice(
+                "AndroidDevice",
+                ImmutableMap.of(),
+                ImmutableList.of("AndroidInstallMainlineModulesDecorator"));
+    subDevice2
+        .scopedSpecs()
+        .add(
+            AndroidInstallMainlineModulesDecoratorSpec.class.getSimpleName(),
+            AndroidInstallMainlineModulesDecoratorSpec.newBuilder()
+                .setMainlineModuleFileTags("oem_modules")
+                .build());
+    realJobInfo
+        .subDeviceSpecs()
+        .setAllocation(
+            new Allocation(
+                new TestLocator("test_id", "test_name", realJobInfo.locator()),
+                ImmutableList.of(new DeviceLocator("device_1"), new DeviceLocator("device_2")),
+                ImmutableList.of(ImmutableSetMultimap.of(), ImmutableSetMultimap.of())));
+
+    realJobInfo.inputFiles().add("mainline_modules", defaultModule.getAbsolutePath());
+    realJobInfo.inputFiles().add("oem_modules", oemModule.getAbsolutePath());
+    when(testInfo.jobInfo()).thenReturn(realJobInfo);
+
+    when(device.getDeviceControlId()).thenReturn("device_1");
+    AndroidInstallMainlineModulesDecorator decorator1 =
+        new AndroidInstallMainlineModulesDecorator(
+            driver,
+            testInfo,
+            localFileUtil,
+            androidPackageManagerUtil,
+            systemStateManager,
+            bundletool);
+    decorator1.run(testInfo);
+
+    verify(androidPackageManagerUtil)
+        .installMultiPackage(
+            "device_1",
+            ImmutableList.of(
+                PathUtil.join(TEST_GEN_DIR, defaultModule.getName(), defaultModule.getName())),
+            Duration.ofSeconds(2),
+            Duration.ofMinutes(6));
+  }
+
+  @Test
+  public void run_emptyModuleFileTags_throwsException() throws Exception {
+    when(jobInfo.combinedSpec(decorator, DEVICE_ID))
+        .thenReturn(
+            AndroidInstallMainlineModulesDecoratorSpec.newBuilder()
+                .setMainlineModuleFileTags(" ")
+                .build());
+
+    MobileHarnessException exception =
+        assertThrows(MobileHarnessException.class, () -> decorator.run(testInfo));
+
+    assertThat(exception.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_INSTALL_MAINLINE_MODULES_DECORATOR_INSTALL_FAILURE);
+    assertThat(exception).hasMessageThat().contains("file tags must not be empty");
+  }
+
+  @Test
+  public void run_noModuleFilesForTag_throwsException() throws Exception {
+    when(jobInfo.combinedSpec(decorator, DEVICE_ID))
+        .thenReturn(
+            AndroidInstallMainlineModulesDecoratorSpec.newBuilder()
+                .setMainlineModuleFileTags("missing_tag")
+                .build());
+
+    MobileHarnessException exception =
+        assertThrows(MobileHarnessException.class, () -> decorator.run(testInfo));
+
+    assertThat(exception.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_INSTALL_MAINLINE_MODULES_DECORATOR_INSTALL_FAILURE);
+    assertThat(exception).hasMessageThat().contains("No mainline module files found");
   }
 }
