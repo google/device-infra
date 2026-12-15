@@ -47,6 +47,10 @@ public abstract class AdbInitializeTemplate {
 
   private static final String ADB_LIBUSB_ENV_VAR = "ADB_LIBUSB";
 
+  private static final String ADB_MDNS_ENV_VAR = "ADB_MDNS";
+
+  private static final String ADB_LOCAL_TRANSPORT_MAX_PORT_ENV_VAR = "ADB_LOCAL_TRANSPORT_MAX_PORT";
+
   /** Initializes ADB environment and returns {@link AdbParam} storing the info. */
   public AdbParam initializeAdb() {
     Optional<AdbParam> adbParamOptional = getAdbParamFromRemoteIfNeeded();
@@ -174,6 +178,24 @@ public abstract class AdbInitializeTemplate {
     return Flags.adbLibusb.getNonNull();
   }
 
+  /** Returns the value of the given environment variable, or {@code null} if unset. */
+  protected String getEnv(String name) {
+    return System.getenv(name);
+  }
+
+  /** Returns the {@code ADB_MDNS} value to pass to ADB commands, or empty to leave it unset. */
+  protected Optional<String> getAdbMdns() {
+    return Optional.ofNullable(Strings.emptyToNull(getEnv(ADB_MDNS_ENV_VAR)));
+  }
+
+  /**
+   * Returns the {@code ADB_LOCAL_TRANSPORT_MAX_PORT} value to pass to ADB commands, or empty to
+   * leave it unset.
+   */
+  protected Optional<String> getAdbLocalTransportMaxPort() {
+    return Optional.ofNullable(Strings.emptyToNull(getEnv(ADB_LOCAL_TRANSPORT_MAX_PORT_ENV_VAR)));
+  }
+
   /** Gets the command environment variables set in the adb command executor. */
   protected ImmutableMap<String, String> getAdbCommandEnvVars(
       String stockAdbPath,
@@ -188,6 +210,10 @@ public abstract class AdbInitializeTemplate {
     if (!adbKeyPath.isEmpty()) {
       commandEnvVars.put("ADB_VENDOR_KEYS", adbKeyPath);
     }
+
+    getAdbMdns().ifPresent(adbMdns -> commandEnvVars.put(ADB_MDNS_ENV_VAR, adbMdns));
+    getAdbLocalTransportMaxPort()
+        .ifPresent(maxPort -> commandEnvVars.put(ADB_LOCAL_TRANSPORT_MAX_PORT_ENV_VAR, maxPort));
 
     return commandEnvVars.put(ADB_LIBUSB_ENV_VAR, enableAdbLibusb ? "1" : "0").buildOrThrow();
   }
