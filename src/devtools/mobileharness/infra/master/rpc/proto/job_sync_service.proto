@@ -83,7 +83,7 @@ message GetAllocationsRequest {
   repeated string test_id = 2;
 }
 
-// Next ID: 6
+// Next ID: 7
 message GetAllocationsResponse {
   message Allocation {
     // Required.
@@ -140,6 +140,17 @@ message GetAllocationsResponse {
 
   // Tests which are waiting for allocation in scheduler queue.
   repeated string allocating_test_id = 5;
+
+  // A test whose allocation failed permanently in Master.
+  message FailedAllocation {
+    // Required.
+    string test_id = 1;
+    // Optional. Human-readable reason for the allocation failure.
+    string reason = 2;
+  }
+
+  // Tests whose allocations failed permanently in Master.
+  repeated FailedAllocation failed_allocation = 6;
 }
 
 // NEXT ID TO USE: 10
