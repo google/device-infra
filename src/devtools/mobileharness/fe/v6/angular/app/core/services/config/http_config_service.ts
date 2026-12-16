@@ -5,8 +5,6 @@ import {map} from 'rxjs/operators';
 
 import {APP_DATA, AppData} from '../../models/app_data';
 import {
-  BatchGetConfigurableDimensionKeysRequest,
-  BatchGetConfigurableDimensionKeysResponse,
   BatchGetDeviceDimensionConfigsRequest,
   BatchGetDeviceDimensionConfigsResponse,
   BatchGetDeviceWifiConfigsRequest,
@@ -17,8 +15,10 @@ import {
   BatchUpdateDeviceWifiConfigsResponse,
   CheckDeviceConfigPermissionResult,
   DeviceConfig,
-  GetConfigurableDimensionsRequest,
-  GetConfigurableDimensionsResponse,
+  GetBatchConfigDimensionKeySuggestionsRequest,
+  GetBatchConfigDimensionKeySuggestionsResponse,
+  GetBatchConfigOptionsRequest,
+  GetBatchConfigOptionsResponse,
   GetDeviceConfigResult,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
@@ -138,19 +138,19 @@ export class HttpConfigService extends ConfigService {
     );
   }
 
-  override getConfigurableDimensions(
-    _request?: GetConfigurableDimensionsRequest,
-  ): Observable<GetConfigurableDimensionsResponse> {
-    return this.http.get<GetConfigurableDimensionsResponse>(
-      `${this.apiUrl}/configs/dimensions:configurable`,
+  override getBatchConfigOptions(
+    _request?: GetBatchConfigOptionsRequest,
+  ): Observable<GetBatchConfigOptionsResponse> {
+    return this.http.get<GetBatchConfigOptionsResponse>(
+      `${this.apiUrl}/configs/batch:options`,
     );
   }
 
-  override batchGetConfigurableDimensionKeys(
-    request: BatchGetConfigurableDimensionKeysRequest,
-  ): Observable<BatchGetConfigurableDimensionKeysResponse> {
-    return this.http.post<BatchGetConfigurableDimensionKeysResponse>(
-      `${this.apiUrl}/devices:batchGetConfigurableDimensionKeys`,
+  override getBatchConfigDimensionKeySuggestions(
+    request: GetBatchConfigDimensionKeySuggestionsRequest,
+  ): Observable<GetBatchConfigDimensionKeySuggestionsResponse> {
+    return this.http.post<GetBatchConfigDimensionKeySuggestionsResponse>(
+      `${this.apiUrl}/configs/dimensions:keySuggestions`,
       request,
     );
   }

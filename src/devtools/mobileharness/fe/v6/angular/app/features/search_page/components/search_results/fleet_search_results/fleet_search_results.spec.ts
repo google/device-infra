@@ -9,7 +9,7 @@ import {of, Subject, throwError} from 'rxjs';
 import {
   ConfigurableDimension,
   DimensionList,
-  GetConfigurableDimensionsResponse,
+  GetBatchConfigOptionsResponse,
 } from '../../../../../core/models/device_config_models';
 import {Column, Row} from '../../../../../core/models/search';
 import {
@@ -134,9 +134,9 @@ describe('FleetSearchResultsComponent', () => {
     mockStore = new MockFleetSearchStore();
     mockDialog = jasmine.createSpyObj<MatDialog>('MatDialog', ['open']);
     mockConfigService = jasmine.createSpyObj<ConfigService>('ConfigService', [
-      'getConfigurableDimensions',
+      'getBatchConfigOptions',
     ]);
-    mockConfigService.getConfigurableDimensions.and.returnValue(
+    mockConfigService.getBatchConfigOptions.and.returnValue(
       of({
         enabled: true,
         dimensions: [
@@ -576,9 +576,7 @@ describe('FleetSearchResultsComponent', () => {
       fixture.detectChanges();
 
       expect(component.bulkConfig.dimensionConfig().enabled).toBeFalse();
-      expect(
-        mockConfigService.getConfigurableDimensions,
-      ).not.toHaveBeenCalled();
+      expect(mockConfigService.getBatchConfigOptions).not.toHaveBeenCalled();
       const buttonTexts = fixture.debugElement
         .queryAll(By.css('.rt-toolbar button'))
         .map((b) => b.nativeElement.textContent.trim());
@@ -765,18 +763,14 @@ describe('FleetSearchResultsComponent', () => {
     });
 
     it('reactively pre-fetches configurable dimensions when devices are selected', async () => {
-      expect(
-        mockConfigService.getConfigurableDimensions,
-      ).not.toHaveBeenCalled();
+      expect(mockConfigService.getBatchConfigOptions).not.toHaveBeenCalled();
 
       mockStore.selectedItems.set(toSelectedMap(['dev-1', 'dev-2']));
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
 
-      expect(mockConfigService.getConfigurableDimensions).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(mockConfigService.getBatchConfigOptions).toHaveBeenCalledTimes(1);
       const dimConfig = component.bulkConfig.dimensionConfig();
       expect(dimConfig.enabled).toBeTrue();
       expect(dimConfig.dimensions.length).toBe(1);
@@ -785,8 +779,8 @@ describe('FleetSearchResultsComponent', () => {
       expect(dimConfig.isLoading).toBeFalse();
     });
 
-    it('hides Configure Wi-Fi and Configure Dimension buttons when GetConfigurableDimensionsResponse.enabled is false', async () => {
-      mockConfigService.getConfigurableDimensions.and.returnValue(
+    it('hides Configure Wi-Fi and Configure Dimension buttons when GetBatchConfigOptionsResponse.enabled is false', async () => {
+      mockConfigService.getBatchConfigOptions.and.returnValue(
         of({
           enabled: false,
           dimensions: [],
@@ -815,8 +809,8 @@ describe('FleetSearchResultsComponent', () => {
       ).toBeFalse();
     });
 
-    it('hides Configure Wi-Fi and Configure Dimension buttons when GetConfigurableDimensionsResponse.enabled is omitted', async () => {
-      mockConfigService.getConfigurableDimensions.and.returnValue(
+    it('hides Configure Wi-Fi and Configure Dimension buttons when GetBatchConfigOptionsResponse.enabled is omitted', async () => {
+      mockConfigService.getBatchConfigOptions.and.returnValue(
         of({
           dimensions: [],
           allowCustomDimensions: false,
@@ -860,9 +854,7 @@ describe('FleetSearchResultsComponent', () => {
       await fixture.whenStable();
       fixture.detectChanges();
 
-      expect(
-        mockConfigService.getConfigurableDimensions,
-      ).not.toHaveBeenCalled();
+      expect(mockConfigService.getBatchConfigOptions).not.toHaveBeenCalled();
       expect(component.bulkConfig.dimensionConfig().enabled).toBeFalse();
 
       const buttons = fixture.debugElement.queryAll(
@@ -888,16 +880,14 @@ describe('FleetSearchResultsComponent', () => {
     });
 
     it('disables button and displays loading state during dimension loading', async () => {
-      const subject = new Subject<GetConfigurableDimensionsResponse>();
-      mockConfigService.getConfigurableDimensions.and.returnValue(subject);
+      const subject = new Subject<GetBatchConfigOptionsResponse>();
+      mockConfigService.getBatchConfigOptions.and.returnValue(subject);
 
       mockStore.selectedItems.set(toSelectedMap(['dev-1']));
       fixture.detectChanges();
 
       expect(component.bulkConfig.dimensionConfig().isLoading).toBeTrue();
-      expect(mockConfigService.getConfigurableDimensions).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(mockConfigService.getBatchConfigOptions).toHaveBeenCalledTimes(1);
 
       const loadingButtons = fixture.debugElement.queryAll(
         By.css('.rt-toolbar button'),
@@ -921,9 +911,7 @@ describe('FleetSearchResultsComponent', () => {
       // Updating selection while already loading for the same context does not re-trigger fetch
       mockStore.selectedItems.set(toSelectedMap(['dev-1', 'dev-2']));
       fixture.detectChanges();
-      expect(mockConfigService.getConfigurableDimensions).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(mockConfigService.getBatchConfigOptions).toHaveBeenCalledTimes(1);
 
       subject.next({
         enabled: true,
@@ -954,17 +942,13 @@ describe('FleetSearchResultsComponent', () => {
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
-      expect(mockConfigService.getConfigurableDimensions).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(mockConfigService.getBatchConfigOptions).toHaveBeenCalledTimes(1);
 
       mockStore.selectedItems.set(toSelectedMap(['dev-1', 'dev-2']));
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
-      expect(mockConfigService.getConfigurableDimensions).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(mockConfigService.getBatchConfigOptions).toHaveBeenCalledTimes(1);
 
       // Clearing selection and re-selecting on own fleet does not re-fetch
       mockStore.selectedItems.set(new Map());
@@ -973,18 +957,14 @@ describe('FleetSearchResultsComponent', () => {
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
-      expect(mockConfigService.getConfigurableDimensions).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(mockConfigService.getBatchConfigOptions).toHaveBeenCalledTimes(1);
 
       // Switching to Partner ATS fleet hides bulk config without calling backend again
       mockStore.fleet.set('ats');
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
-      expect(mockConfigService.getConfigurableDimensions).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(mockConfigService.getBatchConfigOptions).toHaveBeenCalledTimes(1);
       expect(component.bulkConfig.dimensionConfig().enabled).toBeFalse();
 
       // Returning to own fleet restores cached dimensions without re-fetching
@@ -992,15 +972,13 @@ describe('FleetSearchResultsComponent', () => {
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
-      expect(mockConfigService.getConfigurableDimensions).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(mockConfigService.getBatchConfigOptions).toHaveBeenCalledTimes(1);
       expect(component.bulkConfig.dimensionConfig().enabled).toBeTrue();
       expect(component.bulkConfig.dimensionConfig().dimensions.length).toBe(1);
     });
 
     it('exposes error state during dimension loading failure and reloads on retryDimensions()', async () => {
-      mockConfigService.getConfigurableDimensions.and.returnValue(
+      mockConfigService.getBatchConfigOptions.and.returnValue(
         throwError(() => ({
           error: {error: {message: 'Service down'}},
         })),
@@ -1028,7 +1006,7 @@ describe('FleetSearchResultsComponent', () => {
       component.bulkConfig.openWifiDialog();
       expect(openSpy).not.toHaveBeenCalled();
 
-      mockConfigService.getConfigurableDimensions.and.returnValue(
+      mockConfigService.getBatchConfigOptions.and.returnValue(
         of({
           enabled: true,
           dimensions: [
@@ -1149,7 +1127,7 @@ describe('FleetSearchResultsComponent', () => {
     });
 
     it('renders dimensionName and compact Supported/Required Dimension tonal pill badges in configure dropdown menu', async () => {
-      mockConfigService.getConfigurableDimensions.and.returnValue(
+      mockConfigService.getBatchConfigOptions.and.returnValue(
         of({
           enabled: true,
           dimensions: [
