@@ -106,6 +106,44 @@ public final class LocalFileUtilTest {
   }
 
   @Test
+  public void changeFileOrDirGroup_leadingDashGroup_throwsChangeGroupError() throws Exception {
+    String file = writeFile(tempDir().resolve("file.txt"), "hello").toString();
+    String refArg = "--reference=" + file;
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class, () -> fileUtil.changeFileOrDirGroup(file, refArg));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_OR_DIR_CHANGE_GROUP_ERROR);
+  }
+
+  @Test
+  public void changeFileOrDirOwner_leadingDashUser_throwsChangeOwnerError() throws Exception {
+    String file = writeFile(tempDir().resolve("file.txt"), "hello").toString();
+    String refArg = "--reference=" + file;
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class, () -> fileUtil.changeFileOrDirOwner(file, refArg));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_OR_DIR_CHANGE_OWNER_ERROR);
+  }
+
+  @Test
+  public void mergeDir_emptyTargetDir_throwsWithoutRemovingSource() throws Exception {
+    Path srcDir = tempFolder.newFolder("merge_src").toPath();
+    Path srcFile = writeFile(srcDir.resolve("file.txt"), "keep");
+    String srcDirPath = srcDir.toString();
+
+    MobileHarnessException thrown =
+        assertThrows(MobileHarnessException.class, () -> fileUtil.mergeDir(srcDirPath, ""));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_DIR_MERGE_ERROR);
+    assertThat(thrown).hasMessageThat().contains("targetDirPath");
+    assertThat(Files.readString(srcFile)).isEqualTo("keep");
+  }
+
+  @Test
   public void extractTarGz_pathsWithSpaces_extractsArchive() throws Exception {
     Path srcDir = tempFolder.newFolder("tar_src").toPath();
     writeFile(srcDir.resolve("nested/file.txt"), "hello");

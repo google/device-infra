@@ -204,7 +204,7 @@ public class LocalFileUtil {
       throws MobileHarnessException, InterruptedException {
     checkFileOrDir(fileOrDirPath);
     try {
-      return cmdExecutor.run(Command.of("chgrp", "-R", group, fileOrDirPath));
+      return cmdExecutor.run(Command.of("chgrp", "-R", "--", group, fileOrDirPath));
     } catch (CommandException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_OR_DIR_CHANGE_GROUP_ERROR,
@@ -218,7 +218,7 @@ public class LocalFileUtil {
       throws MobileHarnessException, InterruptedException {
     checkFileOrDir(fileOrDirPath);
     try {
-      return cmdExecutor.run(Command.of("chown", "-R", user, fileOrDirPath));
+      return cmdExecutor.run(Command.of("chown", "-R", "--", user, fileOrDirPath));
     } catch (CommandException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_OR_DIR_CHANGE_OWNER_ERROR,
@@ -628,7 +628,7 @@ public class LocalFileUtil {
     try {
       output =
           cmdExecutor
-              .run(Command.of("du", "-sh", fileOrDirPath).timeout(Duration.ofMinutes(10)))
+              .run(Command.of("du", "-sh", "--", fileOrDirPath).timeout(Duration.ofMinutes(10)))
               .trim();
     } catch (CommandException e) {
       throw new MobileHarnessException(
@@ -684,7 +684,9 @@ public class LocalFileUtil {
     String output;
     try {
       output =
-          cmdExecutor.run(Command.of("du", "-s", fileOrDirPath).timeout(SLOW_CMD_TIMEOUT)).trim();
+          cmdExecutor
+              .run(Command.of("du", "-s", "--", fileOrDirPath).timeout(SLOW_CMD_TIMEOUT))
+              .trim();
     } catch (CommandException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_OR_DIR_GET_SIZE_ERROR,
@@ -829,7 +831,7 @@ public class LocalFileUtil {
     File fileOrDir = checkFileOrDir(fileOrDirPath);
     try {
       // Does not use fileOrDir.setReadable()..., since it cannot take effect recursively.
-      cmdExecutor.exec(Command.of("chmod", "-R", "777", fileOrDirPath));
+      cmdExecutor.exec(Command.of("chmod", "-R", "--", "777", fileOrDirPath));
     } catch (MobileHarnessException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_OR_DIR_GRANT_PERMISSION_RECURSIVELY_ERROR,
@@ -1061,7 +1063,7 @@ public class LocalFileUtil {
       throws MobileHarnessException, InterruptedException {
     checkFileOrDir(targetFileOrDirPath);
     try {
-      cmdExecutor.exec(Command.of("ln", "-sf", targetFileOrDirPath, linkName));
+      cmdExecutor.exec(Command.of("ln", "-sf", "--", targetFileOrDirPath, linkName));
     } catch (CommandException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_OR_DIR_LINK_ERROR,
@@ -1081,7 +1083,7 @@ public class LocalFileUtil {
       throws MobileHarnessException, InterruptedException {
     checkFile(targetFilePath);
     try {
-      cmdExecutor.exec(Command.of("ln", "-f", targetFilePath, linkName));
+      cmdExecutor.exec(Command.of("ln", "-f", "--", targetFilePath, linkName));
     } catch (CommandException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_CREATE_HARD_LINK_ERROR,
@@ -1477,10 +1479,19 @@ public class LocalFileUtil {
     mergeDir(srcDir.toAbsolutePath().toString(), targetDir.toAbsolutePath().toString());
   }
 
-  /** Moves and merges content of a directory to another. */
+  /**
+   * Moves and merges content of a directory to another.
+   *
+   * <p>{@code targetDirPath} must not be empty.
+   */
   public void mergeDir(String srcDirPath, String targetDirPath)
       throws MobileHarnessException, InterruptedException {
     checkDir(srcDirPath);
+    String absSrcDirPath =
+        toAbsolutePath(srcDirPath, "srcDirPath", BasicErrorId.LOCAL_DIR_MERGE_ERROR).toString();
+    String absTargetDirPath =
+        toAbsolutePath(targetDirPath, "targetDirPath", BasicErrorId.LOCAL_DIR_MERGE_ERROR)
+            .toString();
     prepareDir(targetDirPath);
     // The slash following srcDir is crucial for rsync to sync srcDir with targetDir
     // instead of creating a subdir under targetDir and sync srcDir with that.
@@ -1503,15 +1514,16 @@ public class LocalFileUtil {
               "-a",
               "--no-group",
               "--no-owner",
-              srcDirPath + "/",
-              targetDirPath + "/"));
+              "--",
+              absSrcDirPath.endsWith("/") ? absSrcDirPath : absSrcDirPath + "/",
+              absTargetDirPath.endsWith("/") ? absTargetDirPath : absTargetDirPath + "/"));
     } catch (CommandException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_DIR_MERGE_ERROR,
           String.format("Failed to merge dir %s into dir %s", srcDirPath, targetDirPath),
           e);
     }
-    removeFileOrDir(srcDirPath);
+    removeFileOrDir(absSrcDirPath);
   }
 
   /**
@@ -1531,7 +1543,7 @@ public class LocalFileUtil {
   public void moveFileOrDir(String srcFileOrDirPath, String desFileOrDirPath)
       throws MobileHarnessException, InterruptedException {
     try {
-      cmdExecutor.exec(Command.of("mv", srcFileOrDirPath, desFileOrDirPath));
+      cmdExecutor.exec(Command.of("mv", "--", srcFileOrDirPath, desFileOrDirPath));
     } catch (CommandException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_OR_DIR_MOVE_ERROR,
@@ -1736,9 +1748,11 @@ public class LocalFileUtil {
    */
   public String readFileHead(String filePath) throws MobileHarnessException, InterruptedException {
     checkFile(filePath);
+    String absFilePath =
+        toAbsolutePath(filePath, "filePath", BasicErrorId.LOCAL_FILE_READ_HEAD_ERROR).toString();
     try {
       // Enlarge the timeout in case the command is slow.
-      return cmdExecutor.run(Command.of("head", filePath).timeout(SLOW_CMD_TIMEOUT));
+      return cmdExecutor.run(Command.of("head", "--", absFilePath).timeout(SLOW_CMD_TIMEOUT));
     } catch (CommandException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_READ_HEAD_ERROR,
@@ -1850,7 +1864,8 @@ public class LocalFileUtil {
     // 3) {@code com.google.common.io.Files#deleteRecursively(File)} is deprecated because it
     //    suffers from poor symbol link detection.
     try {
-      cmdExecutor.exec(Command.of("rm", "-rf", fileOrDirPath).timeout(fixed(SLOW_CMD_TIMEOUT)));
+      cmdExecutor.exec(
+          Command.of("rm", "-rf", "--", fileOrDirPath).timeout(fixed(SLOW_CMD_TIMEOUT)));
     } catch (MobileHarnessException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_OR_DIR_REMOVE_ERROR,
@@ -2650,7 +2665,7 @@ public class LocalFileUtil {
     return PATH_ESCAPER.escape(path);
   }
 
-  // Resolves paths before invoking archive CLIs so a leading '-' or a ':' before the first '/' is
+  // Resolves paths before invoking CLI tools so a leading '-' or a ':' before the first '/' is
   // not parsed as a flag or remote spec, without normalizing symlink '..' components.
   private static Path toAbsolutePath(String path, String pathName, BasicErrorId errorId)
       throws MobileHarnessException {
