@@ -1,0 +1,231 @@
+@let state = this.state();
+@let remove = isRemove();
+@let target = normalizedTargetWifi();
+
+<app-dialog
+  dialogTitle="Configure Wi-Fi"
+  width="896px"
+  maxWidth="92vw"
+  maxHeight="88vh"
+  [disableClose]="state === 'applying'"
+  [interceptClose]="true"
+  (closeRequested)="close()"
+>
+  <div subtitle>
+    @if (state === 'action' || state === 'review') {
+      @let showsHosts = showsHostNames();
+      <div class="bw-sub-row">
+        <span>For</span>
+        <button
+          type="button"
+          class="bw-sel-toggle"
+          aria-controls="bw-sel-drawer"
+          [attr.aria-expanded]="showsHosts"
+          (click)="showsHostNames.set(!showsHosts)"
+        >
+          <span>{{ hostNames.length | plural: 'selected host' }}</span>
+          <mat-icon class="material-symbols-outlined">expand_more</mat-icon>
+        </button>
+      </div>
+      <div
+        id="bw-sel-drawer"
+        class="bw-sel-drawer"
+        role="list"
+        aria-label="Selected hosts"
+        [hidden]="!showsHosts"
+      >
+        @for (hostName of hostNames; track hostName) {
+          <span class="bw-sel-id-chip" role="listitem" [title]="hostName">{{ hostName }}</span>
+        }
+      </div>
+    }
+  </div>
+
+  @if (state === 'action' || state === 'review') {
+    <app-config-step-bar
+      [steps]="stepLabels"
+      [activeIndex]="state === 'review' ? 1 : 0"
+      [reachedIndex]="state === 'review' ? 1 : 0"
+      (stepSelected)="goToAction()"
+    />
+  }
+
+  <div class="adt-body">
+    @switch (state) {
+      @case ('action') {
+        @if (previewError(); as error) {
+          <app-config-error-banner>
+            Failed to check host Wi-Fi status: {{ error }}
+          </app-config-error-banner>
+        }
+        <app-bulk-wifi-action-step
+          [(actionMode)]="actionMode"
+          [(wifi)]="targetWifi"
+          entityNoun="host"
+          [targetCount]="currentHostCount()"
+          [currentGroups]="currentWifiGroups()"
+          [currentLoaded]="currentWifiLoaded()"
+          [currentStatus]="currentWifiStatus"
+          [suggestions]="suggestions()"
+          [suggestionsStatus]="suggestionsStatus()"
+          (proceed)="goToReview()"
+        />
+      }
+      @case ('review') {
+        @let alreadyMatchesCount = preview()?.alreadyMatchesCount ?? 0;
+        <section class="bw-section">
+          <h3 class="bw-heading">Target Wi-Fi</h3>
+          <div class="bw-target">
+            <div class="bw-target-icon" [class.bw-target-remove]="remove">
+              <mat-icon class="material-symbols-outlined">{{ remove ? 'wifi_off' : 'wifi' }}</mat-icon>
+            </div>
+            <div class="bw-target-main">
+              @if (remove) {
+                <div class="bw-target-name">Not set (removed)</div>
+                <div class="bw-target-meta">
+                  Removes the host Wi-Fi setting. Connected devices stay on their current network.
+                </div>
+              } @else {
+                <div class="bw-target-name">{{ target.ssid }}</div>
+                <div class="bw-target-meta">
+                  <span>{{ targetSecurity() }}</span>
+                  @if (target.psk) {
+                    @if (showsPassword()) {
+                      <span class="bw-target-psk">{{ target.psk }}</span>
+                    }
+                    <button
+                      mat-button
+                      type="button"
+                      class="bw-inline-btn"
+                      (click)="showsPassword.set(!showsPassword())"
+                    >
+                      {{ showsPassword() ? 'Hide password' : 'Show password' }}
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+          </div>
+        </section>
+
+        <section class="bw-section">
+          <h3 class="bw-heading">Select hosts to update</h3>
+          @if (reviewGroups().length > 0) {
+            <p class="bw-hint">Hosts are grouped by their current Wi-Fi.</p>
+            <app-selectable-groups-table
+              noun="host"
+              targetsHeader="Hosts"
+              changesHeader="Changes to current Wi-Fi"
+              ariaLabel="Hosts to update"
+              [groups]="reviewGroups()"
+              [(selectedKeys)]="selectedHostNames"
+            >
+              <ng-template #changesCell let-group>
+                <app-diff-chips
+                  [kept]="group.change.kept"
+                  [removed]="group.change.removed"
+                  [added]="group.change.added"
+                />
+              </ng-template>
+            </app-selectable-groups-table>
+            @if (selectedHostNames().size === 0) {
+              <p class="bw-note">
+                No hosts are selected, so existing hosts keep their current Wi-Fi.
+              </p>
+            }
+            @if (alreadyMatchesCount > 0) {
+              <p class="bw-note">
+                {{ alreadyMatchesCount | plural: 'selected host' }} already
+                @if (remove) {
+                  {{ alreadyMatchesCount === 1 ? 'has' : 'have' }} Wi-Fi unset.
+                } @else {
+                  {{ alreadyMatchesCount === 1 ? 'uses' : 'use' }} this Wi-Fi network.
+                }
+              </p>
+            }
+          } @else {
+            <p class="bw-empty">
+              All {{ alreadyMatchesCount | plural: 'selected host' }} already
+              {{ remove ? 'have Wi-Fi unset.' : 'use this Wi-Fi network.' }}
+            </p>
+          }
+        </section>
+      }
+      @case ('applying') {
+        <app-apply-status kind="applying">
+          <span headline>Applying to {{ selectedHostNames().size | plural: 'host' }}</span>
+          <span support>This usually takes a few seconds.</span>
+        </app-apply-status>
+      }
+      @case ('done') {
+        @if (failures().length > 0) {
+          <app-config-error-banner>
+            <span headline>{{ failures().length | plural: 'host' }} could not be updated</span>
+            Updated {{ updatedCount() | plural: 'host' }}.
+          </app-config-error-banner>
+          <app-apply-failures-table
+            targetHeader="Host Name"
+            ariaLabel="Hosts that could not be updated"
+            [failures]="failures()"
+          />
+        } @else {
+          @let alreadyMatchesCount = preview()?.alreadyMatchesCount ?? 0;
+          <app-apply-status kind="ok">
+            <span headline>{{ updatedCount() | plural: 'host' }} updated</span>
+            <span support>
+              @if (alreadyMatchesCount > 0) {
+                {{ alreadyMatchesCount | plural: 'host' }} already matched.
+              }
+              @if (excludedCount() > 0) {
+                {{ excludedCount() | plural: 'host' }}
+                {{ excludedCount() === 1 ? 'was' : 'were' }} excluded.
+              }
+              @if (alreadyMatchesCount + excludedCount() === 0) {
+                @if (remove) {
+                  Removed the Wi-Fi setting from every updated host.
+                } @else {
+                  Every updated host now uses {{ target.ssid }}.
+                }
+              }
+            </span>
+          </app-apply-status>
+        }
+      }
+    }
+  </div>
+
+  <ng-template #actionsTemplate>
+    @switch (state) {
+      @case ('action') {
+        <button mat-button type="button" (click)="close()">Cancel</button>
+        <button
+          mat-flat-button
+          type="button"
+          [disabled]="!canProceed() || isLoadingPreview()"
+          (click)="goToReview()"
+        >
+          Next
+        </button>
+      }
+      @case ('review') {
+        <button mat-button type="button" class="adt-btn-start" (click)="goToAction()">Back</button>
+        <button mat-button type="button" (click)="close()">Cancel</button>
+        @if (changingCount() > 0) {
+          <button
+            mat-flat-button
+            type="button"
+            [disabled]="selectedHostNames().size === 0"
+            (click)="apply()"
+          >
+            Apply to {{ selectedHostNames().size | plural: 'host' }}
+          </button>
+        } @else {
+          <button mat-flat-button type="button" (click)="close()">Close</button>
+        }
+      }
+      @case ('done') {
+        <button mat-flat-button type="button" (click)="close()">Done</button>
+      }
+    }
+  </ng-template>
+</app-dialog>

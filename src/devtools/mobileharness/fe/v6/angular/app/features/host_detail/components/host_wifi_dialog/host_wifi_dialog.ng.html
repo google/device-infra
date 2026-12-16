@@ -1,0 +1,68 @@
+<app-dialog
+  dialogTitle="Configure Wi-Fi"
+  width="560px"
+  maxWidth="92vw"
+  maxHeight="88vh"
+  [disableClose]="isSaving()"
+  [interceptClose]="true"
+  (closeRequested)="close()"
+>
+  <div subtitle class="hwd-subtitle">
+    Devices connected to <strong>{{ data.hostName }}</strong> join this Wi-Fi network
+    automatically.
+  </div>
+
+  <div class="adt-body" [class.adt-saving]="isSaving()" [attr.inert]="isSaving() ? '' : null">
+    @if (hostWifi.isLoading()) {
+      <p class="adt-status">Loading&hellip;</p>
+    } @else if (hostWifi.error()) {
+      <p class="adt-status" role="alert">Couldn't load host Wi-Fi. {{ loadError() }}</p>
+    } @else {
+      @if (saveError()) {
+        <app-config-error-banner>
+          <span headline>Couldn't save host Wi-Fi</span>
+          {{ saveError() }}
+        </app-config-error-banner>
+      }
+      @if (!savedWifi().ssid && !wifi().ssid.trim()) {
+        <div class="hwd-notice">
+          <mat-icon class="material-symbols-outlined">wifi_off</mat-icon>
+          <span>
+            No Wi-Fi network is set on this host. Connected devices stay on their current network.
+          </span>
+        </div>
+      }
+      <app-wifi-form
+        [(wifi)]="wifi"
+        [suggestions]="suggestions()"
+        [isStacked]="true"
+        (submitted)="save()"
+      />
+    }
+  </div>
+
+  <ng-template #actionsTemplate>
+    @if (hostWifi.isLoading() || hostWifi.error()) {
+      <button mat-button type="button" (click)="close()">Close</button>
+    } @else {
+      @if (savedWifi().ssid) {
+        <button
+          mat-button
+          type="button"
+          class="hwd-btn-danger adt-btn-start"
+          [disabled]="isSaving()"
+          (click)="remove()"
+        >
+          Remove Wi-Fi
+        </button>
+      }
+      <button mat-button type="button" [disabled]="isSaving()" (click)="close()">Cancel</button>
+      <button mat-flat-button type="button" [disabled]="!canSave()" (click)="save()">
+        @if (isSaving()) {
+          <mat-spinner class="adt-btn-spinner" diameter="16" />
+        }
+        Save
+      </button>
+    }
+  </ng-template>
+</app-dialog>

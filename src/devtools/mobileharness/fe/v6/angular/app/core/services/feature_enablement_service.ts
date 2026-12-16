@@ -13,8 +13,8 @@ import {Environment} from './environment';
  */
 enum ForceReadyFeature {
   /**
-   * The device configuration features: the bulk Wi-Fi / dimension
-   * configuration actions, and the host / device Configuration buttons.
+   * The device configuration features: the bulk dimension configuration
+   * action, and the host / device Configuration buttons.
    */
   CONFIG = 'config',
 }
@@ -51,14 +51,11 @@ export class FeatureEnablementService {
   /**
    * Whether the bulk Wi-Fi configuration action (Configure Wi-Fi for the
    * selected devices, on the device search page and in the Devices table of
-   * the host detail page) is enabled: always in the Google-internal build,
-   * where it's launched; with `force_ready=config` in the OSS build.
+   * the host detail page) is enabled: Google-internal build only. In ATS (OSS
+   * build), Wi-Fi is configured per host, so devices have no such action.
    */
   isBulkWifiConfigEnabled(): boolean {
-    return (
-      this.environment.isGoogleInternal() ||
-      this.isForceReady(ForceReadyFeature.CONFIG)
-    );
+    return this.environment.isGoogleInternal();
   }
 
   /**
@@ -70,6 +67,33 @@ export class FeatureEnablementService {
   isBulkDimensionConfigEnabled(): boolean {
     return (
       this.environment.isGoogleInternal() ||
+      this.isForceReady(ForceReadyFeature.CONFIG)
+    );
+  }
+
+  /**
+   * Whether the bulk host Wi-Fi configuration action (Configure Wi-Fi for the
+   * selected hosts, on the host search page) is enabled. Host-level Wi-Fi is
+   * an ATS feature, so it is never enabled in the Google-internal build; in
+   * the OSS build it needs `force_ready=config`.
+   */
+  isBulkHostWifiConfigEnabled(): boolean {
+    return (
+      !this.environment.isGoogleInternal() &&
+      this.isForceReady(ForceReadyFeature.CONFIG)
+    );
+  }
+
+  /**
+   * Whether the Configuration button of the host detail page opens the
+   * Configure Wi-Fi dialog of the host instead of the host configuration
+   * dialog. Host-level Wi-Fi is an ATS feature, so never in the
+   * Google-internal build; in the OSS build it needs `force_ready=config`,
+   * like the Configuration button itself.
+   */
+  isHostWifiConfigEnabled(): boolean {
+    return (
+      !this.environment.isGoogleInternal() &&
       this.isForceReady(ForceReadyFeature.CONFIG)
     );
   }
@@ -96,6 +120,31 @@ export class FeatureEnablementService {
   isDeviceConfigEnabled(): boolean {
     return (
       this.environment.isGoogleInternal() ||
+      this.isForceReady(ForceReadyFeature.CONFIG)
+    );
+  }
+
+  /**
+   * Whether the ATS Device config template dialog entry point on the device
+   * search results toolbar is enabled: ATS (OSS) build only, gated behind
+   * `force_ready=config` (or `force_all_ready`).
+   */
+  isDeviceConfigTemplateEnabled(): boolean {
+    return (
+      !this.environment.isGoogleInternal() &&
+      this.isForceReady(ForceReadyFeature.CONFIG)
+    );
+  }
+
+  /**
+   * Whether the device Configuration action edits only the dimensions of the
+   * device, in the Device configuration dialog, instead of the whole device
+   * configuration: ATS (OSS) build only, gated behind `force_ready=config`
+   * (or `force_all_ready`) like the device Configuration action itself.
+   */
+  isDeviceDimensionsConfigEnabled(): boolean {
+    return (
+      !this.environment.isGoogleInternal() &&
       this.isForceReady(ForceReadyFeature.CONFIG)
     );
   }

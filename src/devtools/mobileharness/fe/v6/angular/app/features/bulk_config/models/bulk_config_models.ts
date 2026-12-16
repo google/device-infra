@@ -18,6 +18,21 @@ export interface BulkConfigDialogData {
   dimensionList?: DimensionList;
 }
 
+/**
+ * Input data passed into the bulk Wi-Fi configuration wizard dialog. The
+ * wizard configures hosts today; `entity` names what the selection holds.
+ */
+export interface BulkWifiWizardDialogData {
+  readonly entity: 'host';
+  readonly hostNames: readonly string[];
+}
+
+/** What a bulk configuration wizard configures; used to word counts and labels. */
+export type BulkConfigEntityNoun = 'device' | 'host';
+
+/** Action chosen in a bulk wizard's "Choose action" step. */
+export type BulkConfigActionMode = 'set' | 'remove';
+
 /** Standard result returned when a bulk device configuration dialog closes. */
 export interface BulkConfigDialogResult {
   updated: boolean;
@@ -78,6 +93,13 @@ export interface BulkConfigActionsOptions {
   readonly hasSelection: () => boolean;
   /** Extracts the currently selected `DeviceTarget` items when launching a bulk config dialog. */
   readonly getSelectedTargets: () => DeviceTarget[];
+  /**
+   * Reactive predicate indicating whether the active view is for hosts on the
+   * deployment's own fleet. Omit in views that never list hosts.
+   */
+  readonly isOwnFleetHosts?: () => boolean;
+  /** Extracts the currently selected host names when launching the host Wi-Fi dialog. */
+  readonly getSelectedHostNames?: () => string[];
   /** Callback invoked when a bulk configuration dialog closes with `{updated: true}`. */
   readonly onUpdated: () => void;
 }

@@ -1,0 +1,14 @@
+@use '../../../styles/config_dialog_theme';
+
+// Devices or hosts that could not be updated.
+:host {
+  @include config_dialog_theme.table;
+
+  display: block;
+  margin-top: 16px;
+  border-radius: 16px;
+}
+
+.aft-error {
+  color: config_dialog_theme.$error;
+}
