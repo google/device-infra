@@ -107,11 +107,16 @@ public class AndroidSystemStateUtil {
   /** ADB shell command for printing user IDs. */
   @VisibleForTesting static final String ADB_SHELL_ID = "id";
 
-  /** ADB shell command for starting the zygote process. */
-  @VisibleForTesting static final String ADB_SHELL_START = "start";
-
-  /** ADB shell command for stopping the zygote process. */
-  @VisibleForTesting static final String ADB_SHELL_STOP = "stop";
+  /**
+   * ADB shell command for restarting the zygote process atomically on-device.
+   *
+   * <p>Runs {@code stop}, best-effort resets {@code sys.boot_completed}, and runs {@code start} in
+   * a single shell invocation with {@code SIGHUP} ignored so that Wi-Fi ADB teardown triggered by
+   * stopping {@code system_server} cannot strand the device before {@code start} executes.
+   */
+  @VisibleForTesting
+  static final String ADB_SHELL_SOFT_REBOOT =
+      "trap '' HUP; stop && { setprop sys.boot_completed 0 >/dev/null 2>&1 || true; start; }";
 
   /** The properties name of boot completed. */
   @VisibleForTesting
@@ -582,7 +587,7 @@ public class AndroidSystemStateUtil {
   }
 
   /**
-   * Restarts the Zygote process.
+   * Restarts the Zygote process in a single on-device shell invocation.
    *
    * <p>Also resets {@code sys.boot_completed} on a best-effort basis so that {@link
    * #waitUntilReady(String)} waits for the restarted framework to finish booting without skipping
@@ -594,22 +599,7 @@ public class AndroidSystemStateUtil {
     String output = "";
     Exception exception = null;
     try {
-      output = adb.runShell(serial, ADB_SHELL_STOP);
-    } catch (MobileHarnessException e) {
-      exception = e;
-    }
-    if (exception != null || !output.isEmpty()) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_SYSTEM_STATE_STOP_ZYGOTE_PROCESS_ERROR,
-          exception == null ? output : exception.getMessage(),
-          exception);
-    }
-
-    adbUtil.setProperty(
-        serial, "sys.boot_completed", "0", /* ignoreError= */ true, SHORT_COMMAND_TIMEOUT);
-
-    try {
-      output = adb.runShell(serial, ADB_SHELL_START);
+      output = adb.runShell(serial, ADB_SHELL_SOFT_REBOOT);
     } catch (MobileHarnessException e) {
       exception = e;
     }

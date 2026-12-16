@@ -137,6 +137,11 @@ public enum AndroidErrorId implements ErrorId {
   // AndroidSystemStateUtil: 100_451 ~ 100_650
   ANDROID_SYSTEM_STATE_FACTORY_RESET_VIA_TEST_HARNESS_ERROR(100_451, ErrorType.INFRA_ISSUE),
   ANDROID_SYSTEM_STATE_BROADCAST_DEVICE_IS_READY_ERROR(100_452, ErrorType.UNDETERMINED),
+  /**
+   * @deprecated Use {@link #ANDROID_SYSTEM_STATE_START_ZYGOTE_PROCESS_ERROR} instead; soft reboot
+   *     now executes {@code stop} and {@code start} in a single shell invocation.
+   */
+  @Deprecated
   ANDROID_SYSTEM_STATE_STOP_ZYGOTE_PROCESS_ERROR(100_453, ErrorType.INFRA_ISSUE),
   ANDROID_SYSTEM_STATE_START_ZYGOTE_PROCESS_ERROR(100_454, ErrorType.INFRA_ISSUE),
   ANDROID_SYSTEM_STATE_DEVICE_NOT_ONLINE_READY(100_455, ErrorType.UNDETERMINED),
