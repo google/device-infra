@@ -89,7 +89,10 @@ public final class GetDeviceOverviewHandler {
   private final AsyncLoadingCache<DeviceCacheKey, CachedOverview> overviewCache;
 
   private record CachedOverview(
-      DeviceOverviewPageData pageData, String deviceSerial, boolean isRecovering) {}
+      DeviceOverviewPageData pageData,
+      String deviceSerial,
+      String hostName,
+      boolean isRecovering) {}
 
   @AutoValue
   abstract static class DeviceCacheKey {
@@ -152,6 +155,7 @@ public final class GetDeviceOverviewHandler {
         healthAndActivityBuilder.populateRunningTestAsync(
             pageData.getOverview().getHealthAndActivity(),
             cachedOverview.deviceSerial(),
+            cachedOverview.hostName(),
             cachedOverview.isRecovering(),
             requestRunningTestProvider,
             executor),
@@ -223,6 +227,7 @@ public final class GetDeviceOverviewHandler {
     return new CachedOverview(
         pageData,
         canonicalDeviceId.isEmpty() ? deviceId : canonicalDeviceId,
+        deviceInfo.getDeviceLocator().getLabLocator().getHostName(),
         HealthAndActivityBuilder.isAutoRecovering(deviceInfo));
   }
 

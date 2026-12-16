@@ -23,6 +23,7 @@ import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -68,7 +69,7 @@ public final class HealthAndActivityBuilderTest {
 
   @Before
   public void setUp() {
-    when(runningTestInfoProvider.getRunningTest(anyString()))
+    when(runningTestInfoProvider.getRunningTest(anyString(), anyString()))
         .thenReturn(immediateFuture(Optional.empty()));
     scheduledExecutor = new ManualScheduledExecutor();
     builder = new HealthAndActivityBuilder(scheduledExecutor);
@@ -143,7 +144,12 @@ public final class HealthAndActivityBuilderTest {
     HealthAndActivityInfo info =
         builder
             .populateRunningTestAsync(
-                base, "device-1", isRecovering, runningTestInfoProvider, directExecutor())
+                base,
+                "device-1",
+                "lab-host-1",
+                isRecovering,
+                runningTestInfoProvider,
+                directExecutor())
             .get();
 
     assertThat(isRecovering).isTrue();
@@ -160,7 +166,12 @@ public final class HealthAndActivityBuilderTest {
     HealthAndActivityInfo info =
         builder
             .populateRunningTestAsync(
-                base, "device-1", isRecovering, runningTestInfoProvider, directExecutor())
+                base,
+                "device-1",
+                "lab-host-1",
+                isRecovering,
+                runningTestInfoProvider,
+                directExecutor())
             .get();
 
     assertThat(isRecovering).isFalse();
@@ -200,6 +211,7 @@ public final class HealthAndActivityBuilderTest {
             .populateRunningTestAsync(
                 idle,
                 "device-1",
+                "lab-host-1",
                 /* isRecovering= */ false,
                 runningTestInfoProvider,
                 directExecutor())
@@ -217,7 +229,7 @@ public final class HealthAndActivityBuilderTest {
     HealthAndActivityInfo busyRecovering =
         builder.buildHealthAndActivityInfoWithoutRunningTest(
             device(DeviceStatus.BUSY, "FailedDevice"));
-    when(runningTestInfoProvider.getRunningTest("device-1"))
+    when(runningTestInfoProvider.getRunningTest("device-1", "lab-host-1"))
         .thenReturn(immediateFuture(Optional.of(new RunningTestInfo("test-1", "job-1"))));
 
     HealthAndActivityInfo healthyResult =
@@ -225,6 +237,7 @@ public final class HealthAndActivityBuilderTest {
             .populateRunningTestAsync(
                 busyHealthy,
                 "device-1",
+                "lab-host-1",
                 /* isRecovering= */ false,
                 runningTestInfoProvider,
                 directExecutor())
@@ -234,6 +247,7 @@ public final class HealthAndActivityBuilderTest {
             .populateRunningTestAsync(
                 busyRecovering,
                 "device-1",
+                "lab-host-1",
                 /* isRecovering= */ true,
                 runningTestInfoProvider,
                 directExecutor())
@@ -248,12 +262,37 @@ public final class HealthAndActivityBuilderTest {
   }
 
   @Test
+  public void populateRunningTestAsync_busyDevice_looksUpTheRunningTestOnTheGivenHost()
+      throws Exception {
+    HealthAndActivityInfo busyHealthy =
+        builder.buildHealthAndActivityInfoWithoutRunningTest(
+            device(DeviceStatus.BUSY, "AndroidRealDevice"));
+    when(runningTestInfoProvider.getRunningTest("device-1", "lab-host-2"))
+        .thenReturn(immediateFuture(Optional.of(new RunningTestInfo("test-2", "job-2"))));
+
+    HealthAndActivityInfo result =
+        builder
+            .populateRunningTestAsync(
+                busyHealthy,
+                "device-1",
+                "lab-host-2",
+                /* isRecovering= */ false,
+                runningTestInfoProvider,
+                directExecutor())
+            .get();
+
+    verify(runningTestInfoProvider).getRunningTest("device-1", "lab-host-2");
+    assertThat(result.getCurrentTask().getTaskId()).isEqualTo("test-2");
+    assertThat(result.getCurrentTask().getJobId()).isEqualTo("job-2");
+  }
+
+  @Test
   public void populateRunningTestAsync_asyncLookupFailure_returnsCurrentTaskWithoutIds()
       throws Exception {
     HealthAndActivityInfo busyHealthy =
         builder.buildHealthAndActivityInfoWithoutRunningTest(
             device(DeviceStatus.BUSY, "AndroidRealDevice"));
-    when(runningTestInfoProvider.getRunningTest("device-1"))
+    when(runningTestInfoProvider.getRunningTest("device-1", "lab-host-1"))
         .thenReturn(immediateFailedFuture(new RuntimeException("async failure")));
 
     HealthAndActivityInfo result =
@@ -261,6 +300,7 @@ public final class HealthAndActivityBuilderTest {
             .populateRunningTestAsync(
                 busyHealthy,
                 "device-1",
+                "lab-host-1",
                 /* isRecovering= */ false,
                 runningTestInfoProvider,
                 directExecutor())
@@ -277,7 +317,7 @@ public final class HealthAndActivityBuilderTest {
     HealthAndActivityInfo busyHealthy =
         builder.buildHealthAndActivityInfoWithoutRunningTest(
             device(DeviceStatus.BUSY, "AndroidRealDevice"));
-    when(runningTestInfoProvider.getRunningTest("device-1"))
+    when(runningTestInfoProvider.getRunningTest("device-1", "lab-host-1"))
         .thenThrow(new IllegalStateException("sync failure"));
 
     HealthAndActivityInfo result =
@@ -285,6 +325,7 @@ public final class HealthAndActivityBuilderTest {
             .populateRunningTestAsync(
                 busyHealthy,
                 "device-1",
+                "lab-host-1",
                 /* isRecovering= */ false,
                 runningTestInfoProvider,
                 directExecutor())
@@ -302,7 +343,8 @@ public final class HealthAndActivityBuilderTest {
         builder.buildHealthAndActivityInfoWithoutRunningTest(
             device(DeviceStatus.BUSY, "AndroidRealDevice"));
     SettableFuture<Optional<RunningTestInfo>> pendingLookup = SettableFuture.create();
-    when(runningTestInfoProvider.getRunningTest("device-1")).thenReturn(pendingLookup);
+    when(runningTestInfoProvider.getRunningTest("device-1", "lab-host-1"))
+        .thenReturn(pendingLookup);
     AtomicInteger continuationRuns = new AtomicInteger();
     Executor continuationExecutor =
         command -> {
@@ -314,6 +356,7 @@ public final class HealthAndActivityBuilderTest {
         builder.populateRunningTestAsync(
             busyHealthy,
             "device-1",
+            "lab-host-1",
             /* isRecovering= */ false,
             runningTestInfoProvider,
             continuationExecutor);

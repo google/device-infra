@@ -192,11 +192,13 @@ public final class HealthAndActivityBuilder {
   /**
    * Returns {@code healthAndActivity} with {@code current_task} populated asynchronously for a
    * {@code BUSY} device using {@code provider}, or {@code healthAndActivity} unchanged for
-   * non-{@code BUSY} devices.
+   * non-{@code BUSY} devices. {@code hostName} is the device's lab host, so that a serial reported
+   * by several hosts resolves to this host's test; empty matches the serial on any host.
    */
   public ListenableFuture<HealthAndActivityInfo> populateRunningTestAsync(
       HealthAndActivityInfo healthAndActivity,
       String deviceId,
+      String hostName,
       boolean isRecovering,
       RunningTestInfoProvider provider,
       Executor executor) {
@@ -205,7 +207,7 @@ public final class HealthAndActivityBuilder {
     }
     return FluentFuture.from(
             withTimeout(
-                submitAsync(() -> provider.getRunningTest(deviceId), directExecutor()),
+                submitAsync(() -> provider.getRunningTest(deviceId, hostName), directExecutor()),
                 MOSS_LOOKUP_TIMEOUT,
                 scheduledExecutor))
         .catching(
