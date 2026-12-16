@@ -51,20 +51,24 @@ import com.google.devtools.mobileharness.fe.v6.service.config.util.FakeBatchDevi
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.admin.WifiCredentialEntry;
 import com.google.devtools.mobileharness.fe.v6.service.proto.admin.WifiCredentialStore;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ApplyDeviceConfigTemplateRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysResponse.CandidateDimensionKey;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsResponse.DeviceDimensionConfigEntry;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceWifiConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceWifiConfigsResponse.DeviceWifiConfigEntry;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetHostWifiConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceDimensionConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceWifiConfigsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateHostWifiConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceConfigPermissionRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceConfigPermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ClearDeviceWifi;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ClearDimensionValues;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfiguredDimension;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceConfigChangeStatus;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceWifi;
@@ -74,13 +78,21 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConf
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigTemplateDriftRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigTemplateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceDimensionConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsResponse.CandidateDimensionValue;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostWifiConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetWifiSuggestionsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchHostWifiConfigUpdateRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.TargetDeviceWifi;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.TargetDimensionValues;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UnlockHostPropertiesRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UnlockHostPropertiesResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateDeviceConfigTemplateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateDeviceDimensionConfigRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostWifiConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.shared.DeviceDataLoader;
 import com.google.devtools.mobileharness.fe.v6.service.shared.auth.GroupMembershipProvider;
 import com.google.devtools.mobileharness.fe.v6.service.shared.auth.IamPermissionChecker;
@@ -350,7 +362,11 @@ public final class ConfigServiceLogicImplTest {
                 .get()
                 .getCandidateValuesList())
         .containsExactly(
-            CandidateDimensionValue.newBuilder().addValues("shared").setDeviceCount(1).build());
+            CandidateDimensionValue.newBuilder()
+                .addValues("shared")
+                .setDeviceCount(1)
+                .setUsedOnOtherDevicesCount(1)
+                .build());
 
     DeviceDimensionConfigEntry dimensionEntry =
         configServiceLogicImpl
@@ -508,6 +524,169 @@ public final class ConfigServiceLogicImplTest {
             configServiceLogicImpl
                 .batchUpdateDeviceWifiConfigs(
                     BatchUpdateDeviceWifiConfigsRequest.getDefaultInstance(), Optional.empty())
+                .get());
+  }
+
+  @Test
+  public void atsConfigRpcs_in1p_returnUnimplemented() {
+    when(environment.isGoogleInternal()).thenReturn(true);
+    when(environment.isAts()).thenReturn(false);
+
+    assertFeStatusCode(
+        Status.Code.UNIMPLEMENTED,
+        () ->
+            configServiceLogicImpl
+                .getDeviceConfigTemplate(GetDeviceConfigTemplateRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.UNIMPLEMENTED,
+        () ->
+            configServiceLogicImpl
+                .updateDeviceConfigTemplate(UpdateDeviceConfigTemplateRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.UNIMPLEMENTED,
+        () ->
+            configServiceLogicImpl
+                .getDeviceConfigTemplateDrift(
+                    GetDeviceConfigTemplateDriftRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.UNIMPLEMENTED,
+        () ->
+            configServiceLogicImpl
+                .applyDeviceConfigTemplate(ApplyDeviceConfigTemplateRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.UNIMPLEMENTED,
+        () ->
+            configServiceLogicImpl
+                .getDeviceDimensionConfig(GetDeviceDimensionConfigRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.UNIMPLEMENTED,
+        () ->
+            configServiceLogicImpl
+                .updateDeviceDimensionConfig(
+                    UpdateDeviceDimensionConfigRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.UNIMPLEMENTED,
+        () ->
+            configServiceLogicImpl
+                .getHostWifiConfig(GetHostWifiConfigRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.UNIMPLEMENTED,
+        () ->
+            configServiceLogicImpl
+                .batchGetHostWifiConfigs(BatchGetHostWifiConfigsRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.UNIMPLEMENTED,
+        () ->
+            configServiceLogicImpl
+                .previewBatchHostWifiConfigUpdate(
+                    PreviewBatchHostWifiConfigUpdateRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.UNIMPLEMENTED,
+        () ->
+            configServiceLogicImpl
+                .updateHostWifiConfig(UpdateHostWifiConfigRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.UNIMPLEMENTED,
+        () ->
+            configServiceLogicImpl
+                .batchUpdateHostWifiConfigs(BatchUpdateHostWifiConfigsRequest.getDefaultInstance())
+                .get());
+  }
+
+  @Test
+  public void atsConfigRpcs_inAts_delegateToHandlers() throws Exception {
+    when(environment.isGoogleInternal()).thenReturn(false);
+    when(environment.isAts()).thenReturn(true);
+    when(configurationProvider.getGlobalConfig(SELF))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.empty())));
+    when(labInfoProvider.getLabInfoAsync(any(), eq(SELF)))
+        .thenReturn(immediateFuture(GetLabInfoResponse.getDefaultInstance()));
+
+    assertThat(
+            configServiceLogicImpl
+                .getDeviceConfigTemplate(GetDeviceConfigTemplateRequest.getDefaultInstance())
+                .get()
+                .getDeviceCount())
+        .isEqualTo(0);
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .getDeviceDimensionConfig(GetDeviceDimensionConfigRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .updateDeviceDimensionConfig(
+                    UpdateDeviceDimensionConfigRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .getDeviceConfigTemplateDrift(
+                    GetDeviceConfigTemplateDriftRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .applyDeviceConfigTemplate(ApplyDeviceConfigTemplateRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .updateDeviceConfigTemplate(
+                    UpdateDeviceConfigTemplateRequest.newBuilder()
+                        .addDimensions(
+                            ConfiguredDimension.newBuilder()
+                                .setName("model")
+                                .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
+                                .addValues("pixel"))
+                        .build())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .getHostWifiConfig(GetHostWifiConfigRequest.getDefaultInstance())
+                .get());
+    assertThat(
+            configServiceLogicImpl
+                .batchGetHostWifiConfigs(BatchGetHostWifiConfigsRequest.getDefaultInstance())
+                .get()
+                .getGroupsList())
+        .isEmpty();
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .previewBatchHostWifiConfigUpdate(
+                    PreviewBatchHostWifiConfigUpdateRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .updateHostWifiConfig(UpdateHostWifiConfigRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .batchUpdateHostWifiConfigs(BatchUpdateHostWifiConfigsRequest.getDefaultInstance())
                 .get());
   }
 

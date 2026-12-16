@@ -22,6 +22,7 @@ import static org.junit.Assert.assertThrows;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import java.util.List;
@@ -126,5 +127,28 @@ public class NoOpConfigurationProviderTest {
 
     ExecutionException thrown = assertThrows(ExecutionException.class, future::get);
     assertThat(thrown).hasCauseThat().isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @Test
+  public void globalConfigMethods_returnUnavailableOrUnsupported() throws Exception {
+    ConfigResult<GlobalConfig> result =
+        provider.getGlobalConfig(new UniverseScope.SelfUniverse()).get();
+    assertThat(result.isAvailable()).isFalse();
+
+    ExecutionException updateThrown =
+        assertThrows(
+            ExecutionException.class,
+            () ->
+                provider
+                    .updateGlobalConfig(
+                        GlobalConfig.getDefaultInstance(), new UniverseScope.SelfUniverse())
+                    .get());
+    assertThat(updateThrown).hasCauseThat().isInstanceOf(UnsupportedOperationException.class);
+
+    ExecutionException deleteThrown =
+        assertThrows(
+            ExecutionException.class,
+            () -> provider.deleteGlobalConfig(new UniverseScope.SelfUniverse()).get());
+    assertThat(deleteThrown).hasCauseThat().isInstanceOf(UnsupportedOperationException.class);
   }
 }

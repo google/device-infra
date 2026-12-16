@@ -35,6 +35,9 @@ java_library(
     deps = [
         ":config_service_logic",
         "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/ats:ats_device_config_template_handler",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/ats:ats_device_dimension_config_handler",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/ats:ats_host_wifi_handler",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/handlers:batch_get_configurable_dimension_keys_handler",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/handlers:batch_get_device_dimension_configs_handler",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/handlers:batch_get_device_wifi_configs_handler",
@@ -52,6 +55,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/handlers:unlock_host_properties_handler",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/handlers:update_device_config_handler",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/handlers:update_host_config_handler",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/errors",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/util",
         "@maven//:com_google_guava_guava",
         "@maven//:javax_inject_jsr330_api",
