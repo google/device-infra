@@ -29,6 +29,7 @@ import com.google.common.base.Ascii;
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCompositeDimension;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceLocator;
@@ -85,6 +86,8 @@ public final class FakeBatchFleet {
       GetAllDeviceDimensionsResponse.getDefaultInstance();
   private boolean labInfoFails;
   private boolean deviceConfigsFail;
+  private boolean globalConfigFails;
+  private Optional<GlobalConfig> globalConfig = Optional.empty();
 
   public FakeBatchFleet(
       LabInfoProvider labInfoProvider,
@@ -108,6 +111,8 @@ public final class FakeBatchFleet {
         .thenAnswer(invocation -> deviceConfigs(invocation.getArgument(0)));
     when(configurationProvider.getLabConfig(anyString(), eq(universe)))
         .thenAnswer(invocation -> labConfig(invocation.getArgument(0)));
+    when(configurationProvider.getGlobalConfig(eq(universe)))
+        .thenAnswer(invocation -> globalConfig());
     return this;
   }
 
@@ -154,6 +159,18 @@ public final class FakeBatchFleet {
   @CanIgnoreReturnValue
   public FakeBatchFleet failDeviceConfigs() {
     deviceConfigsFail = true;
+    return this;
+  }
+
+  @CanIgnoreReturnValue
+  public FakeBatchFleet setGlobalConfig(GlobalConfig config) {
+    globalConfig = Optional.of(config);
+    return this;
+  }
+
+  @CanIgnoreReturnValue
+  public FakeBatchFleet failGlobalConfig() {
+    globalConfigFails = true;
     return this;
   }
 
@@ -292,5 +309,12 @@ public final class FakeBatchFleet {
     }
     return immediateFuture(
         ConfigResult.available(Optional.ofNullable(labConfigByHost.get(hostName))));
+  }
+
+  private ListenableFuture<ConfigResult<GlobalConfig>> globalConfig() {
+    if (globalConfigFails) {
+      return immediateFailedFuture(new IllegalStateException("GetGlobalConfig failed"));
+    }
+    return immediateFuture(ConfigResult.available(globalConfig));
   }
 }

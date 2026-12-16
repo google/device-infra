@@ -127,7 +127,7 @@ public final class BatchUpdateDeviceDimensionConfigsHandler {
             executor);
   }
 
-  private record ParsedTarget(ImmutableList<String> values, Optional<String> error) {
+  record ParsedTarget(ImmutableList<String> values, Optional<String> error) {
     static ParsedTarget valid(ImmutableList<String> values) {
       return new ParsedTarget(values, Optional.empty());
     }
@@ -137,8 +137,7 @@ public final class BatchUpdateDeviceDimensionConfigsHandler {
     }
   }
 
-  private static ParsedTarget parseTargetValues(
-      String dimensionName, TargetDimensionValues target) {
+  static ParsedTarget parseTargetValues(String dimensionName, TargetDimensionValues target) {
     return switch (target.getTargetCase()) {
       case CLEAR_VALUES -> ParsedTarget.valid(ImmutableList.of());
       case VALUE_LIST -> {
