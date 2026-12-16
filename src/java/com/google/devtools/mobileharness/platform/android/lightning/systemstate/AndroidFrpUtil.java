@@ -27,6 +27,7 @@ import com.google.devtools.mobileharness.platform.android.lightning.shared.Share
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidAdbUtil;
 import com.google.devtools.mobileharness.platform.android.systemstate.AndroidSystemStateUtil;
 import com.google.devtools.mobileharness.shared.util.base.StrUtil;
+import com.google.wireless.qa.mobileharness.shared.api.device.Device;
 import com.google.wireless.qa.mobileharness.shared.log.LogCollector;
 import java.time.Duration;
 import javax.annotation.Nullable;
@@ -62,16 +63,30 @@ public class AndroidFrpUtil {
     this.androidAdbUtil = androidAdbUtil;
   }
 
+  public void clearFactoryResetProtection(Device device, @Nullable LogCollector<?> log)
+      throws MobileHarnessException, InterruptedException {
+    clearFactoryResetProtection(device.info(), device, log);
+  }
+
   public void clearFactoryResetProtection(DeviceInfo deviceInfo, @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
-    String deviceId = deviceInfo.deviceId().controlId();
+    clearFactoryResetProtection(deviceInfo, /* device= */ null, log);
+  }
+
+  private void clearFactoryResetProtection(
+      DeviceInfo deviceInfo, @Nullable Device device, @Nullable LogCollector<?> log)
+      throws MobileHarnessException, InterruptedException {
+    String deviceId = device != null ? device.getDeviceId() : deviceInfo.deviceId().controlId();
     String frpPersistentDataBlock =
         androidAdbUtil.getProperty(deviceId, ImmutableList.of("ro.frp.pst")).trim();
 
-    String deviceType =
-        deviceInfo.deviceTypes().getAll().stream().findFirst().orElse("AndroidRealDevice");
-    if (systemStateManager.becomeRoot(deviceId, deviceType)
-        && !StrUtil.isEmptyOrWhitespace(frpPersistentDataBlock)) {
+    boolean isRooted =
+        device != null
+            ? systemStateManager.becomeRoot(device)
+            : systemStateManager.becomeRoot(
+                deviceId,
+                deviceInfo.deviceTypes().getAll().stream().findFirst().orElse("AndroidRealDevice"));
+    if (isRooted && !StrUtil.isEmptyOrWhitespace(frpPersistentDataBlock)) {
       SharedLogUtil.logMsg(
           logger, log, "Clearing Factory Reset Protection (FRP) data on device %s", deviceId);
       String shellCmd = String.format(CLEAR_FRP_SHELL_COMMAND_TEMPLATE, frpPersistentDataBlock);
