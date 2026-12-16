@@ -232,6 +232,7 @@ export declare interface TjsSuggestionResponse {
 
 /** TJS resolve chips request. */
 export declare interface TjsResolveChipsRequest {
+  entity?: TjsEntity;
   filters?: TjsFilter[];
 }
 
