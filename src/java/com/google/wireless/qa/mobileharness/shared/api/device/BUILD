@@ -188,8 +188,10 @@ java_library(
 java_library(
     name = "android_local_emulator",
     srcs = ["AndroidLocalEmulator.java"],
+    exports = [":port_service_device"],
     deps = [
         ":android_device",
+        ":port_service_device",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
         "//src/java/com/google/devtools/mobileharness/infra/controller/device/config",
         "//src/java/com/google/devtools/mobileharness/platform/android/sdktool/adb:adb_internal_util",
