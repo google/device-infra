@@ -2035,3 +2035,236 @@ func TestEvictor_EvictOnce_RecordsSkippedLinkedStats(t *testing.T) {
 		t.Errorf("Stats() skipped linked = (%d files, %d bytes), want (1, 600)", got.LastSkippedLinkedFiles, got.LastSkippedLinkedBytes)
 	}
 }
+
+func TestIsTempFile(t *testing.T) {
+	validHash := "0000000000000000000000000000000000000000000000000000000000000001"
+	tests := []struct {
+		name  string
+		entry string
+		isDir bool
+		want  bool
+	}{
+		{name: "staging_temp_file", entry: ".tmp." + validHash + ".12345.1", isDir: false, want: true},
+		{name: "temp_directory", entry: ".tmp.dir", isDir: true, want: false},
+		{name: "valid_blob", entry: validHash, isDir: false, want: false},
+		{name: "evict_lock", entry: evictLockName, isDir: false, want: false},
+		{name: "cap_check", entry: CapCheckName, isDir: false, want: false},
+		{name: "other_dotfile", entry: ".other", isDir: false, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isTempFile(tc.entry, tc.isDir); got != tc.want {
+				t.Errorf("isTempFile(%q, %v) = %v, want %v", tc.entry, tc.isDir, got, tc.want)
+			}
+		})
+	}
+	if got := (&Evictor{}).effectiveStaleTempAge(); got != defaultStaleTempAge {
+		t.Errorf("(&Evictor{}).effectiveStaleTempAge() = %v, want %v", got, defaultStaleTempAge)
+	}
+}
+
+func TestEvictor_EvictOnce_ReapsStaleTempFilesOnly(t *testing.T) {
+	tempDir := t.TempDir()
+	now := time.Now()
+
+	cfg := EvictorConfig{
+		MinFreeSpace:    "15%",
+		TargetFreeSpace: "25%",
+		ReservedSpaceGB: 0,
+		CheckInterval:   10 * time.Second,
+		SampleBuckets:   16,
+		BatchSize:       200,
+		MinBlobAge:      10 * time.Minute,
+	}
+	ev, err := NewEvictor(tempDir, cfg, func(string) (DiskStats, error) {
+		return DiskStats{TotalBytes: 10000, FreeBytes: 1000}, nil
+	})
+	if err != nil {
+		t.Fatalf("NewEvictor() failed: %v", err)
+	}
+	ev.layout = Layout256
+
+	// Seed the RNG so estimateCutoffAge deterministically samples bucketDir.
+	ev.rand = rand.New(rand.NewSource(42))
+	bucketDir := ev.pickRandomBuckets(1)[0]
+	bucketHex := filepath.Base(bucketDir)
+	if err := os.MkdirAll(bucketDir, 0755); err != nil {
+		t.Fatalf("os.MkdirAll(%q) failed: %v", bucketDir, err)
+	}
+
+	writeAged := func(path string, size int, age time.Duration) {
+		t.Helper()
+		if err := os.WriteFile(path, make([]byte, size), 0644); err != nil {
+			t.Fatalf("os.WriteFile(%q) failed: %v", path, err)
+		}
+		mTime := now.Add(-age)
+		if err := os.Chtimes(path, mTime, mTime); err != nil {
+			t.Fatalf("os.Chtimes(%q) failed: %v", path, err)
+		}
+	}
+
+	// Include a 49.5h-old blob and a 24h-old blob so the sampled LRU cutoff
+	// lands around 49h ago (much older than the 1h stale-temp threshold).
+	// The 2h-old stale temp must still be reaped independently of the blob
+	// cutoff while the 24h-old blob is spared.
+	oldBlob := filepath.Join(bucketDir, bucketHex+strings.Repeat("0", 61)+"1")
+	midBlob := filepath.Join(bucketDir, bucketHex+strings.Repeat("0", 61)+"2")
+	youngBlob := filepath.Join(bucketDir, bucketHex+strings.Repeat("0", 61)+"3")
+	staleTemp := filepath.Join(bucketDir, ".tmp."+bucketHex+strings.Repeat("0", 61)+"4.1.1")
+	freshTemp := filepath.Join(bucketDir, ".tmp."+bucketHex+strings.Repeat("0", 61)+"5.1.2")
+	tempSubDir := filepath.Join(bucketDir, ".tmp.subdir")
+	rootLock := filepath.Join(tempDir, evictLockName)
+	rootCapCheck := filepath.Join(tempDir, CapCheckName)
+
+	writeAged(oldBlob, 4096, 49*time.Hour+30*time.Minute)
+	writeAged(midBlob, 4096, 24*time.Hour)
+	writeAged(youngBlob, 1024, 2*time.Minute)
+	writeAged(staleTemp, 4096, 2*time.Hour)
+	writeAged(freshTemp, 2048, 10*time.Minute)
+	writeAged(rootLock, 16, 2*time.Hour)
+	writeAged(rootCapCheck, 16, 2*time.Hour)
+	if err := os.MkdirAll(tempSubDir, 0755); err != nil {
+		t.Fatalf("os.MkdirAll(%q) failed: %v", tempSubDir, err)
+	}
+
+	ev.rand = rand.New(rand.NewSource(42))
+	flight := ev.newFlight(ev.snapshot(DiskStats{TotalBytes: 10000, FreeBytes: 1000}))
+	reclaimed, deleted, err := flight.run(t.Context())
+	if err != nil {
+		t.Fatalf("flight.run() failed: %v", err)
+	}
+	if deleted != 2 || reclaimed != 8192 {
+		t.Errorf("flight.run() = (reclaimed %d, deleted %d), want (8192, 2)", reclaimed, deleted)
+	}
+	if flight.reapedTempFiles != 1 || flight.reapedTempBytes != 4096 {
+		t.Errorf("flight reaped temps = (%d files, %d bytes), want (1, 4096)", flight.reapedTempFiles, flight.reapedTempBytes)
+	}
+
+	for _, removed := range []string{oldBlob, staleTemp} {
+		if _, err := os.Stat(removed); !os.IsNotExist(err) {
+			t.Errorf("os.Stat(%q) = %v, want os.ErrNotExist", removed, err)
+		}
+	}
+	for _, keep := range []string{midBlob, freshTemp, youngBlob, tempSubDir, rootLock, rootCapCheck} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Errorf("os.Stat(%q) = %v, want nil (should not be deleted)", keep, err)
+		}
+	}
+}
+
+func TestSampleStats_AddBucket_StaleTempAge(t *testing.T) {
+	bucketDir := t.TempDir()
+	now := time.Now()
+
+	writeAged := func(name string, age time.Duration) {
+		t.Helper()
+		p := filepath.Join(bucketDir, name)
+		if err := os.WriteFile(p, []byte("tmp"), 0644); err != nil {
+			t.Fatalf("os.WriteFile(%q) failed: %v", p, err)
+		}
+		mTime := now.Add(-age)
+		if err := os.Chtimes(p, mTime, mTime); err != nil {
+			t.Fatalf("os.Chtimes(%q) failed: %v", p, err)
+		}
+	}
+
+	writeAged(".tmp.old.1.1", 2*time.Hour)
+	writeAged(".tmp.mid.1.2", 30*time.Minute)
+	writeAged(".tmp.fresh.1.3", 5*time.Minute)
+
+	// Zero staleTempAge must fall back to defaultStaleTempAge (1h), counting
+	// only the 2h-old file and ignoring the 30m and 5m files.
+	defaultStats := newSampleStats(defaultMaxAgeDays)
+	defaultStats.addBucket(bucketDir, now, 10*time.Minute, 0)
+	if defaultStats.staleTempCount != 1 {
+		t.Errorf("addBucket(staleTempAge=0) staleTempCount = %d, want 1", defaultStats.staleTempCount)
+	}
+
+	// Explicit positive staleTempAge (10m) must be honored rather than
+	// overwritten with defaultStaleTempAge (1h), counting both 2h and 30m files.
+	customStats := newSampleStats(defaultMaxAgeDays)
+	customStats.addBucket(bucketDir, now, 10*time.Minute, 10*time.Minute)
+	if customStats.staleTempCount != 2 {
+		t.Errorf("addBucket(staleTempAge=10m) staleTempCount = %d, want 2", customStats.staleTempCount)
+	}
+}
+
+func TestStorage_CheckAndEvict_ReapsStaleTempWhenAllBlobsPinned(t *testing.T) {
+	tempDir := t.TempDir()
+	now := time.Now()
+
+	store, err := New(tempDir, WithLayout(Layout256))
+	if err != nil {
+		t.Fatalf("storage.New() failed: %v", err)
+	}
+	cfg := EvictorConfig{
+		MinFreeSpace:    "20%",
+		TargetFreeSpace: "40%",
+		ReservedSpaceGB: 0,
+		SampleBuckets:   64,
+		BatchSize:       200,
+		MinBlobAge:      10 * time.Minute,
+	}
+	ev, err := NewEvictor(tempDir, cfg, func(string) (DiskStats, error) {
+		return DiskStats{TotalBytes: 10000, FreeBytes: 1000}, nil
+	})
+	if err != nil {
+		t.Fatalf("NewEvictor() failed: %v", err)
+	}
+	store.SetEvictor(ev)
+
+	// Pick a bucket that RNG seed 42 deterministically samples first so
+	// unreachable() is exercised on every run.
+	ev.rand = rand.New(rand.NewSource(42))
+	bucketHex := filepath.Base(ev.pickRandomBuckets(1)[0])
+
+	hash := bucketHex + strings.Repeat("0", 61) + "1"
+	if err := store.Write(hash, make([]byte, 1024)); err != nil {
+		t.Fatalf("store.Write(%q) failed: %v", hash, err)
+	}
+	blobPath := store.blobPath(hash)
+	oldTime := now.Add(-2 * time.Hour)
+	if err := os.Chtimes(blobPath, oldTime, oldTime); err != nil {
+		t.Fatalf("os.Chtimes(%q) failed: %v", blobPath, err)
+	}
+	linkOutside(t, blobPath)
+
+	// Without any stale temp file, sampling finds only the pinned blob and
+	// exits early as unreachable.
+	ev.rand = rand.New(rand.NewSource(42))
+	noopRes, err := store.CheckAndEvict(t.Context())
+	if err != nil {
+		t.Fatalf("CheckAndEvict() without stale temp failed: %v", err)
+	}
+	if noopRes.Outcome != TrimOutcomeNoop || noopRes.SkippedLinked != 1024 {
+		t.Fatalf("CheckAndEvict() without stale temp = %+v, want noop with SkippedLinked=1024", noopRes)
+	}
+
+	// Adding a stale .tmp.* file in the same sampled bucket must prevent the
+	// early unreachable exit and reap the stale temp file.
+	staleTemp := filepath.Join(filepath.Dir(blobPath), ".tmp."+hash+".1.1")
+	if err := os.WriteFile(staleTemp, make([]byte, 2048), 0644); err != nil {
+		t.Fatalf("os.WriteFile(%q) failed: %v", staleTemp, err)
+	}
+	if err := os.Chtimes(staleTemp, oldTime, oldTime); err != nil {
+		t.Fatalf("os.Chtimes(%q) failed: %v", staleTemp, err)
+	}
+
+	ev.rand = rand.New(rand.NewSource(42))
+	res, err := store.CheckAndEvict(t.Context())
+	if err != nil {
+		t.Fatalf("CheckAndEvict() failed: %v", err)
+	}
+	if res.Outcome != TrimOutcomeEvicted {
+		t.Errorf("CheckAndEvict().Outcome = %q, want %q", res.Outcome, TrimOutcomeEvicted)
+	}
+	if res.FilesDeleted != 1 || res.BytesReclaimed != 2048 {
+		t.Errorf("CheckAndEvict() deleted=(%d, %d bytes), want (1, 2048)", res.FilesDeleted, res.BytesReclaimed)
+	}
+	if _, err := os.Stat(staleTemp); !os.IsNotExist(err) {
+		t.Errorf("os.Stat(%q) = %v, want os.ErrNotExist", staleTemp, err)
+	}
+	if _, err := os.Stat(blobPath); err != nil {
+		t.Errorf("os.Stat(%q) = %v, want nil (pinned blob must stay)", blobPath, err)
+	}
+}

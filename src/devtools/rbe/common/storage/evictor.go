@@ -245,6 +245,18 @@ func isCandidateBlob(name string, isDir bool) bool {
 	return !isDir && len(name) == 64 && name[0] != '.'
 }
 
+// isTempFile reports whether a leaf-bucket directory entry is a temporary
+// staging file created by Storage (.tmp.<hash>.<epoch>.<seq>).
+func isTempFile(name string, isDir bool) bool {
+	return !isDir && strings.HasPrefix(name, ".tmp.")
+}
+
+// isStaleTemp reports whether a temporary staging file's modification time is
+// old enough to treat it as abandoned by a crashed or killed process.
+func isStaleTemp(modTime, now time.Time, staleAge time.Duration) bool {
+	return now.Sub(modTime) >= staleAge
+}
+
 // isBlobEligible checks whether a candidate blob has exceeded the grace period without locking.
 func isBlobEligible(modTime time.Time, now time.Time, minBlobAge time.Duration) bool {
 	return now.Sub(modTime) >= minBlobAge
@@ -304,11 +316,12 @@ type Evictor struct {
 
 	configMu sync.RWMutex
 
-	isEvicting atomic.Bool
-	stopOnce   sync.Once
-	stopChan   chan struct{}
-	doneChan   chan struct{}
-	maxAgeDays int
+	isEvicting   atomic.Bool
+	stopOnce     sync.Once
+	stopChan     chan struct{}
+	doneChan     chan struct{}
+	maxAgeDays   int
+	staleTempAge time.Duration
 
 	statsMu             sync.RWMutex
 	lastEvictionTime    time.Time
@@ -381,6 +394,7 @@ func NewEvictor(rootDir string, cfg EvictorConfig, statfs StatfsFunc) (*Evictor,
 		reservedBytes:   cfg.ReservedSpaceGB * 1024 * 1024 * 1024,
 		statfs:          statfs,
 		maxAgeDays:      defaultMaxAgeDays,
+		staleTempAge:    defaultStaleTempAge,
 		stopChan:        make(chan struct{}),
 		doneChan:        make(chan struct{}),
 		rand:            rand.New(rand.NewSource(time.Now().UnixNano())),
@@ -516,6 +530,11 @@ type evictionFlight struct {
 	// selected but left in place because isLinkedElsewhere reported them.
 	skippedLinkedFiles int64
 	skippedLinkedBytes int64
+
+	// reapedTempFiles and reapedTempBytes count the stale .tmp.* files
+	// evictStream unlinked during the pass.
+	reapedTempFiles int64
+	reapedTempBytes int64
 }
 
 func (e *Evictor) newFlight(cfg snapshotConfig) *evictionFlight {
@@ -766,9 +785,23 @@ const (
 	minBatchDelay = 500 * time.Microsecond
 	maxBatchDelay = 2 * time.Millisecond
 
+	// defaultStaleTempAge is the minimum age a .tmp.* file in a leaf bucket must
+	// reach before the evictor treats it as abandoned by a crashed or killed
+	// process and unlinks it. One hour sits well above casproxy's 5-minute
+	// upstream fetch timeout and any local copy while still reclaiming orphaned
+	// partials promptly.
+	defaultStaleTempAge = 1 * time.Hour
+
 	// gib is bytes in a GiB, used for log formatting.
 	gib = 1024.0 * 1024.0 * 1024.0
 )
+
+func (e *Evictor) effectiveStaleTempAge() time.Duration {
+	if e.staleTempAge > 0 {
+		return e.staleTempAge
+	}
+	return defaultStaleTempAge
+}
 
 // sampleStats holds aggregated metrics from histogram sampling.
 type sampleStats struct {
@@ -787,6 +820,12 @@ type sampleStats struct {
 	pinnedCount int
 	pinnedBytes int64
 
+	// staleTempCount counts abandoned .tmp.* files old enough to be reaped
+	// during eviction. Kept separate from totalCount/totalBytes/blobBytes so
+	// cache size and age-histogram estimates stay strictly blob-based while
+	// unreachable() knows eviction can still reclaim space.
+	staleTempCount int
+
 	// blobBytes is the size of every candidate blob read, including the
 	// young and pinned ones: what the sampled buckets hold of the cache.
 	blobBytes int64
@@ -803,10 +842,10 @@ func newSampleStats(maxDays int) sampleStats {
 
 // unreachable reports whether the sample shows that eviction cannot make
 // progress: the sampled buckets held candidate blobs, but every one of them
-// was pinned or still in its grace period. An empty sample proves nothing,
-// so it is not unreachable.
+// was pinned or still in its grace period, and no stale temp files were found.
+// An empty sample proves nothing, so it is not unreachable.
 func (s sampleStats) unreachable() bool {
-	return s.totalCount == 0 && s.youngCount+s.pinnedCount > 0
+	return s.totalCount == 0 && s.staleTempCount == 0 && s.youngCount+s.pinnedCount > 0
 }
 
 // estimateCutoffAge samples K random leaf buckets to construct an age histogram and derive T_cutoff.
@@ -833,18 +872,23 @@ func (f *evictionFlight) estimateCutoffAge(ctx context.Context, effectiveTotal, 
 func (f *evictionFlight) buildAgeHistogram(now time.Time) sampleStats {
 	start := time.Now()
 	stats := newSampleStats(f.e.maxAgeDays)
+	staleTempAge := f.e.effectiveStaleTempAge()
 	for _, bPath := range f.e.pickRandomBuckets(f.cfg.sampleBuckets) {
-		stats.addBucket(bPath, now, f.cfg.minBlobAge)
+		stats.addBucket(bPath, now, f.cfg.minBlobAge, staleTempAge)
 	}
 	stats.duration = time.Since(start)
 	return stats
 }
 
 // addBucket reads the leaf bucket at path into the sample, binning the size
-// of each candidate blob by its age at now. A bucket that cannot be read
-// still counts as sampled, and adds nothing.
-func (s *sampleStats) addBucket(path string, now time.Time, minBlobAge time.Duration) {
+// of each candidate blob by its age at now and counting stale .tmp.* files
+// older than staleTempAge. A bucket that cannot be read still counts as
+// sampled, and adds nothing.
+func (s *sampleStats) addBucket(path string, now time.Time, minBlobAge, staleTempAge time.Duration) {
 	s.bucketCount++
+	if staleTempAge <= 0 {
+		staleTempAge = defaultStaleTempAge
+	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		return
@@ -852,6 +896,13 @@ func (s *sampleStats) addBucket(path string, now time.Time, minBlobAge time.Dura
 
 	maxHours := s.maxDays * 24
 	for _, entry := range entries {
+		if isTempFile(entry.Name(), entry.IsDir()) {
+			info, err := entry.Info()
+			if err == nil && isStaleTemp(info.ModTime(), now, staleTempAge) {
+				s.staleTempCount++
+			}
+			continue
+		}
 		if !isCandidateBlob(entry.Name(), entry.IsDir()) {
 			continue
 		}
@@ -999,6 +1050,7 @@ func (f *evictionFlight) evictStream(ctx context.Context, cutoff time.Time, targ
 	batchSize := f.cfg.batchSize
 	batchDelay := f.cfg.batchDelay
 	reservedBytes := f.cfg.reservedBytes
+	staleTempAge := f.e.effectiveStaleTempAge()
 
 	var totalReclaimed int64
 	var totalDeleted int
@@ -1024,7 +1076,8 @@ func (f *evictionFlight) evictStream(ctx context.Context, cutoff time.Time, targ
 		}
 
 		for _, entry := range entries {
-			if !isCandidateBlob(entry.Name(), entry.IsDir()) {
+			isTemp := isTempFile(entry.Name(), entry.IsDir())
+			if !isTemp && !isCandidateBlob(entry.Name(), entry.IsDir()) {
 				continue
 			}
 
@@ -1033,27 +1086,31 @@ func (f *evictionFlight) evictStream(ctx context.Context, cutoff time.Time, targ
 				continue
 			}
 
-			// Enforce grace period using flight snapshot's MinBlobAge
-			if !f.isEligible(info.ModTime(), now) {
-				continue
-			}
+			var shouldEvict bool
+			if isTemp {
+				shouldEvict = isStaleTemp(info.ModTime(), now, staleTempAge)
+			} else {
+				// Enforce grace period using flight snapshot's MinBlobAge
+				if !f.isEligible(info.ModTime(), now) {
+					continue
+				}
 
-			shouldEvict := false
-			if emergencyMode && info.Size() > emergencyBlobSizeThreshold {
-				// Emergency large-blob priority mode
-				shouldEvict = true
-			} else if info.ModTime().Before(cutoff) {
-				// Standard sampled cutoff eviction
-				shouldEvict = true
-			}
+				if emergencyMode && info.Size() > emergencyBlobSizeThreshold {
+					// Emergency large-blob priority mode
+					shouldEvict = true
+				} else if info.ModTime().Before(cutoff) {
+					// Standard sampled cutoff eviction
+					shouldEvict = true
+				}
 
-			if shouldEvict && isLinkedElsewhere(info) {
-				// This applies in emergency mode too: the large blobs that
-				// mode targets first are exactly the images an active job
-				// has linked, and unlinking them frees nothing.
-				f.skippedLinkedFiles++
-				f.skippedLinkedBytes += info.Size()
-				shouldEvict = false
+				if shouldEvict && isLinkedElsewhere(info) {
+					// This applies in emergency mode too: the large blobs that
+					// mode targets first are exactly the images an active job
+					// has linked, and unlinking them frees nothing.
+					f.skippedLinkedFiles++
+					f.skippedLinkedBytes += info.Size()
+					shouldEvict = false
+				}
 			}
 
 			if shouldEvict {
@@ -1061,11 +1118,15 @@ func (f *evictionFlight) evictStream(ctx context.Context, cutoff time.Time, targ
 				if err := os.Remove(filePath); err == nil {
 					totalReclaimed += info.Size()
 					totalDeleted++
+					if isTemp {
+						f.reapedTempFiles++
+						f.reapedTempBytes += info.Size()
+					}
 					unlinksInBatch++
 
 					if f.reclaimGoal > 0 && totalReclaimed >= f.reclaimGoal {
-						log.InfoContextf(ctx, "Storage eviction flight complete: reclaimed %.2f GB across %d files, the %.2f GB it set out to reclaim. Skipped %d linked files (%.2f GB).",
-							float64(totalReclaimed)/gib, totalDeleted, float64(f.reclaimGoal)/gib, f.skippedLinkedFiles, float64(f.skippedLinkedBytes)/gib)
+						log.InfoContextf(ctx, "Storage eviction flight complete: reclaimed %.2f GB across %d files (%d stale temp files, %.2f GB), the %.2f GB it set out to reclaim. Skipped %d linked files (%.2f GB).",
+							float64(totalReclaimed)/gib, totalDeleted, f.reapedTempFiles, float64(f.reapedTempBytes)/gib, float64(f.reclaimGoal)/gib, f.skippedLinkedFiles, float64(f.skippedLinkedBytes)/gib)
 						return totalReclaimed, totalDeleted, nil
 					}
 
@@ -1081,8 +1142,8 @@ func (f *evictionFlight) evictStream(ctx context.Context, cutoff time.Time, targ
 						if err == nil {
 							_, effectiveFree, _ := ComputeEffectiveSpace(stats, reservedBytes)
 							if effectiveFree >= targetFreeBytes {
-								log.InfoContextf(ctx, "Storage eviction flight complete: reclaimed %.2f GB across %d files. Target free space achieved. Skipped %d linked files (%.2f GB).",
-									float64(totalReclaimed)/gib, totalDeleted, f.skippedLinkedFiles, float64(f.skippedLinkedBytes)/gib)
+								log.InfoContextf(ctx, "Storage eviction flight complete: reclaimed %.2f GB across %d files (%d stale temp files, %.2f GB). Target free space achieved. Skipped %d linked files (%.2f GB).",
+									float64(totalReclaimed)/gib, totalDeleted, f.reapedTempFiles, float64(f.reapedTempBytes)/gib, f.skippedLinkedFiles, float64(f.skippedLinkedBytes)/gib)
 								return totalReclaimed, totalDeleted, nil
 							}
 						}
@@ -1092,8 +1153,8 @@ func (f *evictionFlight) evictStream(ctx context.Context, cutoff time.Time, targ
 		}
 	}
 
-	log.InfoContextf(ctx, "Storage eviction flight finished pass: reclaimed %.2f GB across %d files. Skipped %d linked files (%.2f GB) whose space other names still hold.",
-		float64(totalReclaimed)/gib, totalDeleted, f.skippedLinkedFiles, float64(f.skippedLinkedBytes)/gib)
+	log.InfoContextf(ctx, "Storage eviction flight finished pass: reclaimed %.2f GB across %d files (%d stale temp files, %.2f GB). Skipped %d linked files (%.2f GB) whose space other names still hold.",
+		float64(totalReclaimed)/gib, totalDeleted, f.reapedTempFiles, float64(f.reapedTempBytes)/gib, f.skippedLinkedFiles, float64(f.skippedLinkedBytes)/gib)
 	return totalReclaimed, totalDeleted, nil
 }
 

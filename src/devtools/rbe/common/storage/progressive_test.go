@@ -529,3 +529,77 @@ func TestCheckCap_ReadsASmallLayoutWhole(t *testing.T) {
 		t.Errorf("checkCap = %d, %v after %d buckets; want 0 after all 16", excess, err, p.stats.bucketCount)
 	}
 }
+
+// Stale and fresh .tmp.* files must not inflate the progressive cap-size
+// estimate, and stale .tmp.* files must prevent an early unreachable exit in
+// TrimWith when every valid blob is pinned.
+func TestTrimWith_IgnoresTempFilesInCapSizeAndReapsStaleTemps(t *testing.T) {
+	s := newProgressiveStorage(t, fixedDisk(100<<20, 50<<20))
+	blobs := seedGroup(t, s, 0, 256, progressiveTestBlobSize, 200*time.Hour)
+	pinAllBlobs(t, s)
+
+	const blobSize = 256 * progressiveTestBlobSize
+	const tempSize = 1000
+	now := time.Now()
+	staleTime := now.Add(-2 * time.Hour)
+	freshTime := now.Add(-10 * time.Minute)
+	stalePaths := make([]string, 256)
+	freshPaths := make([]string, 256)
+	tempData := make([]byte, tempSize)
+	for i := range 256 {
+		bucketDir := filepath.Join(s.RootDir(), Layout256.Bucket(i))
+		stale := filepath.Join(bucketDir, fmt.Sprintf(".tmp.%02xstale.1.1", i))
+		fresh := filepath.Join(bucketDir, fmt.Sprintf(".tmp.%02xfresh.1.2", i))
+		if err := os.WriteFile(stale, tempData, 0644); err != nil {
+			t.Fatalf("os.WriteFile(%q) failed: %v", stale, err)
+		}
+		if err := os.Chtimes(stale, staleTime, staleTime); err != nil {
+			t.Fatalf("os.Chtimes(%q) failed: %v", stale, err)
+		}
+		if err := os.WriteFile(fresh, tempData, 0644); err != nil {
+			t.Fatalf("os.WriteFile(%q) failed: %v", fresh, err)
+		}
+		if err := os.Chtimes(fresh, freshTime, freshTime); err != nil {
+			t.Fatalf("os.Chtimes(%q) failed: %v", fresh, err)
+		}
+		stalePaths[i] = stale
+		freshPaths[i] = fresh
+	}
+
+	// Under the cap: temp files in every bucket must not inflate SizeBytes or
+	// Files in TrimSample, so the cap check stops early as a noop.
+	noopRes, err := s.TrimWith(t.Context(), TrimOptions{MaxSize: 2 * blobSize})
+	if err != nil || noopRes.Outcome != TrimOutcomeNoop {
+		t.Fatalf("TrimWith(under cap) = %+v, %v; want noop", noopRes, err)
+	}
+	if noopRes.Sample == nil || noopRes.Sample.SizeBytes != blobSize || noopRes.Sample.Buckets != 32 {
+		t.Errorf("TrimWith(under cap).Sample = %+v, want SizeBytes=%d and Buckets=32", noopRes.Sample, blobSize)
+	}
+
+	// Over the cap with all blobs pinned: TrimWith must not exit early as
+	// unreachable and must reap all stale temp files while keeping fresh temps
+	// and pinned blobs.
+	res, err := s.TrimWith(t.Context(), TrimOptions{MaxSize: 1})
+	if err != nil {
+		t.Fatalf("TrimWith(over cap) failed: %v", err)
+	}
+	if res.Outcome != TrimOutcomeEvicted || res.FilesDeleted != 256 || res.BytesReclaimed != 256*tempSize {
+		t.Errorf("TrimWith(over cap) = %+v, want %q with 256 files and %d bytes", res, TrimOutcomeEvicted, 256*tempSize)
+	}
+	if res.Sample == nil || res.Sample.SizeBytes != blobSize || res.Sample.Files != 256 {
+		t.Errorf("TrimWith(over cap).Sample = %+v, want SizeBytes=%d and Files=256", res.Sample, blobSize)
+	}
+	for _, p := range stalePaths {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("os.Stat(%q) = %v, want os.ErrNotExist", p, err)
+		}
+	}
+	for _, p := range freshPaths {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("os.Stat(%q) = %v, want nil (fresh temp must stay)", p, err)
+		}
+	}
+	if got := countPresent(s, blobs); got != len(blobs) {
+		t.Errorf("%d of %d pinned blobs remain, want all", got, len(blobs))
+	}
+}

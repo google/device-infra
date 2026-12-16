@@ -39,9 +39,10 @@ type progressiveSample struct {
 	rootDir string
 	layout  Layout
 	// order is the index of every bucket of layout, in random order.
-	order      []uint32
-	now        time.Time
-	minBlobAge time.Duration
+	order        []uint32
+	now          time.Time
+	minBlobAge   time.Duration
+	staleTempAge time.Duration
 	// stats is what the buckets read hold; stats.bucketCount is how many of
 	// order, from the start, have been read.
 	stats sampleStats
@@ -53,12 +54,13 @@ type progressiveSample struct {
 func (e *Evictor) newProgressiveSample(minBlobAge time.Duration) *progressiveSample {
 	layout := e.bucketLayout()
 	return &progressiveSample{
-		rootDir:    e.rootDir,
-		layout:     layout,
-		order:      e.bucketPermutation(layout.NumBuckets()),
-		now:        time.Now(),
-		minBlobAge: minBlobAge,
-		stats:      newSampleStats(e.maxAgeDays),
+		rootDir:      e.rootDir,
+		layout:       layout,
+		order:        e.bucketPermutation(layout.NumBuckets()),
+		now:          time.Now(),
+		minBlobAge:   minBlobAge,
+		staleTempAge: e.effectiveStaleTempAge(),
+		stats:        newSampleStats(e.maxAgeDays),
 	}
 }
 
@@ -103,7 +105,7 @@ func (p *progressiveSample) readTo(ctx context.Context, n int) error {
 			return err
 		}
 		bucket := p.layout.Bucket(int(p.order[p.stats.bucketCount]))
-		p.stats.addBucket(filepath.Join(p.rootDir, bucket), p.now, p.minBlobAge)
+		p.stats.addBucket(filepath.Join(p.rootDir, bucket), p.now, p.minBlobAge, p.staleTempAge)
 	}
 	return nil
 }
