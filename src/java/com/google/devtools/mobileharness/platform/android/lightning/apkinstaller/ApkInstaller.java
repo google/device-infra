@@ -337,7 +337,7 @@ public class ApkInstaller {
       return;
     } catch (MobileHarnessException e) {
       PackageManagerErrors.throwIfUnrecoverableUserError(e.getMessage(), packageName, e);
-      if (!installable.allowUninstallAndRetry()) {
+      if (!installable.allowUninstallAndRetry() || PackageManagerErrors.isInstallTimeout(e)) {
         PackageManagerErrors.throwIfPostRetryUserError(e.getMessage(), packageName, e);
         PackageManagerErrors.throwInstallationError(
             String.format("Failed to install package %s", packageName), e);
@@ -1012,6 +1012,9 @@ public class ApkInstaller {
       androidPackageManagerUtil.installPackage(
           utilArgs, installCmdArgs, packageName, artifactPaths, false, installTimeout);
     } catch (MobileHarnessException e) {
+      if (PackageManagerErrors.isInstallTimeout(e)) {
+        throw e;
+      }
       installThrowsException = true;
       installExceptionMsg = e.getMessage();
       SharedLogUtil.logMsg(
