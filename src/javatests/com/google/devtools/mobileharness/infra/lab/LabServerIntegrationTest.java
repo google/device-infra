@@ -42,6 +42,7 @@ import com.google.devtools.mobileharness.infra.client.api.controller.allocation.
 import com.google.devtools.mobileharness.infra.client.api.mode.ats.AtsMode;
 import com.google.devtools.mobileharness.infra.client.api.mode.ats.AtsModeModule;
 import com.google.devtools.mobileharness.infra.client.longrunningservice.Annotations.OlcServicesForWorker;
+import com.google.devtools.mobileharness.infra.lab.rpc.stub.grpc.DeviceOpsGrpcStub;
 import com.google.devtools.mobileharness.shared.usmf.UsmfBinary;
 import com.google.devtools.mobileharness.shared.usmf.UsmfEnvironment;
 import com.google.devtools.mobileharness.shared.usmf.builtin.adb.MockAdbController;
@@ -63,6 +64,13 @@ import com.google.devtools.mobileharness.shared.version.proto.VersionServiceProt
 import com.google.devtools.mobileharness.shared.version.proto.VersionServiceProto.GetVersionResponse;
 import com.google.devtools.mobileharness.shared.version.rpc.stub.grpc.VersionGrpcStub;
 import com.google.inject.Guice;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.CommandExecutionResult;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.DevicePrepareResult;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoRequest.GetDeviceDebugInfoCommand;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoResponse;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesResponse;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobLocator;
 import com.google.wireless.qa.mobileharness.shared.proto.Job.JobType;
@@ -110,6 +118,9 @@ public class LabServerIntegrationTest {
   /** Name of the lab server log dir under the public dir. See DirUtil.getDefaultLogDir(). */
   private static final String LAB_SERVER_LOG_DIR_NAME = "mh_lab_log";
 
+  /** Serial of the mock Android device. */
+  private static final String DEVICE_SERIAL = "HT8420M00155";
+
   private CountDownLatch labServerFoundDevice;
 
   private int masterPort;
@@ -153,7 +164,7 @@ public class LabServerIntegrationTest {
 
     mockAdb =
         MockAdbController.builder(usmfEnvironment)
-            .addDevice(MockAndroidDevice.pixel7("HT8420M00155"))
+            .addDevice(MockAndroidDevice.pixel7(DEVICE_SERIAL))
             .buildAndDeploy();
 
     UsmfBinary mockAapt = usmfEnvironment.createBinary("aapt").buildAndDeploy();
@@ -199,7 +210,7 @@ public class LabServerIntegrationTest {
                   System.err.printf("lab_server_stderr %s\n", stderr);
                   labServerStderr.append(stderr).append('\n');
 
-                  if (stderr.contains("New device HT8420M00155")) {
+                  if (stderr.contains("New device " + DEVICE_SERIAL)) {
                     labServerFoundDevice.countDown();
                   }
                 }))
@@ -231,6 +242,10 @@ public class LabServerIntegrationTest {
     startServersAndWaitUntilReady(/* extraLabServerFlags= */ ImmutableList.of());
 
     checkGetVersion();
+
+    checkPrepareDevices();
+
+    checkGetDeviceDebugInfo();
 
     checkAllocateDevice();
 
@@ -264,6 +279,46 @@ public class LabServerIntegrationTest {
         .comparingExpectedFieldsOnly()
         .isEqualTo(
             GetVersionResponse.newBuilder().setVersion(Version.LAB_VERSION.toString()).build());
+  }
+
+  /** Checks that the lab server serves DeviceOpsService.PrepareDevices over gRPC. */
+  private void checkPrepareDevices() throws Exception {
+    // Uses a device that doesn't exist, so the lab server doesn't prepare any device again.
+    PrepareDevicesResponse response =
+        new DeviceOpsGrpcStub(labServerChannel)
+            .prepareDevices(
+                PrepareDevicesRequest.newBuilder().addDeviceIds("nonexistent_device").build());
+
+    // Compares only the device ID and status; the message is for humans.
+    assertThat(response)
+        .comparingExpectedFieldsOnly()
+        .isEqualTo(
+            PrepareDevicesResponse.newBuilder()
+                .addResults(
+                    DevicePrepareResult.newBuilder()
+                        .setDeviceId("nonexistent_device")
+                        .setStatus(DevicePrepareResult.Status.NOT_FOUND))
+                .build());
+  }
+
+  /** Checks that the lab server serves DeviceOpsService.GetDeviceDebugInfo over gRPC. */
+  private void checkGetDeviceDebugInfo() throws Exception {
+    GetDeviceDebugInfoResponse response =
+        new DeviceOpsGrpcStub(labServerChannel)
+            .getDeviceDebugInfo(
+                GetDeviceDebugInfoRequest.newBuilder()
+                    .addCommand(GetDeviceDebugInfoCommand.ADB)
+                    .build());
+
+    assertThat(response.getDeviceDebugInfoList()).hasSize(1);
+    CommandExecutionResult result = response.getDeviceDebugInfo(0);
+    assertThat(result.getCommand()).isEqualTo("adb devices -l");
+    // Checks the output of the mock adb, so the test also fails if the lab server can't find or
+    // run adb. Such errors are reported in stderr instead of failing the RPC.
+    assertWithMessage("stdout of \"adb devices -l\" (stderr: %s)", result.getStderr())
+        .that(result.getStdout())
+        .contains(DEVICE_SERIAL);
+    assertThat(result.getStderr()).isEmpty();
   }
 
   private void checkAllocateDevice() throws Exception {
@@ -312,7 +367,7 @@ public class LabServerIntegrationTest {
                         .id()
                         .endsWith(requireNonNull(uuidSuffix)),
                 "has a device UUID ending with"))
-        .containsExactly("HT8420M00155");
+        .containsExactly(DEVICE_SERIAL);
     assertThat(allocations.get(0).allocation().getDevice().labLocator().ports().getAll())
         .containsExactly(
             PortType.LAB_SERVER_RPC,
