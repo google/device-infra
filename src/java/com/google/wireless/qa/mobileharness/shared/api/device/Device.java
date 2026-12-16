@@ -342,12 +342,15 @@ public interface Device {
   Duration getPrepareTimeout() throws MobileHarnessException, InterruptedException;
 
   /**
-   * Prepares the device for a test. This method will be invoked in two ways:
+   * Prepares the device for a test. This method will be invoked in three ways:
    *
    * <ol>
    *   <li>Immediately after the device is first detected and initialized.
    *   <li>After an allocation is completed when the flag {@code prepare_device_after_test} is set
    *       true.
+   *   <li>When the runner is asked to prepare the device again while the device is idle, e.g.,
+   *       through {@code LocalDeviceRunner#requestPrepare()}. So it may be invoked without a test
+   *       before it.
    * </ol>
    *
    * <p>MH will assign a task to this device only after it successfully passes this method. If this
