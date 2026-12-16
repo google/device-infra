@@ -134,6 +134,27 @@ java_library(
 )
 
 java_library(
+    name = "retry_result_merger_helper",
+    srcs = ["RetryResultMergerHelper.java"],
+    visibility = [
+        "//src/java/com/google/devtools/mobileharness/infra/ats/common:__pkg__",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/common/jobcreator:__pkg__",
+        "//src/java/com/google/devtools/mobileharness/platform/android/xts/suite/retry:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/suite/retry:__pkg__",
+    ],
+    deps = [
+        "//src/devtools/mobileharness/infra/ats/console/result/proto:report_java_proto",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/report:compatibility_report_util",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/xml:xml_constants",
+        "//src/java/com/google/devtools/mobileharness/platform/android/xts/common/util:abi_util",
+        "//src/java/com/google/devtools/mobileharness/shared/util/flags",
+        "//src/java/com/google/devtools/mobileharness/shared/util/logging:google_logger",
+        "@maven//:com_google_code_findbugs_jsr305",
+        "@maven//:com_google_guava_guava",
+    ],
+)
+
+java_library(
     name = "retry_report_merger",
     srcs = ["RetryReportMerger.java"],
     visibility = [
@@ -145,13 +166,10 @@ java_library(
         ":previous_result_loader",
         ":retry_args",
         ":retry_generator",
+        ":retry_result_merger_helper",
         "//src/devtools/mobileharness/infra/ats/common/proto:xts_common_java_proto",
         "//src/devtools/mobileharness/infra/ats/console/result/proto:report_java_proto",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
-        "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/xml:xml_constants",
-        "//src/java/com/google/devtools/mobileharness/platform/android/xts/common:test_status",
-        "//src/java/com/google/devtools/mobileharness/platform/android/xts/common/util:abi_util",
-        "//src/java/com/google/devtools/mobileharness/platform/android/xts/suite:suite_common_util",
         "//src/java/com/google/devtools/mobileharness/platform/android/xts/suite/subplan:sub_plan",
         "//src/java/com/google/devtools/mobileharness/shared/util/auto:auto_value",
         "//src/java/com/google/devtools/mobileharness/shared/util/flags",
