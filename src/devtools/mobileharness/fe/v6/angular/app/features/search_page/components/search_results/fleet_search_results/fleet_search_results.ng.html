@@ -79,6 +79,18 @@
           <div class="rt-util-key-top">
             <ng-container *ngTemplateOutlet="utilizationLegend"></ng-container>
           </div>
+          @if (isDeviceConfigTemplateAvailable()) {
+            <span class="rt-divider rt-util-key-divider"></span>
+            <button
+              type="button"
+              class="rt-btn-text rt-btn-template"
+              (click)="openDeviceConfigTemplate()"
+              title="Device config template"
+            >
+              <mat-icon class="material-symbols-outlined">tune</mat-icon>
+              <span class="rt-btn-label">Device config template</span>
+            </button>
+          }
         }
       }
     </div>
@@ -156,6 +168,19 @@
           [density]="store.density()"
           (densityChange)="store.density.set($event)"
         ></app-density-dropdown>
+
+        @if (isDeviceConfigTemplateAvailable()) {
+          <span class="rt-grow"></span>
+          <button
+            type="button"
+            class="rt-btn-text rt-btn-template"
+            (click)="openDeviceConfigTemplate()"
+            title="Device config template"
+          >
+            <mat-icon class="material-symbols-outlined">tune</mat-icon>
+            <span class="rt-btn-label">Device config template</span>
+          </button>
+        }
       }
     </div>
 

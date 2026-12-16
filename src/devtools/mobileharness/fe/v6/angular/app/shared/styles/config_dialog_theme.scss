@@ -1,0 +1,138 @@
+@use '@angular/material' as mat;
+@use 'common';
+
+// Look shared by the ATS device config template dialogs: GM3 light tokens, the
+// dialog shell, its scrolling body and its buttons.
+
+$on-surface: #1f1f1f;
+$on-surface-variant: #444746;
+$outline: #747775;
+$outline-variant: #e0e3e7;
+$primary: #0b57d0;
+$error: #b3261e;
+
+@mixin base {
+  // GM3 dialog: 28px corners, headline-small title, no header rule.
+  :host {
+    --dialog-card-radius: 28px;
+    --dialog-card-border: none;
+    --dialog-card-shadow:
+      0 4px 8px 3px rgba(0, 0, 0, 0.15), 0 1px 3px rgba(0, 0, 0, 0.3);
+    --dialog-header-padding: 24px 24px 16px;
+    --dialog-header-border-bottom: none;
+    --dialog-header-align: flex-start;
+    --dialog-header-gap: 16px;
+    --dialog-title-size: 24px;
+    --dialog-title-weight: 400;
+    --dialog-title-line-height: 32px;
+    --dialog-title-color: #{$on-surface};
+    --dialog-subtitle-size: 14px;
+    --dialog-subtitle-line-height: 20px;
+    --dialog-subtitle-color: #{$on-surface-variant};
+    --dialog-close-color: #{$on-surface-variant};
+    --dialog-close-hover-bg: #{rgba($on-surface-variant, 0.08)};
+    --dialog-footer-padding: 16px 24px 24px;
+    --dialog-footer-border-top: 1px solid #{$outline-variant};
+  }
+
+  .adt-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 24px 16px;
+
+    @include common.shared-scrollbar-style();
+  }
+
+  .adt-status {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 240px;
+    margin: 0;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+    color: $on-surface-variant;
+  }
+
+  // GM3 text and filled buttons.
+  .mat-mdc-button,
+  .mat-mdc-unelevated-button {
+    @include mat.button-overrides(
+      (
+        text-container-height: 40px,
+        text-container-shape: 20px,
+        text-horizontal-padding: 12px,
+        text-label-text-color: $primary,
+        text-label-text-size: 14px,
+        text-label-text-weight: 500,
+        text-label-text-tracking: 0.1px,
+        text-state-layer-color: $primary,
+        text-disabled-label-text-color: rgba($on-surface, 0.38),
+        filled-container-height: 40px,
+        filled-container-shape: 20px,
+        filled-horizontal-padding: 24px,
+        filled-container-color: $primary,
+        filled-label-text-color: #fff,
+        filled-label-text-size: 14px,
+        filled-label-text-weight: 500,
+        filled-label-text-tracking: 0.1px,
+        filled-state-layer-color: #fff,
+        filled-disabled-container-color: rgba($on-surface, 0.12),
+        filled-disabled-label-text-color: rgba($on-surface, 0.38),
+      )
+    );
+
+    white-space: nowrap;
+  }
+
+  // Button at the start of the footer, away from the others.
+  .adt-btn-start {
+    margin-right: auto;
+  }
+
+  // Progress shown inside a button, in the colour of its label.
+  .adt-btn-spinner {
+    @include mat.progress-spinner-overrides(
+      (
+        active-indicator-color: currentColor,
+      )
+    );
+
+    display: inline-block;
+    margin-right: 8px;
+    vertical-align: middle;
+  }
+
+  // The body is dimmed and locked while the dialog is saving.
+  .adt-saving {
+    opacity: 0.38;
+  }
+
+  // What failed, above the content it concerns.
+  .adt-error-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: #fce8e6;
+    color: #8c1d18;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+  }
+
+  .adt-error-title {
+    font-weight: 500;
+    letter-spacing: 0.1px;
+  }
+
+  .adt-error-detail {
+    margin-top: 2px;
+  }
+}

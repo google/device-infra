@@ -137,9 +137,12 @@ describe('DeviceActionBar', () => {
     mockEnvironment.isGoogleInternal.and.returnValue(true);
     featureEnablementService = jasmine.createSpyObj(
       'FeatureEnablementService',
-      ['isDeviceConfigEnabled'],
+      ['isDeviceConfigEnabled', 'isDeviceDimensionsConfigEnabled'],
     );
     featureEnablementService.isDeviceConfigEnabled.and.returnValue(true);
+    featureEnablementService.isDeviceDimensionsConfigEnabled.and.returnValue(
+      false,
+    );
 
     remoteControlService = jasmine.createSpyObj('RemoteControlService', [
       'startRemoteControl',
@@ -425,6 +428,21 @@ describe('DeviceActionBar', () => {
       '',
       undefined,
     );
+  });
+
+  it('tells that the device changed once its dimensions are saved', () => {
+    featureEnablementService.isDeviceDimensionsConfigEnabled.and.returnValue(
+      true,
+    );
+    const deviceChanged = jasmine.createSpy('deviceChanged');
+    component.deviceChanged.subscribe(deviceChanged);
+
+    component.onConfiguration();
+    const onSuccess =
+      deviceActionService.configureDevice.calls.mostRecent().args[4]!;
+    onSuccess();
+
+    expect(deviceChanged).toHaveBeenCalledTimes(1);
   });
 
   it('opens device configuration for openDeviceConfig=true and removes the parameter', async () => {

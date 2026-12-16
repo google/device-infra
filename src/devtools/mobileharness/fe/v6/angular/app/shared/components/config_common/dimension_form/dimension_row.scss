@@ -1,0 +1,304 @@
+@use '@angular/material' as mat;
+@use '../../../styles/common';
+
+// GM3 light tokens used by the ATS configuration dialogs.
+$on-surface: #1f1f1f;
+$on-surface-variant: #444746;
+$outline: #747775;
+$outline-variant: #c4c7c5;
+$divider: #e0e3e7;
+$primary: #0b57d0;
+$error: #b3261e;
+$chip: #e9eef6;
+
+// A dimension: its key and Remove on the header line, its values box below.
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dfm-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+
+.dfm-key {
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  overflow-wrap: anywhere;
+}
+
+.dfm-key-input {
+  box-sizing: border-box;
+  flex: 1;
+  max-width: 300px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid $outline;
+  border-radius: 4px;
+  background: #fff;
+  font: inherit;
+  letter-spacing: inherit;
+  color: $on-surface;
+
+  &::placeholder {
+    color: $on-surface-variant;
+  }
+
+  &:hover {
+    border-color: $on-surface;
+  }
+
+  &:focus {
+    outline: none;
+    padding: 0 11px;
+    border: 2px solid $primary;
+  }
+
+  &.dfm-invalid,
+  &.dfm-invalid:focus {
+    border-color: $error;
+  }
+}
+
+.dfm-remove {
+  flex: none;
+  height: 28px;
+  margin-right: -8px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: $on-surface-variant;
+  font:
+    500 13px/18px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba($error, 0.08);
+    color: $error;
+  }
+}
+
+.dfm-error {
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: $error;
+}
+
+// The values box: an outlined box holding the value chips and the input.
+.dfm-values {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 7px 11px;
+  border: 1px solid $outline-variant;
+  border-radius: 4px;
+  background: #fff;
+  cursor: text;
+
+  &:hover {
+    border-color: $outline;
+  }
+
+  &:focus-within {
+    padding: 6px 10px;
+    border: 2px solid $primary;
+  }
+
+  &.dfm-invalid {
+    border-color: $error;
+  }
+}
+
+// The values of a dimension wait for its key.
+.dfm-values-off,
+.dfm-values-off:hover {
+  border-color: $divider;
+  background: #f8fafd;
+  color: $outline;
+  cursor: default;
+}
+
+mat-chip-grid {
+  flex: 1;
+  min-width: 0;
+}
+
+.dfm-value-input {
+  flex: 1 1 110px;
+  min-width: 96px;
+  height: 28px;
+  margin: 0;
+  padding: 0 2px;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  color: $on-surface;
+
+  &::placeholder {
+    color: $outline;
+  }
+}
+
+.dfm-clear {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: $primary;
+  font:
+    500 13px/18px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba($primary, 0.08);
+  }
+}
+
+// The chips are rendered by Material, outside this component's own template.
+:host ::ng-deep {
+  .mat-mdc-chip-set .mdc-evolution-chip-set__chips {
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+  }
+
+  .mat-mdc-chip-set .mdc-evolution-chip {
+    max-width: 100%;
+    margin: 0;
+  }
+
+  // Material sets its chip tokens on the chip itself, so they are overridden
+  // there.
+  .mat-mdc-standard-chip {
+    // GM3 input chips: 28px high, 8px corners, no elevation.
+    @include mat.chips-overrides(
+      (
+        container-height: 28px,
+        container-shape-radius: 8px,
+        elevated-container-color: $chip,
+        outline-width: 0,
+        label-text-color: $on-surface,
+        label-text-font: 'Roboto, sans-serif',
+        label-text-size: 14px,
+        label-text-line-height: 20px,
+        label-text-weight: 400,
+        label-text-tracking: 0.25px,
+        with-trailing-icon-trailing-icon-color: $on-surface-variant,
+        trailing-action-opacity: 1,
+        trailing-action-focus-opacity: 1,
+      )
+    );
+  }
+
+  .mat-mdc-standard-chip .mdc-evolution-chip__action--primary {
+    padding: 0 2px 0 10px;
+  }
+
+  .mat-mdc-standard-chip .mdc-evolution-chip__action--trailing {
+    width: 20px;
+    height: 20px;
+    margin-right: 4px;
+    padding: 0;
+    border-radius: 10px;
+  }
+
+  .mat-mdc-standard-chip .mdc-evolution-chip__icon--trailing {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+  }
+}
+
+// Picker option: main text and description on the left, device count on the right.
+.dfm-option-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dfm-option-name {
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  color: $on-surface;
+}
+
+.dfm-option-text {
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: $on-surface;
+}
+
+.dfm-option-note {
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: $on-surface-variant;
+}
+
+.dfm-option-count {
+  flex: none;
+  white-space: nowrap;
+}
+
+// The picker panels are rendered in an overlay outside this component.
+::ng-deep .dfm-picker.mat-mdc-autocomplete-panel {
+  @include common.shared-scrollbar-style();
+}
+
+::ng-deep .dfm-picker.mat-mdc-autocomplete-panel {
+  max-height: 336px;
+  margin-top: 4px;
+  padding: 8px 0;
+  border-radius: 4px;
+  background: #f0f4f9;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 2px 6px 2px rgba(0, 0, 0, 0.15);
+
+  .mat-mdc-option {
+    box-sizing: border-box;
+    min-height: 48px;
+    padding: 8px 16px;
+  }
+
+  .mat-mdc-option .mat-icon {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    margin-right: 16px;
+    font-size: 20px;
+    color: $on-surface-variant;
+  }
+
+  .mdc-list-item__primary-text {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+  }
+}

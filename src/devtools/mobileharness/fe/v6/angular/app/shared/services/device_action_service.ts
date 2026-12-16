@@ -20,8 +20,12 @@ import {DeviceConfig as DeviceConfigModel} from '../../core/models/device_config
 import {DEVICE_SERVICE} from '../../core/services/device/device_service';
 import {Environment} from '../../core/services/environment';
 import {DeviceConfig} from '../../features/device_detail/components/device_config/device_config';
+import {DeviceDimensionsDialog} from '../../features/device_detail/components/device_config/device_dimensions_dialog/device_dimensions_dialog';
+import {
+  DeviceDimensionsDialogData,
+  DeviceDimensionsDialogResult,
+} from '../../features/device_detail/components/device_config/device_dimensions_dialog/device_dimensions_dialog_utils';
 import {DeviceEmpty} from '../../features/device_detail/components/device_config/device_empty/device_empty';
-import {DeviceSettings} from '../../features/device_detail/components/device_config/device_settings/device_settings';
 import {
   DeviceWizard,
   type DeviceWizardDialogData,
@@ -260,6 +264,12 @@ export class DeviceActionService {
     universe?: string,
     onSuccess?: () => void,
   ): void {
+    // ATS configures only the dimensions of a device.
+    if (!this.environment.isGoogleInternal()) {
+      this.configureDeviceDimensions(deviceId, hostName, onSuccess);
+      return;
+    }
+
     const dialogRef = this.dialog.open(DeviceConfig, {
       data: {deviceId, hostName, hostIp, universe, onSuccess},
       autoFocus: false,
@@ -289,10 +299,36 @@ export class DeviceActionService {
           result.deviceId,
           result.config,
           hostName,
-          hostIp,
           result.universe,
           onSuccess,
         );
+      });
+  }
+
+  /**
+   * Opens the Device configuration dialog that edits the dimensions of the
+   * device. `onSuccess` runs once they are saved.
+   */
+  private configureDeviceDimensions(
+    deviceId: string,
+    hostName: string,
+    onSuccess?: () => void,
+  ): void {
+    this.dialog
+      .open<
+        DeviceDimensionsDialog,
+        DeviceDimensionsDialogData,
+        DeviceDimensionsDialogResult
+      >(DeviceDimensionsDialog, {
+        data: {deviceId, hostName},
+        autoFocus: false,
+      })
+      .afterClosed()
+      .subscribe((result) => {
+        if (result === 'saved') {
+          this.snackBar.showSuccess(`Saved dimensions for ${deviceId}.`);
+          onSuccess?.();
+        }
       });
   }
 
@@ -327,7 +363,6 @@ export class DeviceActionService {
           result.deviceId,
           result.config,
           hostName,
-          hostIp,
           result.universe,
           onSuccess,
         );
@@ -339,30 +374,15 @@ export class DeviceActionService {
     deviceId: string,
     config: DeviceConfigModel | null,
     hostName: string,
-    hostIp: string,
     universe?: string,
     onSuccess?: () => void,
   ) {
-    if (
-      (this.environment.isGoogleInternal() && action === 'new') ||
-      action === 'copy'
-    ) {
+    if (action === 'new' || action === 'copy') {
       this.openDeviceWizard(
         action,
         deviceId,
         config,
         hostName,
-        universe,
-        onSuccess,
-      );
-    }
-
-    if (!this.environment.isGoogleInternal() && action === 'new') {
-      this.openDeviceSettings(
-        deviceId,
-        config,
-        hostName,
-        hostIp,
         universe,
         onSuccess,
       );
@@ -390,47 +410,6 @@ export class DeviceActionService {
       data: {source: action, deviceId, config, hostName, universe, onSuccess},
       autoFocus: false,
     });
-  }
-
-  /**
-   * Opens the device settings dialog.
-   * @param deviceId The ID of the device.
-   * @param config The device configuration model or null.
-   * @param hostName The name of the host.
-   * @param hostIp The IP of the host.
-   * @param universe The universe (optional).
-   * @param onSuccess Callback invoked after configuration is saved (optional).
-   */
-  private openDeviceSettings(
-    deviceId: string,
-    config: DeviceConfigModel | null,
-    hostName: string,
-    hostIp: string,
-    universe?: string,
-    onSuccess?: () => void,
-  ) {
-    const dialogRef = this.dialog.open(DeviceSettings, {
-      data: {deviceId, config, hostName, universe, onSuccess},
-      autoFocus: false,
-    });
-
-    dialogRef
-      .afterClosed()
-      .pipe(take(1))
-      .subscribe((result) => {
-        if (!result) {
-          return;
-        }
-        if (result.action === 'reset') {
-          this.resetConfiguration(
-            result.deviceId,
-            hostName,
-            hostIp,
-            result.universe,
-            onSuccess,
-          );
-        }
-      });
   }
 
   /**
