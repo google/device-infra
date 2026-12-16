@@ -40,6 +40,7 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -103,6 +104,52 @@ public final class LocalFileUtilTest {
     fileUtil.copyFileOrDir(srcDir.toString(), dstDir.toString());
 
     assertThat(Files.readSymbolicLink(dstDir.resolve("link"))).isEqualTo(target);
+  }
+
+  @Test
+  public void copyFileOrDirWithOverridingCopyOptions_withTimeout_dereferencesSymlink()
+      throws Exception {
+    Path target = writeFile(tempDir().resolve("target.txt"), "content");
+    Path link = Files.createSymbolicLink(tempDir().resolve("link.txt"), target);
+    Path dst = tempDir().resolve("copied.txt");
+
+    fileUtil.copyFileOrDirWithOverridingCopyOptions(
+        link, dst, ImmutableList.of("-rf", "-L"), Duration.ofMinutes(1));
+
+    assertThat(Files.isSymbolicLink(dst)).isFalse();
+    assertThat(Files.readString(dst)).isEqualTo("content");
+  }
+
+  @Test
+  public void copyFileOrDirWithOverridingCopyOptions_nullTimeout_throws() {
+    Path src = tempDir().resolve("src.txt");
+    Path dst = tempDir().resolve("dst.txt");
+
+    NullPointerException thrown =
+        assertThrows(
+            NullPointerException.class,
+            () ->
+                fileUtil.copyFileOrDirWithOverridingCopyOptions(
+                    src, dst, ImmutableList.of("-rf", "-L"), /* timeout= */ null));
+
+    assertThat(thrown).hasMessageThat().isEqualTo("Copy timeout must not be null");
+  }
+
+  @Test
+  public void copyFileOrDirWithOverridingCopyOptions_nonPositiveTimeout_throws() {
+    Path src = tempDir().resolve("src.txt");
+    Path dst = tempDir().resolve("dst.txt");
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            fileUtil.copyFileOrDirWithOverridingCopyOptions(
+                src, dst, ImmutableList.of("-rf", "-L"), Duration.ZERO));
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            fileUtil.copyFileOrDirWithOverridingCopyOptions(
+                src, dst, ImmutableList.of("-rf", "-L"), Duration.ofSeconds(-1)));
   }
 
   @Test

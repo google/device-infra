@@ -530,16 +530,49 @@ public class LocalFileUtil {
   public void copyFileOrDirWithOverridingCopyOptions(
       Path srcFileOrDir, Path desFileOrDir, List<String> overridingCopyOptions)
       throws MobileHarnessException, InterruptedException {
+    copyFileOrDirWithOverridingCopyOptionsInternal(
+        srcFileOrDir, desFileOrDir, overridingCopyOptions, /* timeout= */ null);
+  }
+
+  /**
+   * Copies a single file, or recursively copies a directory, with a command timeout.
+   *
+   * <p>See {@link #copyFileOrDirWithOverridingCopyOptions(Path, Path, List)} for details.
+   *
+   * @throws IllegalArgumentException if {@code timeout} is zero or negative.
+   */
+  public void copyFileOrDirWithOverridingCopyOptions(
+      Path srcFileOrDir, Path desFileOrDir, List<String> overridingCopyOptions, Duration timeout)
+      throws MobileHarnessException, InterruptedException {
+    Preconditions.checkNotNull(timeout, "Copy timeout must not be null");
+    Preconditions.checkArgument(
+        !timeout.isZero() && !timeout.isNegative(),
+        "Copy timeout must be positive, got %s",
+        timeout);
+    copyFileOrDirWithOverridingCopyOptionsInternal(
+        srcFileOrDir, desFileOrDir, overridingCopyOptions, timeout);
+  }
+
+  private void copyFileOrDirWithOverridingCopyOptionsInternal(
+      Path srcFileOrDir,
+      Path desFileOrDir,
+      List<String> overridingCopyOptions,
+      @Nullable Duration timeout)
+      throws MobileHarnessException, InterruptedException {
+    Command command =
+        Command.of(
+            "cp",
+            Stream.concat(
+                    overridingCopyOptions.stream(),
+                    Stream.of(
+                        srcFileOrDir.toAbsolutePath().toString(),
+                        desFileOrDir.toAbsolutePath().toString()))
+                .collect(toImmutableList()));
+    if (timeout != null) {
+      command = command.timeout(timeout);
+    }
     try {
-      cmdExecutor.exec(
-          Command.of(
-              "cp",
-              Stream.concat(
-                      overridingCopyOptions.stream(),
-                      Stream.of(
-                          srcFileOrDir.toAbsolutePath().toString(),
-                          desFileOrDir.toAbsolutePath().toString()))
-                  .collect(toImmutableList())));
+      cmdExecutor.exec(command);
     } catch (CommandException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_OR_DIR_COPY_ERROR, "Failed to copy file or dir", e);
