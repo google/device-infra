@@ -9,10 +9,12 @@ export declare interface TextSegment {
 }
 
 /** Semantic indicator for status/result cells.
- *  OK      → green  (healthy/success: IDLE, PASS)
- *  ACTIVE  → blue   (in-progress: RUNNING, BUSY)
- *  ERROR   → red    (failure: FAILED, MISSING, ERROR)
+ *  OK      → green  (healthy/success: PASS, In Service (Idle))
+ *  ACTIVE  → blue   (in-progress: RUNNING, In Service (Busy))
+ *  ERROR   → red    (failure: FAILED, ERROR, Needs Manual Repair)
  *  NEUTRAL → gray   (no judgment: NEW, PREPPING, SUSPENDED)
+ *  WARNING → yellow (needs attention, no failure: In Transition,
+ *                    In Auto Recovery, Quarantined)
  */
 export enum Indicator {
   INDICATOR_UNSPECIFIED = 'INDICATOR_UNSPECIFIED',
@@ -20,6 +22,7 @@ export enum Indicator {
   INDICATOR_ACTIVE = 'INDICATOR_ACTIVE',
   INDICATOR_ERROR = 'INDICATOR_ERROR',
   INDICATOR_NEUTRAL = 'INDICATOR_NEUTRAL',
+  INDICATOR_WARNING = 'INDICATOR_WARNING',
 }
 
 /** Column header in search results. */

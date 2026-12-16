@@ -92,16 +92,22 @@ describe('SearchCellComponent', () => {
     host.cell = {
       link: {
         text: 'device-12345',
-        target: {device: {id: 'device-12345', hostName: 'host1', universe: 'vivo'}},
+        target: {
+          device: {id: 'device-12345', hostName: 'host1', universe: 'vivo'},
+        },
       },
     };
     host.column = {key: 'id', displayName: 'Device ID'};
     fixture.detectChanges();
 
-    const anchor = fixture.nativeElement.querySelector('a.device-link') as HTMLAnchorElement;
+    const anchor = fixture.nativeElement.querySelector(
+      'a.device-link',
+    ) as HTMLAnchorElement;
     expect(anchor).toBeTruthy();
     expect(anchor.textContent.trim()).toBe('device-12345');
-    expect(anchor.getAttribute('href')).toBe('/devices/device-12345?host_name=host1&universe=vivo');
+    expect(anchor.getAttribute('href')).toBe(
+      '/devices/device-12345?host_name=host1&universe=vivo',
+    );
   });
 
   it('should render status cell with status dot and text', () => {
@@ -118,6 +124,24 @@ describe('SearchCellComponent', () => {
     expect(dot.classList).toContain('status-ok');
     expect(statusCell.querySelector('.status-text').textContent.trim()).toBe(
       'IDLE',
+    );
+  });
+
+  it('should render a warning status cell with an amber dot', () => {
+    host.cell = {
+      status: {
+        text: 'In Auto Recovery',
+        indicator: Indicator.INDICATOR_WARNING,
+      },
+    };
+    host.column = {key: 'device_field::health', displayName: 'Health'};
+    fixture.detectChanges();
+
+    const statusCell = fixture.nativeElement.querySelector('.status-cell');
+    const dot = statusCell.querySelector('.rt-dot');
+    expect(dot.classList).toContain('status-warning');
+    expect(statusCell.querySelector('.status-text').textContent.trim()).toBe(
+      'In Auto Recovery',
     );
   });
 

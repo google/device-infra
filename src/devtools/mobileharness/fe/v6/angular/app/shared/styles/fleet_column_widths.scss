@@ -6,7 +6,8 @@
 // shows it in full.
 $fixed-column-widths: (
   // Device search.
-  'device_field::status': 120px,
+  'device_field::health': 180px,
+  'device_field::status': 100px,
   'dimension::product_board': 140px,
   'dimension::device': 130px,
   'dimension::build': 240px,

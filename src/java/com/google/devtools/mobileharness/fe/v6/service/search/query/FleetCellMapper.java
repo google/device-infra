@@ -24,6 +24,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import com.google.common.primitives.Ints;
+import com.google.devtools.mobileharness.fe.v6.service.device.util.DeviceHealth;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Cell;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Column;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.DeviceRef;
@@ -46,16 +47,15 @@ import javax.inject.Inject;
 /** Turns indexed device records into result-table {@link Column}s and typed {@link Cell}s. */
 public final class FleetCellMapper {
 
-  /** Device status name to semantic indicator. */
-  private static final ImmutableMap<String, Indicator> STATUS_INDICATORS =
-      ImmutableMap.<String, Indicator>builder()
-          .put("IDLE", Indicator.INDICATOR_OK)
-          .put("BUSY", Indicator.INDICATOR_ACTIVE)
-          .put("RUNNING", Indicator.INDICATOR_ACTIVE)
-          .put("MISSING", Indicator.INDICATOR_ERROR)
-          .put("FAILED", Indicator.INDICATOR_ERROR)
-          .put("ERROR", Indicator.INDICATOR_ERROR)
-          .buildOrThrow();
+  /**
+   * Device health title, lowercased, to semantic indicator. Any other health title, such as In
+   * Transition, In Auto Recovery, Quarantined or Unknown, is a {@link Indicator#INDICATOR_WARNING}.
+   */
+  private static final ImmutableMap<String, Indicator> HEALTH_INDICATORS =
+      ImmutableMap.of(
+          Ascii.toLowerCase(DeviceHealth.TITLE_IN_SERVICE_IDLE), Indicator.INDICATOR_OK,
+          Ascii.toLowerCase(DeviceHealth.TITLE_IN_SERVICE_BUSY), Indicator.INDICATOR_ACTIVE,
+          Ascii.toLowerCase(DeviceHealth.TITLE_NEEDS_MANUAL_REPAIR), Indicator.INDICATOR_ERROR);
 
   /** How the values of a key are displayed, e.g. a battery level of "100" as "100%". */
   private enum ValueFormat {
@@ -94,7 +94,11 @@ public final class FleetCellMapper {
     return row.build();
   }
 
-  /** Builds a typed cell for a device and column key. */
+  /**
+   * Builds a typed cell for a device and column key. The UUID and the host name link to their
+   * pages, and the health is a status cell whose indicator colors its dot; every other key, the
+   * status included, is plain text.
+   */
   public Cell cell(String keyId, DeviceRecord device, FleetSnapshot snapshot) {
     if (keyId.equals(DeviceKeys.UUID.id())) {
       return Cell.newBuilder().setLink(deviceLink(device)).build();
@@ -102,9 +106,8 @@ public final class FleetCellMapper {
     if (keyId.equals(HostKeys.HOST_NAME.id())) {
       return Cell.newBuilder().setLink(hostLink(device)).build();
     }
-    if (keyId.equals(DeviceKeys.STATUS.id())) {
-      String status = firstValue(device.values(DeviceKeys.STATUS.id()));
-      return Cell.newBuilder().setStatus(statusCell(status)).build();
+    if (keyId.equals(DeviceKeys.HEALTH.id())) {
+      return healthCell(firstValue(displayValues(device, keyId, snapshot)));
     }
     return Cell.newBuilder()
         .setText(textCell(withUnit(keyId, displayValues(device, keyId, snapshot))))
@@ -152,10 +155,20 @@ public final class FleetCellMapper {
         .build();
   }
 
-  private static StatusCell statusCell(String status) {
+  /**
+   * The health title with an indicator: In Service (Idle) is OK (green), In Service (Busy) ACTIVE
+   * (blue), Needs Manual Repair ERROR (red), and any other title WARNING (yellow). A device without
+   * a health title gets an empty text cell, which shows no dot.
+   */
+  private static Cell healthCell(String title) {
+    if (title.isEmpty()) {
+      return Cell.newBuilder().setText(TextCell.getDefaultInstance()).build();
+    }
     Indicator indicator =
-        STATUS_INDICATORS.getOrDefault(Ascii.toUpperCase(status), Indicator.INDICATOR_NEUTRAL);
-    return StatusCell.newBuilder().setText(status).setIndicator(indicator).build();
+        HEALTH_INDICATORS.getOrDefault(Ascii.toLowerCase(title), Indicator.INDICATOR_WARNING);
+    return Cell.newBuilder()
+        .setStatus(StatusCell.newBuilder().setText(title).setIndicator(indicator))
+        .build();
   }
 
   private static TextCell textCell(ImmutableList<String> values) {
