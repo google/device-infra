@@ -26,12 +26,15 @@ import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDeb
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceLogRequest;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceLogResponse;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.RunTroubleshootScriptRequest;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.RunTroubleshootScriptResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.TakeScreenshotRequest;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.TakeScreenshotResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServiceGrpc;
 import io.grpc.Channel;
+import javax.annotation.Nullable;
 
 /** gRPC stub of {@code DeviceOpsService}. */
 public class DeviceOpsGrpcStub implements DeviceOpsStub {
@@ -142,6 +145,42 @@ public class DeviceOpsGrpcStub implements DeviceOpsStub {
   }
 
   @Override
+  public PrepareDevicesResponse prepareDevices(PrepareDevicesRequest request)
+      throws RpcExceptionWithErrorId {
+    return GrpcStubUtil.invoke(
+        stub::prepareDevices,
+        request,
+        InfraErrorId.LAB_RPC_DEVICE_OPS_PREPARE_DEVICES_GRPC_ERROR,
+        "Failed to prepare devices, device_ids=" + request.getDeviceIdsList());
+  }
+
+  @Override
+  public PrepareDevicesResponse prepareDevices(
+      PrepareDevicesRequest request, @Nullable String impersonationUser)
+      throws RpcExceptionWithErrorId {
+    if (impersonationUser != null) {
+      throw new UnsupportedOperationException("impersonationUser is not supported in gRPC stub");
+    }
+    return prepareDevices(request);
+  }
+
+  @Override
+  public ListenableFuture<PrepareDevicesResponse> prepareDevicesAsync(
+      PrepareDevicesRequest request) {
+    return futureStub.prepareDevices(request);
+  }
+
+  @Override
+  public ListenableFuture<PrepareDevicesResponse> prepareDevicesAsync(
+      PrepareDevicesRequest request, boolean useClientRpcAuthority) {
+    if (useClientRpcAuthority) {
+      throw new UnsupportedOperationException(
+          "useClientRpcAuthority is not supported in gRPC stub");
+    }
+    return prepareDevicesAsync(request);
+  }
+
+  @Override
   public void close() {
     // This stub is not responsible for managing lifecycle of the channel.
   }
@@ -155,6 +194,8 @@ public class DeviceOpsGrpcStub implements DeviceOpsStub {
     GetDeviceDebugInfoResponse getDeviceDebugInfo(GetDeviceDebugInfoRequest request);
 
     RunTroubleshootScriptResponse runTroubleshootScript(RunTroubleshootScriptRequest request);
+
+    PrepareDevicesResponse prepareDevices(PrepareDevicesRequest request);
   }
 
   /** Interface for {@link DeviceOpsServiceFutureStub} */
@@ -168,6 +209,8 @@ public class DeviceOpsGrpcStub implements DeviceOpsStub {
 
     ListenableFuture<RunTroubleshootScriptResponse> runTroubleshootScript(
         RunTroubleshootScriptRequest request);
+
+    ListenableFuture<PrepareDevicesResponse> prepareDevices(PrepareDevicesRequest request);
   }
 
   public static BlockingInterface newBlockingInterface(Channel channel) {

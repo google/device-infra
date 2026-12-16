@@ -42,6 +42,7 @@ import com.google.devtools.mobileharness.infra.client.api.controller.allocation.
 import com.google.devtools.mobileharness.infra.client.api.mode.ats.AtsMode;
 import com.google.devtools.mobileharness.infra.client.api.mode.ats.AtsModeModule;
 import com.google.devtools.mobileharness.infra.client.longrunningservice.Annotations.OlcServicesForWorker;
+import com.google.devtools.mobileharness.infra.lab.rpc.stub.grpc.DeviceOpsGrpcStub;
 import com.google.devtools.mobileharness.shared.usmf.UsmfBinary;
 import com.google.devtools.mobileharness.shared.usmf.UsmfEnvironment;
 import com.google.devtools.mobileharness.shared.usmf.builtin.adb.MockAdbController;
@@ -63,6 +64,9 @@ import com.google.devtools.mobileharness.shared.version.proto.VersionServiceProt
 import com.google.devtools.mobileharness.shared.version.proto.VersionServiceProto.GetVersionResponse;
 import com.google.devtools.mobileharness.shared.version.rpc.stub.grpc.VersionGrpcStub;
 import com.google.inject.Guice;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.DevicePrepareResult;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesResponse;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobLocator;
 import com.google.wireless.qa.mobileharness.shared.proto.Job.JobType;
@@ -232,6 +236,8 @@ public class LabServerIntegrationTest {
 
     checkGetVersion();
 
+    checkPrepareDevices();
+
     checkAllocateDevice();
 
     checkLabServerLog();
@@ -264,6 +270,26 @@ public class LabServerIntegrationTest {
         .comparingExpectedFieldsOnly()
         .isEqualTo(
             GetVersionResponse.newBuilder().setVersion(Version.LAB_VERSION.toString()).build());
+  }
+
+  /** Checks that the lab server serves DeviceOpsService.PrepareDevices over gRPC. */
+  private void checkPrepareDevices() throws Exception {
+    // Uses a device that doesn't exist, so the lab server doesn't prepare any device again.
+    PrepareDevicesResponse response =
+        new DeviceOpsGrpcStub(labServerChannel)
+            .prepareDevices(
+                PrepareDevicesRequest.newBuilder().addDeviceIds("nonexistent_device").build());
+
+    // Compares only the device ID and status; the message is for humans.
+    assertThat(response)
+        .comparingExpectedFieldsOnly()
+        .isEqualTo(
+            PrepareDevicesResponse.newBuilder()
+                .addResults(
+                    DevicePrepareResult.newBuilder()
+                        .setDeviceId("nonexistent_device")
+                        .setStatus(DevicePrepareResult.Status.NOT_FOUND))
+                .build());
   }
 
   private void checkAllocateDevice() throws Exception {
