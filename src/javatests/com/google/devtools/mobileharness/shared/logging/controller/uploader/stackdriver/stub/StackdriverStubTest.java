@@ -38,9 +38,12 @@ import io.grpc.Server;
 import io.grpc.stub.StreamObserver;
 import io.grpc.testing.GrpcCleanupRule;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collection;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
@@ -50,6 +53,7 @@ public class StackdriverStubTest {
   @Rule public final SetFlags flags = new SetFlags();
 
   @Rule public final GrpcCleanupRule grpcCleanup = new GrpcCleanupRule();
+  @Rule public final TemporaryFolder tempFolder = new TemporaryFolder();
 
   @Test
   public void writeLogEntries_success() throws Exception {
@@ -142,6 +146,26 @@ public class StackdriverStubTest {
             () ->
                 GoogleCredentials.create(
                     new AccessToken("fake-token", /* expirationTime= */ null)));
+
+    MobileHarnessException thrown =
+        assertThrows(MobileHarnessException.class, stackdriverStub::init);
+
+    assertThat(thrown.getErrorId())
+        .isEqualTo(InfraErrorId.LOGGER_STACKDRIVER_CLIENT_SECRET_FILE_ERROR);
+  }
+
+  @Test
+  public void init_malformedCredFile_throwsException() throws Exception {
+    Path credFile = tempFolder.newFile("stackdriver_cred.json").toPath();
+    Files.writeString(credFile, "{");
+    flags.set("stackdriver_cred_file", credFile.toString());
+    StackdriverStub stackdriverStub =
+        new StackdriverStub(
+            new LocalFileUtil(),
+            () -> {
+              throw new AssertionError(
+                  "ADC should not be called when --stackdriver_cred_file is set");
+            });
 
     MobileHarnessException thrown =
         assertThrows(MobileHarnessException.class, stackdriverStub::init);

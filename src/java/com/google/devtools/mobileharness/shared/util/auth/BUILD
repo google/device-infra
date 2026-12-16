@@ -45,3 +45,16 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/shared/util/logging:google_logger",
     ],
 )
+
+java_library(
+    name = "rotatable_key_file_credentials",
+    srcs = ["RotatableKeyFileCredentials.java"],
+    deps = [
+        "//src/java/com/google/devtools/mobileharness/shared/util/logging:google_logger",
+        "@maven//:com_google_auth_google_auth_library_credentials",
+        "@maven//:com_google_auth_google_auth_library_oauth2_http",
+        "@maven//:com_google_code_findbugs_jsr305",
+        "@maven//:com_google_errorprone_error_prone_annotations",
+        "@maven//:com_google_guava_guava",
+    ],
+)

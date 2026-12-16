@@ -28,6 +28,7 @@ import com.google.devtools.common.metrics.stability.rpc.grpc.GrpcExceptionWithEr
 import com.google.devtools.common.metrics.stability.rpc.grpc.GrpcStubUtil;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.shared.util.auth.RotatableKeyFileCredentials;
 import com.google.devtools.mobileharness.shared.util.comm.stub.ClientInterceptorFactory;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.flags.Flags;
@@ -39,8 +40,9 @@ import com.google.logging.v2.WriteLogEntriesRequest;
 import com.google.logging.v2.WriteLogEntriesResponse;
 import io.grpc.ClientInterceptor;
 import io.grpc.ManagedChannelBuilder;
-import java.io.File;
 import java.io.IOException;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -91,7 +93,7 @@ public class StackdriverStub {
           "Using local credential file for Stackdriver logging: %s", clientSecretFilePath.get());
       interceptors.add(
           ClientInterceptorFactory.credentialInterceptor(
-              new File(clientSecretFilePath.get()), WRITE_SCOPES));
+              loadRotatableCredentials(clientSecretFilePath.get())));
     } else {
       Optional<GoogleCredentials> adc = loadApplicationDefaultCredentials();
       if (adc.isEmpty()) {
@@ -119,6 +121,21 @@ public class StackdriverStub {
       return Optional.of(credentialFilePath);
     }
     return Optional.empty();
+  }
+
+  /** Reloads the file when it changes, so a rotated key needs no restart. */
+  @VisibleForTesting
+  static GoogleCredentials loadRotatableCredentials(String credentialFilePath)
+      throws MobileHarnessException {
+    try {
+      return RotatableKeyFileCredentials.create(Path.of(credentialFilePath))
+          .createScoped(WRITE_SCOPES);
+    } catch (IOException | InvalidPathException e) {
+      throw new MobileHarnessException(
+          InfraErrorId.LOGGER_STACKDRIVER_CLIENT_SECRET_FILE_ERROR,
+          "Failed to load local credential file " + credentialFilePath,
+          e);
+    }
   }
 
   private Optional<GoogleCredentials> loadApplicationDefaultCredentials() {

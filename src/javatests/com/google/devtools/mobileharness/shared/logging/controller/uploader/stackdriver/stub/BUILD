@@ -33,6 +33,7 @@ java_library(
     deps = [
         "//src/java/com/google/devtools/mobileharness/api/model/error",
         "//src/java/com/google/devtools/mobileharness/shared/logging/controller/uploader/stackdriver/stub",
+        "//src/java/com/google/devtools/mobileharness/shared/util/auth:rotatable_key_file_credentials",
         "//src/java/com/google/devtools/mobileharness/shared/util/comm/server:sever_builder_factory",
         "//src/java/com/google/devtools/mobileharness/shared/util/comm/stub:channel_factory",
         "//src/java/com/google/devtools/mobileharness/shared/util/file/local",
