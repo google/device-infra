@@ -1,0 +1,11 @@
+@let kind = this.kind();
+@if (kind === 'applying') {
+  <mat-spinner class="cas-spinner" diameter="40" />
+} @else {
+  <div class="cas-badge" [class.cas-ok]="kind === 'ok'">
+    <mat-icon class="material-symbols-outlined">{{ kind === 'ok' ? 'check' : 'remove' }}</mat-icon>
+  </div>
+}
+<div class="cas-headline"><ng-content select="[headline]" /></div>
+<ng-content />
+<div class="cas-support"><ng-content select="[support]" /></div>

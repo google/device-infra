@@ -33,6 +33,7 @@ import {
 } from './27_error_scenarios';
 import {deviceRefreshFactory} from './27_refresh_scenario';
 import {scenarioFusionDevice} from './28_fusion_device';
+import {SCENARIOS_DEVICE_CONFIG_LAB} from './device_config_lab_devices';
 import {SCENARIOS_LOCAL_MTT_DEVICES} from './local_mtt_devices';
 
 function wrapDevice(
@@ -81,6 +82,7 @@ function createClonedDeviceScenario(
 /** List of mock device scenarios. */
 export const MOCK_DEVICE_SCENARIOS: MockDeviceScenarioWrapper[] = [
   ...SCENARIOS_LOCAL_MTT_DEVICES.map(wrapDevice),
+  ...SCENARIOS_DEVICE_CONFIG_LAB.map(wrapDevice),
   wrapDevice(deviceRefreshFactory),
   wrapDevice(SCENARIO_IN_SERVICE_IDLE),
   wrapDevice(SCENARIO_IN_SERVICE_BUSY),

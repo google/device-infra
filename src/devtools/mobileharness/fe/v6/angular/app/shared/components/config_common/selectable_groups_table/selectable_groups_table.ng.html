@@ -1,0 +1,103 @@
+@let noun = this.noun();
+<table mat-table multiTemplateDataRows [attr.aria-label]="ariaLabel()" [dataSource]="groups()">
+  <ng-container matColumnDef="select">
+    <th mat-header-cell *matHeaderCellDef class="sgt-check-cell">
+      <mat-checkbox
+        class="sgt-check"
+        aria-label="Update all"
+        [checked]="isAllSelected()"
+        [indeterminate]="selectedCount() > 0 && !isAllSelected()"
+        (change)="toggleAll($event.checked)"
+      />
+    </th>
+    <td mat-cell *matCellDef="let group; let groupIndex = dataIndex" class="sgt-check-cell">
+      @let targets = group.targets;
+      @let groupSelectedCount = selectedCounts()[groupIndex];
+      <mat-checkbox
+        class="sgt-check"
+        [aria-label]="'Update ' + (targets.length === 1 ? targets[0].id : (targets.length | plural: noun))"
+        [checked]="groupSelectedCount === targets.length"
+        [indeterminate]="groupSelectedCount > 0 && groupSelectedCount < targets.length"
+        (change)="select(targets, $event.checked)"
+      />
+    </td>
+  </ng-container>
+
+  <ng-container matColumnDef="targets">
+    <th mat-header-cell *matHeaderCellDef scope="col" class="sgt-targets-cell">
+      {{ targetsHeader() }}
+    </th>
+    <td mat-cell *matCellDef="let group; let groupIndex = dataIndex" class="sgt-targets-cell">
+      @let targets = group.targets;
+      @if (targets.length === 1) {
+        @let target = targets[0];
+        <div class="sgt-target-id">{{ target.id }}</div>
+        @if (target.hostName; as hostName) {
+          <div class="sgt-sub" [title]="hostName">{{ hostName }}</div>
+        }
+      } @else {
+        @let isExpanded = expandedGroups().has(groupIndex);
+        <button
+          mat-button
+          type="button"
+          class="sgt-expand"
+          [attr.aria-expanded]="isExpanded"
+          (click)="toggleExpanded(groupIndex)"
+        >
+          {{ targets.length | plural: noun }}
+          <mat-icon class="material-symbols-outlined" iconPositionEnd>
+            {{ isExpanded ? 'expand_less' : 'expand_more' }}
+          </mat-icon>
+        </button>
+        @if (group.hostCount !== undefined) {
+          <div class="sgt-sub">on {{ group.hostCount | plural: 'host' }}</div>
+        }
+      }
+    </td>
+  </ng-container>
+
+  <ng-container matColumnDef="changes">
+    <th mat-header-cell *matHeaderCellDef scope="col" class="sgt-changes-cell">
+      {{ changesHeader() }}
+    </th>
+    <td mat-cell *matCellDef="let group" class="sgt-changes-cell">
+      <ng-container [ngTemplateOutlet]="changesCell()" [ngTemplateOutletContext]="{$implicit: group}" />
+    </td>
+  </ng-container>
+
+  <!-- The devices or hosts of an opened group, in a row of their own under the group. -->
+  <ng-container matColumnDef="groupTargets">
+    <td
+      mat-cell
+      *matCellDef="let group; let groupIndex = dataIndex"
+      class="sgt-group-targets-cell"
+      [attr.colspan]="columns.length"
+    >
+      @if (expandedGroups().has(groupIndex)) {
+        <div class="sgt-group-targets">
+          @for (target of group.targets; track $index) {
+            <label class="sgt-group-target">
+              <mat-checkbox
+                class="sgt-check"
+                [aria-label]="'Update ' + target.id"
+                [checked]="isSelected(target)"
+                (change)="select([target], $event.checked)"
+              />
+              <span class="sgt-group-target-id">{{ target.id }}</span>
+              <span class="sgt-sub">{{ target.hostName }}</span>
+            </label>
+          }
+        </div>
+      }
+    </td>
+  </ng-container>
+
+  <tr mat-header-row *matHeaderRowDef="columns" class="sgt-row sgt-head-row"></tr>
+  <tr mat-row *matRowDef="let group; columns: columns" class="sgt-row"></tr>
+  <tr
+    mat-row
+    *matRowDef="let group; let groupIndex = dataIndex; columns: groupTargetsColumns"
+    class="sgt-group-targets-row"
+    [hidden]="!expandedGroups().has(groupIndex)"
+  ></tr>
+</table>

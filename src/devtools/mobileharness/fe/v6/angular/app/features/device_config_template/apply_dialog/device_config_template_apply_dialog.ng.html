@@ -1,0 +1,220 @@
+<app-dialog
+  dialogTitle="Apply template changes"
+  [subtitle]="
+    state() === 'applying' || state() === 'done'
+      ? ''
+      : 'Existing devices keep their current values until you apply the change to them.'
+  "
+  width="896px"
+  maxWidth="92vw"
+  maxHeight="88vh"
+  [disableClose]="state() === 'applying'"
+>
+  @if (state() === 'selecting' && hasReview()) {
+    <app-config-step-bar
+      [steps]="stepLabels()"
+      [activeIndex]="stepIndex()"
+      [reachedIndex]="reachedStepIndex()"
+      (stepSelected)="goToStep($event)"
+    >
+      <!-- What was selected in a step that the user has seen and left. -->
+      <ng-template #subLabel let-index>
+        @if (index < steps().length && index <= reachedStepIndex() && index !== stepIndex()) {
+          @let selectedCount = selections()[index].size;
+          {{ selectedCount > 0 ? (selectedCount | plural: 'device') : 'Not applied' }}
+        }
+      </ng-template>
+    </app-config-step-bar>
+  }
+
+  <!-- A new body per step, so that each step starts scrolled to its top. -->
+  @for (index of [stepIndex()]; track index) {
+    <div class="adt-body">
+      @switch (state()) {
+        @case ('loading') {
+          <p class="adt-status">Loading devices&hellip;</p>
+        }
+        @case ('load-error') {
+          <p class="adt-status" role="alert">Couldn't load devices. {{ loadError() }}</p>
+        }
+        @case ('empty') {
+          <p class="adt-status">No existing device needs this change.</p>
+        }
+        @case ('selecting') {
+          @if (step(); as currentStep) {
+            <app-template-change-step
+              [step]="currentStep"
+              [selectedDeviceKeys]="selection()"
+              (selectedDeviceKeysChange)="setSelection($event)"
+            />
+          } @else {
+            <h3 class="ata-heading">Changes to apply</h3>
+            <div class="ata-review">
+              <table mat-table aria-label="Changes to apply" [dataSource]="steps()">
+                <ng-container matColumnDef="dimension">
+                  <th mat-header-cell *matHeaderCellDef scope="col" class="ata-review-key-col">
+                    Dimension
+                  </th>
+                  <td mat-cell *matCellDef="let step" class="ata-review-key">
+                    {{ step.drift.name }}
+                  </td>
+                </ng-container>
+                <ng-container matColumnDef="change">
+                  <th mat-header-cell *matHeaderCellDef scope="col">Template change</th>
+                  <td mat-cell *matCellDef="let step">
+                    <app-diff-chips
+                      [kept]="step.change?.keptValues ?? []"
+                      [removed]="step.change?.removedValues ?? []"
+                      [added]="step.change?.addedValues ?? []"
+                    />
+                  </td>
+                </ng-container>
+                <ng-container matColumnDef="devices">
+                  <th mat-header-cell *matHeaderCellDef scope="col" class="ata-review-devices-col">
+                    Devices
+                  </th>
+                  <td
+                    mat-cell
+                    *matCellDef="let step; let stepIndex = index"
+                    class="ata-review-devices"
+                    [class.ata-muted]="selections()[stepIndex].size === 0"
+                  >
+                    @let selectedCount = selections()[stepIndex].size;
+                    {{ selectedCount > 0 ? (selectedCount | plural: 'device') : 'Not applied' }}
+                  </td>
+                </ng-container>
+                <ng-container matColumnDef="edit">
+                  <th
+                    mat-header-cell
+                    *matHeaderCellDef
+                    scope="col"
+                    class="ata-review-edit-col"
+                    aria-label="Edit"
+                  ></th>
+                  <td
+                    mat-cell
+                    *matCellDef="let step; let stepIndex = index"
+                    class="ata-review-edit"
+                  >
+                    <button
+                      mat-button
+                      type="button"
+                      class="ata-edit"
+                      (click)="goToStep(stepIndex)"
+                    >
+                      Edit
+                    </button>
+                  </td>
+                </ng-container>
+                <tr mat-header-row *matHeaderRowDef="reviewColumns"></tr>
+                <tr mat-row *matRowDef="let step; columns: reviewColumns"></tr>
+              </table>
+            </div>
+            <p class="ata-note">
+              @if (deviceCount() > 0) {
+                {{ deviceCount() | plural: 'device' }} will be updated.
+              } @else {
+                No devices are selected, so nothing will be applied.
+              }
+            </p>
+          }
+        }
+        @case ('applying') {
+          <app-apply-status kind="applying">
+            <span headline>
+              Applying {{ hasReview() ? 'changes ' : '' }}to {{ deviceCount() | plural: 'device' }}
+            </span>
+            <span support>This usually takes a few seconds.</span>
+          </app-apply-status>
+        }
+        @case ('done') {
+          <!-- A single change tells what happened to its devices; several changes are listed. -->
+          @if (!hasReview()) {
+            @if (failures().length > 0) {
+              <app-config-error-banner>
+                <span headline>{{ failures().length | plural: 'device' }} could not be updated</span>
+                Applied to {{ updatedCount() | plural: 'device' }}.
+              </app-config-error-banner>
+            } @else {
+              <app-apply-status kind="ok">
+                <span headline>{{ updatedCount() | plural: 'device' }} updated</span>
+                <span support>{{ singleApplyNote() }}</span>
+              </app-apply-status>
+            }
+          } @else {
+            <app-apply-status [kind]="updatedCount() > 0 ? 'ok' : 'none'">
+              <span headline>
+                {{ updatedCount() > 0 ? 'Template changes applied' : 'No changes applied' }}
+              </span>
+              <div class="ata-results">
+                @for (step of steps(); track $index) {
+                  @let result = stepResults()[$index];
+                  @let updated = result?.updatedDeviceIds?.length ?? 0;
+                  @let failed = (result?.errors ?? {} | keyvalue).length;
+                  <div class="ata-result">
+                    <span class="ata-result-key">{{ step.drift.name }}</span>
+                    <span class="ata-result-label" [class.ata-error]="failed > 0">
+                      @if (!result) {
+                        Not applied
+                      } @else if (failed > 0) {
+                        {{ updated | plural: 'device' }} updated,
+                        {{ failed | plural: 'device' }} could not be updated
+                      } @else {
+                        {{ updated | plural: 'device' }} updated
+                      }
+                    </span>
+                  </div>
+                }
+              </div>
+              @if (stepResults().includes(undefined)) {
+                <span support>
+                  To apply a change later, open the device config template: each dimension shows
+                  how many devices differ.
+                </span>
+              }
+            </app-apply-status>
+          }
+          @if (failures().length > 0) {
+            <app-apply-failures-table [failures]="failures()" [showsDimension]="hasReview()" />
+          }
+        }
+      }
+    </div>
+  }
+
+  <ng-template #actionsTemplate>
+    @switch (state()) {
+      @case ('selecting') {
+        @if (stepIndex() > 0) {
+          <button
+            mat-button
+            type="button"
+            class="adt-btn-start"
+            (click)="goToStep(stepIndex() - 1)"
+          >
+            Back
+          </button>
+        } @else if (data.kind === 'saved') {
+          <button mat-button type="button" class="adt-btn-start" (click)="goBack()">Back</button>
+        }
+        <button mat-button type="button" (click)="close()">Cancel</button>
+        @if (hasReview() && !isReviewing()) {
+          <button mat-flat-button type="button" (click)="goToNextStep()">Next</button>
+        } @else {
+          <button mat-flat-button type="button" [disabled]="deviceCount() === 0" (click)="apply()">
+            Apply to {{ deviceCount() | plural: 'device' }}
+          </button>
+        }
+      }
+      @case ('load-error') {
+        <button mat-button type="button" (click)="close()">Close</button>
+      }
+      @case ('empty') {
+        <button mat-button type="button" (click)="close()">Close</button>
+      }
+      @case ('done') {
+        <button mat-flat-button type="button" (click)="close()">Done</button>
+      }
+    }
+  </ng-template>
+</app-dialog>
