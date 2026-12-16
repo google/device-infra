@@ -45,6 +45,7 @@ import com.google.devtools.mobileharness.infra.ats.console.controller.proto.Sess
 import com.google.devtools.mobileharness.infra.ats.console.controller.proto.SessionPluginProto.DeviceType;
 import com.google.devtools.mobileharness.infra.ats.console.controller.proto.SessionPluginProto.RunCommand;
 import com.google.devtools.mobileharness.infra.ats.console.controller.proto.SessionPluginProto.RunCommandState;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
 import com.google.devtools.mobileharness.infra.ats.console.util.verifier.VerifierResultHelper;
 import com.google.devtools.mobileharness.infra.client.longrunningservice.constant.SessionProperties;
@@ -56,6 +57,8 @@ import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.time.TimeUtils;
 import com.google.wireless.qa.mobileharness.shared.constant.PropertyName.Test;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -355,7 +358,7 @@ class RunCommandHandler {
           XtsDirUtil.getXtsLogsDir(Path.of(runCommand.getXtsRootDir()), runCommand.getXtsType())
               .resolve(timestampDirName)
               .toString());
-      if (runCommand.getEnableIncrementalResultReporting()) {
+      if (shouldEnableIncrementalResultReporting(runCommand)) {
         setIncrementalResultStoreDirIfSupported(runCommand, builder);
       }
     }
@@ -371,6 +374,18 @@ class RunCommandHandler {
         SessionRequestInfoUtil.buildAndValidate(builder));
   }
 
+  private static boolean shouldEnableIncrementalResultReporting(RunCommand runCommand) {
+    if (SessionHandlerHelper.isRunRetry(runCommand.getTestPlan())) {
+      Path parentResultDir =
+          XtsDirUtil.getXtsResultsDir(Path.of(runCommand.getXtsRootDir()), runCommand.getXtsType())
+              .resolve(runCommand.getRetrySessionResultDirName());
+      return Files.isRegularFile(
+          IncrementalSessionMetadataUtil.sessionMetadataPath(parentResultDir),
+          LinkOption.NOFOLLOW_LINKS);
+    }
+    return runCommand.getEnableIncrementalResultReporting();
+  }
+
   /** Sets the incremental result store dir if supported, or warns otherwise. */
   private void setIncrementalResultStoreDirIfSupported(
       RunCommand runCommand, SessionRequestInfo.Builder builder) {
@@ -379,8 +394,10 @@ class RunCommandHandler {
         SessionHandlerHelper.isRunRetry(runCommand.getTestPlan())
             && SessionHandlerHelper.useTfRetry(
                 /* isAtsServerRequest= */ false, xtsType, /* testSuiteVersion= */ null);
+    boolean isModuleSharding =
+        SessionRequestHandlerUtil.shouldEnableModuleSharding(builder.build());
     if (!XtsConstants.INCREMENTAL_RESULT_REPORTING_XTS_TYPES.contains(Ascii.toLowerCase(xtsType))
-        || builder.getShardingMode() == ShardingMode.MODULE
+        || isModuleSharding
         || isTfRetry) {
       logger
           .atWarning()

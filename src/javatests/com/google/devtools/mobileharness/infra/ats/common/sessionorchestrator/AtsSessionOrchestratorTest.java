@@ -30,6 +30,7 @@ import static org.mockito.Mockito.when;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.ImmutableSet;
+import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.job.in.Decorators;
@@ -69,7 +70,9 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
+import org.mockito.InOrder;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 
@@ -869,5 +872,99 @@ public final class AtsSessionOrchestratorTest {
 
     assertThat(subDeviceSpec1.dimensions().get(Name.ALLOCATION_KEY)).isEqualTo("session_id");
     assertThat(subDeviceSpec2.dimensions().get(Name.ALLOCATION_KEY)).isEqualTo("session_id");
+  }
+
+  @Test
+  public void startSession_invokesOnMainJobsCreatedBeforeAddingMainJobs() throws Exception {
+    JobInfo tfJob = mockJobInfo("tf_job_id", XtsConstants.STATIC_XTS_JOB_NAME);
+    JobInfo nonTfJob = mockJobInfo("nontf_job_id", "mobly_mod");
+    when(xtsJobCreator.createXtsTradefedTestJob(
+            DEFAULT_REQUEST_INFO, ImmutableSet.of(), /* skipDynamicMctsJob= */ false))
+        .thenReturn(ImmutableList.of(tfJob));
+    when(xtsJobCreator.createXtsNonTradefedJobs(DEFAULT_REQUEST_INFO))
+        .thenReturn(ImmutableList.of(nonTfJob));
+
+    orchestrator.startSession(DEFAULT_REQUEST_INFO);
+
+    InOrder inOrder = Mockito.inOrder(xtsJobCreator, sessionInfo);
+    inOrder
+        .verify(xtsJobCreator)
+        .onMainJobsCreated(
+            DEFAULT_REQUEST_INFO, ImmutableList.of(tfJob), ImmutableList.of(nonTfJob));
+    inOrder.verify(sessionInfo).addJob(tfJob);
+  }
+
+  @Test
+  public void startSession_onMainJobsCreatedFails_throwsAndAddsZeroJobs() throws Exception {
+    JobInfo tfJob = mockJobInfo("tf_job_id", XtsConstants.STATIC_XTS_JOB_NAME);
+    JobInfo nonTfJob = mockJobInfo("nontf_job_id", "mobly_mod");
+    when(xtsJobCreator.createXtsTradefedTestJob(
+            DEFAULT_REQUEST_INFO, ImmutableSet.of(), /* skipDynamicMctsJob= */ false))
+        .thenReturn(ImmutableList.of(tfJob));
+    when(xtsJobCreator.createXtsNonTradefedJobs(DEFAULT_REQUEST_INFO))
+        .thenReturn(ImmutableList.of(nonTfJob));
+    doThrow(
+            new MobileHarnessException(
+                ExtErrorId.TEST_RECORD_WRITE_PROTO_FILE_ERROR, "Metadata write failed"))
+        .when(xtsJobCreator)
+        .onMainJobsCreated(
+            DEFAULT_REQUEST_INFO, ImmutableList.of(tfJob), ImmutableList.of(nonTfJob));
+
+    MobileHarnessException exception =
+        assertThrows(
+            MobileHarnessException.class, () -> orchestrator.startSession(DEFAULT_REQUEST_INFO));
+
+    assertThat(exception.getErrorId()).isEqualTo(ExtErrorId.TEST_RECORD_WRITE_PROTO_FILE_ERROR);
+    verify(sessionInfo, never()).addJob(any());
+  }
+
+  @Test
+  public void onJobEnd_setupJobOnMainJobsCreatedFails_releasesDevicesAndAddsZeroMainJobs()
+      throws Exception {
+    JobInfo setupJob = mockJobInfo("setup_job_id", XtsConstants.SETUP_JOB_NAME);
+    TestInfo setupTest = attachMockSetupTest(setupJob);
+    JobInfo tfJob = mockJobInfo("tf_job_id", XtsConstants.STATIC_XTS_JOB_NAME);
+    SessionRequestInfo narrowedRequestInfo = narrowRequest(DEFAULT_REQUEST_INFO, "device_1");
+
+    when(xtsJobCreator.createXtsSetupJob(DEFAULT_REQUEST_INFO)).thenReturn(Optional.of(setupJob));
+    when(xtsJobCreator.createXtsTradefedTestJob(eq(narrowedRequestInfo), any(), eq(false)))
+        .thenReturn(ImmutableList.of(tfJob));
+    doThrow(
+            new MobileHarnessException(
+                ExtErrorId.TEST_RECORD_WRITE_PROTO_FILE_ERROR, "Metadata write failed"))
+        .when(xtsJobCreator)
+        .onMainJobsCreated(narrowedRequestInfo, ImmutableList.of(tfJob), ImmutableList.of());
+
+    DeviceLocator deviceLocator = new DeviceLocator("device_1", LabLocator.LOCALHOST);
+    orchestrator.startSession(DEFAULT_REQUEST_INFO);
+    orchestrator.onTestStarting(setupTest, ImmutableList.of(deviceLocator));
+
+    MobileHarnessException exception =
+        assertThrows(
+            MobileHarnessException.class,
+            () ->
+                orchestrator.onJobEnd(
+                    new JobEndEvent(setupJob, /* jobError= */ null), DEFAULT_REQUEST_INFO));
+
+    assertThat(exception.getErrorId()).isEqualTo(ExtErrorId.TEST_RECORD_WRITE_PROTO_FILE_ERROR);
+    verify(deviceReserver).addTempAllocationKeyToDevice(deviceLocator, "session_id", Duration.ZERO);
+    verify(sessionInfo, never()).addJob(tfJob);
+  }
+
+  @Test
+  public void onJobEnd_resumedSessionRestart_doesNotInvokeOnMainJobsCreated() throws Exception {
+    JobInfo tfJob1 = mockJobInfo("tf_job_1_id", XtsConstants.STATIC_XTS_JOB_NAME);
+    JobInfo tfJob2 = mockJobInfo("tf_job_2_id", XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+    when(tfJob1.type()).thenReturn(TRADEFED_JOB_TYPE);
+    when(tfJob1.status()).thenReturn(new Status(new Timing()).set(TestStatus.DONE));
+    when(sessionInfo.getAllJobs()).thenReturn(ImmutableList.of(tfJob1));
+    when(xtsJobCreator.createXtsTradefedTestJob(
+            DEFAULT_REQUEST_INFO, ImmutableSet.of(), /* skipDynamicMctsJob= */ false))
+        .thenReturn(ImmutableList.of(tfJob1, tfJob2));
+
+    orchestrator.onJobEnd(new JobEndEvent(tfJob1, null), DEFAULT_REQUEST_INFO);
+
+    verify(sessionInfo).addJob(tfJob2);
+    verify(xtsJobCreator, never()).onMainJobsCreated(any(), any(), any());
   }
 }

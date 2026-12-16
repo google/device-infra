@@ -69,6 +69,16 @@ public class ConsoleJobCreator extends XtsJobCreator {
   }
 
   @Override
+  public void onMainJobsCreated(
+      SessionRequestInfo sessionRequestInfo,
+      ImmutableList<JobInfo> tradefedJobs,
+      ImmutableList<JobInfo> nonTradefedJobs)
+      throws MobileHarnessException {
+    ConsoleSessionMetadataRecorder.recordIfEnabled(
+        sessionRequestInfo, tradefedJobs, nonTradefedJobs);
+  }
+
+  @Override
   protected void configureTradefedJobInfo(SessionRequestInfo sessionRequestInfo, JobInfo jobInfo) {
     if (sessionRequestInfo.hasXtsLogRootPath()) {
       jobInfo.params().add("xts_log_root_path", sessionRequestInfo.getXtsLogRootPath());

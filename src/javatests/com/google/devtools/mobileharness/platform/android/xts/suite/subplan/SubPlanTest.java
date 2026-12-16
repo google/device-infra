@@ -119,10 +119,12 @@ public final class SubPlanTest {
 
       String xml =
           String.format(
-              "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                  + "<SubPlan version=\"2.0\">\n"
-                  + "%s\n"
-                  + "</SubPlan>",
+              """
+              <?xml version="1.0" encoding="UTF-8"?>
+              <SubPlan version="2.0">
+              %s
+              </SubPlan>\
+              """,
               String.join("\n", entries));
       writer.write(xml);
       writer.flush();
@@ -339,6 +341,32 @@ public final class SubPlanTest {
         .containsExactly(ABI + " " + NON_TF_MODULE_C, ImmutableSet.of(TEST_1));
     assertThat(Multimaps.asMap(subPlanNonTfExcludeFiltersMultimap))
         .containsExactly(ABI + " " + NON_TF_MODULE_C, ImmutableSet.of(TEST_2));
+  }
+
+  @Test
+  public void getSeparateTfAndNonTfFilters_returnsSortedFlattenedFilters() {
+    SubPlan subPlan = new SubPlan();
+    subPlan.addIncludeFilter("arm64-v8a CtsFoo");
+    subPlan.addIncludeFilter("arm64-v8a CtsBar TestClass#test2");
+    subPlan.addIncludeFilter("arm64-v8a CtsBar TestClass#test1");
+    subPlan.addExcludeFilter("arm64-v8a CtsBaz");
+    subPlan.addExcludeFilter("arm64-v8a CtsBaz TestClass#ignored");
+    subPlan.addExcludeFilter("arm64-v8a CtsQux TestClass#test3");
+    subPlan.addNonTfIncludeFilter("MoblyModA");
+    subPlan.addNonTfExcludeFilter("arm64-v8a MoblyModB TestClass#skip");
+
+    assertThat(subPlan.getTfIncludeFilters())
+        .containsExactly(
+            "arm64-v8a CtsBar TestClass#test1",
+            "arm64-v8a CtsBar TestClass#test2",
+            "arm64-v8a CtsFoo")
+        .inOrder();
+    assertThat(subPlan.getTfExcludeFilters())
+        .containsExactly("arm64-v8a CtsBaz", "arm64-v8a CtsQux TestClass#test3")
+        .inOrder();
+    assertThat(subPlan.getNonTfIncludeFilters()).containsExactly("MoblyModA");
+    assertThat(subPlan.getNonTfExcludeFilters())
+        .containsExactly("arm64-v8a MoblyModB TestClass#skip");
   }
 
   // Helper for generating Entry XML tags

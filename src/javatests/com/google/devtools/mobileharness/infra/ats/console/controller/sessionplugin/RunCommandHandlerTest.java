@@ -69,6 +69,7 @@ import com.google.wireless.qa.mobileharness.shared.model.job.JobSetting;
 import com.google.wireless.qa.mobileharness.shared.model.job.out.Timing;
 import com.google.wireless.qa.mobileharness.shared.proto.Job.JobType;
 import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Optional;
@@ -533,25 +534,6 @@ public final class RunCommandHandlerTest {
   }
 
   @Test
-  public void initialize_incrementalResultReportingWithTfRetry_doesNotSetStoreDir()
-      throws Exception {
-    flags.set("use_tf_retry", "true");
-    File xtsRootDir = folder.newFolder("incremental_tf_retry_" + XTS_ROOT_DIR_NAME);
-    RunCommand command =
-        RunCommand.newBuilder()
-            .setTestPlan("retry")
-            .setRetrySessionIndex(0)
-            .setXtsType("cts")
-            .setXtsRootDir(xtsRootDir.getAbsolutePath())
-            .setEnableIncrementalResultReporting(true)
-            .build();
-
-    runCommandHandler.initialize(command);
-
-    assertThat(runCommandHandler.getSessionRequestInfo().hasIncrementalResultStoreDir()).isFalse();
-  }
-
-  @Test
   public void initialize_incrementalResultReportingForNonCts_doesNotSetStoreDir() throws Exception {
     File xtsRootDir = folder.newFolder("incremental_gts_" + XTS_ROOT_DIR_NAME);
     RunCommand command =
@@ -578,6 +560,110 @@ public final class RunCommandHandlerTest {
             .setXtsRootDir(xtsRootDir.getAbsolutePath())
             .setShardingMode(ShardingMode.MODULE)
             .setEnableIncrementalResultReporting(true)
+            .build();
+
+    runCommandHandler.initialize(command);
+
+    assertThat(runCommandHandler.getSessionRequestInfo().hasIncrementalResultStoreDir()).isFalse();
+  }
+
+  @Test
+  public void initialize_incrementalResultReportingWithModuleShardingAndTestName_setsStoreDir()
+      throws Exception {
+    File xtsRootDir = folder.newFolder("incremental_module_sharding_test_" + XTS_ROOT_DIR_NAME);
+    RunCommand command =
+        RunCommand.newBuilder()
+            .setTestPlan("cts")
+            .setXtsType("cts")
+            .setXtsRootDir(xtsRootDir.getAbsolutePath())
+            .setShardingMode(ShardingMode.MODULE)
+            .setTestName("testMethod")
+            .setEnableIncrementalResultReporting(true)
+            .build();
+
+    runCommandHandler.initialize(command);
+
+    assertThat(runCommandHandler.getSessionRequestInfo().hasIncrementalResultStoreDir()).isTrue();
+  }
+
+  @Test
+  public void initialize_retryWithParentSessionMetadata_autoEnablesIncrementalReporting()
+      throws Exception {
+    File xtsRootDir = folder.newFolder("incremental_retry_auto_" + XTS_ROOT_DIR_NAME);
+    Path parentMetadataPath =
+        xtsRootDir
+            .toPath()
+            .resolve("android-cts/results/2026.01.01_00.00.00")
+            .resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME)
+            .resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME);
+    Files.createDirectories(parentMetadataPath.getParent());
+    Files.write(parentMetadataPath, new byte[0]);
+
+    RunCommand command =
+        RunCommand.newBuilder()
+            .setTestPlan("retry")
+            .setRetrySessionResultDirName("2026.01.01_00.00.00")
+            .setXtsType("cts")
+            .setXtsRootDir(xtsRootDir.getAbsolutePath())
+            .setShardingMode(ShardingMode.MODULE)
+            .build();
+
+    runCommandHandler.initialize(command);
+
+    SessionRequestInfo sessionRequestInfo = runCommandHandler.getSessionRequestInfo();
+    assertThat(sessionRequestInfo.hasIncrementalResultStoreDir()).isTrue();
+    String timestampDirName =
+        Path.of(sessionRequestInfo.getXtsLogRootPath()).getFileName().toString();
+    assertThat(Path.of(sessionRequestInfo.getIncrementalResultStoreDir()))
+        .isEqualTo(
+            xtsRootDir
+                .toPath()
+                .resolve("android-cts/results")
+                .resolve(timestampDirName)
+                .resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME));
+  }
+
+  @Test
+  public void initialize_retryWithExplicitFlagWithoutParentSessionMetadata_doesNotSetStoreDir()
+      throws Exception {
+    File xtsRootDir = folder.newFolder("incremental_retry_no_meta_" + XTS_ROOT_DIR_NAME);
+    Path parentResultDir = xtsRootDir.toPath().resolve("android-cts/results/2026.01.01_00.00.00");
+    Files.createDirectories(parentResultDir.resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME));
+
+    RunCommand command =
+        RunCommand.newBuilder()
+            .setTestPlan("retry")
+            .setRetrySessionResultDirName("2026.01.01_00.00.00")
+            .setXtsType("cts")
+            .setXtsRootDir(xtsRootDir.getAbsolutePath())
+            .setEnableIncrementalResultReporting(true)
+            .build();
+
+    runCommandHandler.initialize(command);
+
+    assertThat(runCommandHandler.getSessionRequestInfo().hasIncrementalResultStoreDir()).isFalse();
+  }
+
+  @Test
+  public void initialize_retryWithParentSessionMetadataAndTfRetry_doesNotSetStoreDir()
+      throws Exception {
+    flags.set("use_tf_retry", "true");
+    File xtsRootDir = folder.newFolder("incremental_retry_tf_auto_" + XTS_ROOT_DIR_NAME);
+    Path parentMetadataPath =
+        xtsRootDir
+            .toPath()
+            .resolve("android-cts/results/2026.01.01_00.00.00")
+            .resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME)
+            .resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME);
+    Files.createDirectories(parentMetadataPath.getParent());
+    Files.write(parentMetadataPath, new byte[0]);
+
+    RunCommand command =
+        RunCommand.newBuilder()
+            .setTestPlan("retry")
+            .setRetrySessionResultDirName("2026.01.01_00.00.00")
+            .setXtsType("cts")
+            .setXtsRootDir(xtsRootDir.getAbsolutePath())
             .build();
 
     runCommandHandler.initialize(command);

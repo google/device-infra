@@ -60,6 +60,7 @@ java_proto_library(
         "//src/java/com/google/devtools/mobileharness/infra/ats/server:__subpackages__",
         "//src/java/com/google/devtools/mobileharness/platform/android/xts/suite:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/common:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/common/jobcreator:__pkg__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/controller/sessionplugin:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/result:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/util/result:__pkg__",
@@ -68,4 +69,23 @@ java_proto_library(
         "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/suite:__subpackages__",
     ],
     deps = [":report_proto"],
+)
+
+proto_library(
+    name = "incremental_session_metadata_proto",
+    srcs = ["incremental_session_metadata.proto"],
+)
+
+java_proto_library(
+    name = "incremental_session_metadata_java_proto",
+    visibility = [
+        "//src/java/com/google/devtools/mobileharness/infra/ats/common:__subpackages__",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/console/controller/sessionplugin:__pkg__",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/console/result:__subpackages__",
+        "//src/java/com/google/devtools/mobileharness/platform/android/xts/suite:__subpackages__",
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/common:__subpackages__",
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/result:__subpackages__",
+        "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/suite:__subpackages__",
+    ],
+    deps = [":incremental_session_metadata_proto"],
 )

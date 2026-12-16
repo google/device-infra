@@ -16,7 +16,9 @@
 
 package com.google.devtools.mobileharness.infra.ats.common.jobcreator;
 
+import static com.google.common.collect.Comparators.min;
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.extensions.proto.ProtoTruth.assertThat;
 import static com.google.devtools.mobileharness.shared.util.time.TimeUtils.toProtoDuration;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.Assert.assertThrows;
@@ -46,6 +48,8 @@ import com.google.devtools.mobileharness.infra.ats.common.plan.TestPlanParser;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
 import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.DeviceInfo;
 import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.ShardingMode;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsPropertyName.Job;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteCommon;
@@ -2158,7 +2162,40 @@ public final class ConsoleJobCreatorTest {
     assertThat(spec.getSkipDeviceInfo()).isTrue();
   }
 
-  private static Duration min(Duration d1, Duration d2) {
-    return d1.compareTo(d2) <= 0 ? d1 : d2;
+  @Test
+  public void onMainJobsCreated_firstRun_writesMetadataToIncrementalStoreDir() throws Exception {
+    Path storeDir = folder.newFolder("session_result").toPath().resolve("incremental");
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            SessionRequestInfo.newBuilder()
+                .setTestPlan("cts")
+                .setCommandLineArgs("cts --shard-count 2")
+                .setXtsType("cts")
+                .setXtsRootDir(XTS_ROOT_DIR_PATH)
+                .setIncrementalResultStoreDir(storeDir.toString()));
+
+    jobCreator.onMainJobsCreated(
+        sessionRequestInfo, ImmutableList.of(mockJobWithProperties()), ImmutableList.of());
+
+    Path metadataPath = storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME);
+    assertThat(IncrementalSessionMetadataUtil.readFromFile(metadataPath))
+        .isEqualTo(
+            IncrementalSessionMetadata.newBuilder()
+                .setCommandLineArgs("cts --shard-count 2")
+                .setTestPlan("cts")
+                .addExpectedTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
+                .setHasTfModule(true)
+                .setHasNonTfModule(false)
+                .build());
+  }
+
+  private static JobInfo mockJobWithProperties(String... keyValues) {
+    JobInfo jobInfo = mock(JobInfo.class);
+    Properties properties = new Properties(new Timing());
+    for (int i = 0; i < keyValues.length; i += 2) {
+      properties.add(keyValues[i], keyValues[i + 1]);
+    }
+    when(jobInfo.properties()).thenReturn(properties);
+    return jobInfo;
   }
 }

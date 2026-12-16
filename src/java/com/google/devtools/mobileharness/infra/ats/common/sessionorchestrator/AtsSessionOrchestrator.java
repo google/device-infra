@@ -457,6 +457,7 @@ public class AtsSessionOrchestrator {
           InfraErrorId.XTS_NO_JOB_CREATED_FOR_SESSION,
           "No jobs created for session " + sessionInfo.getSessionId());
     }
+    xtsJobCreator.onMainJobsCreated(sessionRequestInfo, tradefedJobs, nonTradefedJobs);
   }
 
   /**

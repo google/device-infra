@@ -77,6 +77,7 @@ java_library(
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/common/jobcreator:__pkg__",
     ],
     deps = [
+        ":console_session_metadata_recorder",
         ":module_sharding_args_generator",
         ":xts_job_creator",
         "//src/devtools/mobileharness/infra/ats/common/proto:session_request_info_java_proto",
@@ -97,6 +98,23 @@ java_library(
         "@maven//:com_google_code_findbugs_jsr305",
         "@maven//:com_google_guava_guava",
         "@maven//:javax_inject_jsr330_api",
+    ],
+)
+
+java_library(
+    name = "console_session_metadata_recorder",
+    srcs = ["ConsoleSessionMetadataRecorder.java"],
+    deps = [
+        "//src/devtools/mobileharness/infra/ats/common/proto:session_request_info_java_proto",
+        "//src/devtools/mobileharness/infra/ats/console/result/proto:incremental_session_metadata_java_proto",
+        "//src/java/com/google/devtools/mobileharness/api/model/error",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/common:session_handler_helper",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/incremental:incremental_session_metadata_util",
+        "//src/java/com/google/devtools/mobileharness/platform/android/xts/common/util:xts_dir_util",
+        "//src/java/com/google/devtools/mobileharness/platform/android/xts/constant:xts_constants",
+        "//src/java/com/google/devtools/mobileharness/platform/android/xts/suite/subplan:sub_plan",
+        "//src/java/com/google/wireless/qa/mobileharness/shared/model/job",
+        "@maven//:com_google_guava_guava",
     ],
 )
 

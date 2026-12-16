@@ -181,9 +181,12 @@ public class IncrementalResultConverter {
    * Inspects the completion state of an incremental result store directory without reading module
    * records.
    *
-   * <p>Staging files ending in {@code .tmp} and {@code baseline.pb} are ignored, so directories
-   * containing only empty subfolders, {@code .tmp} files, or {@code baseline.pb} yield {@link
-   * StoreState#EMPTY}.
+   * <p>Staging files ending in {@code .tmp} and root Console metadata/marker files ({@code
+   * baseline.pb}, {@code session_metadata.pb}, {@code session_end.pb}) are ignored, so directories
+   * containing only empty subfolders, {@code .tmp} files, or root Console files yield {@link
+   * StoreState#EMPTY}. When at least one job store is non-empty and {@code session_metadata.pb} is
+   * present, {@link StoreState#CLEANLY_CLOSED} requires both every non-empty job store to have
+   * {@code invocation.pb} and a clean {@code complete.pb}, and {@code session_end.pb} to exist.
    */
   public StoreState inspectStoreState(Path storeDir) throws MobileHarnessException {
     if (!Files.isDirectory(storeDir, LinkOption.NOFOLLOW_LINKS)) {
@@ -201,6 +204,14 @@ public class IncrementalResultConverter {
     }
     if (!hasNonEmptyJobStore) {
       return StoreState.EMPTY;
+    }
+    if (Files.isRegularFile(
+            storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME),
+            LinkOption.NOFOLLOW_LINKS)
+        && !Files.isRegularFile(
+            storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_END_FILE_NAME),
+            LinkOption.NOFOLLOW_LINKS)) {
+      return StoreState.INCOMPLETE;
     }
     return allCleanlyClosed ? StoreState.CLEANLY_CLOSED : StoreState.INCOMPLETE;
   }
@@ -236,14 +247,18 @@ public class IncrementalResultConverter {
     ABSENT,
     /**
      * The incremental store directory exists but contains no job store {@code .pb} files (ignoring
-     * {@code .tmp} staging files and {@code baseline.pb}).
+     * {@code .tmp} staging files, {@code baseline.pb}, {@code session_metadata.pb}, and {@code
+     * session_end.pb}).
      */
     EMPTY,
-    /** Every non-empty job store has {@code invocation.pb} and a clean {@code complete.pb}. */
+    /**
+     * Every non-empty job store has {@code invocation.pb} and a clean {@code complete.pb}, and
+     * {@code session_end.pb} exists when {@code session_metadata.pb} is present.
+     */
     CLEANLY_CLOSED,
     /**
      * At least one non-empty job store lacks {@code invocation.pb} or lacks a clean {@code
-     * complete.pb}.
+     * complete.pb}, or {@code session_metadata.pb} is present without {@code session_end.pb}.
      */
     INCOMPLETE,
   }
@@ -422,7 +437,9 @@ public class IncrementalResultConverter {
         }
         String fileName = entry.getFileName().toString();
         if (!fileName.endsWith(PB_FILE_SUFFIX)
-            || fileName.equals(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME)) {
+            || fileName.equals(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME)
+            || fileName.equals(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME)
+            || fileName.equals(XtsConstants.INCREMENTAL_SESSION_END_FILE_NAME)) {
           continue;
         }
         if (fileName.equals(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME)) {

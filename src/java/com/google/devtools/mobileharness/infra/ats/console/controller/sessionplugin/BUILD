@@ -187,6 +187,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/ats/common:session_request_handler_util",
         "//src/java/com/google/devtools/mobileharness/infra/ats/common:session_request_info_util",
         "//src/java/com/google/devtools/mobileharness/infra/ats/common:session_result_handler_util",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/incremental:incremental_session_metadata_util",
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/util/verifier:verifier_result_helper",
         "//src/java/com/google/devtools/mobileharness/infra/client/longrunningservice/constant:session_properties",
         "//src/java/com/google/devtools/mobileharness/infra/client/longrunningservice/model:session_info",

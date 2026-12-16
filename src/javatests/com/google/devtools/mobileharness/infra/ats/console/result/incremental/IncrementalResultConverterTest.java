@@ -34,6 +34,7 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter.HostEnvironment;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter.InvocationPlan;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter.StoreState;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Attribute;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Metric;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
@@ -2561,6 +2562,23 @@ public final class IncrementalResultConverterTest {
             storeDir.resolve(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME),
             Result.getDefaultInstance().toByteArray());
       }
+    },
+    SESSION_METADATA_PB_AT_ROOT {
+      @Override
+      void populate(Path storeDir) throws IOException {
+        Files.write(
+            storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME),
+            IncrementalSessionMetadata.newBuilder().setTestPlan("cts").build().toByteArray());
+      }
+    },
+    SESSION_METADATA_AND_END_PB_AT_ROOT {
+      @Override
+      void populate(Path storeDir) throws IOException {
+        Files.write(
+            storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME),
+            IncrementalSessionMetadata.newBuilder().setTestPlan("cts").build().toByteArray());
+        Files.write(storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_END_FILE_NAME), new byte[0]);
+      }
     };
 
     abstract void populate(Path storeDir) throws IOException;
@@ -2630,6 +2648,40 @@ public final class IncrementalResultConverterTest {
     StoreState state = converter.inspectStoreState(sessionDir);
 
     assertThat(state).isEqualTo(StoreState.CLEANLY_CLOSED);
+  }
+
+  @Test
+  public void inspectStoreState_withSessionMetadata_requiresSessionEndMarker() throws Exception {
+    Path storeDir = tempFolder.newFolder("inspect_session_metadata_marker").toPath();
+    Path staticDir = Files.createDirectory(storeDir.resolve("STATIC_XTS"));
+    writeInvocationPb(staticDir, "arm64-v8a CtsMod:1");
+    writeDelimitedRecord(
+        staticDir.resolve("arm64-v8a_CtsMod_0.pb"),
+        newModuleRecord(
+            "arm64-v8a CtsMod",
+            newModuleCtx("arm64-v8a CtsMod", "arm64-v8a", "CtsMod", "1"),
+            newRunRecord("arm64-v8a CtsMod", passedTest("android.cts.ModTest#testPass"))));
+    writeCleanCompletePb(staticDir);
+    Files.write(
+        storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME),
+        IncrementalSessionMetadata.newBuilder().setTestPlan("cts").build().toByteArray());
+
+    assertThat(converter.inspectStoreState(storeDir)).isEqualTo(StoreState.INCOMPLETE);
+
+    // Symlinked session_end.pb must not satisfy the completion marker check.
+    Path outsideEnd = tempFolder.newFile("outside_session_end.pb").toPath();
+    Path symlinkEnd = storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_END_FILE_NAME);
+    Files.createSymbolicLink(symlinkEnd, outsideEnd);
+    assertThat(converter.inspectStoreState(storeDir)).isEqualTo(StoreState.INCOMPLETE);
+
+    Files.delete(symlinkEnd);
+    Files.write(symlinkEnd, new byte[0]);
+    assertThat(converter.inspectStoreState(storeDir)).isEqualTo(StoreState.CLEANLY_CLOSED);
+
+    // convert() also skips session_metadata.pb and session_end.pb cleanly.
+    Result converted = converter.convert(storeDir).orElseThrow();
+    assertThat(converted.getModuleInfoList()).hasSize(1);
+    assertThat(converted.getModuleInfo(0).getDone()).isTrue();
   }
 
   @Test

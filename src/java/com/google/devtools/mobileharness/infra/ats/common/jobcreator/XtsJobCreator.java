@@ -869,9 +869,8 @@ public abstract class XtsJobCreator {
         .forEach(subDevice ->
             decorators.stream()
                 .filter(d -> d.getSpecName().isPresent() && d.getSpecJson().isPresent())
-                .forEach(d -> {
-                  subDevice.scopedSpecs().add(d.getSpecName().get(), d.getSpecJson().get());
-                }));
+                .forEach(d ->
+                    subDevice.scopedSpecs().add(d.getSpecName().get(), d.getSpecJson().get())));
 
     jobInfo.properties().add(SessionHandlerHelper.XTS_MODULE_NAME_PROP, name);
     jobInfo.properties().add(Job.IS_XTS_NON_TF_JOB, "true");
@@ -1080,6 +1079,19 @@ public abstract class XtsJobCreator {
    * non-Tradefed or precondition {@link JobInfo}.
    */
   protected void configureNonTradefedJobInfo(SessionRequestInfo sessionRequestInfo, JobInfo jobInfo)
+      throws MobileHarnessException, InterruptedException {}
+
+  /**
+   * Lifecycle hook invoked after creating non-empty main jobs and before adding them to the
+   * session.
+   *
+   * <p>Subclasses may override this to perform pre-dispatch persistence or validation; throwing an
+   * exception aborts job dispatch. Default is a no-op.
+   */
+  public void onMainJobsCreated(
+      SessionRequestInfo sessionRequestInfo,
+      ImmutableList<JobInfo> tradefedJobs,
+      ImmutableList<JobInfo> nonTradefedJobs)
       throws MobileHarnessException, InterruptedException {}
 
   private JobInfo createDynamicJobInfo(

@@ -49,3 +49,23 @@ java_library(
         "@protobuf//:protobuf_java",
     ],
 )
+
+java_library(
+    name = "incremental_session_metadata_util",
+    srcs = ["IncrementalSessionMetadataUtil.java"],
+    visibility = [
+        "//src/java/com/google/devtools/mobileharness/infra/ats/common:__subpackages__",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/console/controller/sessionplugin:__pkg__",
+        "//src/java/com/google/devtools/mobileharness/platform/android/xts/suite/retry:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/common:__subpackages__",
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/result/incremental:__pkg__",
+    ],
+    deps = [
+        "//src/devtools/mobileharness/infra/ats/console/result/proto:incremental_session_metadata_java_proto",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/common:session_handler_helper",
+        "//src/java/com/google/devtools/mobileharness/platform/android/xts/constant:xts_constants",
+        "//src/java/com/google/wireless/qa/mobileharness/shared/model/job",
+        "@maven//:com_google_guava_guava",
+        "@protobuf//:protobuf_java",
+    ],
+)

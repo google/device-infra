@@ -336,6 +336,36 @@ public class SubPlan extends AbstractXmlParser {
         .build();
   }
 
+  /** Gets all Tradefed include filters sorted by module ID and test name. */
+  public ImmutableList<String> getTfIncludeFilters() {
+    return getFiltersFromMap(
+        includeFiltersMultimap, /* isIncludeFilter= */ true, /* sortFiltersByNaturalOrder= */ true);
+  }
+
+  /** Gets all Tradefed exclude filters sorted by module ID and test name. */
+  public ImmutableList<String> getTfExcludeFilters() {
+    return getFiltersFromMap(
+        excludeFiltersMultimap,
+        /* isIncludeFilter= */ false,
+        /* sortFiltersByNaturalOrder= */ true);
+  }
+
+  /** Gets all non-Tradefed include filters sorted by module ID and test name. */
+  public ImmutableList<String> getNonTfIncludeFilters() {
+    return getFiltersFromMap(
+        nonTfIncludeFiltersMultimap,
+        /* isIncludeFilter= */ true,
+        /* sortFiltersByNaturalOrder= */ true);
+  }
+
+  /** Gets all non-Tradefed exclude filters sorted by module ID and test name. */
+  public ImmutableList<String> getNonTfExcludeFilters() {
+    return getFiltersFromMap(
+        nonTfExcludeFiltersMultimap,
+        /* isIncludeFilter= */ false,
+        /* sortFiltersByNaturalOrder= */ true);
+  }
+
   /**
    * Serializes the existing filters into a stream of XML, and write to an output stream.
    *

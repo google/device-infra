@@ -167,6 +167,14 @@ public class XtsConstants {
   /** Name of the retry baseline report file in a session incremental result store dir. */
   public static final String INCREMENTAL_BASELINE_FILE_NAME = "baseline.pb";
 
+  /** Name of the Console session metadata file in a session incremental result store dir. */
+  public static final String INCREMENTAL_SESSION_METADATA_FILE_NAME = "session_metadata.pb";
+
+  /**
+   * Name of the Console session completion marker file in a session incremental result store dir.
+   */
+  public static final String INCREMENTAL_SESSION_END_FILE_NAME = "session_end.pb";
+
   /**
    * Invocation context attribute key for the planned modules and unit counts.
    *

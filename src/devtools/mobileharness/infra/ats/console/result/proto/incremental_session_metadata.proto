@@ -1,0 +1,63 @@
+/*
+ * Copyright 2022 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+syntax = "proto3";
+
+package mobileharness.infra.ats.console.result;
+
+option java_package = "com.google.devtools.mobileharness.infra.ats.console.result.proto";
+option java_multiple_files = true;
+option java_outer_classname = "IncrementalSessionMetadataProto";
+
+// Persisted Console session metadata for incremental xTS result reporting.
+message IncrementalSessionMetadata {
+  // An expanded non-Tradefed (e.g., Mobly) module scheduled in the session.
+  message PlannedModule {
+    optional string abi = 1;
+    string name = 2;
+  }
+
+  // Original user console CLI args (never raw Tradefed internal flags).
+  string command_line_args = 1;
+
+  // Original non-"retry" test plan (e.g., "cts").
+  string test_plan = 2;
+
+  // Scheduled Tradefed job store names (e.g., "STATIC_XTS", "MCTS").
+  repeated string expected_tf_job_names = 3;
+
+  // Scheduled non-Tradefed modules (excluding precondition jobs).
+  repeated PlannedModule expected_non_tf_modules = 4;
+
+  // Whether this session or any ancestor in its retry lineage had TF modules.
+  bool has_tf_module = 5;
+
+  // Whether this session or any ancestor in its retry lineage had non-TF
+  // modules.
+  bool has_non_tf_module = 6;
+
+  // SubPlan Tradefed include filters snapshot (from --subplan or SVR subplan).
+  repeated string subplan_tf_include_filters = 7;
+
+  // SubPlan Tradefed exclude filters snapshot (from --subplan or SVR subplan).
+  repeated string subplan_tf_exclude_filters = 8;
+
+  // SubPlan non-Tradefed include filters snapshot.
+  repeated string subplan_non_tf_include_filters = 9;
+
+  // SubPlan non-Tradefed exclude filters snapshot.
+  repeated string subplan_non_tf_exclude_filters = 10;
+}
