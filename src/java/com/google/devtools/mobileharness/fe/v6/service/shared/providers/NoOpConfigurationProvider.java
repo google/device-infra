@@ -22,6 +22,7 @@ import static com.google.common.util.concurrent.Futures.immediateFuture;
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import java.util.List;
@@ -49,6 +50,11 @@ public class NoOpConfigurationProvider implements ConfigurationProvider {
   }
 
   @Override
+  public ListenableFuture<ConfigResult<GlobalConfig>> getGlobalConfig(UniverseScope universe) {
+    return immediateFuture(ConfigResult.unavailable());
+  }
+
+  @Override
   public ListenableFuture<Void> updateDeviceConfig(
       String deviceId, DeviceConfig deviceConfig, UniverseScope universe) {
     return immediateFailedFuture(
@@ -65,6 +71,19 @@ public class NoOpConfigurationProvider implements ConfigurationProvider {
   @Override
   public ListenableFuture<Void> updateLabConfig(
       String hostName, LabConfig labConfig, UniverseScope universe) {
+    return immediateFailedFuture(
+        new UnsupportedOperationException("NoOpConfigurationProvider does not support updates"));
+  }
+
+  @Override
+  public ListenableFuture<Void> updateGlobalConfig(
+      GlobalConfig globalConfig, UniverseScope universe) {
+    return immediateFailedFuture(
+        new UnsupportedOperationException("NoOpConfigurationProvider does not support updates"));
+  }
+
+  @Override
+  public ListenableFuture<Void> deleteGlobalConfig(UniverseScope universe) {
     return immediateFailedFuture(
         new UnsupportedOperationException("NoOpConfigurationProvider does not support updates"));
   }

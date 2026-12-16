@@ -19,6 +19,8 @@ package com.google.devtools.mobileharness.fe.v6.service.config;
 import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 
 import com.google.common.util.concurrent.ListenableFuture;
+import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsDeviceConfigTemplateHandler;
+import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsDeviceDimensionConfigHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchGetConfigurableDimensionKeysHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchGetDeviceDimensionConfigsHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchGetDeviceWifiConfigsHandler;
@@ -36,16 +38,23 @@ import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetWifiSu
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.UnlockHostPropertiesHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.UpdateDeviceConfigHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.UpdateHostConfigHandler;
+import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ApplyDeviceConfigTemplateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ApplyDeviceConfigTemplateResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceWifiConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceWifiConfigsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetHostWifiConfigsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetHostWifiConfigsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceDimensionConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceDimensionConfigsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceWifiConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceWifiConfigsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateHostWifiConfigsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateHostWifiConfigsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceConfigPermissionRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckDeviceConfigPermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionRequest;
@@ -58,22 +67,39 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigura
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigTemplateDriftRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigTemplateDriftResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigTemplateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigTemplateResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceDimensionConfigRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceDimensionConfigResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostConfigResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostDefaultDeviceConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostDefaultDeviceConfigResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostWifiConfigRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostWifiConfigResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetRecommendedWifiRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetRecommendedWifiResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetWifiSuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetWifiSuggestionsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchHostWifiConfigUpdateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchHostWifiConfigUpdateResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UnlockHostPropertiesRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UnlockHostPropertiesResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateDeviceConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateDeviceConfigResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateDeviceConfigTemplateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateDeviceConfigTemplateResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateDeviceDimensionConfigRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateDeviceDimensionConfigResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostConfigResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostWifiConfigRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostWifiConfigResponse;
+import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseFactory;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import java.util.Optional;
@@ -101,6 +127,9 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
   private final GetWifiSuggestionsHandler getWifiSuggestionsHandler;
   private final BatchGetDeviceWifiConfigsHandler batchGetDeviceWifiConfigsHandler;
   private final BatchUpdateDeviceWifiConfigsHandler batchUpdateDeviceWifiConfigsHandler;
+  private final AtsDeviceConfigTemplateHandler atsDeviceConfigTemplateHandler;
+  private final AtsDeviceDimensionConfigHandler atsDeviceDimensionConfigHandler;
+  private final Environment environment;
   private final UniverseFactory universeFactory;
 
   @Inject
@@ -122,6 +151,9 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
       GetWifiSuggestionsHandler getWifiSuggestionsHandler,
       BatchGetDeviceWifiConfigsHandler batchGetDeviceWifiConfigsHandler,
       BatchUpdateDeviceWifiConfigsHandler batchUpdateDeviceWifiConfigsHandler,
+      AtsDeviceConfigTemplateHandler atsDeviceConfigTemplateHandler,
+      AtsDeviceDimensionConfigHandler atsDeviceDimensionConfigHandler,
+      Environment environment,
       UniverseFactory universeFactory) {
     this.getDeviceConfigHandler = getDeviceConfigHandler;
     this.checkDeviceConfigPermissionHandler = checkDeviceConfigPermissionHandler;
@@ -140,6 +172,9 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
     this.getWifiSuggestionsHandler = getWifiSuggestionsHandler;
     this.batchGetDeviceWifiConfigsHandler = batchGetDeviceWifiConfigsHandler;
     this.batchUpdateDeviceWifiConfigsHandler = batchUpdateDeviceWifiConfigsHandler;
+    this.atsDeviceConfigTemplateHandler = atsDeviceConfigTemplateHandler;
+    this.atsDeviceDimensionConfigHandler = atsDeviceDimensionConfigHandler;
+    this.environment = environment;
     this.universeFactory = universeFactory;
   }
 
@@ -311,5 +346,101 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
   public ListenableFuture<BatchUpdateDeviceWifiConfigsResponse> batchUpdateDeviceWifiConfigs(
       BatchUpdateDeviceWifiConfigsRequest request, Optional<String> username) {
     return batchUpdateDeviceWifiConfigsHandler.batchUpdateDeviceWifiConfigs(request, username);
+  }
+
+  @Override
+  public ListenableFuture<GetDeviceConfigTemplateResponse> getDeviceConfigTemplate(
+      GetDeviceConfigTemplateRequest request) {
+    if (!environment.isAts()) {
+      return atsOnly("GetDeviceConfigTemplate");
+    }
+    return atsDeviceConfigTemplateHandler.getDeviceConfigTemplate(request);
+  }
+
+  @Override
+  public ListenableFuture<UpdateDeviceConfigTemplateResponse> updateDeviceConfigTemplate(
+      UpdateDeviceConfigTemplateRequest request) {
+    if (!environment.isAts()) {
+      return atsOnly("UpdateDeviceConfigTemplate");
+    }
+    return atsDeviceConfigTemplateHandler.updateDeviceConfigTemplate(request);
+  }
+
+  @Override
+  public ListenableFuture<GetDeviceConfigTemplateDriftResponse> getDeviceConfigTemplateDrift(
+      GetDeviceConfigTemplateDriftRequest request) {
+    if (!environment.isAts()) {
+      return atsOnly("GetDeviceConfigTemplateDrift");
+    }
+    return atsDeviceConfigTemplateHandler.getDeviceConfigTemplateDrift(request);
+  }
+
+  @Override
+  public ListenableFuture<ApplyDeviceConfigTemplateResponse> applyDeviceConfigTemplate(
+      ApplyDeviceConfigTemplateRequest request) {
+    if (!environment.isAts()) {
+      return atsOnly("ApplyDeviceConfigTemplate");
+    }
+    return atsDeviceConfigTemplateHandler.applyDeviceConfigTemplate(request);
+  }
+
+  @Override
+  public ListenableFuture<GetDeviceDimensionConfigResponse> getDeviceDimensionConfig(
+      GetDeviceDimensionConfigRequest request) {
+    if (!environment.isAts()) {
+      return atsOnly("GetDeviceDimensionConfig");
+    }
+    return atsDeviceDimensionConfigHandler.getDeviceDimensionConfig(request);
+  }
+
+  @Override
+  public ListenableFuture<UpdateDeviceDimensionConfigResponse> updateDeviceDimensionConfig(
+      UpdateDeviceDimensionConfigRequest request) {
+    if (!environment.isAts()) {
+      return atsOnly("UpdateDeviceDimensionConfig");
+    }
+    return atsDeviceDimensionConfigHandler.updateDeviceDimensionConfig(request);
+  }
+
+  @Override
+  public ListenableFuture<GetHostWifiConfigResponse> getHostWifiConfig(
+      GetHostWifiConfigRequest request) {
+    return immediateFailedFuture(
+        FeServiceException.unimplemented("GetHostWifiConfig is not yet implemented."));
+  }
+
+  @Override
+  public ListenableFuture<BatchGetHostWifiConfigsResponse> batchGetHostWifiConfigs(
+      BatchGetHostWifiConfigsRequest request) {
+    return immediateFailedFuture(
+        FeServiceException.unimplemented("BatchGetHostWifiConfigs is not yet implemented."));
+  }
+
+  @Override
+  public ListenableFuture<PreviewBatchHostWifiConfigUpdateResponse>
+      previewBatchHostWifiConfigUpdate(PreviewBatchHostWifiConfigUpdateRequest request) {
+    return immediateFailedFuture(
+        FeServiceException.unimplemented(
+            "PreviewBatchHostWifiConfigUpdate is not yet implemented."));
+  }
+
+  @Override
+  public ListenableFuture<UpdateHostWifiConfigResponse> updateHostWifiConfig(
+      UpdateHostWifiConfigRequest request) {
+    return immediateFailedFuture(
+        FeServiceException.unimplemented("UpdateHostWifiConfig is not yet implemented."));
+  }
+
+  @Override
+  public ListenableFuture<BatchUpdateHostWifiConfigsResponse> batchUpdateHostWifiConfigs(
+      BatchUpdateHostWifiConfigsRequest request) {
+    return immediateFailedFuture(
+        FeServiceException.unimplemented("BatchUpdateHostWifiConfigs is not yet implemented."));
+  }
+
+  /** Fails an RPC that only the ATS deployment serves. */
+  private static <T> ListenableFuture<T> atsOnly(String rpcName) {
+    return immediateFailedFuture(
+        FeServiceException.unimplemented(rpcName + " is only supported in ATS."));
   }
 }
