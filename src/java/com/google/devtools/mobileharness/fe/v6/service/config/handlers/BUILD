@@ -304,6 +304,46 @@ java_library(
 )
 
 java_library(
+    name = "get_batch_config_dimension_state_handler",
+    srcs = ["GetBatchConfigDimensionStateHandler.java"],
+    deps = [
+        ":batch_device_config_helper",
+        ":get_dimension_value_suggestions_handler",
+        "//src/devtools/mobileharness/api/query/proto:lab_query_java_proto",
+        "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
+        "//src/devtools/mobileharness/shared/labinfo/proto:lab_info_service_java_proto",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:batch_device_config_policy",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:batch_device_config_util",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:config_service_capability",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/errors",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/shared/providers:configuration_provider",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/shared/providers:lab_info_provider",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/util",
+        "//src/java/com/google/devtools/mobileharness/shared/util/logging:google_logger",
+        "@maven//:com_google_guava_guava",
+        "@maven//:javax_inject_jsr330_api",
+    ],
+)
+
+java_library(
+    name = "preview_batch_device_dimension_config_update_handler",
+    srcs = ["PreviewBatchDeviceDimensionConfigUpdateHandler.java"],
+    deps = [
+        ":batch_device_config_helper",
+        ":batch_update_device_dimension_configs_handler",
+        "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:batch_device_config_policy",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:batch_device_config_util",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:config_service_capability",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/errors",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/util",
+        "//src/java/com/google/devtools/mobileharness/shared/util/logging:google_logger",
+        "@maven//:com_google_guava_guava",
+        "@maven//:javax_inject_jsr330_api",
+    ],
+)
+
+java_library(
     name = "get_wifi_suggestions_handler",
     srcs = ["GetWifiSuggestionsHandler.java"],
     deps = [
