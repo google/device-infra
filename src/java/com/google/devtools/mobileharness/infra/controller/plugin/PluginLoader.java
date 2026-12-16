@@ -63,8 +63,9 @@ public class PluginLoader {
   /**
    * Operates exactly as a {@link URLClassLoader}, with the exception that any classes with names
    * matching the optional {@link #forceLoadFromJarClassPattern} will not be loaded from the parent
-   * {@link ClassLoader}, and neither will the files that name the {@link ServiceLoader} providers
-   * of such a class.
+   * {@link ClassLoader} (except host-pinned shared infrastructure singletons, which remain
+   * parent-first when available), and neither will the files that name the {@link ServiceLoader}
+   * providers of such a class.
    *
    * <p>This gives plugin authors a mechanism to force the system to load certain classes from their
    * plugin library, rather than from Mobile Harness, in situations where an unintended mixing of
