@@ -55,16 +55,19 @@ message TextSegment {
 // ranking — the values are parallel categories, not ordered levels.
 //
 // The frontend maps each indicator to a visual treatment:
-//   OK      → green  (healthy/success: IDLE, PASS)
-//   ACTIVE  → blue   (in-progress: RUNNING, BUSY)
-//   ERROR   → red    (failure: FAILED, MISSING, ERROR)
+//   OK      → green  (healthy/success: PASS, In Service (Idle))
+//   ACTIVE  → blue   (in-progress: RUNNING, In Service (Busy))
+//   ERROR   → red    (failure: FAILED, ERROR, Needs Manual Repair)
 //   NEUTRAL → gray   (no judgment: NEW, PREPPING, SUSPENDED)
+//   WARNING → yellow (needs attention, no failure: In Transition,
+//                     In Auto Recovery, Quarantined)
 enum Indicator {
   INDICATOR_UNSPECIFIED = 0;
   INDICATOR_OK = 1;
   INDICATOR_ACTIVE = 2;
   INDICATOR_ERROR = 3;
   INDICATOR_NEUTRAL = 4;
+  INDICATOR_WARNING = 5;
 }
 
 // A column header in a search results table.
@@ -99,7 +102,7 @@ message Row {
 
 // A typed, self-describing table cell.
 //
-// The backend decides which cell type to use for each column (e.g. the Status
+// The backend decides which cell type to use for each column (e.g. the Result
 // column uses StatusCell, the Test ID column uses LinkCell). The frontend
 // renders generically: switch(cell.kind) → Text/Link/Status/Chips/MultiLink/
 // Utilization. No column-specific rendering logic in the frontend.
@@ -148,11 +151,14 @@ message LinkCell {
   NavTarget target = 2;
 }
 
-// A status/result cell with a semantic indicator.
+// A text cell with a semantic indicator, rendered as a colored dot before the
+// text.
 //
-// The backend determines both the display text (e.g. "RUNNING", "PASS") and
-// its semantic indicator (ACTIVE, OK). The frontend maps the indicator to a
-// color/icon — it never hardcodes "RUNNING = blue" or "PASS = green".
+// Used for any column whose value carries a semantic color, such as a test
+// status or result, a host's connectivity, or a device's health. The backend
+// determines both the display text (e.g. "RUNNING", "PASS") and its semantic
+// indicator (ACTIVE, OK). The frontend maps the indicator to a color/icon — it
+// never hardcodes "RUNNING = blue" or "PASS = green".
 message StatusCell {
   // Display text (e.g. "Running", "Pass", "Failed").
   string text = 1;

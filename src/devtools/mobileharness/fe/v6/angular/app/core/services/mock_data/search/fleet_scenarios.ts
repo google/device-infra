@@ -67,7 +67,8 @@ export function generateMockDeviceRows(): Row[] {
             target: {host: {hostName}},
           },
         },
-        {status: {text: statusText, indicator: getStatusIndicator(statusText)}},
+        // Device status is plain text, as the backend sends it (no dot).
+        {text: {value: statusText}},
         {text: {value: type}},
         {text: {value: owner}},
         {text: {value: model}},

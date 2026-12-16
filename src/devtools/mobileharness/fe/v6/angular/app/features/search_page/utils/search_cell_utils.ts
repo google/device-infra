@@ -64,6 +64,7 @@ const INDICATOR_CLASS_MAP: Record<string, string> = {
   [Indicator.INDICATOR_ACTIVE]: 'status-active',
   [Indicator.INDICATOR_ERROR]: 'status-error',
   [Indicator.INDICATOR_NEUTRAL]: 'status-neutral',
+  [Indicator.INDICATOR_WARNING]: 'status-warning',
 };
 
 /** Computes the CSS status class name directly from protobuf Indicator. */
