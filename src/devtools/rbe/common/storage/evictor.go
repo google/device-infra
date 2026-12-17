@@ -59,7 +59,7 @@ func DefaultEvictorConfig() EvictorConfig {
 		TargetFreeSpace:         "25%",
 		ReservedSpaceGB:         100,
 		CheckInterval:           1 * time.Minute,
-		SampleBuckets:           16,
+		SampleBuckets:           64,
 		BatchSize:               500,
 		BatchDelay:              1 * time.Millisecond,
 		LazyTouchInterval:       4 * time.Hour,
@@ -359,7 +359,7 @@ func NewEvictor(rootDir string, cfg EvictorConfig, statfs StatfsFunc) (*Evictor,
 		cfg.CheckInterval = 1 * time.Minute
 	}
 	if cfg.SampleBuckets <= 0 {
-		cfg.SampleBuckets = 16
+		cfg.SampleBuckets = 64
 	} else if cfg.SampleBuckets < minSampleBuckets {
 		cfg.SampleBuckets = minSampleBuckets
 	} else if cfg.SampleBuckets > maxSampleBuckets {
@@ -726,7 +726,7 @@ func (e *Evictor) UpdateConfig(newCfg EvictorConfig) error {
 		newCfg.CheckInterval = 1 * time.Minute
 	}
 	if newCfg.SampleBuckets <= 0 {
-		newCfg.SampleBuckets = 16
+		newCfg.SampleBuckets = 64
 	} else if newCfg.SampleBuckets < minSampleBuckets {
 		newCfg.SampleBuckets = minSampleBuckets
 	} else if newCfg.SampleBuckets > maxSampleBuckets {

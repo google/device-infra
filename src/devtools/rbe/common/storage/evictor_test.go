@@ -886,7 +886,7 @@ func TestNewEvictor_Sanitization(t *testing.T) {
 		t.Errorf("BatchDelay = %v, want clamped 500us", evLow.config.BatchDelay)
 	}
 
-	// 3. Test zero / negative fallback to standard defaults (16 buckets, 500 size, 1ms delay)
+	// 3. Test zero / negative fallback to standard defaults (64 buckets, 500 size, 1ms delay)
 	cfgZero := EvictorConfig{
 		MinFreeSpace:    "15%",
 		TargetFreeSpace: "25%",
@@ -898,8 +898,8 @@ func TestNewEvictor_Sanitization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEvictor failed: %v", err)
 	}
-	if evZero.config.SampleBuckets != 16 {
-		t.Errorf("SampleBuckets = %d, want default 16", evZero.config.SampleBuckets)
+	if evZero.config.SampleBuckets != 64 {
+		t.Errorf("SampleBuckets = %d, want default 64", evZero.config.SampleBuckets)
 	}
 	if evZero.config.BatchSize != 500 {
 		t.Errorf("BatchSize = %d, want default 500", evZero.config.BatchSize)
@@ -1143,8 +1143,8 @@ func TestEvictor_UpdateConfig(t *testing.T) {
 	if defaulted.CheckInterval != 1*time.Minute {
 		t.Errorf("CheckInterval = %v, want defaulted 1m", defaulted.CheckInterval)
 	}
-	if defaulted.SampleBuckets != 16 {
-		t.Errorf("SampleBuckets = %d, want defaulted 16", defaulted.SampleBuckets)
+	if defaulted.SampleBuckets != 64 {
+		t.Errorf("SampleBuckets = %d, want defaulted 64", defaulted.SampleBuckets)
 	}
 	if defaulted.BatchSize != 500 {
 		t.Errorf("BatchSize = %d, want defaulted 500", defaulted.BatchSize)
