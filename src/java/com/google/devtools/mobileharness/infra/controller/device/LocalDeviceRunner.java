@@ -50,6 +50,7 @@ import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.devtools.mobileharness.shared.util.logging.MobileHarnessLogTag;
 import com.google.devtools.mobileharness.shared.util.message.StrPairUtil;
 import com.google.devtools.mobileharness.shared.util.time.Sleeper;
+import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.wireless.qa.mobileharness.shared.api.annotation.RetainDeviceInfoAnnotation;
 import com.google.wireless.qa.mobileharness.shared.api.device.Device;
 import com.google.wireless.qa.mobileharness.shared.api.device.DeviceFactory;
@@ -213,6 +214,7 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
   LocalDeviceRunner(
       DeviceId deviceId,
       Device device,
+      EventBus globalInternalBus,
       DeviceStat stat,
       ApiConfig apiConfig,
       Clock clock,
@@ -232,7 +234,7 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
     initialized = true;
     extendExpireTime();
 
-    globalInternalBus = new EventBus();
+    this.globalInternalBus = globalInternalBus;
     this.deviceRebootUtil = new DeviceRebootUtil();
     this.externalDeviceManager = externalDeviceManager;
     this.containerDeviceCache = containerDeviceCache;
@@ -321,10 +323,11 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
             // devices allocated for remote use from cleaning up or interfering with the remote
             // usage.
             if (!isAllocated()) {
+              boolean deviceChanged = updateExtraDimensions();
               // Core step 1 of the loop: the periodical device check. It runs Device.checkDevice()
               // once check_device_interval has passed since the last check, and returns immediately
               // otherwise.
-              boolean deviceChanged = checkDevice();
+              deviceChanged |= checkDevice();
 
               if (deviceChanged) {
                 postDeviceChangeEvent("changed detected");
@@ -890,7 +893,6 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
     try {
       logger.atInfo().log("Start periodical check");
       lastCheckDeviceTime = clock.instant();
-      updateExtraDimensions();
       return device.checkDevice();
     } catch (MobileHarnessException | RuntimeException | Error e) {
       if (Flags.ignoreCheckDeviceFailure.getNonNull()) {
@@ -912,20 +914,24 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
   /**
    * Updates device extra dimensions.
    *
-   * <p>If values exists, upsert the dimension with the new value; If the value is empty, the
-   * dimension will be removed.
+   * <p>If a value exists, upserts the dimension with the new value; if empty, removes it.
+   *
+   * @return whether any dimension changed
    */
-  private void updateExtraDimensions() {
+  @CanIgnoreReturnValue
+  private boolean updateExtraDimensions() {
+    boolean changed = false;
     Map<Dimension.Name, Optional<String>> extraDimensions =
         externalDeviceManager.getExtraDimensions(device.getDeviceId());
     for (Map.Entry<Dimension.Name, Optional<String>> entry : extraDimensions.entrySet()) {
       if (entry.getValue().isPresent()) {
-        device.updateDimension(entry.getKey(), entry.getValue().get());
+        changed |= device.updateDimension(entry.getKey(), entry.getValue().get());
       } else {
         // removes the dimension.
-        device.updateDimension(entry.getKey());
+        changed |= device.updateDimension(entry.getKey());
       }
     }
+    return changed;
   }
 
   private boolean isAllocated() {
