@@ -69,6 +69,7 @@ public class DefaultRetryStrategy implements RetryStrategy {
             jobInfo.type().getDriver(),
             jobInfo.jobUser().getRunAs(),
             /* flakyTestAttempts= */ -1,
+            /* infraErrorAttempts= */ -1,
             /* flakyTestParallelRetry= */ false,
             retryOnTimeout,
             containerModePreference);

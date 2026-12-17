@@ -20,13 +20,22 @@ package com.google.devtools.mobileharness.infra.client.api.controller.job.retry.
 public final class FlakyTestRetryConstants {
 
   public static final String PARAM_FLAKY_TEST_ATTEMPTS = "flaky_test_attempts";
+
+  /**
+   * Job parameter setting the max attempts per flaky attempt index for {@code ERROR}, {@code
+   * TIMEOUT}, and {@code UNKNOWN} results (regardless of {@code ErrorType}). Applies only when
+   * {@link #PARAM_FLAKY_TEST_ATTEMPTS} is positive (ignored by {@code DefaultRetryStrategy});
+   * absent, non-positive, or invalid values default to {@link #DEFAULT_INFRA_ERROR_ATTEMPTS}.
+   */
+  public static final String PARAM_INFRA_ERROR_ATTEMPTS = "infra_error_attempts";
+
   public static final String PARAM_FLAKY_TEST_PARALLEL_RETRY = "flaky_test_parallel_retry";
 
   public static final String TEST_PROP_FLAKY_ATTEMPT_INDEX = "flaky_attempt_index";
   public static final String TEST_PROP_ERROR_ATTEMPT_INDEX = "error_attempt_index";
   public static final String TEST_PROP_FLAKY_TEST_PARALLEL_RETRY = "flaky_test_parallel_retry";
 
-  public static final int MAX_ERROR_ATTEMPTS = 2;
+  public static final int DEFAULT_INFRA_ERROR_ATTEMPTS = 2;
 
   private FlakyTestRetryConstants() {}
 }

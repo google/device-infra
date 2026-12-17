@@ -62,6 +62,8 @@ public class FlakyTestRetryStrategy implements RetryStrategy {
       return ImmutableList.of();
     }
 
+    int maxErrorAttempts =
+        jobInfo.params().getInt(FlakyTestRetryConstants.PARAM_INFRA_ERROR_ATTEMPTS, -1);
     boolean isParallelRetry =
         jobInfo.params().getBool(FlakyTestRetryConstants.PARAM_FLAKY_TEST_PARALLEL_RETRY, false);
 
@@ -98,6 +100,7 @@ public class FlakyTestRetryStrategy implements RetryStrategy {
     FlakyDecision decision =
         RetryEvaluator.decideFlakyRetry(
             flakyTestAttempts,
+            maxErrorAttempts,
             isParallelRetry,
             snapshot,
             currentFlakyAttemptIndex,
