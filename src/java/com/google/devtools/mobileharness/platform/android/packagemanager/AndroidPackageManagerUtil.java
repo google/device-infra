@@ -1063,7 +1063,8 @@ public class AndroidPackageManagerUtil {
 
   /**
    * Installs the given package to a specific device. If the installation fails (both installation
-   * on internal storage and external storage), will try to uninstall and reinstall again.
+   * on internal storage and external storage), will try to uninstall and reinstall again, unless an
+   * installation command timed out.
    *
    * <p>Uses {@code install} for single APK and {@code install-multiple} for multiple split APKs or
    * dex metadata files.
@@ -1090,6 +1091,7 @@ public class AndroidPackageManagerUtil {
     String serial = utilArgs.serial();
     String output;
     String outputByExternal = null;
+    MobileHarnessException timeoutException = null;
 
     disablePackageVerifier(serial, utilArgs.sdkVersion().orElse(0)); // for b/27476500
 
@@ -1103,6 +1105,9 @@ public class AndroidPackageManagerUtil {
       return;
     } catch (MobileHarnessException e) {
       output = e.getMessage();
+      if (PackageManagerErrors.isCommandTimeout(e)) {
+        timeoutException = e;
+      }
       logger.atWarning().log(
           "Failed to install package %s to device %s on [Internal Storage]:%n%s%n",
           packageName, serial, output);
@@ -1136,6 +1141,9 @@ public class AndroidPackageManagerUtil {
         }
       } catch (MobileHarnessException ee) {
         outputByExternal = ee.getMessage();
+        if (PackageManagerErrors.isCommandTimeout(ee)) {
+          timeoutException = ee;
+        }
         logger.atWarning().withCause(ee).log(
             "Failed to install package %s to device %s on [External Storage]:%n%s%n",
             packageName, serial, cutInstallOutput(outputByExternal));
@@ -1143,6 +1151,25 @@ public class AndroidPackageManagerUtil {
     }
 
     PackageManagerErrors.throwIfUnrecoverableUserError(output, packageName);
+    if (outputByExternal != null) {
+      PackageManagerErrors.throwIfUnrecoverableUserError(outputByExternal, packageName);
+    }
+
+    if (timeoutException != null) {
+      // External storage fallback above is preserved since it can still recover after an internal
+      // timeout, but uninstalling after a timeout is skipped; see
+      // PackageManagerErrors.isCommandTimeout().
+      String failureSummary =
+          outputByExternal == null
+              ? String.format("Failed to install package %s:%n%s", packageName, output)
+              : String.format(
+                  "Failed to install on internal storage %s:%n%s%n"
+                      + "Also failed to install on external storage %s:%n%s",
+                  packageName, output, packageName, outputByExternal);
+      throwInstallationError(
+          failureSummary + "\nSkipping uninstall and retry because installation timed out.",
+          timeoutException);
+    }
 
     logger.atWarning().log(
         "Failed to install package %s to device %s:%n%s", packageName, serial, output);
@@ -1156,6 +1183,11 @@ public class AndroidPackageManagerUtil {
                   + "Also failed to install on external storage %s:%n%s%n"
                   + "Try to uninstall package %s but failed too:%n%s%n",
               packageName, output, packageName, outputByExternal, packageName, e.getMessage());
+
+      if (PackageManagerErrors.isCommandTimeout(e)) {
+        throwInstallationError(
+            errorMessage + "Skipping install retry because uninstallation timed out.", e);
+      }
 
       if (output.contains(OUTPUT_INSTALL_FAILED_UPDATE_INCOMPATIBLE)) {
         throw new MobileHarnessException(
@@ -1219,7 +1251,7 @@ public class AndroidPackageManagerUtil {
           installPackageNoRetry(
               utilArgs, installCmdArgs, isRemoteInstall, artifactPaths, installTimeout);
     } catch (MobileHarnessException e) {
-      PackageManagerErrors.throwIfPostRetryUserError(output, packageName);
+      PackageManagerErrors.throwIfPostRetryUserError(e.getMessage(), packageName, e);
       throwInstallationError("Fail to install " + packageName + " twice: " + e.getMessage(), e);
     }
 

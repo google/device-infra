@@ -342,6 +342,20 @@ public class ApkInstaller {
         PackageManagerErrors.throwInstallationError(
             String.format("Failed to install package %s", packageName), e);
       }
+      if (PackageManagerErrors.isCommandTimeout(e)) {
+        SharedLogUtil.logMsg(
+            logger,
+            Level.WARNING,
+            log,
+            /* cause= */ null,
+            "Failed to install package %s due to timeout; skipping uninstall and retry.",
+            packageName);
+        PackageManagerErrors.throwInstallationError(
+            String.format(
+                "Failed to install package %s due to timeout; skipping uninstall and retry",
+                packageName),
+            e);
+      }
       SharedLogUtil.logMsg(
           logger,
           Level.WARNING,
@@ -357,6 +371,18 @@ public class ApkInstaller {
       // makes sure that the package is not installed on the device and a retry can succeed.
       androidPackageManagerUtil.uninstallApk(device.getDeviceId(), packageName);
     } catch (MobileHarnessException e) {
+      if (PackageManagerErrors.isCommandTimeout(e)) {
+        SharedLogUtil.logMsg(
+            logger,
+            Level.WARNING,
+            log,
+            /* cause= */ null,
+            "Timed out uninstalling package %s; skipping install retry.",
+            packageName);
+        PackageManagerErrors.throwInstallationError(
+            String.format("Timed out uninstalling package %s; skipping install retry", packageName),
+            e);
+      }
       SharedLogUtil.logMsg(logger, Level.WARNING, log, e, "Ignoring failure to uninstall package.");
     }
 
@@ -1012,6 +1038,18 @@ public class ApkInstaller {
       androidPackageManagerUtil.installPackage(
           utilArgs, installCmdArgs, packageName, artifactPaths, false, installTimeout);
     } catch (MobileHarnessException e) {
+      if (PackageManagerErrors.isCommandTimeout(e)) {
+        SharedLogUtil.logMsg(
+            logger,
+            Level.WARNING,
+            log,
+            /* cause= */ null,
+            "First attempt to install package %s on device %s timed out; skipping uninstall and"
+                + " retry.",
+            packageName,
+            serial);
+        throw e;
+      }
       installThrowsException = true;
       installExceptionMsg = e.getMessage();
       SharedLogUtil.logMsg(
@@ -1032,6 +1070,22 @@ public class ApkInstaller {
       try {
         androidPackageManagerUtil.uninstallApk(serial, packageName);
       } catch (MobileHarnessException e) {
+        if (PackageManagerErrors.isCommandTimeout(e)) {
+          SharedLogUtil.logMsg(
+              logger,
+              Level.WARNING,
+              log,
+              /* cause= */ null,
+              "Timed out uninstalling package %s on device %s; skipping install retry.",
+              packageName,
+              serial);
+          PackageManagerErrors.throwInstallationError(
+              String.format(
+                  "Timed out uninstalling package %s on device %s; skipping install retry.%n"
+                      + "Prior installation error:%n%s",
+                  packageName, serial, installExceptionMsg),
+              e);
+        }
         SharedLogUtil.logMsg(
             logger,
             Level.WARNING,
