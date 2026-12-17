@@ -20,8 +20,6 @@ import static com.google.common.util.concurrent.Futures.immediateFuture;
 
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.fe.v6.service.grpc.FeGrpcInvoker;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceWifiConfigsRequest;
@@ -39,8 +37,6 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConf
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsResponse;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsRequest;
@@ -217,37 +213,6 @@ public final class ConfigServiceGrpcImpl extends ConfigServiceGrpc.ConfigService
         executor,
         ConfigServiceGrpc.getServiceDescriptor(),
         ConfigServiceGrpc.getGetBatchConfigDimensionKeySuggestionsMethod());
-  }
-
-  @Override
-  // Retained for zero-downtime migration until Angular switches to GetBatchConfigOptions.
-  @SuppressWarnings("deprecation")
-  public void getConfigurableDimensions(
-      GetConfigurableDimensionsRequest request,
-      StreamObserver<GetConfigurableDimensionsResponse> responseObserver) {
-    FeGrpcInvoker.invokeAsync(
-        request,
-        responseObserver,
-        logic::getConfigurableDimensions,
-        executor,
-        ConfigServiceGrpc.getServiceDescriptor(),
-        ConfigServiceGrpc.getGetConfigurableDimensionsMethod());
-  }
-
-  @Override
-  // Retained for zero-downtime migration until Angular switches to
-  // GetBatchConfigDimensionKeySuggestions.
-  @SuppressWarnings("deprecation")
-  public void batchGetConfigurableDimensionKeys(
-      BatchGetConfigurableDimensionKeysRequest request,
-      StreamObserver<BatchGetConfigurableDimensionKeysResponse> responseObserver) {
-    FeGrpcInvoker.invokeAsync(
-        request,
-        responseObserver,
-        logic::batchGetConfigurableDimensionKeys,
-        executor,
-        ConfigServiceGrpc.getServiceDescriptor(),
-        ConfigServiceGrpc.getBatchGetConfigurableDimensionKeysMethod());
   }
 
   @Override

@@ -51,8 +51,6 @@ import com.google.devtools.mobileharness.fe.v6.service.config.util.FakeBatchDevi
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.admin.WifiCredentialEntry;
 import com.google.devtools.mobileharness.fe.v6.service.proto.admin.WifiCredentialStore;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysResponse.CandidateDimensionKey;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsResponse.DeviceDimensionConfigEntry;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceWifiConfigsRequest;
@@ -72,7 +70,6 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionLis
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsResponse.DimensionKeySuggestion;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsResponse.CandidateDimensionValue;
@@ -318,30 +315,6 @@ public final class ConfigServiceLogicImplTest {
 
     assertThat(
             configServiceLogicImpl
-                .getConfigurableDimensions(GetConfigurableDimensionsRequest.getDefaultInstance())
-                .get()
-                .getDimensions(0)
-                .getDimensionName())
-        .isEqualTo("pool");
-
-    assertThat(
-            configServiceLogicImpl
-                .batchGetConfigurableDimensionKeys(
-                    BatchGetConfigurableDimensionKeysRequest.newBuilder()
-                        .addDevices(DEV1_TARGET)
-                        .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
-                        .build())
-                .get()
-                .getCandidateKeys(0))
-        .isEqualTo(
-            CandidateDimensionKey.newBuilder()
-                .setDimensionName("team")
-                .setSelectedDeviceCount(1)
-                .setFleetDeviceCount(1)
-                .build());
-
-    assertThat(
-            configServiceLogicImpl
                 .getDimensionValueSuggestions(
                     GetDimensionValueSuggestionsRequest.newBuilder()
                         .setDimensionName("pool")
@@ -450,12 +423,6 @@ public final class ConfigServiceLogicImplTest {
         .isFalse();
     assertThat(
             configServiceLogicImpl
-                .getConfigurableDimensions(GetConfigurableDimensionsRequest.getDefaultInstance())
-                .get()
-                .getEnabled())
-        .isFalse();
-    assertThat(
-            configServiceLogicImpl
                 .getWifiSuggestions(GetWifiSuggestionsRequest.getDefaultInstance())
                 .get()
                 .getCandidateWifisList())
@@ -466,13 +433,6 @@ public final class ConfigServiceLogicImplTest {
             configServiceLogicImpl
                 .getBatchConfigDimensionKeySuggestions(
                     GetBatchConfigDimensionKeySuggestionsRequest.getDefaultInstance())
-                .get());
-    assertFeStatusCode(
-        Status.Code.FAILED_PRECONDITION,
-        () ->
-            configServiceLogicImpl
-                .batchGetConfigurableDimensionKeys(
-                    BatchGetConfigurableDimensionKeysRequest.getDefaultInstance())
                 .get());
     assertFeStatusCode(
         Status.Code.FAILED_PRECONDITION,

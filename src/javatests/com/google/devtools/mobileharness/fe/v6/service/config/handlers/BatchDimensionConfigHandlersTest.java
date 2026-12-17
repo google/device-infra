@@ -53,8 +53,6 @@ import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigPusherH
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.FakeBatchDeviceConfigPolicy;
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceDimensionConfigsRequest;
@@ -69,8 +67,6 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConf
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsResponse.DimensionKeySuggestion;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsResponse;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfigSection;
@@ -141,9 +137,10 @@ public final class BatchDimensionConfigHandlersTest {
   private final FakeBatchDeviceConfigPolicy switchablePolicy = new FakeBatchDeviceConfigPolicy();
   @Bind private final BatchDeviceConfigPolicy policy = switchablePolicy;
 
-  @Inject private GetConfigurableDimensionsHandler getConfigurableDimensionsHandler;
+  @Inject private GetBatchConfigOptionsHandler getBatchConfigOptionsHandler;
 
-  @Inject private BatchGetConfigurableDimensionKeysHandler batchGetConfigurableDimensionKeysHandler;
+  @Inject
+  private GetBatchConfigDimensionKeySuggestionsHandler getBatchConfigDimensionKeySuggestionsHandler;
 
   @Inject private GetDimensionValueSuggestionsHandler getDimensionValueSuggestionsHandler;
   @Inject private BatchGetDeviceDimensionConfigsHandler batchGetDeviceDimensionConfigsHandler;
@@ -179,7 +176,7 @@ public final class BatchDimensionConfigHandlersTest {
   public void getBatchConfigOptions_returnsCuratedWithDescriptionsAndGatesDisabledServer()
       throws Exception {
     GetBatchConfigOptionsResponse internalResponse =
-        getConfigurableDimensionsHandler
+        getBatchConfigOptionsHandler
             .getBatchConfigOptions(GetBatchConfigOptionsRequest.getDefaultInstance())
             .get();
 
@@ -187,14 +184,17 @@ public final class BatchDimensionConfigHandlersTest {
     assertThat(internalResponse.getAllowCustomDimensions()).isTrue();
     assertThat(internalResponse.getDimensionsList()).hasSize(3);
     assertThat(internalResponse.getDimensions(0).getDimensionName()).isEqualTo("pool");
+    assertThat(internalResponse.getDimensions(0).getDimensionList())
+        .isEqualTo(DimensionList.DIMENSION_LIST_REQUIRED);
     assertThat(internalResponse.getDimensions(0).getDescription())
         .isEqualTo("Restricts the device to jobs that request this pool");
     assertThat(internalResponse.getDimensions(1).getDimensionName()).isEqualTo("label");
     assertThat(internalResponse.getDimensions(1).getDescription()).isNotEmpty();
+    assertThat(internalResponse.getDimensions(2).getDimensionName()).isEqualTo("cluster");
 
     enterAtsMode();
     GetBatchConfigOptionsResponse atsResponse =
-        getConfigurableDimensionsHandler
+        getBatchConfigOptionsHandler
             .getBatchConfigOptions(GetBatchConfigOptionsRequest.getDefaultInstance())
             .get();
 
@@ -204,6 +204,8 @@ public final class BatchDimensionConfigHandlersTest {
     assertThat(atsResponse.getDimensions(0).getDimensionName()).isEqualTo("recovery");
     assertThat(atsResponse.getDimensions(0).getDescription())
         .isEqualTo("Recovery action between tests, such as wipe or test_harness");
+    assertThat(atsResponse.getDimensions(1).getDimensionName()).isEqualTo("skip_suw_app");
+    assertThat(atsResponse.getDimensions(2).getDimensionName()).isEqualTo("pool");
     assertThat(atsResponse.getDimensions(3).getDimensionName()).isEqualTo("persist_test_harness");
     assertThat(atsResponse.getDimensions(3).getDescription())
         .isEqualTo(
@@ -211,7 +213,7 @@ public final class BatchDimensionConfigHandlersTest {
 
     flags.set("fe_connect_to_config_server", "false");
     GetBatchConfigOptionsResponse disabledResponse =
-        getConfigurableDimensionsHandler
+        getBatchConfigOptionsHandler
             .getBatchConfigOptions(GetBatchConfigOptionsRequest.getDefaultInstance())
             .get();
     assertThat(disabledResponse.getEnabled()).isFalse();
@@ -247,7 +249,7 @@ public final class BatchDimensionConfigHandlersTest {
                     .build()));
 
     GetBatchConfigDimensionKeySuggestionsResponse response =
-        batchGetConfigurableDimensionKeysHandler
+        getBatchConfigDimensionKeySuggestionsHandler
             .getBatchConfigDimensionKeySuggestions(
                 GetBatchConfigDimensionKeySuggestionsRequest.newBuilder()
                     .addDevices(target("dev1", "host1"))
@@ -289,7 +291,7 @@ public final class BatchDimensionConfigHandlersTest {
     when(labInfoProvider.getLabInfoAsync(any(), eq(SELF_UNIVERSE)))
         .thenReturn(immediateFuture(GetLabInfoResponse.getDefaultInstance()));
     GetBatchConfigDimensionKeySuggestionsResponse atsResponse =
-        batchGetConfigurableDimensionKeysHandler
+        getBatchConfigDimensionKeySuggestionsHandler
             .getBatchConfigDimensionKeySuggestions(
                 GetBatchConfigDimensionKeySuggestionsRequest.newBuilder()
                     .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
@@ -315,58 +317,7 @@ public final class BatchDimensionConfigHandlersTest {
   }
 
   @Test
-  public void getConfigurableDimensions_customPolicy_returnsCuratedAndAllowsCustom()
-      throws Exception {
-    GetConfigurableDimensionsResponse response =
-        getConfigurableDimensionsHandler
-            .getConfigurableDimensions(GetConfigurableDimensionsRequest.getDefaultInstance())
-            .get();
-
-    assertThat(response.getEnabled()).isTrue();
-    assertThat(response.getAllowCustomDimensions()).isTrue();
-    assertThat(response.getDimensionsList()).hasSize(3);
-    assertThat(response.getDimensions(0).getDimensionName()).isEqualTo("pool");
-    assertThat(response.getDimensions(0).getDimensionList())
-        .isEqualTo(DimensionList.DIMENSION_LIST_REQUIRED);
-    assertThat(response.getDimensions(1).getDimensionName()).isEqualTo("label");
-    assertThat(response.getDimensions(2).getDimensionName()).isEqualTo("cluster");
-  }
-
-  @Test
-  public void getConfigurableDimensions_ats_returnsFourCuratedAndAllowsCustom() throws Exception {
-    enterAtsMode();
-
-    GetConfigurableDimensionsResponse response =
-        getConfigurableDimensionsHandler
-            .getConfigurableDimensions(GetConfigurableDimensionsRequest.getDefaultInstance())
-            .get();
-
-    assertThat(response.getEnabled()).isTrue();
-    assertThat(response.getAllowCustomDimensions()).isTrue();
-    assertThat(response.getDimensionsList()).hasSize(4);
-    assertThat(response.getDimensions(0).getDimensionName()).isEqualTo("recovery");
-    assertThat(response.getDimensions(1).getDimensionName()).isEqualTo("skip_suw_app");
-    assertThat(response.getDimensions(2).getDimensionName()).isEqualTo("pool");
-    assertThat(response.getDimensions(3).getDimensionName()).isEqualTo("persist_test_harness");
-  }
-
-  @Test
-  public void getConfigurableDimensions_disabledConfigServerInAts_returnsEnabledFalse()
-      throws Exception {
-    enterAtsMode();
-    flags.set("fe_connect_to_config_server", "false");
-
-    GetConfigurableDimensionsResponse response =
-        getConfigurableDimensionsHandler
-            .getConfigurableDimensions(GetConfigurableDimensionsRequest.getDefaultInstance())
-            .get();
-    assertThat(response.getEnabled()).isFalse();
-    assertThat(response.getDimensionsList()).isEmpty();
-    assertThat(response.getAllowCustomDimensions()).isFalse();
-  }
-
-  @Test
-  public void batchGetConfigurableDimensionKeys_internalSupported_usesGetAllDeviceDimensions()
+  public void getBatchConfigDimensionKeySuggestions_internalSupported_usesGetAllDeviceDimensions()
       throws Exception {
     switchablePolicy.addExtraSystemDetectedDimension("custom_blocked_dim");
     DeviceConfig dev1Config =
@@ -404,15 +355,17 @@ public final class BatchDimensionConfigHandlersTest {
         .thenReturn(immediateFuture(allDimensions));
 
     // Include an unrecognizable device ID alongside dev1; only valid UUIDs hit getDeviceConfigs.
-    BatchGetConfigurableDimensionKeysRequest request =
-        BatchGetConfigurableDimensionKeysRequest.newBuilder()
+    GetBatchConfigDimensionKeySuggestionsRequest request =
+        GetBatchConfigDimensionKeySuggestionsRequest.newBuilder()
             .addDevices(target("dev1", "host1"))
             .addDevices(target("unrecognizable device", "host1"))
             .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
             .build();
 
-    BatchGetConfigurableDimensionKeysResponse response =
-        batchGetConfigurableDimensionKeysHandler.batchGetConfigurableDimensionKeys(request).get();
+    GetBatchConfigDimensionKeySuggestionsResponse response =
+        getBatchConfigDimensionKeySuggestionsHandler
+            .getBatchConfigDimensionKeySuggestions(request)
+            .get();
 
     verify(labInfoProvider)
         .getAllDeviceDimensionsAsync(
@@ -422,22 +375,22 @@ public final class BatchDimensionConfigHandlersTest {
     // "pool" (curated required-only), "custom_blocked_dim" (policy system-detected), and
     // "dim::label" (invalid ':' key) are excluded from DIMENSION_LIST_SUPPORTED fleet counts
     // without double-counting "label".
-    assertThat(response.getSystemDimensionNamesList())
-        .containsAtLeast("model", "custom_blocked_dim");
-    assertThat(response.getCandidateKeysList()).hasSize(3);
-    assertThat(response.getCandidateKeys(0).getDimensionName()).isEqualTo("custom_team_tag");
-    assertThat(response.getCandidateKeys(0).getSelectedDeviceCount()).isEqualTo(1);
-    assertThat(response.getCandidateKeys(0).getFleetDeviceCount()).isEqualTo(1);
-    assertThat(response.getCandidateKeys(1).getDimensionName()).isEqualTo("label");
-    assertThat(response.getCandidateKeys(1).getSelectedDeviceCount()).isEqualTo(0);
-    assertThat(response.getCandidateKeys(1).getFleetDeviceCount()).isEqualTo(2);
-    assertThat(response.getCandidateKeys(2).getDimensionName()).isEqualTo("cluster");
-    assertThat(response.getCandidateKeys(2).getSelectedDeviceCount()).isEqualTo(0);
-    assertThat(response.getCandidateKeys(2).getFleetDeviceCount()).isEqualTo(0);
+    assertThat(response.getBlockedDimensionNamesList())
+        .containsAtLeast("model", "custom_blocked_dim", "subdevice_dimensions");
+    assertThat(response.getSuggestionsList()).hasSize(3);
+    assertThat(response.getSuggestions(0).getDimensionName()).isEqualTo("custom_team_tag");
+    assertThat(response.getSuggestions(0).getSelectedDeviceCount()).isEqualTo(1);
+    assertThat(response.getSuggestions(0).getFleetDeviceCount()).isEqualTo(1);
+    assertThat(response.getSuggestions(1).getDimensionName()).isEqualTo("label");
+    assertThat(response.getSuggestions(1).getSelectedDeviceCount()).isEqualTo(0);
+    assertThat(response.getSuggestions(1).getFleetDeviceCount()).isEqualTo(2);
+    assertThat(response.getSuggestions(2).getDimensionName()).isEqualTo("cluster");
+    assertThat(response.getSuggestions(2).getSelectedDeviceCount()).isEqualTo(0);
+    assertThat(response.getSuggestions(2).getFleetDeviceCount()).isEqualTo(0);
   }
 
   @Test
-  public void batchGetConfigurableDimensionKeys_internalRequiredAtsDefaultsAndValidation()
+  public void getBatchConfigDimensionKeySuggestions_internalRequiredAtsDefaultsAndValidation()
       throws Exception {
     // 1. Internal REQUIRED with GetAllDeviceDimensions excludes supported-only curated keys
     // ("label", "cluster") while keeping custom keys and curated "pool".
@@ -452,18 +405,18 @@ public final class BatchDimensionConfigHandlersTest {
             GetAllDeviceDimensionsRequest.getDefaultInstance(), SELF_UNIVERSE))
         .thenReturn(immediateFuture(requiredDimensions));
 
-    BatchGetConfigurableDimensionKeysResponse reqResponse =
-        batchGetConfigurableDimensionKeysHandler
-            .batchGetConfigurableDimensionKeys(
-                BatchGetConfigurableDimensionKeysRequest.newBuilder()
+    GetBatchConfigDimensionKeySuggestionsResponse reqResponse =
+        getBatchConfigDimensionKeySuggestionsHandler
+            .getBatchConfigDimensionKeySuggestions(
+                GetBatchConfigDimensionKeySuggestionsRequest.newBuilder()
                     .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
                     .build())
             .get();
-    assertThat(reqResponse.getCandidateKeysList()).hasSize(2);
-    assertThat(reqResponse.getCandidateKeys(0).getDimensionName()).isEqualTo("custom_req");
-    assertThat(reqResponse.getCandidateKeys(0).getFleetDeviceCount()).isEqualTo(1);
-    assertThat(reqResponse.getCandidateKeys(1).getDimensionName()).isEqualTo("pool");
-    assertThat(reqResponse.getCandidateKeys(1).getFleetDeviceCount()).isEqualTo(0);
+    assertThat(reqResponse.getSuggestionsList()).hasSize(2);
+    assertThat(reqResponse.getSuggestions(0).getDimensionName()).isEqualTo("custom_req");
+    assertThat(reqResponse.getSuggestions(0).getFleetDeviceCount()).isEqualTo(1);
+    assertThat(reqResponse.getSuggestions(1).getDimensionName()).isEqualTo("pool");
+    assertThat(reqResponse.getSuggestions(1).getFleetDeviceCount()).isEqualTo(0);
     verify(labInfoProvider)
         .getAllDeviceDimensionsAsync(
             GetAllDeviceDimensionsRequest.getDefaultInstance(), SELF_UNIVERSE);
@@ -473,18 +426,16 @@ public final class BatchDimensionConfigHandlersTest {
     when(labInfoProvider.getLabInfoAsync(any(), eq(SELF_UNIVERSE)))
         .thenReturn(immediateFuture(GetLabInfoResponse.getDefaultInstance()));
     enterAtsMode();
-    BatchGetConfigurableDimensionKeysResponse atsSupportedEmpty =
-        batchGetConfigurableDimensionKeysHandler
-            .batchGetConfigurableDimensionKeys(
-                BatchGetConfigurableDimensionKeysRequest.newBuilder()
+    GetBatchConfigDimensionKeySuggestionsResponse atsSupportedEmpty =
+        getBatchConfigDimensionKeySuggestionsHandler
+            .getBatchConfigDimensionKeySuggestions(
+                GetBatchConfigDimensionKeySuggestionsRequest.newBuilder()
                     .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
                     .build())
             .get();
     assertThat(
-            atsSupportedEmpty.getCandidateKeysList().stream()
-                .map(
-                    BatchGetConfigurableDimensionKeysResponse.CandidateDimensionKey
-                        ::getDimensionName))
+            atsSupportedEmpty.getSuggestionsList().stream()
+                .map(DimensionKeySuggestion::getDimensionName))
         .containsExactly("recovery", "skip_suw_app")
         .inOrder();
 
@@ -504,32 +455,32 @@ public final class BatchDimensionConfigHandlersTest {
             .build();
     when(configurationProvider.getDeviceConfigs(ImmutableList.of("dev1"), SELF_UNIVERSE))
         .thenReturn(immediateFuture(ImmutableList.of(atsConfig)));
-    BatchGetConfigurableDimensionKeysResponse atsPopulatedResponse =
-        batchGetConfigurableDimensionKeysHandler
-            .batchGetConfigurableDimensionKeys(
-                BatchGetConfigurableDimensionKeysRequest.newBuilder()
+    GetBatchConfigDimensionKeySuggestionsResponse atsPopulatedResponse =
+        getBatchConfigDimensionKeySuggestionsHandler
+            .getBatchConfigDimensionKeySuggestions(
+                GetBatchConfigDimensionKeySuggestionsRequest.newBuilder()
                     .addDevices(target("dev1", "host1"))
                     .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
                     .build())
             .get();
-    assertThat(atsPopulatedResponse.getCandidateKeysList()).hasSize(3);
-    assertThat(atsPopulatedResponse.getCandidateKeys(0).getDimensionName())
+    assertThat(atsPopulatedResponse.getSuggestionsList()).hasSize(3);
+    assertThat(atsPopulatedResponse.getSuggestions(0).getDimensionName())
         .isEqualTo("non_curated_custom");
-    assertThat(atsPopulatedResponse.getCandidateKeys(0).getSelectedDeviceCount()).isEqualTo(1);
-    assertThat(atsPopulatedResponse.getCandidateKeys(1).getDimensionName()).isEqualTo("pool");
-    assertThat(atsPopulatedResponse.getCandidateKeys(1).getSelectedDeviceCount()).isEqualTo(1);
-    assertThat(atsPopulatedResponse.getCandidateKeys(2).getDimensionName())
+    assertThat(atsPopulatedResponse.getSuggestions(0).getSelectedDeviceCount()).isEqualTo(1);
+    assertThat(atsPopulatedResponse.getSuggestions(1).getDimensionName()).isEqualTo("pool");
+    assertThat(atsPopulatedResponse.getSuggestions(1).getSelectedDeviceCount()).isEqualTo(1);
+    assertThat(atsPopulatedResponse.getSuggestions(2).getDimensionName())
         .isEqualTo("persist_test_harness");
-    assertThat(atsPopulatedResponse.getCandidateKeys(2).getSelectedDeviceCount()).isEqualTo(0);
+    assertThat(atsPopulatedResponse.getSuggestions(2).getSelectedDeviceCount()).isEqualTo(0);
 
     // 3. Unspecified dimensionList and >1000 devices -> INVALID_ARGUMENT
     assertInvalidArgument(
-        batchGetConfigurableDimensionKeysHandler.batchGetConfigurableDimensionKeys(
-            BatchGetConfigurableDimensionKeysRequest.getDefaultInstance()),
+        getBatchConfigDimensionKeySuggestionsHandler.getBatchConfigDimensionKeySuggestions(
+            GetBatchConfigDimensionKeySuggestionsRequest.getDefaultInstance()),
         "Dimension list must be");
     assertInvalidArgument(
-        batchGetConfigurableDimensionKeysHandler.batchGetConfigurableDimensionKeys(
-            BatchGetConfigurableDimensionKeysRequest.newBuilder()
+        getBatchConfigDimensionKeySuggestionsHandler.getBatchConfigDimensionKeySuggestions(
+            GetBatchConfigDimensionKeySuggestionsRequest.newBuilder()
                 .addAllDevices(tooManyTargets())
                 .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
                 .build()),
@@ -538,14 +489,14 @@ public final class BatchDimensionConfigHandlersTest {
     // 4. Disabled config server in ATS -> FAILED_PRECONDITION
     flags.set("fe_connect_to_config_server", "false");
     assertFailedPrecondition(
-        batchGetConfigurableDimensionKeysHandler.batchGetConfigurableDimensionKeys(
-            BatchGetConfigurableDimensionKeysRequest.newBuilder()
+        getBatchConfigDimensionKeySuggestionsHandler.getBatchConfigDimensionKeySuggestions(
+            GetBatchConfigDimensionKeySuggestionsRequest.newBuilder()
                 .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
                 .build()));
   }
 
   @Test
-  public void batchGetConfigurableDimensionKeys_internal_readsFleetCountsFromDimensionCatalog()
+  public void getBatchConfigDimensionKeySuggestions_internal_readsFleetCountsFromDimensionCatalog()
       throws Exception {
     dimensionCatalogStore.setDimensionCounts(
         Fleet.FLEET_SELF,
@@ -569,10 +520,10 @@ public final class BatchDimensionConfigHandlersTest {
                                             .setValue("team_a"))))
                     .build()));
 
-    BatchGetConfigurableDimensionKeysResponse response =
-        batchGetConfigurableDimensionKeysHandler
-            .batchGetConfigurableDimensionKeys(
-                BatchGetConfigurableDimensionKeysRequest.newBuilder()
+    GetBatchConfigDimensionKeySuggestionsResponse response =
+        getBatchConfigDimensionKeySuggestionsHandler
+            .getBatchConfigDimensionKeySuggestions(
+                GetBatchConfigDimensionKeySuggestionsRequest.newBuilder()
                     .addDevices(target("dev1", "host1"))
                     .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
                     .build())
@@ -581,11 +532,20 @@ public final class BatchDimensionConfigHandlersTest {
     // The catalog replaces the fleet-wide master call; the selected devices are still read live.
     verify(labInfoProvider, never()).getAllDeviceDimensionsAsync(any(), any());
     verify(configurationProvider).getDeviceConfigs(ImmutableList.of("dev1"), SELF_UNIVERSE);
-    assertThat(response.getCandidateKeysList())
+    assertThat(response.getSuggestionsList())
         .containsExactly(
-            candidateKey("custom_team_tag", /* selectedCount= */ 1, /* fleetCount= */ 3),
-            candidateKey("label", /* selectedCount= */ 0, /* fleetCount= */ 2),
-            candidateKey("cluster", /* selectedCount= */ 0, /* fleetCount= */ 0))
+            dimensionKeySuggestion(
+                "custom_team_tag", /* selectedCount= */ 1, /* fleetCount= */ 3, ""),
+            dimensionKeySuggestion(
+                "label",
+                /* selectedCount= */ 0,
+                /* fleetCount= */ 2,
+                "Tags the device for test selection and grouping"),
+            dimensionKeySuggestion(
+                "cluster",
+                /* selectedCount= */ 0,
+                /* fleetCount= */ 0,
+                "Identifies the cluster the device belongs to"))
         .inOrder();
   }
 
@@ -1523,12 +1483,13 @@ public final class BatchDimensionConfigHandlersTest {
         .collect(toImmutableList());
   }
 
-  private static BatchGetConfigurableDimensionKeysResponse.CandidateDimensionKey candidateKey(
-      String dimensionName, int selectedCount, int fleetCount) {
-    return BatchGetConfigurableDimensionKeysResponse.CandidateDimensionKey.newBuilder()
+  private static DimensionKeySuggestion dimensionKeySuggestion(
+      String dimensionName, int selectedCount, int fleetCount, String description) {
+    return DimensionKeySuggestion.newBuilder()
         .setDimensionName(dimensionName)
         .setSelectedDeviceCount(selectedCount)
         .setFleetDeviceCount(fleetCount)
+        .setDescription(description)
         .build();
   }
 

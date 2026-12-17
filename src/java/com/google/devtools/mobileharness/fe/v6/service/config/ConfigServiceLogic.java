@@ -17,8 +17,6 @@
 package com.google.devtools.mobileharness.fe.v6.service.config;
 
 import com.google.common.util.concurrent.ListenableFuture;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceWifiConfigsRequest;
@@ -35,8 +33,6 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConf
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsResponse;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetConfigurableDimensionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsRequest;
@@ -89,12 +85,6 @@ public interface ConfigServiceLogic {
 
   ListenableFuture<GetBatchConfigDimensionKeySuggestionsResponse>
       getBatchConfigDimensionKeySuggestions(GetBatchConfigDimensionKeySuggestionsRequest request);
-
-  ListenableFuture<GetConfigurableDimensionsResponse> getConfigurableDimensions(
-      GetConfigurableDimensionsRequest request);
-
-  ListenableFuture<BatchGetConfigurableDimensionKeysResponse> batchGetConfigurableDimensionKeys(
-      BatchGetConfigurableDimensionKeysRequest request);
 
   ListenableFuture<GetDimensionValueSuggestionsResponse> getDimensionValueSuggestions(
       GetDimensionValueSuggestionsRequest request);

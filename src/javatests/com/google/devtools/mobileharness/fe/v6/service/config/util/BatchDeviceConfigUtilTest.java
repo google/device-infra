@@ -91,9 +91,6 @@ public final class BatchDeviceConfigUtilTest {
     for (String name : OSS_POLICY.getSystemDetectedDimensionNames()) {
       assertThat(name).isEqualTo(name.toLowerCase(Locale.ROOT));
     }
-    assertThat(OSS_POLICY.getSortedSystemDetectedDimensionNames()).isInOrder();
-    assertThat(OSS_POLICY.getSortedSystemDetectedDimensionNames())
-        .hasSize(OSS_POLICY.getSystemDetectedDimensionNames().size());
     assertThat(OSS_POLICY.getSortedBlockedDimensionNames()).isInOrder();
     assertThat(OSS_POLICY.getSortedBlockedDimensionNames())
         .containsAtLeast("model", "subdevice_dimensions");

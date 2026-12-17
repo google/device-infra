@@ -55,9 +55,6 @@ public final class OssBatchDeviceConfigPolicy implements BatchDeviceConfigPolicy
                       + " false)")
               .build());
 
-  private static final ImmutableList<String> SORTED_SYSTEM_DETECTED_DIMENSION_NAMES =
-      ImmutableList.sortedCopyOf(BatchDeviceConfigUtil.COMMON_SYSTEM_DETECTED_DIMENSION_NAMES);
-
   private static final ImmutableList<String> SORTED_BLOCKED_DIMENSION_NAMES =
       ImmutableList.sortedCopyOf(
           Sets.union(
@@ -86,11 +83,6 @@ public final class OssBatchDeviceConfigPolicy implements BatchDeviceConfigPolicy
   @Override
   public ImmutableSet<String> getSystemDetectedDimensionNames() {
     return BatchDeviceConfigUtil.COMMON_SYSTEM_DETECTED_DIMENSION_NAMES;
-  }
-
-  @Override
-  public ImmutableList<String> getSortedSystemDetectedDimensionNames() {
-    return SORTED_SYSTEM_DETECTED_DIMENSION_NAMES;
   }
 
   @Override

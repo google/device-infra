@@ -56,11 +56,6 @@ public interface BatchDeviceConfigPolicy {
   /** Lowercase OmniLab system-detected dimension names that cannot be configured manually. */
   ImmutableSet<String> getSystemDetectedDimensionNames();
 
-  /** Sorted OmniLab system-detected dimension names returned to legacy Step 1 clients. */
-  default ImmutableList<String> getSortedSystemDetectedDimensionNames() {
-    return ImmutableList.sortedCopyOf(getSystemDetectedDimensionNames());
-  }
-
   /**
    * Sorted dimension names blocked from manual configuration (system-detected dimensions plus
    * {@link TestbedDeviceSpec#SUBDEVICE_DIMENSIONS_KEY}).

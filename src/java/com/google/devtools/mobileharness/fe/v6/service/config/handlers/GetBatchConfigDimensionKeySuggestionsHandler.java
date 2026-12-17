@@ -20,7 +20,6 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
-import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 import static java.util.Comparator.comparingInt;
 import static java.util.function.Function.identity;
 import static java.util.stream.Collectors.counting;
@@ -42,9 +41,6 @@ import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceCo
 import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceConfigUtil;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysRequest;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysResponse;
-import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetConfigurableDimensionKeysResponse.CandidateDimensionKey;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigurableDimension;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionList;
@@ -69,12 +65,9 @@ import java.util.stream.Stream;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
-/**
- * Handler for the GetBatchConfigDimensionKeySuggestions and deprecated
- * BatchGetConfigurableDimensionKeys RPCs.
- */
+/** Handler for the GetBatchConfigDimensionKeySuggestions RPC. */
 @Singleton
-public final class BatchGetConfigurableDimensionKeysHandler {
+public final class GetBatchConfigDimensionKeySuggestionsHandler {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   private final LabInfoProvider labInfoProvider;
@@ -85,7 +78,7 @@ public final class BatchGetConfigurableDimensionKeysHandler {
   private final ListeningExecutorService executor;
 
   @Inject
-  BatchGetConfigurableDimensionKeysHandler(
+  GetBatchConfigDimensionKeySuggestionsHandler(
       LabInfoProvider labInfoProvider,
       ConfigurationProvider configurationProvider,
       ConfigServiceCapabilityFactory configServiceCapabilityFactory,
@@ -105,37 +98,8 @@ public final class BatchGetConfigurableDimensionKeysHandler {
     logger.atInfo().log(
         "GetBatchConfigDimensionKeySuggestionsRequest: %d devices, list=%s",
         request.getDevicesCount(), request.getDimensionList());
-    return resolveBatchConfigDimensionKeySuggestions(
-        request.getDevicesList(), request.getDimensionList());
-  }
-
-  public ListenableFuture<BatchGetConfigurableDimensionKeysResponse>
-      batchGetConfigurableDimensionKeys(BatchGetConfigurableDimensionKeysRequest request) {
-    logger.atInfo().log(
-        "BatchGetConfigurableDimensionKeysRequest: %d devices, list=%s",
-        request.getDevicesCount(), request.getDimensionList());
-    return Futures.transform(
-        resolveBatchConfigDimensionKeySuggestions(
-            request.getDevicesList(), request.getDimensionList()),
-        response ->
-            BatchGetConfigurableDimensionKeysResponse.newBuilder()
-                .addAllCandidateKeys(
-                    response.getSuggestionsList().stream()
-                        .map(suggestion ->
-                            CandidateDimensionKey.newBuilder()
-                                .setDimensionName(suggestion.getDimensionName())
-                                .setSelectedDeviceCount(suggestion.getSelectedDeviceCount())
-                                .setFleetDeviceCount(suggestion.getFleetDeviceCount())
-                                .build())
-                        .collect(toImmutableList()))
-                .addAllSystemDimensionNames(policy.getSortedSystemDetectedDimensionNames())
-                .build(),
-        directExecutor());
-  }
-
-  private ListenableFuture<GetBatchConfigDimensionKeySuggestionsResponse>
-      resolveBatchConfigDimensionKeySuggestions(
-          List<DeviceTarget> devices, DimensionList dimensionList) {
+    List<DeviceTarget> devices = request.getDevicesList();
+    DimensionList dimensionList = request.getDimensionList();
     try {
       configServiceCapabilityFactory.create(UniverseScope.SELF).checkConfigServiceAvailability();
     } catch (UnsupportedOperationException e) {

@@ -205,8 +205,8 @@ java_library(
 )
 
 java_library(
-    name = "get_configurable_dimensions_handler",
-    srcs = ["GetConfigurableDimensionsHandler.java"],
+    name = "get_batch_config_options_handler",
+    srcs = ["GetBatchConfigOptionsHandler.java"],
     deps = [
         "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:batch_device_config_policy",
@@ -219,8 +219,8 @@ java_library(
 )
 
 java_library(
-    name = "batch_get_configurable_dimension_keys_handler",
-    srcs = ["BatchGetConfigurableDimensionKeysHandler.java"],
+    name = "get_batch_config_dimension_key_suggestions_handler",
+    srcs = ["GetBatchConfigDimensionKeySuggestionsHandler.java"],
     deps = [
         ":batch_device_config_helper",
         "//src/devtools/mobileharness/api/deviceconfig/proto:device_java_proto",
