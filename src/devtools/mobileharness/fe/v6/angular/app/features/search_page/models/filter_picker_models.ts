@@ -86,7 +86,11 @@ export interface ValuePickerApplyEvent {
 /** Configuration layout and domain properties for ValuePicker. */
 export interface ValuePickerConfig {
   key: string;
-  type: 'list' | 'range' | 'namedPair' | 'text';
+  /**
+   * Built-in picker layout, or `'custom'` when the host page renders its own
+   * anchored overlay against `store.pickerAnchor()`.
+   */
+  type: 'list' | 'range' | 'namedPair' | 'text' | 'custom';
   title?: string;
   /** What the key's value means, shown as a tooltip next to the title; absent for most keys. */
   description?: string;
@@ -96,6 +100,14 @@ export interface ValuePickerConfig {
   needsName?: boolean;
   namePlaceholder?: string;
   valPlaceholder?: string;
+  /**
+   * List values that can't be combined with others, shown below the rest after
+   * a divider. Checking one unchecks the others, and checking another value
+   * unchecks it.
+   */
+  exclusiveValues?: readonly string[];
+  /** Text in the divider above `exclusiveValues`, explaining them. */
+  exclusiveLabel?: string;
 }
 
 /** Active reactive state values for ValuePicker. */
