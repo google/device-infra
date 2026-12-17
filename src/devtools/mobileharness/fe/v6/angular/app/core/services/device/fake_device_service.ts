@@ -578,7 +578,7 @@ export class FakeDeviceService extends DeviceService {
     const columns = [
       {key: 'test_id', displayName: 'Test ID'},
       {key: 'name', displayName: 'Test name'},
-      {key: 'user', displayName: 'User'},
+      {key: 'user', displayName: 'Run As'},
       {key: 'actual_user', displayName: 'Actual user'},
       {key: 'status', displayName: 'Status'},
       {key: 'result', displayName: 'Result'},

@@ -9,6 +9,7 @@ import {
 import {of, Subject} from 'rxjs';
 
 import {
+  TjsEntity,
   TjsResolveChipsResponse,
   TjsSearchConfig,
   TjsSearchResponse,
@@ -102,6 +103,7 @@ describe('TjsSearchStore', () => {
         provideRouter([
           {path: 'tests', component: DummyComponent},
           {path: 'jobs', component: DummyComponent},
+          {path: 'sessions', component: DummyComponent},
         ]),
         {provide: SEARCH_SERVICE, useValue: mockSearchService},
         {provide: SnackBarService, useValue: mockSnackBarService},
@@ -546,6 +548,7 @@ describe('TjsSearchStore', () => {
         provideRouter([
           {path: 'tests', component: DummyComponent},
           {path: 'jobs', component: DummyComponent},
+          {path: 'sessions', component: DummyComponent},
         ]),
         {provide: SEARCH_SERVICE, useValue: mockSearchService},
         {provide: SnackBarService, useValue: mockSnackBarService},
@@ -632,6 +635,128 @@ describe('TjsSearchStore', () => {
 
     expect(store.isResolvingChips()).toBeFalse();
     expect(store.isLoading()).toBeFalse();
+  });
+
+  it('sends the page entity to ResolveTjsChips when restoring URL chips', async () => {
+    mockSearchService.resolveTjsChips.calls.reset();
+
+    activatedRouteStub.snapshot.queryParams = {'f': 'user~alice'};
+    queryParams$.next({'f': 'user~alice'});
+    await flushAsync();
+
+    expect(mockSearchService.resolveTjsChips).toHaveBeenCalled();
+    expect(
+      mockSearchService.resolveTjsChips.calls.mostRecent().args[0].entity,
+    ).toBe(TjsEntity.TJS_ENTITY_TEST);
+  });
+
+  it('sends the page entity to ResolveTjsChips when applying a ValuePicker', () => {
+    mockSearchService.resolveTjsChips.calls.reset();
+
+    store.openValuePicker('create_time', null, 'Create Time', {
+      key: 'create_time',
+      keyDisplayName: 'Create Time',
+      timeRange: {},
+    });
+    TestBed.tick();
+    store.applyValuePicker({
+      selected: ['From: 2026-10-06T23:35 To: '],
+      negate: false,
+      isAdvanced: false,
+      rangeFrom: '2026-10-06T23:35',
+      rangeTo: '',
+    });
+    TestBed.tick();
+
+    expect(mockSearchService.resolveTjsChips).toHaveBeenCalledTimes(1);
+    expect(
+      mockSearchService.resolveTjsChips.calls.mostRecent().args[0].entity,
+    ).toBe(TjsEntity.TJS_ENTITY_TEST);
+  });
+
+  async function createStoreForRoute(path: 'jobs' | 'sessions'): Promise<{
+    entityStore: TjsSearchStore;
+    routeStub: {
+      queryParams: typeof queryParams$;
+      snapshot: {queryParams: Record<string, unknown>};
+      routeConfig: {path: string};
+    };
+  }> {
+    const routeStub = {
+      queryParams: queryParams$,
+      snapshot: {queryParams: {} as Record<string, unknown>},
+      routeConfig: {path},
+    };
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          {path: 'tests', component: DummyComponent},
+          {path: 'jobs', component: DummyComponent},
+          {path: 'sessions', component: DummyComponent},
+        ]),
+        {provide: SEARCH_SERVICE, useValue: mockSearchService},
+        {provide: SnackBarService, useValue: mockSnackBarService},
+        {provide: ActivatedRoute, useValue: routeStub},
+        TjsSearchStore,
+      ],
+    });
+    router = TestBed.inject(Router);
+    await router.navigateByUrl(`/${path}`);
+    const entityStore = TestBed.inject(TjsSearchStore);
+    await flushAsync();
+    return {entityStore, routeStub};
+  }
+
+  it('sends TJS_ENTITY_SESSION to ResolveTjsChips when restoring URL chips on sessions route', async () => {
+    const {routeStub} = await createStoreForRoute('sessions');
+    mockSearchService.resolveTjsChips.calls.reset();
+
+    routeStub.snapshot.queryParams = {'f': 'user~alice'};
+    queryParams$.next({'f': 'user~alice'});
+    await flushAsync();
+
+    expect(mockSearchService.resolveTjsChips).toHaveBeenCalled();
+    expect(
+      mockSearchService.resolveTjsChips.calls.mostRecent().args[0].entity,
+    ).toBe(TjsEntity.TJS_ENTITY_SESSION);
+  });
+
+  it('sends TJS_ENTITY_SESSION to ResolveTjsChips when applying a ValuePicker on sessions route', async () => {
+    const {entityStore} = await createStoreForRoute('sessions');
+    mockSearchService.resolveTjsChips.calls.reset();
+
+    entityStore.openValuePicker('user', null, 'User', {
+      key: 'user',
+      keyDisplayName: 'User',
+      textInput: {},
+    });
+    TestBed.tick();
+    entityStore.applyValuePicker({
+      selected: ['alice'],
+      negate: false,
+      isAdvanced: false,
+    });
+    TestBed.tick();
+
+    expect(mockSearchService.resolveTjsChips).toHaveBeenCalledTimes(1);
+    expect(
+      mockSearchService.resolveTjsChips.calls.mostRecent().args[0].entity,
+    ).toBe(TjsEntity.TJS_ENTITY_SESSION);
+  });
+
+  it('sends TJS_ENTITY_JOB to ResolveTjsChips when restoring URL chips on jobs route', async () => {
+    const {routeStub} = await createStoreForRoute('jobs');
+    mockSearchService.resolveTjsChips.calls.reset();
+
+    routeStub.snapshot.queryParams = {'f': 'user~alice'};
+    queryParams$.next({'f': 'user~alice'});
+    await flushAsync();
+
+    expect(mockSearchService.resolveTjsChips).toHaveBeenCalled();
+    expect(
+      mockSearchService.resolveTjsChips.calls.mostRecent().args[0].entity,
+    ).toBe(TjsEntity.TJS_ENTITY_JOB);
   });
 
   it('resets pagination, prevPageTokens, and reloads tjsResource when executeSearch is called', async () => {

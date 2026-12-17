@@ -12,9 +12,9 @@ export const MOCK_TJS_SEARCH_CONFIG_TEST: TjsSearchConfig = {
   entityLabel: 'Tests',
   defaultChips: [
     {
-      pillKey: 'User',
+      pillKey: 'Run As',
       pillCondition: 'qiupingf',
-      keyDisplayName: 'User',
+      keyDisplayName: 'Run As',
       filter: {
         key: 'user',
         stringValue: {value: 'qiupingf'},
@@ -39,7 +39,7 @@ export const MOCK_TJS_SEARCH_CONFIG_TEST: TjsSearchConfig = {
     },
     {
       key: 'user',
-      displayName: 'User',
+      displayName: 'Run As',
       textInput: {placeholder: 'Exact username'},
     },
     {
@@ -108,9 +108,9 @@ export const MOCK_TJS_SEARCH_CONFIG_JOB: TjsSearchConfig = {
   entityLabel: 'Jobs',
   defaultChips: [
     {
-      pillKey: 'User',
+      pillKey: 'Run As',
       pillCondition: 'qiupingf',
-      keyDisplayName: 'User',
+      keyDisplayName: 'Run As',
       filter: {
         key: 'user',
         stringValue: {value: 'qiupingf'},
@@ -130,7 +130,7 @@ export const MOCK_TJS_SEARCH_CONFIG_JOB: TjsSearchConfig = {
     },
     {
       key: 'user',
-      displayName: 'User',
+      displayName: 'Run As',
       textInput: {placeholder: 'Exact username'},
     },
     {
@@ -250,7 +250,7 @@ export const MOCK_TJS_SEARCH_RESPONSE_TEST: TjsSearchResponse = {
   columns: [
     {key: 'test_id', displayName: 'Test ID'},
     {key: 'name', displayName: 'Test name'},
-    {key: 'user', displayName: 'User'},
+    {key: 'user', displayName: 'Run As'},
     {key: 'actual_user', displayName: 'Actual user'},
     {key: 'status', displayName: 'Status'},
     {key: 'result', displayName: 'Result'},
@@ -518,7 +518,7 @@ export const MOCK_TJS_SEARCH_RESPONSE_JOB: TjsSearchResponse = {
   columns: [
     {key: 'job_id', displayName: 'Job ID'},
     {key: 'name', displayName: 'Job name'},
-    {key: 'user', displayName: 'User'},
+    {key: 'user', displayName: 'Run As'},
     {key: 'status', displayName: 'Status'},
     {key: 'start_time', displayName: 'Start time'},
     {key: 'duration', displayName: 'Duration'},
@@ -624,13 +624,13 @@ export const MOCK_TJS_SUGGESTIONS_TEST_DEFAULT: TjsSuggestion[] = [
   {
     label: 'Add filter',
     mainText: [
-      {text: 'User is ', emphasized: false},
+      {text: 'Run As is ', emphasized: false},
       {text: 'qiupingf', emphasized: true},
     ],
     applyFilter: {
-      pillKey: 'User',
+      pillKey: 'Run As',
       pillCondition: 'qiupingf',
-      keyDisplayName: 'User',
+      keyDisplayName: 'Run As',
       filter: {
         key: 'user',
         stringValue: {value: 'qiupingf'},
@@ -660,13 +660,13 @@ export const MOCK_TJS_SUGGESTIONS_JOB: TjsSuggestion[] = [
   {
     label: 'Add filter',
     mainText: [
-      {text: 'User is ', emphasized: false},
+      {text: 'Run As is ', emphasized: false},
       {text: 'qiupingf', emphasized: true},
     ],
     applyFilter: {
-      pillKey: 'User',
+      pillKey: 'Run As',
       pillCondition: 'qiupingf',
-      keyDisplayName: 'User',
+      keyDisplayName: 'Run As',
       filter: {
         key: 'user',
         stringValue: {value: 'qiupingf'},
@@ -740,9 +740,9 @@ export const MOCK_TJS_RESOLVE_CHIPS_RESPONSE: TjsResolveChipsResponse = {
       keyDisplayName: 'Status',
     },
     {
-      pillKey: 'User',
+      pillKey: 'Run As',
       pillCondition: 'qiupingf',
-      keyDisplayName: 'User',
+      keyDisplayName: 'Run As',
     },
   ],
 };

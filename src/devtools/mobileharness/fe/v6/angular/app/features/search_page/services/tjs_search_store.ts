@@ -298,7 +298,10 @@ export class TjsSearchStore extends SearchPageStore<TjsSuggestion, TjsFilter> {
     for (const w of warnings) this.snackBarService.showWarning(w);
     if (filterPairs.length === 0) return of([]);
     return this.searchService
-      .resolveTjsChips({filters: filterPairs.map((p) => p.filter)})
+      .resolveTjsChips({
+        entity: toTjsEntityProto(this.entity()),
+        filters: filterPairs.map((p) => p.filter),
+      })
       .pipe(
         map((res) =>
           mapTjsResolvedChipsResponse(filterPairs, res, (k) =>
@@ -352,7 +355,10 @@ export class TjsSearchStore extends SearchPageStore<TjsSuggestion, TjsFilter> {
     }
 
     this.searchService
-      .resolveTjsChips({filters: [tjsFilter]})
+      .resolveTjsChips({
+        entity: toTjsEntityProto(this.entity()),
+        filters: [tjsFilter],
+      })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (res) => {

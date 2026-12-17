@@ -829,18 +829,20 @@ export class FakeSearchService extends SearchService {
     const input = (request.input || '').trim().toLowerCase();
 
     const items: TjsSuggestion[] = [];
+    const isSession = request.entity === TjsEntity.TJS_ENTITY_SESSION;
+    const userLabel = isSession ? 'User' : 'Run As';
 
     if (!input) {
       items.push({
         label: 'Add filter',
         mainText: [
-          {text: 'User is ', emphasized: false},
+          {text: `${userLabel} is `, emphasized: false},
           {text: currentUser, emphasized: true},
         ],
         applyFilter: {
-          pillKey: 'User',
+          pillKey: userLabel,
           pillCondition: currentUser,
-          keyDisplayName: 'User',
+          keyDisplayName: userLabel,
           filter: {
             key: 'user',
             stringValue: {value: currentUser},
@@ -883,17 +885,20 @@ export class FakeSearchService extends SearchService {
         });
       }
     } else {
-      if (currentUser.toLowerCase().includes(input) || 'user'.includes(input)) {
+      const matchesUserKey =
+        'user'.includes(input) ||
+        (!isSession && ('run as'.includes(input) || 'run_as'.includes(input)));
+      if (currentUser.toLowerCase().includes(input) || matchesUserKey) {
         items.push({
           label: 'Add filter',
           mainText: [
-            {text: 'User is ', emphasized: false},
+            {text: `${userLabel} is `, emphasized: false},
             {text: currentUser, emphasized: true},
           ],
           applyFilter: {
-            pillKey: 'User',
+            pillKey: userLabel,
             pillCondition: currentUser,
-            keyDisplayName: 'User',
+            keyDisplayName: userLabel,
             filter: {
               key: 'user',
               stringValue: {value: currentUser},
@@ -952,10 +957,21 @@ export class FakeSearchService extends SearchService {
     request: TjsResolveChipsRequest,
   ): Observable<TjsResolveChipsResponse> {
     const filters = request.filters || [];
+    const isSession = request.entity === TjsEntity.TJS_ENTITY_SESSION;
     const resolvedChips = filters.map((f) => {
       const key = f.key;
       let pillKey = key.charAt(0).toUpperCase() + key.slice(1);
-      if (key === 'create_time') {
+      if (key === 'user') {
+        pillKey = isSession ? 'User' : 'Run As';
+      } else if (key === 'id') {
+        pillKey = isSession ? 'Session ID' : 'Job ID';
+      } else if (key === 'test_id') {
+        pillKey = 'Test ID';
+      } else if (key === 'job_id') {
+        pillKey = 'Job ID';
+      } else if (key === 'actual_user') {
+        pillKey = 'Actual user';
+      } else if (key === 'create_time') {
         pillKey = 'Create Time';
       }
 
