@@ -18,8 +18,6 @@ package com.google.devtools.mobileharness.shared.util.file.remote;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
 
-import com.google.api.client.googleapis.auth.oauth2.GoogleCredential;
-import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport;
 import com.google.api.client.googleapis.json.GoogleJsonError;
 import com.google.api.client.googleapis.json.GoogleJsonResponseException;
 import com.google.api.client.googleapis.media.MediaHttpDownloader;
@@ -35,6 +33,7 @@ import com.google.api.services.storage.model.ComposeRequest.SourceObjects;
 import com.google.api.services.storage.model.Objects;
 import com.google.api.services.storage.model.RewriteResponse;
 import com.google.api.services.storage.model.StorageObject;
+import com.google.auth.http.HttpCredentialsAdapter;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Ascii;
 import com.google.common.base.Stopwatch;
@@ -43,20 +42,18 @@ import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.shared.util.auth.CredentialFileUtil;
 import com.google.devtools.mobileharness.shared.util.file.checksum.ChecksumUtil;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.system.SystemUtil;
 import com.google.devtools.mobileharness.shared.util.time.Sleeper;
 import java.io.BufferedOutputStream;
-import java.io.FileInputStream;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.file.Path;
-import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -133,52 +130,41 @@ public class ApiaryBasedGcsUtil extends GcsUtil {
   @VisibleForTesting
   static HttpRequestInitializer getCredential(GcsParams storageParams)
       throws MobileHarnessException {
-    switch (storageParams.credentialType.getType()) {
-      case APP_DEFAULT:
-        return appDefaultCredential(storageParams.scope);
-      case CREDENTIAL_FILE:
-        return credentialFromJsonFile(
-            storageParams.credentialType.credentialFile(), storageParams.scope);
-      case ANONYMOUS:
-        return request -> {};
-      case NONE:
-        throw new MobileHarnessException(
-            BasicErrorId.GCS_INVALID_PARAMS,
-            String.format(
-                "No GCS credential is available for bucket %s. Provide a credential file flag"
-                    + " for this bucket or configure Application Default Credentials.",
-                storageParams.bucketName));
-    }
-    throw new MobileHarnessException(
-        BasicErrorId.GCS_INVALID_PARAMS,
-        String.format(
-            "Invalid GcsParams %s. Please provide a valid credential type.", storageParams));
+    return switch (storageParams.credentialType.getType()) {
+      case APP_DEFAULT -> appDefaultCredential(storageParams.scope);
+      case CREDENTIAL_FILE ->
+          credentialFromJsonFile(
+              storageParams.credentialType.credentialFile(), storageParams.scope);
+      case ANONYMOUS -> request -> {};
+      case NONE ->
+          throw new MobileHarnessException(
+              BasicErrorId.GCS_INVALID_PARAMS,
+              String.format(
+                  "No GCS credential is available for bucket %s. Provide a credential file flag"
+                      + " for this bucket or configure Application Default Credentials.",
+                  storageParams.bucketName));
+    };
   }
 
   private static HttpRequestInitializer credentialFromJsonFile(
-      String filePath, GcsParams.Scope scope) throws MobileHarnessException {
+      String credentialFilePath, GcsParams.Scope scope) throws MobileHarnessException {
+    String filePath = credentialFilePath;
     try {
-      return GoogleCredential.fromStream(
-              new FileInputStream(filePath),
-              GoogleNetHttpTransport.newTrustedTransport(),
-              GsonFactory.getDefaultInstance())
-          .createScoped(ImmutableSet.of(scope.uri));
-    } catch (GeneralSecurityException e) {
-      throw new MobileHarnessException(
-          BasicErrorId.GCS_SECURITY_ERROR, "General Security Exception when connecting to GCS", e);
-    } catch (FileNotFoundException e) {
-      throw new MobileHarnessException(
-          BasicErrorId.LOCAL_FILE_OR_DIR_NOT_FOUND, "Credential file not found " + filePath, e);
+      return new HttpCredentialsAdapter(
+          CredentialFileUtil.loadRotatableKeyFileCredentials(filePath, ImmutableSet.of(scope.uri)));
     } catch (IOException e) {
       throw new MobileHarnessException(
-          BasicErrorId.LOCAL_NETWORK_ERROR, "Failed to create credential", e);
+          BasicErrorId.GCS_FILE_NOT_FOUND,
+          "Failed to load credential file " + credentialFilePath + " for GCS service account",
+          e);
     }
   }
 
   private static HttpRequestInitializer appDefaultCredential(GcsParams.Scope scope)
       throws MobileHarnessException {
     try {
-      return GoogleCredential.getApplicationDefault().createScoped(ImmutableSet.of(scope.uri));
+      return new HttpCredentialsAdapter(
+          CredentialFileUtil.loadApplicationDefaultCredentials(ImmutableSet.of(scope.uri)));
     } catch (IOException e) {
       throw new MobileHarnessException(
           BasicErrorId.GCS_SECURITY_ERROR, "Cannot create application default credential!", e);
