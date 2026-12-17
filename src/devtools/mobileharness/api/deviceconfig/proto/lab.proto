@@ -45,6 +45,8 @@ message LabConfig {
 
   // The configuration which will be applied to devices connect to this lab,
   // and they don’t have specific DeviceConfigs defined above.
+  // `default_device_config.owner` also defines the host admins for this lab
+  // (exposed as `HostPermissions.host_admins`).
   BasicDeviceConfig default_device_config = 4;
 
   // The UUID of testbed configs of this lab.
