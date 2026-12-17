@@ -198,9 +198,7 @@ public class AndroidDesktopDeviceHelper {
         hasDimensionChange |=
             device.updateDimension(entry.getKey(), entry.getValue().toArray(new String[0]));
       }
-    } catch (
-        @SuppressWarnings("CatchingUnchecked")
-        RuntimeException e) {
+    } catch (RuntimeException e) {
       logger.atWarning().withCause(e).log("Failed to update dimensions from json object");
     }
     return hasDimensionChange;

@@ -191,9 +191,7 @@ public class LocalDeviceManager extends BaseDeviceStatusProvider
                       } catch (InterruptedException e) {
                         logger.atInfo().log("Interrupted: %s", e.getMessage());
                         break;
-                      } catch (
-                          @SuppressWarnings("CatchingUnchecked")
-                          RuntimeException e) {
+                      } catch (RuntimeException e) {
                         // Catches all exception to make sure this detector thread won't
                         // be stopped.
                         // Otherwise, no device can be detected.
