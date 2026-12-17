@@ -94,7 +94,9 @@ public class FileOperator {
    * newly started emulator.
    */
   public void clearPushedFileOrDirProperties(Device device) {
-    SharedPropertyUtil.clearPropertiesWithPrefix(device, DEVICE_PROP_PREFIX_PUSHED_FILE_OR_DIR);
+    if (isControlDeviceId(device, device.getDeviceId())) {
+      SharedPropertyUtil.clearPropertiesWithPrefix(device, DEVICE_PROP_PREFIX_PUSHED_FILE_OR_DIR);
+    }
   }
 
   /**
@@ -193,7 +195,7 @@ public class FileOperator {
             srcPathOnHost, desPathOnDevice);
     String md5 = null;
     String propertyKey = "";
-    boolean cacheFiles = isCacheFilesEnabled(desPathOnDevice);
+    boolean cacheFiles = isCacheFilesEnabled(device, deviceId, desPathOnDevice);
     if (cacheFiles) {
       // TODO: Create a new class to provide APIs to handle caching pushed dirs/files
       CachedPushedTarget cachedPushedTarget =
@@ -250,7 +252,9 @@ public class FileOperator {
           output,
           cacheFiles ? String.format("Cached property key/value:%s|%s", propertyKey, md5) : "");
     } catch (MobileHarnessException e) {
-      device.info().properties().remove(propertyKey);
+      if (cacheFiles) {
+        device.info().properties().remove(propertyKey);
+      }
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_FILE_OPERATOR_PUSH_FILE_OR_DIR_ERROR, e.getMessage(), e);
     }
@@ -292,7 +296,7 @@ public class FileOperator {
       throw e;
     } finally {
       // TODO: Create a new class to provide APIs to handle caching pushed dirs/files
-      if (isCacheFilesEnabled(fileOrDirPath)) {
+      if (isCacheFilesEnabled(device, deviceId, fileOrDirPath)) {
         String fileCachedPropertyKey = DEVICE_PROP_PREFIX_PUSHED_FILE_OR_DIR + fileOrDirPath;
         ImmutableSet<String> propNamesForAllAncestorDirs =
             getAllAncestorDirs(fileOrDirPath).stream()
@@ -409,8 +413,18 @@ public class FileOperator {
         /* destinationPathOnDevice= */ desFinalPathOnDevice);
   }
 
-  private static boolean isCacheFilesEnabled(String desPathOnDevice) {
-    return Flags.cachePushedFiles.getNonNull() && !isDesPathOnDeviceUnderTmpDirs(desPathOnDevice);
+  private static boolean isCacheFilesEnabled(
+      Device device, String deviceId, String desPathOnDevice) {
+    // Some Device subclasses (e.g., AndroidDesktopExecutorDevice) override getDeviceId() per test
+    // without updating DeviceInfo; skip DeviceInfo.properties() caching when deviceId differs from
+    // controlId.
+    return Flags.cachePushedFiles.getNonNull()
+        && isControlDeviceId(device, deviceId)
+        && !isDesPathOnDeviceUnderTmpDirs(desPathOnDevice);
+  }
+
+  private static boolean isControlDeviceId(Device device, String deviceId) {
+    return deviceId.equals(device.info().deviceId().controlId());
   }
 
   private static boolean isDesPathOnDeviceUnderTmpDirs(String desPathOnDevice) {
