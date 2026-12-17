@@ -343,6 +343,11 @@ message TjsResolveChipsRequest {
   // Filter chips to resolve.
   repeated TjsFilter filters = 1;
 
+  // The search page the chips belong to. Keys that several entities share
+  // (e.g. "user", "id") resolve to that entity's labels. When unspecified, keys
+  // resolve to entity-independent labels.
+  TjsEntity entity = 2;
+
   // No group_by_keys — TJS has no group-by.
 }
 
