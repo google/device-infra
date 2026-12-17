@@ -173,10 +173,14 @@ public class JobSpecHelper {
       TextFormat.merge(jobSpecText, registry, builder);
       return builder.build();
     } catch (ParseException e) {
+      String location =
+          e.getLine() >= 0
+              ? String.format(" at line %d, column %d", e.getLine(), e.getColumn())
+              : "";
+      logger.atWarning().withCause(e).log("Failed to parse JobSpec text%s", location);
       throw new MobileHarnessException(
           BasicErrorId.JOB_SPEC_PARSE_PROTOBUF_ERROR,
-          "Failed to parse JobSpec text: " + jobSpecText,
-          e);
+          String.format("Failed to parse JobSpec text%s", location));
     }
   }
 

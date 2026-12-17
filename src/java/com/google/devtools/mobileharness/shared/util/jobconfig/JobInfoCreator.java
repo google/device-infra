@@ -315,7 +315,15 @@ public final class JobInfoCreator {
               .get(0);
       String fileName = Path.of(path).getFileName().toString();
       fileUtil.copyFileOrDir(path, PathUtil.join(genFileDir, "specfile_" + fileName));
-      jobSpecs.add(jobSpecHelper.parseText(fileUtil.readFile(path)));
+      try {
+        jobSpecs.add(jobSpecHelper.parseText(fileUtil.readFile(path)));
+      } catch (MobileHarnessException e) {
+        if (e.getErrorId().equals(BasicErrorId.JOB_SPEC_PARSE_PROTOBUF_ERROR)) {
+          throw new MobileHarnessException(
+              e.getErrorId(), String.format("Failed to parse spec file %s", fileName), e);
+        }
+        throw e;
+      }
     }
     JobSpec jobSpec = jobSpecHelper.mergeSpec(jobSpecs);
 
@@ -936,11 +944,17 @@ public final class JobInfoCreator {
         String content = new LocalFileUtil().readFile(deviceSpecFilePath);
         return TextFormat.parse(content, DeviceSpec.class);
       } catch (ParseException e) {
+        String location =
+            e.getLine() >= 0
+                ? String.format(" at line %d, column %d", e.getLine(), e.getColumn())
+                : "";
+        logger.atWarning().withCause(e).log(
+            "Failed to parse DeviceSpec from target device file [%s]", deviceSpecFilePath);
         throw new MobileHarnessException(
             BasicErrorId.JOB_CONFIG_DEVICE_TARGET_PARSE_ERROR,
             String.format(
-                "Failed to parse DeviceSpec from target device file [%s]", deviceSpecFilePath),
-            e);
+                "Failed to parse DeviceSpec from target device file [%s]%s",
+                deviceSpecFilePath, location));
       }
     }
     return DeviceSpec.getDefaultInstance();
