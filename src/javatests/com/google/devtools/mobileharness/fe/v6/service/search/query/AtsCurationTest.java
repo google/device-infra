@@ -69,6 +69,8 @@ public final class AtsCurationTest {
         .containsExactly(
             DeviceKeys.UUID,
             DeviceKeys.HOST_NAME,
+            DeviceKeys.HEALTH,
+            DeviceKeys.TYPE,
             DeviceKeys.STATUS,
             AtsDeviceKeys.PRODUCT,
             AtsDeviceKeys.VARIANT,

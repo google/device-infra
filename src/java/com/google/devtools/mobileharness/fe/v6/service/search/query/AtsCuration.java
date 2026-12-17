@@ -37,10 +37,10 @@ import javax.inject.Inject;
  * <p>This is the {@link Fleet#FLEET_SELF} curation in the OSS build. It promotes and defaults the
  * host WiFi SSID key ({@code host_config::wifi_ssid}) that ats enriches hosts with from {@code
  * LabConfig.wifi_config}, and omits the partner-ats-only controller axis. Its default device
- * columns start with those of the ats legacy device list, and its default host columns with those
- * of the ats legacy host list. Its {@link #keyPriority} delegates to the shared {@link
- * FleetKeyPriority}, so the ats versus internal distinction stays here in the build-specific impl
- * rather than in a fleet switch.
+ * columns are those of the ats legacy device list with Health and Type right before Status, and its
+ * default host columns start with those of the ats legacy host list. Its {@link #keyPriority}
+ * delegates to the shared {@link FleetKeyPriority}, so the ats versus internal distinction stays
+ * here in the build-specific impl rather than in a fleet switch.
  */
 public final class AtsCuration implements ScenarioCuration {
 
@@ -94,10 +94,13 @@ public final class AtsCuration implements ScenarioCuration {
 
   @Override
   public ImmutableList<DeviceKeyDescriptor> deviceDefaultColumns() {
-    // The ATS legacy device list's columns in its order, then the other device search defaults.
+    // The ATS legacy device list's columns in its order, with Health and Type right before Status,
+    // then the other device search defaults.
     return ImmutableList.of(
         DeviceKeys.UUID,
         DeviceKeys.HOST_NAME,
+        DeviceKeys.HEALTH,
+        DeviceKeys.TYPE,
         DeviceKeys.STATUS,
         AtsDeviceKeys.PRODUCT,
         AtsDeviceKeys.VARIANT,
