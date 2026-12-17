@@ -16,17 +16,46 @@
 
 package com.google.devtools.mobileharness.shared.util.flags;
 
+import static org.junit.Assert.assertThrows;
+
 import com.google.common.truth.Truth;
 import com.google.devtools.mobileharness.shared.util.flags.core.FlagSpec;
+import com.google.devtools.mobileharness.shared.util.flags.core.SetFlags;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
 @RunWith(JUnit4.class)
 public class FlagsTest {
+
+  @Rule public final SetFlags flags = new SetFlags();
+
+  @Test
+  public void checkConstraints_defaultFlags_passes() {
+    Flags.checkConstraints();
+  }
+
+  @Test
+  public void checkConstraints_restrictOlcServiceToUsersWithAlts_passes() {
+    flags.set("use_alts", "true");
+    flags.set("restrict_olc_service_to_users", "user@example.com");
+
+    Flags.checkConstraints();
+  }
+
+  @Test
+  public void checkConstraints_restrictOlcServiceToUsersWithoutAlts_fails() {
+    flags.set("restrict_olc_service_to_users", "user@example.com");
+
+    IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, Flags::checkConstraints);
+
+    Truth.assertThat(e).hasMessageThat().contains("--restrict_olc_service_to_users");
+  }
 
   @Test
   public void flags_areOrderedByName() {
