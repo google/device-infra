@@ -63,6 +63,14 @@ public class AndroidFrpUtil {
     this.androidAdbUtil = androidAdbUtil;
   }
 
+  /**
+   * Clears Factory Reset Protection (FRP) data on the device.
+   *
+   * <p>Callers with a {@link Device} should prefer this overload over {@link
+   * #clearFactoryResetProtection(DeviceInfo, LogCollector)}, because some {@link Device} subclasses
+   * (e.g., {@code AndroidDesktopExecutorDevice}) override {@link Device#getDeviceId()} per test
+   * without updating {@link DeviceInfo}.
+   */
   public void clearFactoryResetProtection(Device device, @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
     clearFactoryResetProtection(device.info(), device, log);
@@ -76,6 +84,8 @@ public class AndroidFrpUtil {
   private void clearFactoryResetProtection(
       DeviceInfo deviceInfo, @Nullable Device device, @Nullable LogCollector<?> log)
       throws MobileHarnessException, InterruptedException {
+    // Some Device subclasses (e.g., AndroidDesktopExecutorDevice) override getDeviceId() per test
+    // without updating DeviceInfo.
     String deviceId = device != null ? device.getDeviceId() : deviceInfo.deviceId().controlId();
     String frpPersistentDataBlock =
         androidAdbUtil.getProperty(deviceId, ImmutableList.of("ro.frp.pst")).trim();
