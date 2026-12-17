@@ -19,7 +19,9 @@ package com.google.wireless.qa.mobileharness.shared.api.decorator;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Ascii;
 import com.google.common.base.Strings;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.flogger.FluentLogger;
+import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
 import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
@@ -39,10 +41,12 @@ import com.google.wireless.qa.mobileharness.shared.api.decorator.base.LifecycleD
 import com.google.wireless.qa.mobileharness.shared.api.driver.Driver;
 import com.google.wireless.qa.mobileharness.shared.api.spec.CrosDecoratorSpec;
 import com.google.wireless.qa.mobileharness.shared.model.job.TestInfo;
+import java.io.File;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
 
@@ -135,6 +139,7 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
   private final CommandExecutor commandExecutor;
   private final LocalFileUtil fileUtil;
   private final AndroidAdbUtil androidAdbUtil;
+  private final Adb adb;
 
   private String resolvedFoilProvisionPath = FOIL_PROVISION_CIPD_PATH;
   private String resolvedDtConverterPath = DT_CONVERTER_CIPD_PATH;
@@ -151,7 +156,7 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
   @Inject
   CrossOverAndroidDesktopProvisionDecorator(
       Driver driver, TestInfo testInfo, CommandExecutor commandExecutor) {
-    this(driver, testInfo, commandExecutor, new LocalFileUtil(), new AndroidAdbUtil());
+    this(driver, testInfo, commandExecutor, new LocalFileUtil(), new AndroidAdbUtil(), new Adb());
   }
 
   /**
@@ -175,11 +180,11 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
   @VisibleForTesting
   CrossOverAndroidDesktopProvisionDecorator(
       Driver driver, TestInfo testInfo, CommandExecutor commandExecutor, LocalFileUtil fileUtil) {
-    this(driver, testInfo, commandExecutor, fileUtil, new AndroidAdbUtil());
+    this(driver, testInfo, commandExecutor, fileUtil, new AndroidAdbUtil(), new Adb());
   }
 
   /**
-   * Testing constructor with all injected dependencies including {@link AndroidAdbUtil}.
+   * Testing constructor with injected {@link AndroidAdbUtil}.
    *
    * @param driver the decorated driver
    * @param testInfo the current test context
@@ -194,10 +199,33 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
       CommandExecutor commandExecutor,
       LocalFileUtil fileUtil,
       AndroidAdbUtil androidAdbUtil) {
+    this(driver, testInfo, commandExecutor, fileUtil, androidAdbUtil, new Adb());
+  }
+
+  /**
+   * Testing constructor with all injected dependencies including {@link AndroidAdbUtil} and {@link
+   * Adb}.
+   *
+   * @param driver the decorated driver
+   * @param testInfo the current test context
+   * @param commandExecutor executor used to run shell commands
+   * @param fileUtil local file utility
+   * @param androidAdbUtil ADB utility for device connection and property checks
+   * @param adb ADB tool wrapper used to locate the bundled {@code adb} binary for {@code PATH}
+   */
+  @VisibleForTesting
+  CrossOverAndroidDesktopProvisionDecorator(
+      Driver driver,
+      TestInfo testInfo,
+      CommandExecutor commandExecutor,
+      LocalFileUtil fileUtil,
+      AndroidAdbUtil androidAdbUtil,
+      Adb adb) {
     super(driver, testInfo);
     this.commandExecutor = commandExecutor;
     this.fileUtil = fileUtil;
     this.androidAdbUtil = androidAdbUtil;
+    this.adb = adb;
   }
 
   @Override
@@ -654,10 +682,44 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
     }
 
     Command cmd = Command.of(args).timeout(DEFAULT_FOIL_PROVISION_TIMEOUT);
+    ImmutableMap.Builder<String, String> extraEnv = ImmutableMap.builder();
     if (testInfo.locator() != null && !Strings.isNullOrEmpty(testInfo.locator().getId())) {
-      cmd = cmd.extraEnv("ATE_TASK_ID", testInfo.locator().getId());
+      extraEnv.put("ATE_TASK_ID", testInfo.locator().getId());
+    }
+    // foil-provision invokes "adb" via $PATH (e.g. during USB provision boot and post-flash
+    // validation). Lab server containers using --use_mh_adb extract adb outside the default $PATH,
+    // so prepend the directory containing MobileHarness's adb binary.
+    buildPathWithAdbDir(adb.getAdbPath(), System.getenv("PATH"))
+        .ifPresent(path -> extraEnv.put("PATH", path));
+    ImmutableMap<String, String> envMap = extraEnv.buildOrThrow();
+    if (!envMap.isEmpty()) {
+      cmd = cmd.extraEnv(envMap);
     }
     return cmd;
+  }
+
+  /**
+   * Returns a {@code PATH} value with the parent directory of {@code adbPath} prepended, or empty
+   * if {@code adbPath} has no parent directory (e.g. a bare {@code "adb"} binary name).
+   */
+  @VisibleForTesting
+  static Optional<String> buildPathWithAdbDir(
+      @Nullable String adbPath, @Nullable String currentPath) {
+    if (Strings.isNullOrEmpty(adbPath)) {
+      return Optional.empty();
+    }
+    Path adbDirPath = Path.of(adbPath).getParent();
+    if (adbDirPath == null) {
+      return Optional.empty();
+    }
+    String adbDir = adbDirPath.toString();
+    if (Strings.isNullOrEmpty(currentPath)) {
+      return Optional.of(adbDir);
+    }
+    if (currentPath.equals(adbDir) || currentPath.startsWith(adbDir + File.pathSeparator)) {
+      return Optional.of(currentPath);
+    }
+    return Optional.of(adbDir + File.pathSeparator + currentPath);
   }
 
   @Override

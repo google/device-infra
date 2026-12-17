@@ -1181,6 +1181,7 @@ java_library(
     srcs = ["CrossOverAndroidDesktopProvisionDecorator.java"],
     deps = [
         ":cros_base_decorator",
+        "//src/java/com/google/devtools/deviceinfra/platform/android/lightning/internal/sdk/adb",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
         "//src/java/com/google/devtools/mobileharness/platform/android/sdktool/adb:adb_util",
         "//src/java/com/google/devtools/mobileharness/platform/android/sdktool/adb:enums",

@@ -42,6 +42,7 @@ import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
+import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
 import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
@@ -64,6 +65,7 @@ import com.google.wireless.qa.mobileharness.shared.model.job.in.Params;
 import com.google.wireless.qa.mobileharness.shared.model.job.out.Log;
 import com.google.wireless.qa.mobileharness.shared.model.job.out.Log.Api;
 import com.google.wireless.qa.mobileharness.shared.model.job.out.Properties;
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -93,6 +95,7 @@ public class CrossOverAndroidDesktopProvisionDecoratorTest {
   @Mock private CommandExecutor commandExecutor;
   @Mock private LocalFileUtil fileUtil;
   @Mock private AndroidAdbUtil androidAdbUtil;
+  @Mock private Adb adb;
   @Mock private TestInfo testInfo;
   @Mock private TestLocator testLocator;
   @Mock private JobInfo jobInfo;
@@ -146,10 +149,11 @@ public class CrossOverAndroidDesktopProvisionDecoratorTest {
         .connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
     when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.INCREMENTAL_BUILD))
         .thenReturn("12345678");
+    when(adb.getAdbPath()).thenReturn("/opt/mh/platform-tools/adb");
 
     decorator =
         new CrossOverAndroidDesktopProvisionDecorator(
-            driver, testInfo, commandExecutor, fileUtil, androidAdbUtil);
+            driver, testInfo, commandExecutor, fileUtil, androidAdbUtil, adb);
   }
 
   @After
@@ -220,6 +224,69 @@ public class CrossOverAndroidDesktopProvisionDecoratorTest {
         .inOrder();
     assertThat(provisionCommand.getExtraEnvironment())
         .containsEntry("ATE_TASK_ID", "ate-task-12345");
+    assertThat(provisionCommand.getExtraEnvironment().get("PATH"))
+        .startsWith("/opt/mh/platform-tools");
+  }
+
+  @Test
+  public void generateProvisionCommand_prependsAdbDirToPathAlongWithAteTaskId() throws Exception {
+    when(adb.getAdbPath()).thenReturn("/usr/local/mh/platform-tools/adb");
+
+    Command cmd =
+        decorator.generateProvisionCommand(
+            testInfo, "test_dut", "12345678", "brya-trunk_staging-userdebug");
+
+    assertThat(cmd.getExtraEnvironment()).containsEntry("ATE_TASK_ID", "ate-task-12345");
+    String pathEnv = cmd.getExtraEnvironment().get("PATH");
+    String expectedPrefix = "/usr/local/mh/platform-tools";
+    String currentPath = System.getenv("PATH");
+    if (currentPath == null || currentPath.isEmpty()) {
+      assertThat(pathEnv).isEqualTo(expectedPrefix);
+    } else {
+      assertThat(pathEnv).isEqualTo(expectedPrefix + File.pathSeparator + currentPath);
+    }
+  }
+
+  @Test
+  public void generateProvisionCommand_bareAdbName_omitsPathEnv() throws Exception {
+    when(adb.getAdbPath()).thenReturn("adb");
+
+    Command cmd =
+        decorator.generateProvisionCommand(
+            testInfo, "test_dut", "12345678", "brya-trunk_staging-userdebug");
+
+    assertThat(cmd.getExtraEnvironment()).containsExactly("ATE_TASK_ID", "ate-task-12345");
+  }
+
+  @Test
+  public void buildPathWithAdbDir_handlesEmptyExistingAndDuplicatePath() {
+    assertThat(CrossOverAndroidDesktopProvisionDecorator.buildPathWithAdbDir(null, "/usr/bin"))
+        .isEmpty();
+    assertThat(CrossOverAndroidDesktopProvisionDecorator.buildPathWithAdbDir("", "/usr/bin"))
+        .isEmpty();
+    assertThat(CrossOverAndroidDesktopProvisionDecorator.buildPathWithAdbDir("adb", "/usr/bin"))
+        .isEmpty();
+    assertThat(
+            CrossOverAndroidDesktopProvisionDecorator.buildPathWithAdbDir(
+                "/opt/mh/platform-tools/adb", null))
+        .hasValue("/opt/mh/platform-tools");
+    assertThat(
+            CrossOverAndroidDesktopProvisionDecorator.buildPathWithAdbDir(
+                "/opt/mh/platform-tools/adb", ""))
+        .hasValue("/opt/mh/platform-tools");
+    assertThat(
+            CrossOverAndroidDesktopProvisionDecorator.buildPathWithAdbDir(
+                "/opt/mh/platform-tools/adb", "/usr/bin"))
+        .hasValue("/opt/mh/platform-tools" + File.pathSeparator + "/usr/bin");
+    assertThat(
+            CrossOverAndroidDesktopProvisionDecorator.buildPathWithAdbDir(
+                "/opt/mh/platform-tools/adb", "/opt/mh/platform-tools"))
+        .hasValue("/opt/mh/platform-tools");
+    assertThat(
+            CrossOverAndroidDesktopProvisionDecorator.buildPathWithAdbDir(
+                "/opt/mh/platform-tools/adb",
+                "/opt/mh/platform-tools" + File.pathSeparator + "/usr/bin"))
+        .hasValue("/opt/mh/platform-tools" + File.pathSeparator + "/usr/bin");
   }
 
   @Test
