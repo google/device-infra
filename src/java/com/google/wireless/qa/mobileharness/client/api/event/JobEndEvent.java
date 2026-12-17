@@ -19,7 +19,21 @@ package com.google.wireless.qa.mobileharness.client.api.event;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import javax.annotation.Nullable;
 
-/** Event that signals the end of a job. */
+/**
+ * Event that signals the end of a job.
+ *
+ * <p>When running with Gateway, this event runs in a separate post-processing stage delivery (fresh
+ * plugin instance, class loader, and local directory, often on a different worker task) from test
+ * execution. Do not depend on instance fields set in earlier events (read {@code
+ * JobInfo.properties()} or {@code TestInfo.properties()} instead), iterate {@code
+ * jobInfo.tests().getFinalized()} when aggregating final results or generated files (skipping
+ * superseded retry attempts), keep side effects idempotent under redelivery, and finish well within
+ * 10 minutes (ideally under 30 seconds). {@code SkipJobException} is ignored here; override job
+ * outcome via {@code jobInfo.resultWithCause()} instead.
+ *
+ * <p>When running with Gateway, test generated files exist only remotely unless brought back
+ * locally for this stage; prefer {@code testInfo.remoteGenFiles()} directly when possible.
+ */
 public class JobEndEvent extends JobEvent {
   @Nullable private final Throwable jobError;
 

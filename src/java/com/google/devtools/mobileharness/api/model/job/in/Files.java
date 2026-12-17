@@ -41,7 +41,19 @@ import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.GuardedBy;
 
-/** Input files of a job/test. */
+/**
+ * Input files of a job/test.
+ *
+ * <p>When running with Gateway, tag-scoped reads ({@link #get(String)}, {@link #getSingle(String)},
+ * {@link #getSingleFileInfo(String)}) may synchronously resolve or download and unpack remote files
+ * to local disk on first read of a tag. Metadata-only methods ({@link #isTagNotEmpty(String)},
+ * {@link #isEmpty()}, {@link #checkNotEmpty(String...)}, {@link #checkUnique(String...)}, {@link
+ * #validateNotEmpty(String...)}, {@link #validateUnique(String...)}, {@link #getAll()}, {@link
+ * #getAllFileInfos()}) do not trigger on-demand downloads; however, {@link #getAll()} and {@link
+ * #getAllFileInfos()} may return unresolved remote specs or remote/staged paths rather than local
+ * files, so call {@link #get(String)}, {@link #getSingle(String)}, or {@link
+ * #getSingleFileInfo(String)} when local bytes are required.
+ */
 @Beta
 public class Files {
   /** Logger of this job/test. */
@@ -286,7 +298,10 @@ public class Files {
     return this;
   }
 
-  /** Returns whether the file map is empty. */
+  /**
+   * Returns whether the file map is empty without triggering on-demand remote file downloads (see
+   * class Javadoc).
+   */
   public synchronized boolean isEmpty() {
     for (Map<String, FileInfo> tagFiles : fileOrDirs.values()) {
       if (!tagFiles.isEmpty()) {
@@ -311,6 +326,9 @@ public class Files {
 
   /**
    * Finds a single input file/dir marked with the given tag.
+   *
+   * <p>May trigger on-demand remote resolution or download on first read of {@code tag}; see class
+   * Javadoc for metadata-only alternatives and placeholder-spec semantics.
    *
    * @param tag file/dir tag
    * @return the full path of the file/dir with the given tag
@@ -338,6 +356,9 @@ public class Files {
   /**
    * Finds a single input file/dir info marked with the given tag.
    *
+   * <p>May trigger on-demand remote resolution or download on first read of {@code tag}; see class
+   * Javadoc for metadata-only alternatives and placeholder-spec semantics.
+   *
    * @param tag file/dir tag
    * @return the FileInfo of the file/dir with the given tag
    * @throws MobileHarnessException when tag did not match exactly one input file/dir
@@ -364,6 +385,9 @@ public class Files {
   /**
    * Finds the input files/dirs marked with the given tag.
    *
+   * <p>May trigger on-demand remote resolution or download on first read of {@code tag}; see class
+   * Javadoc for metadata-only alternatives and placeholder-spec semantics.
+   *
    * @return a copy of the file/dir full path, or <b>an empty set</b> if there is no file/dir with
    *     the given tag
    */
@@ -384,7 +408,10 @@ public class Files {
     }
   }
 
-  /** Gets the {tag, path} mapping of all the input files/dirs. */
+  /**
+   * Gets the {tag, path} mapping of all the input files/dirs without triggering on-demand remote
+   * file downloads (see class Javadoc; unlocalized entries may be remote specs or staged paths).
+   */
   public synchronized ImmutableMultimap<String, String> getAll() {
     ImmutableMultimap.Builder<String, String> builder = ImmutableMultimap.builder();
     for (Map.Entry<String, Map<String, FileInfo>> entry : fileOrDirs.entrySet()) {
@@ -395,7 +422,11 @@ public class Files {
     return builder.build();
   }
 
-  /** Gets the {tag, FileInfo} mapping of all the input files/dirs. */
+  /**
+   * Gets the {tag, FileInfo} mapping of all the input files/dirs without triggering on-demand
+   * remote file downloads (see class Javadoc; unlocalized entries may be remote specs or staged
+   * paths).
+   */
   public synchronized ImmutableMultimap<String, FileInfo> getAllFileInfos() {
     ImmutableMultimap.Builder<String, FileInfo> builder = ImmutableMultimap.builder();
     for (Map.Entry<String, Map<String, FileInfo>> entry : fileOrDirs.entrySet()) {
@@ -405,7 +436,8 @@ public class Files {
   }
 
   /**
-   * Checks whether the given tags are associated with at least one file/dir.
+   * Checks whether the given tags are associated with at least one file/dir without triggering
+   * on-demand remote file downloads (see class Javadoc).
    *
    * @param tags file/folder tags
    * @return error list if there is any tag doesn't map to any path
@@ -428,7 +460,8 @@ public class Files {
   }
 
   /**
-   * Checks whether the given tag is associated with at least one file/dir.
+   * Checks whether the given tag is associated with at least one file/dir without triggering
+   * on-demand remote file downloads (see class Javadoc).
    *
    * @param tag file/folder tags
    * @return true if the tag is associated with at least one file/dir, otherwise return false.
@@ -439,7 +472,8 @@ public class Files {
   }
 
   /**
-   * Checks whether all tags are associated with an unique file/dir.
+   * Checks whether all tags are associated with an unique file/dir without triggering on-demand
+   * remote file downloads (see class Javadoc).
    *
    * @param tags file/folder tags
    * @return error list if the tag doesn't map to exactly one single path
@@ -472,7 +506,8 @@ public class Files {
   }
 
   /**
-   * Checks whether each of the given tags is associated with at least one file/dir.
+   * Checks whether each of the given tags is associated with at least one file/dir without
+   * triggering on-demand remote file downloads (see class Javadoc).
    *
    * @throws MobileHarnessException if any tag doesn't map to a file/dir
    */
@@ -481,7 +516,8 @@ public class Files {
   }
 
   /**
-   * Checks whether each of the given tags is associated with exactly one file/dir.
+   * Checks whether each of the given tags is associated with exactly one file/dir without
+   * triggering on-demand remote file downloads (see class Javadoc).
    *
    * @throws MobileHarnessException if any tag doesn't map to exactly one file/dir
    */

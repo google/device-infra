@@ -27,7 +27,17 @@ import com.google.wireless.qa.mobileharness.shared.model.job.out.Timing;
 import java.util.Collection;
 import java.util.Map;
 
-/** Input files of a job/test. */
+/**
+ * Input files of a job/test.
+ *
+ * <p>Delegates to {@link com.google.devtools.mobileharness.api.model.job.in.Files}; see its class
+ * Javadoc for full Gateway file localization semantics (tag-scoped reads {@link #get(String)},
+ * {@link #getSingle(String)}, and {@link #getSingleFileInfo(String)} may synchronously resolve or
+ * download remote files on first read, whereas metadata-only methods {@link
+ * #isTagNotEmpty(String)}, {@link #isEmpty()}, {@link #checkNotEmpty(String...)}, {@link
+ * #checkUnique(String...)}, {@link #getAll()}, and {@link #getAllFileInfos()} do not trigger
+ * on-demand downloads).
+ */
 public class Files {
   /**
    * File tag name of the plugin jar with the handler for job/test events. The handler is executed
@@ -137,13 +147,19 @@ public class Files {
     return this;
   }
 
-  /** Returns whether the file map is empty. */
+  /**
+   * Returns whether the file map is empty without triggering on-demand remote file downloads. See
+   * {@link com.google.devtools.mobileharness.api.model.job.in.Files} for full semantics.
+   */
   public boolean isEmpty() {
     return newFiles.isEmpty();
   }
 
   /**
    * Finds a single input file/dir marked with the given tag.
+   *
+   * <p>May trigger on-demand remote resolution or download on first read of {@code tag}; see {@link
+   * com.google.devtools.mobileharness.api.model.job.in.Files} for full semantics.
    *
    * @param tag file/dir tag
    * @return the full path of the file/dir with the given tag
@@ -156,6 +172,9 @@ public class Files {
   /**
    * Finds a single input file/dir info marked with the given tag.
    *
+   * <p>May trigger on-demand remote resolution or download on first read of {@code tag}; see {@link
+   * com.google.devtools.mobileharness.api.model.job.in.Files} for full semantics.
+   *
    * @param tag file/dir tag
    * @return the FileInfo of the file/dir with the given tag
    * @throws MobileHarnessException when tag did not match exactly one input file/dir
@@ -167,6 +186,9 @@ public class Files {
   /**
    * Finds the input files/dirs marked with the given tag.
    *
+   * <p>May trigger on-demand remote resolution or download on first read of {@code tag}; see {@link
+   * com.google.devtools.mobileharness.api.model.job.in.Files} for full semantics.
+   *
    * @return a copy of the file/dir full path, or <b>an empty set</b> if there is no file/dir with
    *     the given tag
    */
@@ -174,18 +196,28 @@ public class Files {
     return newFiles.get(tag);
   }
 
-  /** Gets the {tag, path} mapping of all the input files/dirs. */
+  /**
+   * Gets the {tag, path} mapping of all the input files/dirs without triggering on-demand remote
+   * file downloads (see {@link com.google.devtools.mobileharness.api.model.job.in.Files};
+   * unlocalized entries may be remote specs or staged paths).
+   */
   public synchronized ImmutableMultimap<String, String> getAll() {
     return newFiles.getAll();
   }
 
-  /** Gets the {tag, FileInfo} mapping of all the input files/dirs. */
+  /**
+   * Gets the {tag, FileInfo} mapping of all the input files/dirs without triggering on-demand
+   * remote file downloads (see {@link com.google.devtools.mobileharness.api.model.job.in.Files};
+   * unlocalized entries may be remote specs or staged paths).
+   */
   public synchronized ImmutableMultimap<String, FileInfo> getAllFileInfos() {
     return newFiles.getAllFileInfos();
   }
 
   /**
-   * Checks whether the given tags are associated with at least one file/dir.
+   * Checks whether the given tags are associated with at least one file/dir without triggering
+   * on-demand remote file downloads. See {@link
+   * com.google.devtools.mobileharness.api.model.job.in.Files} for full semantics.
    *
    * @param tags file/folder tags
    * @throws MobileHarnessException if there is any tag doesn't map to any path
@@ -195,7 +227,9 @@ public class Files {
   }
 
   /**
-   * Checks whether the given tag is associated with at least one file/dir.
+   * Checks whether the given tag is associated with at least one file/dir without triggering
+   * on-demand remote file downloads. See {@link
+   * com.google.devtools.mobileharness.api.model.job.in.Files} for full semantics.
    *
    * @param tag file/folder tags
    * @return true if the tag is associated with at least one file/dir, otherwise return false.
@@ -205,7 +239,9 @@ public class Files {
   }
 
   /**
-   * Checks whether all tags are associated with an unique file/dir.
+   * Checks whether all tags are associated with an unique file/dir without triggering on-demand
+   * remote file downloads. See {@link com.google.devtools.mobileharness.api.model.job.in.Files} for
+   * full semantics.
    *
    * @param tags file/folder tags
    * @throws MobileHarnessException if there is any tag doesn't map to exactly one single path

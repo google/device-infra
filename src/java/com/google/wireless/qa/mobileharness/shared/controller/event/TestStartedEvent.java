@@ -27,6 +27,11 @@ import com.google.wireless.qa.mobileharness.shared.proto.query.DeviceQuery.Devic
  * Event that signals the beginning of a test, right after the device finishes the preparation work
  * for the test.
  *
+ * <p>When running a client plugin with Gateway, this event shares the same handover, {@link
+ * TestInfo#properties()} persistence, {@code SkipTestException}, and idempotency semantics as
+ * {@link TestStartingEvent}; see {@link TestStartingEvent}, {@link TestInfo#properties()}, and
+ * {@code @Plugin}.
+ *
  * @since Lab Server 4.2.75, Client 4.2.48
  */
 public class TestStartedEvent extends TestEvent implements DeviceCheckedTestEvent {

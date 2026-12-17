@@ -478,7 +478,15 @@ public class JobInfo extends JobScheduleUnit {
   }
 
   /**
-   * Input files.
+   * Input files, backed by the same storage (and on-read localization hooks) as {@link
+   * #inputFiles()}.
+   *
+   * <p>When running with Gateway, calling {@code get(tag)}, {@code getSingle(tag)}, or {@code
+   * getSingleFileInfo(tag)} may synchronously resolve or download and unpack files to local disk on
+   * first read; prefer {@code isTagNotEmpty(tag)}, {@code isEmpty()}, {@code checkNotEmpty(tags)},
+   * {@code checkUnique(tags)}, {@code getAll()}, or {@code getAllFileInfos()} for metadata-only
+   * checks. See {@link com.google.devtools.mobileharness.api.model.job.in.Files} for full
+   * semantics.
    *
    * <p>Prefer {@link #inputFiles()} in new code once the runtime supports it (see its Javadoc and
    * b/577939484).
@@ -488,7 +496,14 @@ public class JobInfo extends JobScheduleUnit {
   }
 
   /**
-   * Input files, backed by the same storage as {@link #files()}.
+   * Input files, backed by the same storage (and on-read localization hooks) as {@link #files()}.
+   *
+   * <p>When running with Gateway, calling {@code get(tag)}, {@code getSingle(tag)}, or {@code
+   * getSingleFileInfo(tag)} may synchronously resolve or download and unpack files to local disk on
+   * first read; prefer {@code isTagNotEmpty(tag)}, {@code isEmpty()}, {@code checkNotEmpty(tags)},
+   * {@code checkUnique(tags)}, {@code validateNotEmpty}, {@code validateUnique}, {@code getAll()},
+   * or {@code getAllFileInfos()} for metadata-only checks. See {@link
+   * com.google.devtools.mobileharness.api.model.job.in.Files} for full semantics.
    *
    * <p>A plugin can call this method only if the environment that runs it is at least the version
    * in {@code @since}: Lab Server for lab plugins, Client for client plugins, Gateway for plugins
@@ -525,7 +540,14 @@ public class JobInfo extends JobScheduleUnit {
     return log;
   }
 
-  /** Output properties generated during execution. */
+  /**
+   * Output properties generated during execution.
+   *
+   * <p>When running a client plugin with Gateway, mutations written in {@code JobStartEvent}
+   * persist to later stages, whereas mutations written during {@code Test*Event} are silently lost
+   * before {@code JobEndEvent} (persist per-test cross-stage state in {@code TestInfo.properties()}
+   * instead).
+   */
   public Properties properties() {
     return properties;
   }

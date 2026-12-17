@@ -18,7 +18,16 @@ package com.google.wireless.qa.mobileharness.client.api.event;
 
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 
-/** Event that signals the beginning of a job. */
+/**
+ * Event that signals the beginning of a job.
+ *
+ * <p>When running with Gateway, this event runs in its own pre-processing stage on a fresh plugin
+ * instance; do not rely on instance fields surviving to test or job-end events. Persist cross-stage
+ * data in {@code JobInfo.properties()} and {@code TestInfo.properties()}. To skip a job, throw
+ * {@code SkipJobException} here ({@code SkipJobException} is honored in {@code JobStartEvent}
+ * only). Handlers may be redelivered (at-least-once) and should stay lightweight and finish well
+ * within 10 minutes.
+ */
 public class JobStartEvent extends JobEvent {
   public JobStartEvent(JobInfo jobInfo) {
     super(jobInfo);

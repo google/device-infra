@@ -30,6 +30,15 @@ import com.google.wireless.qa.mobileharness.shared.proto.query.DeviceQuery.Devic
  * <p>Note unless you are sure you want to do something before the device is well prepared, use
  * {@link LocalTestStartedEvent} instead.
  *
+ * <p>When running a client plugin with Gateway, each test execution runs on a fresh plugin
+ * instance. Once a test is kicked off on a lab host, handover or takeover to another worker skips
+ * start events on the new instance while restoring start-event {@link TestInfo#properties()} and
+ * later delivering {@link TestEndingEvent} / {@link TestEndedEvent} (pre-kick-off handovers or
+ * redeliveries may replay start events). Persist cross-event state in {@link TestInfo#properties()}
+ * rather than instance fields or {@code JobInfo.properties()} (lost before {@code JobEndEvent}),
+ * throw {@code SkipTestException} only in start events, keep side effects idempotent, and see
+ * {@link TestInfo#properties()} and {@code @Plugin} for full contract and drain details.
+ *
  * @since Lab Server 4.2.75, Client 4.2.48
  */
 public class TestStartingEvent extends TestEvent implements DeviceCheckedTestEvent {

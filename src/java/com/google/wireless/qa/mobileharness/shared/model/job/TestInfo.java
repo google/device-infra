@@ -280,7 +280,12 @@ public class TestInfo extends TestScheduleUnit implements Cloneable {
     return files.toNewFiles();
   }
 
-  /** Remote generated files. */
+  /**
+   * Remote generated files.
+   *
+   * <p>When running {@code JobEndEvent} with Gateway, reading {@link #remoteGenFiles()} directly is
+   * preferred over {@link #getGenFileDir()} to avoid on-demand local downloads.
+   */
   public RemoteFiles remoteGenFiles() {
     return remoteGenFiles;
   }
@@ -300,7 +305,12 @@ public class TestInfo extends TestScheduleUnit implements Cloneable {
     return log;
   }
 
-  /** Output properties generated during execution. */
+  /**
+   * Output properties generated during execution.
+   *
+   * <p>When running a client plugin with Gateway, persist per-test cross-event and cross-stage
+   * state here rather than in plugin instance fields or {@code JobInfo.properties()}.
+   */
   public Properties properties() {
     return properties;
   }
@@ -329,7 +339,14 @@ public class TestInfo extends TestScheduleUnit implements Cloneable {
     return timer;
   }
 
-  /** Returns true if the generated files' directory of the test has been created. */
+  /**
+   * Returns true if the generated files' directory of the test has been created on local disk.
+   *
+   * <p><b>Gateway post-processing note:</b> When running {@code JobEndEvent} with Gateway (in a
+   * separate stage from test execution), this method returns {@code false} when no local directory
+   * has been created (including for remote-only test gen files) and does <b>not</b> trigger
+   * on-demand localization.
+   */
   public boolean hasGenFileDir() {
     JobSetting jobSetting = jobInfo.setting();
     if (!jobSetting.hasGenFileDir()) {
@@ -347,6 +364,12 @@ public class TestInfo extends TestScheduleUnit implements Cloneable {
   /**
    * Gets the path of the directory that contains all and only the generated files of this test,
    * which are expected to be uploaded to Sponge. Will create this directory if it doesn't exist.
+   *
+   * <p><b>Performance note (JobEndEvent):</b> When running {@code JobEndEvent} with Gateway (in a
+   * separate stage from test execution), test gen files live remotely ({@link #remoteGenFiles()})
+   * rather than on local disk. Calling this method when per-test subdirectories are enabled may
+   * trigger expensive synchronous downloads of remote gen files for the test. Prefer reading {@link
+   * #remoteGenFiles()} directly when possible.
    *
    * @throws MobileHarnessException fails to create the directory
    */

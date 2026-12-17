@@ -25,6 +25,14 @@ import javax.annotation.Nullable;
 /**
  * Event to signal that a test is ending. Note the device resource hasn't been released at this
  * moment. In REMOTE Mode, the client will wait for lab server to finish handling this event.
+ *
+ * <p>When running a client plugin with Gateway, this event may run on a fresh plugin instance that
+ * did not receive {@link TestStartingEvent} / {@link TestStartedEvent} (after a post-kick-off
+ * worker handover or takeover), and {@code JobEndEvent} runs in a separate stage delivery. Read and
+ * persist cross-stage state via {@link TestInfo#properties()} (mutations to {@code
+ * JobInfo.properties()} are lost before {@code JobEndEvent}), keep side effects idempotent, and
+ * note {@code SkipTestException} is ignored here; see {@link TestInfo#properties()} and
+ * {@code @Plugin} for full contract and drain details.
  */
 public class TestEndingEvent extends TestEvent {
 

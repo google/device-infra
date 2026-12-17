@@ -25,6 +25,11 @@ import javax.annotation.Nullable;
 /**
  * Event to signal that the test is ended. In REMOTE Mode, the client will NOT wait for lab server
  * to finish handling this event.
+ *
+ * <p>When running a client plugin with Gateway, this event shares the same post-kick-off handover,
+ * {@link TestInfo#properties()} persistence, idempotency, and drain semantics as {@link
+ * TestEndingEvent} ({@code SkipTestException} is ignored here); see {@link TestEndingEvent}, {@link
+ * TestInfo#properties()}, and {@code @Plugin}.
  */
 public class TestEndedEvent extends TestEvent {
 
