@@ -1,18 +1,18 @@
 import {HttpErrorResponse} from '@angular/common/http';
 import {TestBed} from '@angular/core/testing';
-import {MatDialog} from '@angular/material/dialog';
+import {MatDialog, MatDialogRef} from '@angular/material/dialog';
 import {MatSnackBarRef} from '@angular/material/snack-bar';
-import {of, throwError} from 'rxjs';
+import {of, Subject, throwError} from 'rxjs';
 
 import {DeviceHeaderInfo} from '../../core/models/device_action';
 import {
   DEVICE_SERVICE,
   DeviceService,
 } from '../../core/services/device/device_service';
-import {Environment} from '../../core/services/environment';
+import {FeatureEnablementService} from '../../core/services/feature_enablement_service';
 import {DeviceConfig} from '../../features/device_detail/components/device_config/device_config';
+import {DeviceDimensionsDialog} from '../../features/device_detail/components/device_config/device_dimensions_dialog/device_dimensions_dialog';
 import {DeviceEmpty} from '../../features/device_detail/components/device_config/device_empty/device_empty';
-import {DeviceSettings} from '../../features/device_detail/components/device_config/device_settings/device_settings';
 import {DeviceWizard} from '../../features/device_detail/components/device_config/device_wizard/device_wizard';
 import {FlashDialog} from '../../features/device_detail/components/flash_dialog/flash_dialog';
 import {LogcatLinkDialog} from '../../features/device_detail/components/logcat_link_dialog/logcat_link_dialog';
@@ -30,7 +30,7 @@ describe('DeviceActionService', () => {
   let deviceServiceSpy: jasmine.SpyObj<DeviceService>;
   let dialogSpy: jasmine.SpyObj<MatDialog>;
   let snackBarSpy: jasmine.SpyObj<SnackBarService>;
-  let environmentSpy: jasmine.SpyObj<Environment>;
+  let featureEnablementSpy: jasmine.SpyObj<FeatureEnablementService>;
   let mockSnackBarRef: jasmine.SpyObj<MatSnackBarRef<SnackBar>>;
 
   beforeEach(() => {
@@ -48,8 +48,10 @@ describe('DeviceActionService', () => {
       'showError',
       'showInProgress',
     ]);
-    environmentSpy = jasmine.createSpyObj('Environment', ['isGoogleInternal']);
-    environmentSpy.isGoogleInternal.and.returnValue(true);
+    featureEnablementSpy = jasmine.createSpyObj('FeatureEnablementService', [
+      'isDeviceDimensionsConfigEnabled',
+    ]);
+    featureEnablementSpy.isDeviceDimensionsConfigEnabled.and.returnValue(false);
     mockSnackBarRef = jasmine.createSpyObj('MatSnackBarRef', ['dismiss']);
     snackBarSpy.showInProgress.and.returnValue(mockSnackBarRef);
 
@@ -59,7 +61,7 @@ describe('DeviceActionService', () => {
         {provide: DEVICE_SERVICE, useValue: deviceServiceSpy},
         {provide: MatDialog, useValue: dialogSpy},
         {provide: SnackBarService, useValue: snackBarSpy},
-        {provide: Environment, useValue: environmentSpy},
+        {provide: FeatureEnablementService, useValue: featureEnablementSpy},
       ],
     });
 
@@ -686,7 +688,6 @@ describe('DeviceActionService', () => {
     });
 
     it('opens DeviceWizard with onSuccess when DeviceConfig returns new in internal env', () => {
-      environmentSpy.isGoogleInternal.and.returnValue(true);
       const configDialogRef = jasmine.createSpyObj('MatDialogRef', [
         'afterClosed',
       ]);
@@ -725,7 +726,6 @@ describe('DeviceActionService', () => {
     });
 
     it('opens DeviceWizard with onSuccess when DeviceConfig returns copy', () => {
-      environmentSpy.isGoogleInternal.and.returnValue(false);
       const configDialogRef = jasmine.createSpyObj('MatDialogRef', [
         'afterClosed',
       ]);
@@ -763,71 +763,60 @@ describe('DeviceActionService', () => {
       );
     });
 
-    it('opens DeviceSettings with onSuccess for new in non-internal env and handles reset', () => {
-      environmentSpy.isGoogleInternal.and.returnValue(false);
-      const configDialogRef = jasmine.createSpyObj('MatDialogRef', [
-        'afterClosed',
-      ]);
-      configDialogRef.afterClosed.and.returnValue(
-        of({
-          action: 'new',
-          deviceId: 'device-1',
-          config: null,
-          universe: 'default',
-        }),
-      );
-      const settingsDialogRef = jasmine.createSpyObj('MatDialogRef', [
-        'afterClosed',
-      ]);
-      settingsDialogRef.afterClosed.and.returnValue(
-        of({action: 'reset', deviceId: 'device-1', universe: 'default'}),
-      );
-      const emptyDialogRef = jasmine.createSpyObj('MatDialogRef', [
-        'afterClosed',
-      ]);
-      emptyDialogRef.afterClosed.and.returnValue(of(undefined));
-      dialogSpy.open.and.returnValues(
-        configDialogRef,
-        settingsDialogRef,
-        emptyDialogRef,
-      );
-      const onSuccess = jasmine.createSpy('onSuccess');
+    describe('when only the dimensions of a device are configured', () => {
+      let dimensionsDialogRef: jasmine.SpyObj<MatDialogRef<unknown>>;
+      let dimensionsResult: Subject<string | undefined>;
+      let onSuccess: jasmine.Spy;
 
-      service.configureDevice(
-        'device-1',
-        'test-host',
-        '1.2.3.4',
-        'default',
-        onSuccess,
-      );
+      beforeEach(() => {
+        featureEnablementSpy.isDeviceDimensionsConfigEnabled.and.returnValue(
+          true,
+        );
+        dimensionsResult = new Subject<string | undefined>();
+        dimensionsDialogRef = jasmine.createSpyObj('MatDialogRef', [
+          'afterClosed',
+        ]);
+        dimensionsDialogRef.afterClosed.and.returnValue(dimensionsResult);
+        dialogSpy.open.and.returnValue(dimensionsDialogRef);
+        onSuccess = jasmine.createSpy('onSuccess');
 
-      expect(dialogSpy.open).toHaveBeenCalledWith(
-        DeviceSettings,
-        jasmine.objectContaining({
-          data: {
-            deviceId: 'device-1',
-            config: null,
-            hostName: 'test-host',
-            universe: 'default',
-            onSuccess,
+        service.configureDevice(
+          'device-1',
+          'test-host',
+          '1.2.3.4',
+          'default',
+          onSuccess,
+        );
+      });
+
+      it('opens the dialog that edits the dimensions of the device', () => {
+        expect(dialogSpy.open).toHaveBeenCalledOnceWith(
+          DeviceDimensionsDialog,
+          {
+            data: {deviceId: 'device-1', hostName: 'test-host'},
+            autoFocus: false,
           },
-        }),
-      );
-      expect(dialogSpy.open).toHaveBeenCalledWith(
-        DeviceEmpty,
-        jasmine.objectContaining({
-          data: jasmine.objectContaining({
-            deviceId: 'device-1',
-            hostName: 'test-host',
-            hostIp: '1.2.3.4',
-            universe: 'default',
-          }),
-        }),
-      );
+        );
+      });
+
+      it('tells that the configuration is saved and runs onSuccess', () => {
+        dimensionsResult.next('saved');
+
+        expect(snackBarSpy.showSuccess).toHaveBeenCalledOnceWith(
+          'Saved dimensions for device-1.',
+        );
+        expect(onSuccess).toHaveBeenCalledTimes(1);
+      });
+
+      it('does nothing when the dialog closes without saving', () => {
+        dimensionsResult.next(undefined);
+
+        expect(snackBarSpy.showSuccess).not.toHaveBeenCalled();
+        expect(onSuccess).not.toHaveBeenCalled();
+      });
     });
 
     it('forwards onSuccess through resetConfiguration to DeviceWizard', () => {
-      environmentSpy.isGoogleInternal.and.returnValue(true);
       const configDialogRef = jasmine.createSpyObj('MatDialogRef', [
         'afterClosed',
       ]);

@@ -23,6 +23,7 @@ import {SnackBarService} from '../../../../../shared/services/snackbar_service';
 import {BulkConfigDimensionDialog} from '../../../../bulk_config/dimension_dialog/bulk_config_dimension_dialog';
 import {BulkConfigDialogResult} from '../../../../bulk_config/models/bulk_config_models';
 import {BulkConfigWifiDialog} from '../../../../bulk_config/wifi_dialog/bulk_config_wifi_dialog';
+import {DeviceConfigTemplateFlow} from '../../../../device_config_template/device_config_template_flow';
 import {FleetScope} from '../../../models';
 import {FleetSearchStore} from '../../../services/fleet_search_store';
 import {FleetSearchResultsComponent} from './fleet_search_results';
@@ -153,11 +154,18 @@ describe('FleetSearchResultsComponent', () => {
     mockFeatureEnablementService =
       jasmine.createSpyObj<FeatureEnablementService>(
         'FeatureEnablementService',
-        ['isBulkWifiConfigEnabled', 'isBulkDimensionConfigEnabled'],
+        [
+          'isBulkWifiConfigEnabled',
+          'isBulkDimensionConfigEnabled',
+          'isDeviceConfigTemplateEnabled',
+        ],
       );
     mockFeatureEnablementService.isBulkWifiConfigEnabled.and.returnValue(true);
     mockFeatureEnablementService.isBulkDimensionConfigEnabled.and.returnValue(
       true,
+    );
+    mockFeatureEnablementService.isDeviceConfigTemplateEnabled.and.returnValue(
+      false,
     );
     mockClipboardService = jasmine.createSpyObj<ClipboardService>(
       'ClipboardService',
@@ -1601,6 +1609,79 @@ describe('FleetSearchResultsComponent', () => {
       component.exportSelection('csv');
       expect(clickSpy).not.toHaveBeenCalled();
       expect(mockSnackBarService.showSuccess).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Device Config Template Toolbar Button', () => {
+    it('shows button in flat and grouped device toolbars when enabled and zero rows are selected', () => {
+      mockFeatureEnablementService.isDeviceConfigTemplateEnabled.and.returnValue(
+        true,
+      );
+      fixture = TestBed.createComponent(FleetSearchResultsComponent);
+      component = fixture.componentInstance;
+
+      mockStore.entity.set('devices');
+      mockStore.groupByKeys.set([]);
+      mockStore.selectedItems.set(new Map());
+      fixture.detectChanges();
+
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-template')),
+      ).not.toBeNull();
+
+      mockStore.groupByKeys.set(['model']);
+      fixture.detectChanges();
+
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-template')),
+      ).not.toBeNull();
+    });
+
+    it('hides button when disabled, on hosts, or when rows are selected', () => {
+      mockStore.entity.set('devices');
+      mockStore.selectedItems.set(new Map());
+      fixture.detectChanges();
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-template')),
+      ).toBeNull();
+
+      mockFeatureEnablementService.isDeviceConfigTemplateEnabled.and.returnValue(
+        true,
+      );
+      fixture = TestBed.createComponent(FleetSearchResultsComponent);
+      component = fixture.componentInstance;
+
+      mockStore.entity.set('hosts');
+      fixture.detectChanges();
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-template')),
+      ).toBeNull();
+
+      mockStore.entity.set('devices');
+      mockStore.selectedItems.set(toSelectedMap(['dev-1']));
+      fixture.detectChanges();
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-template')),
+      ).toBeNull();
+    });
+
+    it('opens the device config template from the toolbar button', () => {
+      mockFeatureEnablementService.isDeviceConfigTemplateEnabled.and.returnValue(
+        true,
+      );
+      fixture = TestBed.createComponent(FleetSearchResultsComponent);
+      component = fixture.componentInstance;
+
+      mockStore.entity.set('devices');
+      mockStore.selectedItems.set(new Map());
+      fixture.detectChanges();
+
+      const openSpy = spyOn(TestBed.inject(DeviceConfigTemplateFlow), 'open');
+
+      const btn = fixture.debugElement.query(By.css('button.rt-btn-template'));
+      btn.nativeElement.click();
+
+      expect(openSpy).toHaveBeenCalledTimes(1);
     });
   });
 });
