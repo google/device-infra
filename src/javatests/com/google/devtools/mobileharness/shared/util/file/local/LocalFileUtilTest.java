@@ -153,6 +153,57 @@ public final class LocalFileUtilTest {
   }
 
   @Test
+  public void copyFileOrDir_trailingSlashToMissingDestination_copiesTree() throws Exception {
+    Path srcDir = tempDir().resolve("src");
+    writeFile(srcDir.resolve("file.txt"), "top");
+    writeFile(srcDir.resolve("sub/file.txt"), "nested");
+    Path missingDst = tempDir().resolve("dst_missing");
+
+    fileUtil.copyFileOrDir(srcDir + "/", missingDst.toString());
+
+    assertThat(Files.readString(missingDst.resolve("file.txt"))).isEqualTo("top");
+    assertThat(Files.readString(missingDst.resolve("sub/file.txt"))).isEqualTo("nested");
+  }
+
+  @Test
+  public void copyFileOrDir_doubledSlashesToExistingDir_copiesIntoDir() throws Exception {
+    Path srcDir = tempDir().resolve("src");
+    writeFile(srcDir.resolve("file.txt"), "top");
+    writeFile(srcDir.resolve("sub/file.txt"), "nested");
+    Path existingDst = tempFolder.newFolder("dst_existing").toPath();
+    String doubledSrc = srcDir.getParent() + "//" + srcDir.getFileName() + "/";
+
+    fileUtil.copyFileOrDir(doubledSrc, existingDst.toString());
+
+    assertThat(Files.readString(existingDst.resolve("src/file.txt"))).isEqualTo("top");
+    assertThat(Files.readString(existingDst.resolve("src/sub/file.txt"))).isEqualTo("nested");
+  }
+
+  @Test
+  public void copyFileOrDir_invalidSourcePath_throwsCopyError() throws Exception {
+    String dstDir = tempFolder.newFolder("dst").toString();
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class, () -> fileUtil.copyFileOrDir("bad\0src", dstDir));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_OR_DIR_COPY_ERROR);
+    assertThat(thrown).hasCauseThat().isInstanceOf(InvalidPathException.class);
+  }
+
+  @Test
+  public void copyFileOrDir_invalidDestinationPath_throwsCopyError() throws Exception {
+    String srcDir = tempFolder.newFolder("src").toString();
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class, () -> fileUtil.copyFileOrDir(srcDir, "bad\0dst"));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_OR_DIR_COPY_ERROR);
+    assertThat(thrown).hasCauseThat().isInstanceOf(InvalidPathException.class);
+  }
+
+  @Test
   public void changeFileOrDirGroup_leadingDashGroup_throwsChangeGroupError() throws Exception {
     String file = writeFile(tempDir().resolve("file.txt"), "hello").toString();
     String refArg = "--reference=" + file;
@@ -236,6 +287,17 @@ public final class LocalFileUtilTest {
   }
 
   @Test
+  public void getFileOrDirHumanReadableSize_pathWithSpaces_returnsSizeWithUnit() throws Exception {
+    Path dir = tempFolder.newFolder("dir with spaces").toPath();
+    Path file = dir.resolve("file with spaces.bin");
+    Files.write(file, randomBytes(100 * 1024));
+
+    String size = fileUtil.getFileOrDirHumanReadableSize(file.toString());
+
+    assertThat(size).matches("[0-9.,]+[KMG]");
+  }
+
+  @Test
   public void getFileOrDirSize_dirWithFile_returnsAtLeastFileSize() throws Exception {
     Path dir = tempFolder.newFolder("dir").toPath();
     Files.write(dir.resolve("file.bin"), randomBytes(100 * 1024));
@@ -243,6 +305,22 @@ public final class LocalFileUtilTest {
     long size = fileUtil.getFileOrDirSize(dir.toString());
 
     assertThat(size).isAtLeast(100 * 1024L);
+  }
+
+  @Test
+  public void getFileOrDirSize_blocksizeEnv_ignoresBlocksizeAndUsesKibibytes() throws Exception {
+    Path file = tempDir().resolve("file.bin");
+    Files.write(file, randomBytes(100 * 1024));
+    LocalFileUtil blocksize512FileUtil =
+        new LocalFileUtil(new CommandExecutor().updateBaseEnvironment("BLOCKSIZE", "512"));
+    LocalFileUtil blocksize1024FileUtil =
+        new LocalFileUtil(new CommandExecutor().updateBaseEnvironment("BLOCKSIZE", "1024"));
+
+    long size512 = blocksize512FileUtil.getFileOrDirSize(file.toString());
+    long size1024 = blocksize1024FileUtil.getFileOrDirSize(file.toString());
+
+    assertThat(size512).isEqualTo(size1024);
+    assertThat(size512).isAtLeast(100 * 1024L);
   }
 
   @Test
@@ -273,6 +351,22 @@ public final class LocalFileUtilTest {
 
     assertThat(permissions(dir)).isEqualTo("rwxrwxrwx");
     assertThat(permissions(outsideDir)).isEqualTo("rwx------");
+  }
+
+  @Test
+  public void
+      grantFileOrDirFullAccessRecursively_topAndDirectChildrenFullAccess_grantsDeepDescendant()
+          throws Exception {
+    Path dir = tempFolder.newFolder("dir").toPath();
+    Path subDir = Files.createDirectory(dir.resolve("sub"));
+    Path deepFile = writeFile(subDir.resolve("deep.txt"), "content");
+    Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxrwxrwx"));
+    Files.setPosixFilePermissions(subDir, PosixFilePermissions.fromString("rwxrwxrwx"));
+    Files.setPosixFilePermissions(deepFile, PosixFilePermissions.fromString("rw-------"));
+
+    fileUtil.grantFileOrDirFullAccessRecursively(dir);
+
+    assertThat(permissions(deepFile)).isEqualTo("rwxrwxrwx");
   }
 
   @Test

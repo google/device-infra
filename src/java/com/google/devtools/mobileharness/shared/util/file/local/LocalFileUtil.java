@@ -63,6 +63,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.CopyOption;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
@@ -360,8 +361,9 @@ public class LocalFileUtil {
         }
       }
     } catch (CommandException e) {
-      // Catch exception here to avoid breaking the whole process. It is known that "lsof" command
-      // may stuck on gLinux machines.
+      // Fall through to the ps check below instead of failing closed: some hosts do not have lsof
+      // installed (and lsof can time out under load), so returning early or throwing here would
+      // stop directory cleanup on those hosts and risk filling disk.
       logger.atWarning().withCause(e).log(
           "Failed to list open files or directories under %s", dirPath);
     }
@@ -456,26 +458,25 @@ public class LocalFileUtil {
       String srcFileOrDirPath, String desFileOrDirPath, boolean copyAttributes)
       throws MobileHarnessException, InterruptedException {
     logger.atInfo().log("Copy file or dir from %s to %s", srcFileOrDirPath, desFileOrDirPath);
-    // If the dest is an existing directory, copy the dir/dir under it, just like "cp -rf" does.
-    if (Files.isDirectory(Paths.get(desFileOrDirPath))) {
-      desFileOrDirPath = PathUtil.join(desFileOrDirPath, PathUtil.basename(srcFileOrDirPath));
-    }
-
     try {
-      String finalDesFileOrDirPath = desFileOrDirPath;
+      Path srcRoot = Path.of(srcFileOrDirPath);
+      Path destRoot = Path.of(desFileOrDirPath);
+      // If the dest is an existing directory, copy the dir/file under it, just like "cp -rf" does.
+      if (Files.isDirectory(destRoot)) {
+        destRoot = destRoot.resolve(PathUtil.basename(srcFileOrDirPath));
+      }
+      Path finalDestRoot = destRoot;
       CopyOption[] copyOptions =
           copyAttributes ? COPY_OPTIONS_COPY_ATTRIBUTES : COPY_OPTIONS_NOT_COPY_ATTRIBUTES;
       Files.walkFileTree(
-          Paths.get(srcFileOrDirPath),
+          srcRoot,
           new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs)
                 throws IOException {
-              Path targetFile =
-                  Paths.get(
-                      finalDesFileOrDirPath, dir.toString().substring(srcFileOrDirPath.length()));
-              if (!Files.exists(targetFile)) {
-                Files.createDirectory(targetFile);
+              Path targetDir = finalDestRoot.resolve(srcRoot.relativize(dir));
+              if (!Files.exists(targetDir)) {
+                Files.createDirectory(targetDir);
               }
               return FileVisitResult.CONTINUE;
             }
@@ -483,9 +484,7 @@ public class LocalFileUtil {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
                 throws IOException {
-              Path targetFile =
-                  Path.of(
-                      finalDesFileOrDirPath, file.toString().substring(srcFileOrDirPath.length()));
+              Path targetFile = finalDestRoot.resolve(srcRoot.relativize(file));
               try {
                 Files.copy(file, targetFile, copyOptions);
               } catch (NoSuchFileException e) {
@@ -502,7 +501,7 @@ public class LocalFileUtil {
               throw exc;
             }
           });
-    } catch (IOException e) {
+    } catch (IOException | InvalidPathException e) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_OR_DIR_COPY_ERROR, "Failed to copy file or dir", e);
     }
@@ -670,10 +669,10 @@ public class LocalFileUtil {
           e);
     }
     // Example:
-    // $ du -sh /var/www/
+    // $ du -sh -- /var/www/
     // 286M /var/www/
     List<String> words = Splitter.on(SPACE_CHARS).splitToList(output);
-    if (words.size() != 2) {
+    if (words.size() < 2) {
       throw new MobileHarnessException(
           BasicErrorId.LOCAL_FILE_OR_DIR_GET_SIZE_ERROR,
           String.format(
@@ -716,9 +715,10 @@ public class LocalFileUtil {
     // This command could be very slow if the folder is too large.
     String output;
     try {
+      // -k guarantees 1024-byte blocks across Linux, macOS, and BLOCKSIZE/POSIXLY_CORRECT.
       output =
           cmdExecutor
-              .run(Command.of("du", "-s", "--", fileOrDirPath).timeout(SLOW_CMD_TIMEOUT))
+              .run(Command.of("du", "-sk", "--", fileOrDirPath).timeout(SLOW_CMD_TIMEOUT))
               .trim();
     } catch (CommandException e) {
       throw new MobileHarnessException(
@@ -726,8 +726,8 @@ public class LocalFileUtil {
           "Failed to check the size of file/dir " + fileOrDirPath,
           e);
     }
-    // Example: (default size unit is KB)
-    // $ du -s /var/www/
+    // Example:
+    // $ du -sk -- /var/www/
     // 9539176 /var/www/
     List<String> words = Splitter.on(SPACE_CHARS).splitToList(output);
     if (words.size() < 2) {
@@ -2751,22 +2751,33 @@ public class LocalFileUtil {
   }
 
   /**
-   * Returns true if all sub files under {@code fileOrDirPath} (include itself) are fully
-   * accessible.
+   * Returns true if {@code fileOrDir} and all non-symlink descendants under it are fully
+   * accessible. Follows a top-level symlink while skipping nested symlinks.
    */
   private boolean areAllFilesFullAccessible(Path fileOrDir) {
+    return areAllFilesFullAccessible(fileOrDir, /* followSymlink= */ true);
+  }
+
+  private boolean areAllFilesFullAccessible(Path fileOrDir, boolean followSymlink) {
+    if (!followSymlink && Files.isSymbolicLink(fileOrDir)) {
+      return true;
+    }
     if (!isFullyAccessible(fileOrDir)) {
       return false;
     }
-    if (Files.isDirectory(fileOrDir)) {
+    boolean isDir =
+        followSymlink
+            ? Files.isDirectory(fileOrDir)
+            : Files.isDirectory(fileOrDir, LinkOption.NOFOLLOW_LINKS);
+    if (isDir) {
       try (DirectoryStream<Path> subFileStream = Files.newDirectoryStream(fileOrDir)) {
         for (Path sub : subFileStream) {
-          if (!isFullyAccessible(sub)) {
+          if (!areAllFilesFullAccessible(sub, /* followSymlink= */ false)) {
             return false;
           }
         }
         return true;
-      } catch (IOException e) {
+      } catch (IOException | DirectoryIteratorException e) {
         logger.atWarning().withCause(e).log(
             "Failed to check the accessibility for file or path %s", fileOrDir);
         return false;
