@@ -26,6 +26,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.deviceinfra.platform.android.sdk.fastboot.Enums.FastbootProperty;
@@ -42,9 +43,11 @@ import com.google.devtools.mobileharness.platform.android.systemsetting.AndroidS
 import com.google.devtools.mobileharness.platform.android.systemstate.AndroidSystemStateUtil;
 import com.google.devtools.mobileharness.shared.util.command.Command;
 import com.google.devtools.mobileharness.shared.util.command.CommandExecutor;
+import com.google.devtools.mobileharness.shared.util.command.CommandFailureException;
 import com.google.devtools.mobileharness.shared.util.command.CommandResult;
 import com.google.devtools.mobileharness.shared.util.command.CommandTimeoutException;
 import com.google.devtools.mobileharness.shared.util.command.LineCallback;
+import com.google.devtools.mobileharness.shared.util.command.testing.FakeCommandResult;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.quota.QuotaManager;
 import com.google.devtools.mobileharness.shared.util.quota.QuotaManager.Lease;
@@ -57,14 +60,18 @@ import com.google.wireless.qa.mobileharness.shared.model.job.out.Log;
 import com.google.wireless.qa.mobileharness.shared.model.job.out.Log.Api;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidFlashGkiDecoratorSpec;
 import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 import org.mockito.Answers;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -75,7 +82,6 @@ import org.mockito.stubbing.Answer;
 
 @RunWith(JUnit4.class)
 public final class AndroidFlashGkiDecoratorTest {
-  private static final String TMP_DIR = "/tmp/dir";
   private static final String TEST_BOOT_IMAGE_PATH = "path/to/boot.img";
   private static final long TEST_BOOT_IMAGE_SIZE = 1000L;
   private static final String TEST_SYSTEM_DLKM_IMAGE_PATH = "path/to/system_dlkm.img";
@@ -85,8 +91,10 @@ public final class AndroidFlashGkiDecoratorTest {
   private static final String TEST_REMOTE_PROXY_FASTBOOT_SERIAL = "tcp:127.0.0.1:54321";
 
   private AndroidFlashGkiDecorator decorator;
+  private Path tmpDir;
 
   @Rule public final MockitoRule mocks = MockitoJUnit.rule();
+  @Rule public final TemporaryFolder tempFolder = new TemporaryFolder();
 
   @Mock private Log mockLog;
   @Mock private Api mockApi;
@@ -116,8 +124,9 @@ public final class AndroidFlashGkiDecoratorTest {
 
   @Before
   public void setUp() throws Exception {
+    tmpDir = tempFolder.newFolder("tmp").toPath().toRealPath();
     when(mockTestInfo.jobInfo()).thenReturn(mockJobInfo);
-    when(mockTestInfo.getTmpFileDir()).thenReturn(TMP_DIR);
+    when(mockTestInfo.getTmpFileDir()).thenReturn(tmpDir.toString());
     when(mockDriver.getDevice()).thenReturn(mockDevice);
     when(mockAdb.runShell(any(), eq("ps -ef | grep [s]napuserd")))
         .thenThrow(
@@ -152,16 +161,6 @@ public final class AndroidFlashGkiDecoratorTest {
             return new String[] {"android16-6.12", "63", "16k"};
           }
         };
-  }
-
-  private void mockSpec(AndroidFlashGkiDecoratorSpec spec, String deviceId) throws Exception {
-    when(mockJobInfo.combinedSpec(decorator, deviceId)).thenReturn(spec);
-  }
-
-  private static AndroidFlashGkiDecoratorSpec.Builder getDefaultTestSpecBuilder() {
-    return AndroidFlashGkiDecoratorSpec.newBuilder()
-        .setGkiBootImage(TEST_BOOT_IMAGE_PATH)
-        .setSystemDlkmImage(TEST_SYSTEM_DLKM_IMAGE_PATH);
   }
 
   @Test
@@ -651,5 +650,246 @@ public final class AndroidFlashGkiDecoratorTest {
     assertThat(expected)
         .hasMessageThat()
         .contains("Could not extract kernel version from gki-info.txt");
+  }
+
+  @Test
+  public void extractAvbtool_extractsAvbtoolAndAvbOpensslExecutable() throws Exception {
+    File otaToolsZip = new File("/path/to/otatools.zip");
+    Path destDirPath = tempFolder.newFolder("otatools_extracted").toPath().toRealPath();
+    Path binDir = Files.createDirectories(destDirPath.resolve("bin"));
+    Path avbtoolPath = Files.createFile(binDir.resolve("avbtool"));
+    Path avbOpensslPath = Files.createFile(binDir.resolve("avb_openssl"));
+    avbtoolPath.toFile().setExecutable(false, false);
+    avbOpensslPath.toFile().setExecutable(false, false);
+
+    when(mockLocalFileUtil.createTempDir(tmpDir, "otatools.zip_")).thenReturn(destDirPath);
+    when(mockLocalFileUtil.isFileExist(avbtoolPath)).thenReturn(true);
+    when(mockLocalFileUtil.isFileExist(avbOpensslPath)).thenReturn(true);
+
+    File result = decorator.extractAvbtool(mockTestInfo, otaToolsZip);
+
+    assertThat(result).isEqualTo(avbtoolPath.toFile());
+    assertThat(avbtoolPath.toFile().canExecute()).isTrue();
+    assertThat(avbOpensslPath.toFile().canExecute()).isTrue();
+  }
+
+  @Test
+  public void extractAvbtool_missingAvbOpenssl_returnsExecutableAvbtool() throws Exception {
+    File otaToolsZip = new File("/path/to/otatools.zip");
+    Path destDirPath = tempFolder.newFolder("otatools_missing_openssl").toPath();
+    Path binDir = Files.createDirectories(destDirPath.resolve("bin"));
+    Path avbtoolPath = Files.createFile(binDir.resolve("avbtool"));
+    avbtoolPath.toFile().setExecutable(false, false);
+
+    when(mockLocalFileUtil.createTempDir(tmpDir, "otatools.zip_")).thenReturn(destDirPath);
+    when(mockLocalFileUtil.isFileExist(avbtoolPath)).thenReturn(true);
+
+    File result = decorator.extractAvbtool(mockTestInfo, otaToolsZip);
+
+    assertThat(result).isEqualTo(avbtoolPath.toFile());
+    assertThat(avbtoolPath.toFile().canExecute()).isTrue();
+  }
+
+  @Test
+  public void extractAvbtool_unsafeAvbOpenssl_propagatesResolverException() throws Exception {
+    Path otaToolsDir = tempFolder.newFolder("otatools_escaping").toPath();
+    Path binDir = Files.createDirectories(otaToolsDir.resolve("bin"));
+    Files.writeString(binDir.resolve("avbtool"), "avbtool");
+    Path outsideSecret = Files.writeString(tempFolder.newFile("secret_openssl").toPath(), "secret");
+    Files.createSymbolicLink(binDir.resolve("avb_openssl"), outsideSecret);
+    AndroidFlashGkiDecorator realDecorator = createDecoratorWithRealLocalFileUtil();
+
+    MobileHarnessException exception =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> realDecorator.extractAvbtool(mockTestInfo, otaToolsDir.toFile()));
+
+    assertThat(exception.getErrorId()).isEqualTo(AndroidErrorId.ANDROID_GKI_ARTIFACT_PATH_ESCAPE);
+  }
+
+  @Test
+  public void extractAvbtool_plainFile_returnsExecutableFile() throws Exception {
+    File plainAvbtool = tempFolder.newFile("avbtool");
+    plainAvbtool.setExecutable(false, false);
+    AndroidFlashGkiDecorator realDecorator = createDecoratorWithRealLocalFileUtil();
+
+    File result = realDecorator.extractAvbtool(mockTestInfo, plainAvbtool);
+
+    assertThat(result).isEqualTo(plainAvbtool);
+    assertThat(result.canExecute()).isTrue();
+  }
+
+  @Test
+  public void setUp_addHashFooter_wiresDiscreteArgsWithSpaces() throws Exception {
+    File otaToolsZip = new File("/path with spaces/otatools.zip");
+    Path destDirPath = tempFolder.newFolder("otatools_extracted").toPath().toRealPath();
+    Path binDir = Files.createDirectories(destDirPath.resolve("bin"));
+    Path avbtoolPath = Files.createFile(binDir.resolve("avbtool"));
+    Path avbOpensslPath = Files.createFile(binDir.resolve("avb_openssl"));
+    Path bootKeyPath = destDirPath.resolve("external/avb/test/data/testkey_rsa4096.pem");
+    String bootImagePathWithSpaces = "/tmp/my build/boot.img";
+
+    when(mockLocalFileUtil.createTempDir(tmpDir, "otatools.zip_")).thenReturn(destDirPath);
+    when(mockDevice.getDeviceId()).thenReturn(TEST_DEVICE_ID);
+    mockSpec(
+        AndroidFlashGkiDecoratorSpec.newBuilder()
+            .setGkiBootImage(bootImagePathWithSpaces)
+            .setOtatoolsZip(otaToolsZip.getPath())
+            .setAddHashFooter(true)
+            .setSecurityPatchLevel("2026-01-05")
+            .build(),
+        TEST_DEVICE_ID);
+    when(mockLocalFileUtil.isFileExist(Path.of(bootImagePathWithSpaces))).thenReturn(true);
+    when(mockLocalFileUtil.getFileSize(Path.of(bootImagePathWithSpaces))).thenReturn(67108864L);
+    when(mockLocalFileUtil.isFileExist(avbtoolPath)).thenReturn(true);
+    when(mockLocalFileUtil.isFileExist(avbOpensslPath)).thenReturn(true);
+    when(mockLocalFileUtil.isFileExist(bootKeyPath)).thenReturn(true);
+    when(mockAndroidAdbUtil.getProperty(
+            TEST_DEVICE_ID, ImmutableList.of("ro.build.version.release")))
+        .thenReturn("16");
+    when(mockFastboot.runWithRetry(any(), any(), any(Duration.class), any(boolean.class)))
+        .thenReturn("OKAY [  0.001s]");
+    ArgumentCaptor<Command> commandCaptor = ArgumentCaptor.forClass(Command.class);
+    when(mockCommandExecutor.exec(commandCaptor.capture()))
+        .thenReturn(FakeCommandResult.of("", "", 0));
+
+    decorator.run(mockTestInfo);
+
+    List<Command> executedCommands = commandCaptor.getAllValues();
+    assertThat(executedCommands).hasSize(1);
+    Command avbCommand = executedCommands.get(0);
+    assertThat(avbCommand.getExecutable()).isEqualTo(avbtoolPath.toString());
+    assertThat(avbCommand.getArguments())
+        .containsExactly(
+            "add_hash_footer",
+            "--image",
+            bootImagePathWithSpaces,
+            "--partition_size",
+            "67108864",
+            "--algorithm",
+            "SHA256_RSA4096",
+            "--key",
+            bootKeyPath.toString(),
+            "--partition_name",
+            "boot",
+            "--prop",
+            "com.android.build.boot.os_version:16",
+            "--prop",
+            "com.android.build.boot.security_patch:2026-01-05")
+        .inOrder();
+    assertThat(avbCommand.getRedirectStderr()).hasValue(false);
+  }
+
+  @Test
+  public void setUp_mkbootimgArgsWithSpaces_preservesDiscreteCommandArgs() throws Exception {
+    File otaToolsZip = new File("/path with spaces/otatools.zip");
+    Path destDirPath = tempFolder.newFolder("otatools_extracted").toPath();
+    Path mkbootimgPath = destDirPath.resolve("bin/mkbootimg");
+    String kernelPathWithSpaces = "/tmp/my kernel/Image";
+    String ramdiskPathWithSpaces = "/tmp/my ramdisk/initramfs.img";
+    Path generatedBootPath = tmpDir.resolve("boot_generated.img");
+
+    when(mockLocalFileUtil.createTempDir(tmpDir, "otatools.zip_")).thenReturn(destDirPath);
+    when(mockDevice.getDeviceId()).thenReturn(TEST_DEVICE_ID);
+    mockSpec(
+        AndroidFlashGkiDecoratorSpec.newBuilder()
+            .setKernelImage(kernelPathWithSpaces)
+            .setRamdiskImage(ramdiskPathWithSpaces)
+            .setOtatoolsZip(otaToolsZip.getPath())
+            .setBootHeaderVersion(4)
+            .build(),
+        TEST_DEVICE_ID);
+    when(mockLocalFileUtil.isFileExist(mkbootimgPath)).thenReturn(true);
+    when(mockLocalFileUtil.createTempFile(tmpDir, "boot", ".img")).thenReturn(generatedBootPath);
+    when(mockLocalFileUtil.getFileSize(generatedBootPath)).thenReturn(TEST_BOOT_IMAGE_SIZE);
+    when(mockFastboot.runWithRetry(any(), any(), any(Duration.class), any(boolean.class)))
+        .thenReturn("OKAY [  0.001s]");
+    ArgumentCaptor<Command> commandCaptor = ArgumentCaptor.forClass(Command.class);
+    when(mockCommandExecutor.exec(commandCaptor.capture()))
+        .thenReturn(FakeCommandResult.of("", "", 0));
+
+    decorator.run(mockTestInfo);
+
+    Command mkbootimgCmd = commandCaptor.getValue();
+    assertThat(mkbootimgCmd.getExecutable()).isEqualTo(mkbootimgPath.toString());
+    assertThat(mkbootimgCmd.getArguments())
+        .containsExactly(
+            "--kernel",
+            kernelPathWithSpaces,
+            "--header_version",
+            "4",
+            "--base",
+            "0x00000000",
+            "--pagesize",
+            "4096",
+            "--ramdisk",
+            ramdiskPathWithSpaces,
+            "-o",
+            generatedBootPath.toString())
+        .inOrder();
+    assertThat(mkbootimgCmd.getRedirectStderr()).hasValue(false);
+  }
+
+  @Test
+  public void executeHostCommand_commandFailure_wrapsStdoutAndStderr() throws Exception {
+    CommandFailureException failure = Mockito.mock(CommandFailureException.class);
+    when(failure.result()).thenReturn(FakeCommandResult.of("out line\n", "err detail\n", 1));
+    when(mockCommandExecutor.exec(any(Command.class))).thenThrow(failure);
+
+    MobileHarnessException exception =
+        assertThrows(
+            MobileHarnessException.class,
+            () ->
+                decorator.executeHostCommand(
+                    mockTestInfo, "/tmp/avbtool", "info_image", "--image", "boot.img"));
+
+    assertThat(exception.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_EXECUTE_HOST_COMMAND_ERROR);
+    assertThat(exception).hasCauseThat().isSameInstanceAs(failure);
+    assertThat(exception).hasMessageThat().contains("stdout = [out line]");
+    assertThat(exception).hasMessageThat().contains("stderr = [err detail]");
+  }
+
+  @Test
+  public void executeHostCommand_commandTimeout_wrapsInExecuteHostCommandError() throws Exception {
+    when(mockCommandExecutor.exec(any(Command.class))).thenThrow(mockTimeoutException);
+
+    MobileHarnessException exception =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> decorator.executeHostCommand(mockTestInfo, "/tmp/avbtool", "add_hash_footer"));
+
+    assertThat(exception.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_EXECUTE_HOST_COMMAND_ERROR);
+    assertThat(exception).hasCauseThat().isSameInstanceAs(mockTimeoutException);
+    assertThat(exception).hasMessageThat().contains("/tmp/avbtool add_hash_footer");
+  }
+
+  private AndroidFlashGkiDecorator createDecoratorWithRealLocalFileUtil() {
+    return new AndroidFlashGkiDecorator(
+        mockDriver,
+        mockTestInfo,
+        mockCommandExecutor,
+        new LocalFileUtil(),
+        mockAndroidSystemStateUtil,
+        mockAndroidSystemSettingUtil,
+        mockFastboot,
+        mockSleeper,
+        mockAndroidAdbUtil,
+        mockAdb,
+        mockApkInstaller,
+        mockQuotaManager,
+        mockDeviceCache,
+        mockDeviceInitializationStep);
+  }
+
+  private void mockSpec(AndroidFlashGkiDecoratorSpec spec, String deviceId) throws Exception {
+    when(mockJobInfo.combinedSpec(decorator, deviceId)).thenReturn(spec);
+  }
+
+  private static AndroidFlashGkiDecoratorSpec.Builder getDefaultTestSpecBuilder() {
+    return AndroidFlashGkiDecoratorSpec.newBuilder()
+        .setGkiBootImage(TEST_BOOT_IMAGE_PATH)
+        .setSystemDlkmImage(TEST_SYSTEM_DLKM_IMAGE_PATH);
   }
 }

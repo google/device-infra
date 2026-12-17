@@ -21,7 +21,6 @@ import static java.util.stream.Collectors.toCollection;
 
 import com.google.auto.value.AutoValue;
 import com.google.common.annotations.VisibleForTesting;
-import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
@@ -32,6 +31,7 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.testrunner.device.cache.DeviceCache;
 import com.google.devtools.mobileharness.api.testrunner.step.android.DeviceInitializationStep;
 import com.google.devtools.mobileharness.api.testrunner.step.android.InitializationArgs;
+import com.google.devtools.mobileharness.platform.android.gki.GkiArtifactResolver;
 import com.google.devtools.mobileharness.platform.android.lightning.apkinstaller.ApkInstaller;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidAdbUtil;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidProperty;
@@ -71,7 +71,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -133,10 +132,10 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   private static final String AVBTOOL = "bin/avbtool";
+  private static final String AVB_OPENSSL = "bin/avb_openssl";
   private static final String MKBOOTIMG = "bin/mkbootimg";
   // Wait time for device state to stabilize in millisecond
   private static final Duration STATE_STABILIZATION_WAIT_TIME = Duration.ofSeconds(10);
-  private static final Pattern STRING_PATTERN = Pattern.compile("\\s+");
   private static final Pattern ADDRESS_PATTERN = Pattern.compile("^fastboot://localhost:(\\d+)$");
   private static final Pattern KERNEL_VERSION_PATTERN =
       Pattern.compile("(\\d+\\.\\d+)\\.(\\d+)(?:-rc\\d+)?-(android\\d+|mainline)-.*-ab(\\w+)");
@@ -152,6 +151,7 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
   private final ApkInstaller apkInstaller;
   private final QuotaManager quotaManager;
   private final DeviceCache deviceCache;
+  private final GkiArtifactResolver artifactResolver;
 
   private ArrayList<String> flashOptions = new ArrayList<>();
 
@@ -216,6 +216,7 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
     this.apkInstaller = apkInstaller;
     this.quotaManager = quotaManager;
     this.deviceCache = deviceCache;
+    this.artifactResolver = new GkiArtifactResolver(localFileUtil);
     this.deviceInitializationStep = deviceInitializationStep;
   }
 
@@ -294,7 +295,10 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
     File gkiBootImage = null;
     if (!gkiBootImagePath.isEmpty() && !bootImageFileName.isEmpty()) {
       gkiBootImage =
-          getRequestedFile(testInfo, bootImageFileName, Path.of(gkiBootImagePath).toFile());
+          artifactResolver.getRequestedFile(
+              Path.of(testInfo.getTmpFileDir()),
+              bootImageFileName,
+              Path.of(gkiBootImagePath).toFile());
       return gkiBootImage;
     }
 
@@ -319,21 +323,28 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
           "otatools_zip is not provided. Can not generate GKI boot.img.");
     }
 
-    File mkbootimg = getRequestedFile(testInfo, MKBOOTIMG, Path.of(otatoolsZipPath).toFile());
+    File mkbootimg =
+        artifactResolver.getRequestedFile(
+            Path.of(testInfo.getTmpFileDir()), MKBOOTIMG, Path.of(otatoolsZipPath).toFile());
     File tmpDir = new File(testInfo.getTmpFileDir());
     mkbootimg.setExecutable(true, false);
     gkiBootImage =
         new File(localFileUtil.createTempFile(tmpDir.toPath(), "boot", ".img").toString());
-    String cmd =
-        String.format(
-            "%s --kernel %s --header_version %d --base 0x00000000 "
-                + "--pagesize 4096 --ramdisk %s -o %s",
-            mkbootimg.getPath(),
-            kernelImagePath,
-            spec.getBootHeaderVersion(),
-            ramdiskImagePath,
-            gkiBootImage.getPath());
-    CommandResult unusedResult = executeHostCommand(testInfo, cmd);
+    executeHostCommand(
+        testInfo,
+        mkbootimg.getPath(),
+        "--kernel",
+        kernelImagePath,
+        "--header_version",
+        String.valueOf(spec.getBootHeaderVersion()),
+        "--base",
+        "0x00000000",
+        "--pagesize",
+        "4096",
+        "--ramdisk",
+        ramdiskImagePath,
+        "-o",
+        gkiBootImage.getPath());
     long gkiBootImageSize = localFileUtil.getFileSize(gkiBootImage.toPath());
     testInfo.log().atInfo().alsoTo(logger).log("The GKI boot.img is of size %d", gkiBootImageSize);
 
@@ -359,10 +370,12 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
           AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND,
           "otatools_zip is not provided. Can not add hash footer to GKI boot.img.");
     }
-    File avbtool = getRequestedFile(testInfo, AVBTOOL, Path.of(otatoolsZipPath).toFile());
-    avbtool.setExecutable(true, false);
+    File avbtool = extractAvbtool(testInfo, Path.of(otatoolsZipPath).toFile());
     File bootImgKey =
-        getRequestedFile(testInfo, spec.getBootImageKeyPath(), Path.of(otatoolsZipPath).toFile());
+        artifactResolver.getRequestedFile(
+            Path.of(testInfo.getTmpFileDir()),
+            spec.getBootImageKeyPath(),
+            Path.of(otatoolsZipPath).toFile());
 
     String androidVersion =
         androidAdbUtil.getProperty(deviceId, ImmutableList.of("ro.build.version.release")).trim();
@@ -385,26 +398,54 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
       }
     }
 
-    String command = String.format("du -b %s", gkiBootImage.getPath());
-    CommandResult unusedCmdResult = executeHostCommand(testInfo, command);
-    String partitionSize = Splitter.on(STRING_PATTERN).splitToList(unusedCmdResult.stdout()).get(0);
+    String partitionSize = String.valueOf(localFileUtil.getFileSize(gkiBootImage.toPath()));
     testInfo.log().atInfo().alsoTo(logger).log("Boot image partition size: %s", partitionSize);
-    String cmd =
-        String.format(
-            "%s add_hash_footer --image %s --partition_size %s "
-                + "--algorithm %s "
-                + "--key %s "
-                + "--partition_name boot "
-                + "--prop com.android.build.boot.os_version:%s "
-                + "--prop com.android.build.boot.security_patch:%s",
-            avbtool.getPath(),
-            gkiBootImage.getPath(),
-            partitionSize,
-            spec.getBootImageAlgorithm(),
-            bootImgKey.getPath(),
-            androidVersion,
-            securityPatchLevel);
-    CommandResult unusedCmdResult2 = executeHostCommand(testInfo, cmd);
+    executeHostCommand(
+        testInfo,
+        avbtool.getPath(),
+        "add_hash_footer",
+        "--image",
+        gkiBootImage.getPath(),
+        "--partition_size",
+        partitionSize,
+        "--algorithm",
+        spec.getBootImageAlgorithm(),
+        "--key",
+        bootImgKey.getPath(),
+        "--partition_name",
+        "boot",
+        "--prop",
+        "com.android.build.boot.os_version:" + androidVersion,
+        "--prop",
+        "com.android.build.boot.security_patch:" + securityPatchLevel);
+  }
+
+  @VisibleForTesting
+  File extractAvbtool(TestInfo testInfo, File otaToolsZip)
+      throws MobileHarnessException, InterruptedException {
+    Path tmpDir = Path.of(testInfo.getTmpFileDir());
+    File avbtool = artifactResolver.getRequestedFile(tmpDir, AVBTOOL, otaToolsZip);
+    avbtool.setExecutable(/* executable= */ true, /* ownerOnly= */ false);
+    Optional<Path> otaToolsDir = artifactResolver.resolveSourceDir(tmpDir, otaToolsZip);
+    if (otaToolsDir.isEmpty()) {
+      return avbtool;
+    }
+    // avbtool invokes bin/avb_openssl when present, whereas older otatools.zip archives omit
+    // it. Only inspect that exact path; escaping or broken symlinks fail hard.
+    Optional<Path> avbOpensslPath =
+        artifactResolver.resolveExactFileInDir(otaToolsDir.get(), AVB_OPENSSL, otaToolsZip);
+    if (avbOpensslPath.isPresent()) {
+      avbOpensslPath.get().toFile().setExecutable(/* executable= */ true, /* ownerOnly= */ false);
+    } else {
+      testInfo
+          .log()
+          .atWarning()
+          .alsoTo(logger)
+          .log(
+              "Could not find %s in %s; avbtool will fall back to system openssl.",
+              AVB_OPENSSL, otaToolsZip.getName());
+    }
+    return avbtool;
   }
 
   private void validateKernelVersion(
@@ -923,82 +964,32 @@ public class AndroidFlashGkiDecorator extends LifecycleDecorator
     sleeper.sleep(Duration.ofSeconds(10));
   }
 
-  private File getRequestedFile(TestInfo testInfo, String requestedFileName, File sourceFile)
+  @VisibleForTesting
+  void executeHostCommand(TestInfo testInfo, String executable, String... args)
       throws MobileHarnessException, InterruptedException {
-    Path requestedFilePath = null;
-    String baseFileName = new File(requestedFileName).getName();
-
-    if (sourceFile.getName().toLowerCase(Locale.ROOT).endsWith(".zip")) {
-      Path tmpDirPath = Path.of(testInfo.getTmpFileDir());
-      Path destDirPath = tmpDirPath.resolve(sourceFile.getName() + "_zip");
-      localFileUtil.prepareDir(destDirPath);
-      localFileUtil.unzipFile(sourceFile.toPath(), destDirPath);
-      requestedFilePath = destDirPath.resolve(requestedFileName);
-      if (!localFileUtil.isFileExist(requestedFilePath)) {
-        // Search for the file with basename regex within the zip archive.
-        Pattern pattern = Pattern.compile(baseFileName);
-        List<File> foundFiles =
-            localFileUtil.listFiles(
-                sourceFile.getPath(),
-                /* recursively= */ true,
-                file -> pattern.matcher(file.getName()).matches());
-        if (foundFiles.isEmpty()) {
-          throw new MobileHarnessException(
-              AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND,
-              String.format(
-                  "Could not find any file matching regex '%s' within zip archive '%s'",
-                  baseFileName, sourceFile.getPath()));
-        }
-        requestedFilePath = foundFiles.get(0).toPath();
-      }
-    } else if (localFileUtil.isDirExist(sourceFile.getPath())) {
-      Pattern pattern = Pattern.compile(baseFileName);
-      List<File> foundFiles =
-          localFileUtil.listFiles(
-              sourceFile.getPath(),
-              /* recursively= */ true,
-              file -> pattern.matcher(file.getName()).matches());
-      if (foundFiles.isEmpty()) {
-        throw new MobileHarnessException(
-            AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND,
-            String.format(
-                "Could not find any file matching regex '%s' within directory '%s'",
-                baseFileName, sourceFile.getPath()));
-      }
-      requestedFilePath = foundFiles.get(0).toPath();
-    } else {
-      requestedFilePath = sourceFile.toPath();
-    }
-    if (requestedFilePath == null || !localFileUtil.isFileExist(requestedFilePath)) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_FILE_NOT_FOUND,
-          String.format(
-              "Requested file with file_name %s does not exist in provided %s.",
-              requestedFileName, sourceFile.getPath()));
-    }
-    return requestedFilePath.toFile();
-  }
-
-  private CommandResult executeHostCommand(TestInfo testInfo, final String commandString)
-      throws MobileHarnessException, InterruptedException {
-    Command command = Command.of(commandString.split("\\s+")).timeout(Duration.ofMinutes(5));
+    Command command =
+        Command.of(executable, Arrays.asList(args))
+            .timeout(Duration.ofMinutes(5))
+            .redirectStderr(false);
     try {
       CommandResult result = commandExecutor.exec(command);
       testInfo
           .log()
           .atInfo()
           .alsoTo(logger)
-          .log(
-              "Command %s finished successfully, stdout = [%s].",
-              commandString, result.stdout().trim());
-      return result;
+          .log("Command %s finished successfully, stdout = [%s].", command, result.stdout().trim());
     } catch (CommandFailureException e) {
       CommandResult result = e.result();
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_EXECUTE_HOST_COMMAND_ERROR,
           String.format(
               "Command %s failed, stdout = [%s], stderr = [%s].",
-              commandString, result.stdout().trim(), result.stderr().trim()),
+              command, result.stdout().trim(), result.stderr().trim()),
+          e);
+    } catch (CommandException e) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_FLASH_GKI_DECORATOR_EXECUTE_HOST_COMMAND_ERROR,
+          String.format("Command %s failed.", command),
           e);
     }
   }
