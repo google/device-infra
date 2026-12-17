@@ -16,12 +16,10 @@
 
 package com.google.devtools.mobileharness.shared.util.file.remote;
 
-import com.google.auth.oauth2.GoogleCredentials;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.shared.util.auth.CredentialFileUtil;
 import com.google.devtools.mobileharness.shared.util.system.SystemUtil;
-import java.io.IOException;
 import javax.annotation.Nullable;
 
 /** Utility for getting GCS credential type. */
@@ -84,7 +82,7 @@ public final class GcsCredentialUtil {
       return GcsUtil.CredentialType.ofCredentialFile(credentialFile);
     }
 
-    if (hasApplicationDefaultCredentials()) {
+    if (CredentialFileUtil.hasApplicationDefaultCredentials()) {
       return GcsUtil.CredentialType.ofAppDefault();
     }
 
@@ -93,16 +91,5 @@ public final class GcsCredentialUtil {
             + " --file_transfer_cred_file or --gcs_resolver_credential_file) or configure"
             + " Application Default Credentials.");
     return GcsUtil.CredentialType.ofNone();
-  }
-
-  private static boolean hasApplicationDefaultCredentials() {
-    try {
-      @SuppressWarnings("unused")
-      var unused = GoogleCredentials.getApplicationDefault();
-      return true;
-    } catch (IOException e) {
-      logger.atInfo().withCause(e).log("Failed to get Application Default Credentials");
-      return false;
-    }
   }
 }

@@ -28,9 +28,9 @@ import com.google.devtools.common.metrics.stability.rpc.grpc.GrpcExceptionWithEr
 import com.google.devtools.common.metrics.stability.rpc.grpc.GrpcStubUtil;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
-import com.google.devtools.mobileharness.shared.util.auth.RotatableKeyFileCredentials;
+import com.google.devtools.mobileharness.shared.util.auth.CredentialFileUtil;
+import com.google.devtools.mobileharness.shared.util.auth.CredentialFileUtil.ApplicationDefaultCredentialsSupplier;
 import com.google.devtools.mobileharness.shared.util.comm.stub.ClientInterceptorFactory;
-import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.inject.Inject;
@@ -41,8 +41,6 @@ import com.google.logging.v2.WriteLogEntriesResponse;
 import io.grpc.ClientInterceptor;
 import io.grpc.ManagedChannelBuilder;
 import java.io.IOException;
-import java.nio.file.InvalidPathException;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -62,38 +60,29 @@ public class StackdriverStub {
   private final AtomicBoolean isInitialized = new AtomicBoolean();
   private final AtomicBoolean isUploadSkipped = new AtomicBoolean();
 
-  private final LocalFileUtil fileUtil;
-  private final ApplicationDefaultCredentialsProvider adcProvider;
+  private final ApplicationDefaultCredentialsSupplier adcSupplier;
 
   @VisibleForTesting @Nullable volatile LoggingServiceV2BlockingStub loggingServiceV2BlockingStub;
 
   @Inject
-  StackdriverStub(LocalFileUtil fileUtil) {
-    this(fileUtil, GoogleCredentials::getApplicationDefault);
+  StackdriverStub() {
+    this(GoogleCredentials::getApplicationDefault);
   }
 
   @VisibleForTesting
-  StackdriverStub(LocalFileUtil fileUtil, ApplicationDefaultCredentialsProvider adcProvider) {
-    this.fileUtil = fileUtil;
-    this.adcProvider = adcProvider;
-  }
-
-  @VisibleForTesting
-  interface ApplicationDefaultCredentialsProvider {
-    GoogleCredentials get() throws IOException;
+  StackdriverStub(ApplicationDefaultCredentialsSupplier adcSupplier) {
+    this.adcSupplier = adcSupplier;
   }
 
   public void init() throws MobileHarnessException {
     checkState(!isInitialized.getAndSet(true), "StackdriverStub has already been initialized");
     List<ClientInterceptor> interceptors = Lists.newArrayList();
     interceptors.add(ClientInterceptorFactory.authorityInterceptor(LOGGING_SERVICE_TARGET));
-    Optional<String> clientSecretFilePath = getCredentialFromFlag();
-    if (clientSecretFilePath.isPresent()) {
-      logger.atInfo().log(
-          "Using local credential file for Stackdriver logging: %s", clientSecretFilePath.get());
+    String credentialFilePath = Flags.stackdriverCredentialFile.get();
+    if (!Strings.isNullOrEmpty(credentialFilePath)) {
       interceptors.add(
           ClientInterceptorFactory.credentialInterceptor(
-              loadRotatableCredentials(clientSecretFilePath.get())));
+              loadRotatableCredentials(credentialFilePath)));
     } else {
       Optional<GoogleCredentials> adc = loadApplicationDefaultCredentials();
       if (adc.isEmpty()) {
@@ -110,27 +99,13 @@ public class StackdriverStub {
                 .build());
   }
 
-  private Optional<String> getCredentialFromFlag() throws MobileHarnessException {
-    String credentialFilePath = Flags.stackdriverCredentialFile.get();
-    if (!Strings.isNullOrEmpty(credentialFilePath)) {
-      if (!fileUtil.isFileExist(credentialFilePath)) {
-        throw new MobileHarnessException(
-            InfraErrorId.LOGGER_STACKDRIVER_CLIENT_SECRET_FILE_ERROR,
-            "Missing local credential file " + credentialFilePath);
-      }
-      return Optional.of(credentialFilePath);
-    }
-    return Optional.empty();
-  }
-
   /** Reloads the file when it changes, so a rotated key needs no restart. */
   @VisibleForTesting
   static GoogleCredentials loadRotatableCredentials(String credentialFilePath)
       throws MobileHarnessException {
     try {
-      return RotatableKeyFileCredentials.create(Path.of(credentialFilePath))
-          .createScoped(WRITE_SCOPES);
-    } catch (IOException | InvalidPathException e) {
+      return CredentialFileUtil.loadRotatableKeyFileCredentials(credentialFilePath, WRITE_SCOPES);
+    } catch (IOException e) {
       throw new MobileHarnessException(
           InfraErrorId.LOGGER_STACKDRIVER_CLIENT_SECRET_FILE_ERROR,
           "Failed to load local credential file " + credentialFilePath,
@@ -140,9 +115,8 @@ public class StackdriverStub {
 
   private Optional<GoogleCredentials> loadApplicationDefaultCredentials() {
     try {
-      GoogleCredentials credentials = adcProvider.get();
-      logApplicationDefaultCredentials(credentials);
-      return Optional.of(credentials.createScoped(WRITE_SCOPES));
+      return Optional.of(
+          CredentialFileUtil.loadApplicationDefaultCredentials(WRITE_SCOPES, adcSupplier));
     } catch (IOException e) {
       logger.atWarning().withCause(e).log(
           "Skipping Stackdriver logging upload because Application Default Credentials could not"
@@ -150,12 +124,6 @@ public class StackdriverStub {
               + " Credentials.");
       return Optional.empty();
     }
-  }
-
-  private static void logApplicationDefaultCredentials(GoogleCredentials credentials) {
-    logger.atInfo().log(
-        "Using Application Default Credentials (%s) for Stackdriver logging.",
-        credentials.getClass().getSimpleName());
   }
 
   /** Writes the log entries to Stackdriver. */

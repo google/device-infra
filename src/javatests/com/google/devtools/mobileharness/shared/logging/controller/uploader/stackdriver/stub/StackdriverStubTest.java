@@ -28,7 +28,6 @@ import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.shared.util.comm.server.ServerBuilderFactory;
 import com.google.devtools.mobileharness.shared.util.comm.stub.ChannelFactory;
-import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.flags.core.SetFlags;
 import com.google.logging.v2.LoggingServiceV2Grpc;
 import com.google.logging.v2.WriteLogEntriesRequest;
@@ -64,11 +63,8 @@ public class StackdriverStubTest {
                 .build());
     server.start();
     StackdriverStub stackdriverStub =
-        new StackdriverStub(
-            new LocalFileUtil(),
-            () ->
-                GoogleCredentials.create(
-                    new AccessToken("fake-token", /* expirationTime= */ null)));
+        new StackdriverStub(() ->
+            GoogleCredentials.create(new AccessToken("fake-token", /* expirationTime= */ null)));
     stackdriverStub.loggingServiceV2BlockingStub =
         LoggingServiceV2Grpc.newBlockingStub(
             grpcCleanup.register(
@@ -80,7 +76,7 @@ public class StackdriverStubTest {
   @Test
   public void init_withoutCredFileFlag_usesScopedApplicationDefaultCredentials() throws Exception {
     ScopeRecordingCredentials credentials = new ScopeRecordingCredentials();
-    StackdriverStub stackdriverStub = new StackdriverStub(new LocalFileUtil(), () -> credentials);
+    StackdriverStub stackdriverStub = new StackdriverStub(() -> credentials);
 
     stackdriverStub.init();
 
@@ -94,11 +90,9 @@ public class StackdriverStubTest {
   public void init_withoutCredFileFlagAndAdcFails_skipsUploadWithoutThrowing() throws Exception {
     flags.set("stackdriver_cred_file", "");
     StackdriverStub stackdriverStub =
-        new StackdriverStub(
-            new LocalFileUtil(),
-            () -> {
-              throw new IOException("no ADC found");
-            });
+        new StackdriverStub(() -> {
+          throw new IOException("no ADC found");
+        });
 
     stackdriverStub.init();
 
@@ -110,11 +104,8 @@ public class StackdriverStubTest {
   @Test
   public void writeLogEntries_beforeInit_throwsIllegalStateException() {
     StackdriverStub stackdriverStub =
-        new StackdriverStub(
-            new LocalFileUtil(),
-            () ->
-                GoogleCredentials.create(
-                    new AccessToken("fake-token", /* expirationTime= */ null)));
+        new StackdriverStub(() ->
+            GoogleCredentials.create(new AccessToken("fake-token", /* expirationTime= */ null)));
 
     assertThrows(
         IllegalStateException.class,
@@ -125,11 +116,8 @@ public class StackdriverStubTest {
   public void writeLogEntries_afterFailedInit_throwsIllegalStateException() {
     flags.set("stackdriver_cred_file", "/nonexistent/stackdriver_cred.json");
     StackdriverStub stackdriverStub =
-        new StackdriverStub(
-            new LocalFileUtil(),
-            () ->
-                GoogleCredentials.create(
-                    new AccessToken("fake-token", /* expirationTime= */ null)));
+        new StackdriverStub(() ->
+            GoogleCredentials.create(new AccessToken("fake-token", /* expirationTime= */ null)));
     assertThrows(MobileHarnessException.class, stackdriverStub::init);
 
     assertThrows(
@@ -141,11 +129,8 @@ public class StackdriverStubTest {
   public void init_missingCredFile_throwsException() {
     flags.set("stackdriver_cred_file", "/nonexistent/stackdriver_cred.json");
     StackdriverStub stackdriverStub =
-        new StackdriverStub(
-            new LocalFileUtil(),
-            () ->
-                GoogleCredentials.create(
-                    new AccessToken("fake-token", /* expirationTime= */ null)));
+        new StackdriverStub(() ->
+            GoogleCredentials.create(new AccessToken("fake-token", /* expirationTime= */ null)));
 
     MobileHarnessException thrown =
         assertThrows(MobileHarnessException.class, stackdriverStub::init);
@@ -160,12 +145,9 @@ public class StackdriverStubTest {
     Files.writeString(credFile, "{");
     flags.set("stackdriver_cred_file", credFile.toString());
     StackdriverStub stackdriverStub =
-        new StackdriverStub(
-            new LocalFileUtil(),
-            () -> {
-              throw new AssertionError(
-                  "ADC should not be called when --stackdriver_cred_file is set");
-            });
+        new StackdriverStub(() -> {
+          throw new AssertionError("ADC should not be called when --stackdriver_cred_file is set");
+        });
 
     MobileHarnessException thrown =
         assertThrows(MobileHarnessException.class, stackdriverStub::init);
