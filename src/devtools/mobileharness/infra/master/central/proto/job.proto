@@ -118,6 +118,15 @@ message JobAllocations {
     QuotaResult quota_result = 4;
   }
 
+  // A test whose allocation failed permanently in Master.
+  message FailedTestAllocation {
+    // Required.
+    string test_id = 1;
+
+    // Optional. Human-readable reason for the allocation failure.
+    string reason = 2;
+  }
+
   repeated TestAllocation allocated_test = 1;
 
   // Whether the job killed by user is being killed in Master.
@@ -126,4 +135,5 @@ message JobAllocations {
   repeated string closed_test = 3;
   repeated string suspended_test = 5;
   repeated string allocating_test = 6;
+  repeated FailedTestAllocation failed_test = 7;
 }
