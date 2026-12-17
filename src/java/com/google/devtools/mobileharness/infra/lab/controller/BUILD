@@ -31,6 +31,7 @@ java_library(
     srcs = ["ConfigServiceBasedDeviceConfigManager.java"],
     deps = [
         ":device_config_manager",
+        "//src/devtools/mobileharness/api/deviceconfig/proto:basic_java_proto",
         "//src/devtools/mobileharness/api/deviceconfig/proto:device_config_service_java_proto",
         "//src/devtools/mobileharness/api/deviceconfig/proto:device_java_proto",
         "//src/devtools/mobileharness/api/deviceconfig/proto:lab_java_proto",
@@ -49,6 +50,7 @@ java_library(
     srcs = ["DeviceConfigManager.java"],
     deps = [
         ":lab_dimension_manager",
+        "//src/devtools/mobileharness/api/deviceconfig/proto:basic_java_proto",
         "//src/devtools/mobileharness/api/deviceconfig/proto:device_java_proto",
         "//src/devtools/mobileharness/api/deviceconfig/proto:lab_java_proto",
         "//src/java/com/google/devtools/mobileharness/api/model/error",

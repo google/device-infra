@@ -17,6 +17,7 @@
 package com.google.devtools.mobileharness.infra.controller.device.config;
 
 import com.google.common.collect.ImmutableList;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.DetectorSpecs;
@@ -81,6 +82,16 @@ public interface ApiConfig {
   void setTenantDeviceConfig(String deviceControlId, DeviceConfig deviceConfig);
 
   Optional<DeviceConfig> getDeviceConfigToStore(String deviceControlId);
+
+  /**
+   * Returns the config to store for a new device, copied from {@code deviceConfigTemplate} instead
+   * of the lab default device config. Returns empty for a device that would not get the lab default
+   * stored either, for example because it already has a local config or a volatile UUID.
+   */
+  default Optional<DeviceConfig> getNewDeviceConfigFromTemplate(
+      String deviceControlId, BasicDeviceConfig deviceConfigTemplate) {
+    return Optional.empty();
+  }
 
   LabConfig getLabConfigToStore();
 
