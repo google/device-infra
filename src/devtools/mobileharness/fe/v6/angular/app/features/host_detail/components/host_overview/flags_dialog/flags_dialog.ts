@@ -1,4 +1,3 @@
-import {CommonModule} from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -6,19 +5,15 @@ import {
   inject,
   OnInit,
   signal,
-  ViewEncapsulation,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
-import {MatButtonModule} from '@angular/material/button';
 import {
   MAT_DIALOG_DATA,
   MatDialog,
   MatDialogModule,
   MatDialogRef,
 } from '@angular/material/dialog';
-import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
-import {MatInputModule} from '@angular/material/input';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {finalize, take} from 'rxjs/operators';
 
@@ -50,15 +45,10 @@ export interface FlagsDialogData {
  */
 @Component({
   selector: 'app-flags-dialog',
-  standalone: true,
   imports: [
-    CommonModule,
     FormsModule,
-    MatButtonModule,
     MatDialogModule,
-    MatFormFieldModule,
     MatIconModule,
-    MatInputModule,
     MatProgressSpinnerModule,
     Dialog,
     Footer,
@@ -66,7 +56,6 @@ export interface FlagsDialogData {
   templateUrl: './flags_dialog.ng.html',
   styleUrl: './flags_dialog.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  encapsulation: ViewEncapsulation.None,
 })
 export class FlagsDialog implements OnInit {
   readonly data = inject<FlagsDialogData>(MAT_DIALOG_DATA);
@@ -84,7 +73,7 @@ export class FlagsDialog implements OnInit {
   readonly addInput = signal('');
   readonly filterText = signal('');
   readonly rawTextFlags = signal('');
-  readonly hasPermission = signal(true);
+  readonly hasPermission = signal(false);
 
   readonly isDirty = computed(() => {
     const currentFlags = this.isListMode()

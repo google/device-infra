@@ -267,4 +267,38 @@ describe('FlagsDialog', () => {
       {name: '--foo bar', description: 'Foo description'},
     ]);
   });
+
+  it('disables editing while permission check is still pending', async () => {
+    opener.dialogRef.close();
+    fixture.detectChanges();
+
+    const configService = TestBed.inject(CONFIG_SERVICE) as unknown as {
+      checkHostConfigPermission: jasmine.Spy;
+    };
+    const pendingPermission$ = new Subject<{hasPermission: boolean}>();
+    configService.checkHostConfigPermission.and.returnValue(pendingPermission$);
+
+    const pendingFixture = TestBed.createComponent(
+      MatTestDialogOpener.withComponent(FlagsDialog, {data: dialogData}),
+    );
+    pendingFixture.detectChanges();
+    await pendingFixture.whenStable();
+    const pendingComponent =
+      pendingFixture.componentInstance.dialogRef.componentInstance;
+
+    expect(pendingComponent.hasPermission()).toBeFalse();
+    const inputs = pendingFixture.nativeElement.ownerDocument.querySelectorAll(
+      '.flag-input',
+    );
+    const addInput = inputs[inputs.length - 1] as HTMLInputElement | undefined;
+    expect(addInput?.disabled).toBeTrue();
+
+    pendingPermission$.next({hasPermission: true});
+    pendingPermission$.complete();
+    pendingFixture.detectChanges();
+    await pendingFixture.whenStable();
+
+    expect(pendingComponent.hasPermission()).toBeTrue();
+    expect(addInput?.disabled).toBeFalse();
+  });
 });
