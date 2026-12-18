@@ -121,10 +121,10 @@ cd "${dd}"
 
 if [[ $useLatestParis -eq 1 ]]; then
   echo "using latest paris"
-  "${depotToolsPath}"/cipd install -service-account-json "/creds/service_accounts/skylab-drone.json" 'experimental/infra/paris/linux-amd64'
+  "${depotToolsPath}"/cipd install -service-account-json "/creds/service_accounts/skylab-drone.json" 'chromiumos/infra/paris/linux-amd64'
 else
   echo "using prod paris"
-  "${depotToolsPath}"/cipd install -service-account-json "/creds/service_accounts/skylab-drone.json" 'experimental/infra/paris/linux-amd64' "prod"
+  "${depotToolsPath}"/cipd install -service-account-json "/creds/service_accounts/skylab-drone.json" 'chromiumos/infra/paris/linux-amd64' "prod"
 fi
 
 exitEarlyIfExistingRepairJobRunning ${device}
