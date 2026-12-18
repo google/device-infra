@@ -50,7 +50,7 @@ func recordBytes(success bool, bytes int64) {
 	testMu.Unlock()
 }
 
-func recordUsage(success bool, exitCode int) {
+func recordUsage(success bool, exitCode int, caller string) {
 	testMu.Lock()
 	lastRecordedUsageExitCode = exitCode
 	testMu.Unlock()

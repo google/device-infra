@@ -418,7 +418,8 @@ func runMain() int {
 		// run count by every trim. runTrim records it as a trim instead.
 		// RecordUsage itself also ignores a process Init'ed WithTrimOnly.
 		if *enableStreamz && !*trimOnly {
-			monitoring.RecordUsage(success, exitCode)
+			caller, _, _, _ := parseInvocationID(*invocationID)
+			monitoring.RecordUsage(success, exitCode, caller)
 		}
 	}()
 
@@ -877,6 +878,7 @@ func recordDownloadMetrics(success bool, rbeStatus string, duration time.Duratio
 	// measure.
 	monitoring.RecordDownloadStats(mStats, *casInstance, d.Cache != nil, *chunksOnly)
 	cacheStats := cache.MonitoringStats(d.Cache)
+	cacheStats.Caller = caller
 	cacheStats.BypassedFiles = int64(stats.CacheBypassedFiles)
 	cacheStats.BypassedBytes = stats.CacheBypassedBytes
 	if d.Cache != nil {

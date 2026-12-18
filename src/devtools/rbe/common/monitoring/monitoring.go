@@ -2,6 +2,7 @@
 package monitoring
 
 import (
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -31,6 +32,10 @@ type DownloadStats struct {
 	NoteReasons []string
 
 	// Metadata fields
+
+	// Caller names the setup that ran the download, from the caller key of
+	// -invocation-id. The per-run metrics carry it as their caller field,
+	// after normalizeCaller.
 	Caller  string
 	Version string
 	BuildID string
@@ -104,13 +109,50 @@ func RecordBytes(success bool, bytes int64) {
 	recordBytes(success, bytes)
 }
 
-// RecordUsage records client invocation usage. It records nothing in a
-// process initialized WithTrimOnly, which is not an invocation of its own.
-func RecordUsage(success bool, exitCode int) {
+// RecordUsage records client invocation usage by caller, the setup that ran
+// the client (see DownloadStats.Caller). It records nothing in a process
+// initialized WithTrimOnly, which is not an invocation of its own.
+func RecordUsage(success bool, exitCode int, caller string) {
 	if trimOnlyProcess.Load() {
 		return
 	}
-	recordUsage(success, exitCode)
+	recordUsage(success, exitCode, caller)
+}
+
+// Values of the caller field for runs that name no caller, or one that
+// normalizeCaller does not accept.
+const (
+	callerUnknown = "unknown"
+	callerOther   = "other"
+)
+
+// maxCallerLen is the longest caller that normalizeCaller accepts.
+const maxCallerLen = 32
+
+// normalizeCaller returns caller as the value of the caller metric field.
+//
+// Callers are a handful of setups (tradefed, tradefed-cloud, flashstation,
+// arm, oxygenation), each configured outside casdownloader, so the field
+// does not check them against a list, which would make every new setup wait
+// for a casdownloader release. It only keeps the field's values few and
+// well-formed: caller is lowercased and trimmed, an empty one is "unknown",
+// and one longer than maxCallerLen or with characters other than a-z, 0-9,
+// '-' and '_' is "other", so that a mistake such as passing a whole
+// invocation ID cannot add a stream per run.
+func normalizeCaller(caller string) string {
+	c := strings.ToLower(strings.TrimSpace(caller))
+	if c == "" {
+		return callerUnknown
+	}
+	if len(c) > maxCallerLen {
+		return callerOther
+	}
+	for _, r := range c {
+		if !('a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '-' || r == '_') {
+			return callerOther
+		}
+	}
+	return c
 }
 
 // RecordDownloadStats records all download related metrics.
@@ -124,6 +166,8 @@ func RecordDownloadStats(stats *DownloadStats, casInstance string, localCacheEna
 // metrics keep their schema: adding a field to a metric splits its streams and
 // breaks queries that do not aggregate the new field away.
 type LocalCacheStats struct {
+	// Caller names the setup that ran the download, as in DownloadStats.
+	Caller string
 	// Impl names the cache implementation the run actually used, which is
 	// "none" when it had no cache, including when setup failed.
 	Impl string

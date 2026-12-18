@@ -2,6 +2,7 @@ package monitoring
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,8 +21,8 @@ func TestMonitoringWorkflows(t *testing.T) {
 	t.Logf("arch: %s", arch)
 
 	// Record various telemetry data points
-	RecordUsage(true, 0)
-	RecordUsage(false, 1)
+	RecordUsage(true, 0, "tradefed")
+	RecordUsage(false, 1, "tradefed")
 
 	RecordLatency(true, "OK", 100*time.Millisecond)
 	RecordLatency(false, "INTERNAL", 500*time.Millisecond)
@@ -114,6 +115,33 @@ func TestMonitoringWorkflows(t *testing.T) {
 
 	// Signal shutdown to verify flushing logic does not panic or deadlock
 	Shutdown()
+}
+
+func TestNormalizeCaller(t *testing.T) {
+	tests := []struct {
+		name   string
+		caller string
+		want   string
+	}{
+		{name: "known setup", caller: "tradefed", want: "tradefed"},
+		{name: "hyphen", caller: "tradefed-cloud", want: "tradefed-cloud"},
+		{name: "underscore and digits", caller: "cf_arm64", want: "cf_arm64"},
+		{name: "lowercased and trimmed", caller: " Oxygenation ", want: "oxygenation"},
+		{name: "empty", caller: "", want: "unknown"},
+		{name: "blank", caller: "  ", want: "unknown"},
+		{name: "longest accepted", caller: strings.Repeat("a", maxCallerLen), want: strings.Repeat("a", maxCallerLen)},
+		{name: "too long", caller: strings.Repeat("a", maxCallerLen+1), want: "other"},
+		{name: "whole invocation id", caller: "caller=tradefed,bid=123", want: "other"},
+		{name: "slash", caller: "arm/em25", want: "other"},
+		{name: "non-ascii", caller: "tradéfed", want: "other"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := normalizeCaller(tc.caller); got != tc.want {
+				t.Errorf("normalizeCaller(%q) = %q, want %q", tc.caller, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestDistinctNoteReasons(t *testing.T) {
@@ -225,7 +253,7 @@ func TestRecordLocalCacheStats(t *testing.T) {
 func TestMonitoringWithMurdockAddr(t *testing.T) {
 	// Initialize with custom address option
 	Init("casdownloader", WithMurdockAddr("127.0.0.1:2444"))
-	RecordUsage(true, 0)
+	RecordUsage(true, 0, "tradefed")
 	Shutdown()
 }
 
@@ -277,7 +305,7 @@ func TestRecordUsage_NotInATrimOnlyProcess(t *testing.T) {
 	testMu.Lock()
 	lastRecordedUsageExitCode = -1
 	testMu.Unlock()
-	RecordUsage(false, 1)
+	RecordUsage(false, 1, "arm")
 	if got := lastUsage(); got != -1 {
 		t.Errorf("A trim-only process recorded a run with exit code %d, want none", got)
 	}
@@ -285,7 +313,7 @@ func TestRecordUsage_NotInATrimOnlyProcess(t *testing.T) {
 
 	Init("casdownloader")
 	defer Shutdown()
-	RecordUsage(false, 3)
+	RecordUsage(false, 3, "arm")
 	if got := lastUsage(); got != 3 {
 		t.Errorf("A download recorded exit code %d, want 3", got)
 	}
