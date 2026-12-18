@@ -101,6 +101,18 @@ export class FeatureEnablementService {
   }
 
   /**
+   * Whether the ATS Device config template dialog entry point on the device
+   * search results toolbar is enabled: ATS (OSS) build only, gated behind
+   * `force_ready=config` (or `force_all_ready`).
+   */
+  isDeviceConfigTemplateEnabled(): boolean {
+    return (
+      !this.environment.isGoogleInternal() &&
+      this.isForceReady(ForceReadyFeature.CONFIG)
+    );
+  }
+
+  /**
    * Whether `force_ready` lists the given feature, or the `force_all_ready`
    * global switch is on.
    */

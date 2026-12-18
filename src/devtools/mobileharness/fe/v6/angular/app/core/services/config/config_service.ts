@@ -1,6 +1,8 @@
 import {InjectionToken} from '@angular/core';
 import {Observable} from 'rxjs';
 import {
+  ApplyDeviceConfigTemplateRequest,
+  ApplyDeviceConfigTemplateResponse,
   BatchGetDeviceDimensionConfigsRequest,
   BatchGetDeviceDimensionConfigsResponse,
   BatchGetDeviceWifiConfigsRequest,
@@ -16,6 +18,9 @@ import {
   GetBatchConfigOptionsRequest,
   GetBatchConfigOptionsResponse,
   GetDeviceConfigResult,
+  GetDeviceConfigTemplateDriftRequest,
+  GetDeviceConfigTemplateDriftResponse,
+  GetDeviceConfigTemplateResponse,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
   GetWifiSuggestionsRequest,
@@ -23,6 +28,8 @@ import {
   RecommendedWifi,
   UpdateDeviceConfigRequest,
   UpdateDeviceConfigResult,
+  UpdateDeviceConfigTemplateRequest,
+  UpdateDeviceConfigTemplateResponse,
 } from '../../models/device_config_models';
 import {
   CheckHostConfigPermissionResult,
@@ -159,6 +166,38 @@ export abstract class ConfigService {
   abstract batchUpdateDeviceDimensionConfigs(
     request: BatchUpdateDeviceDimensionConfigsRequest,
   ): Observable<BatchUpdateDeviceDimensionConfigsResponse>;
+
+  // ===== Device Config Template Methods (ATS only) =====
+
+  /**
+   * Retrieves the controller's device config template along with curated keys,
+   * existing controller candidate keys, blocked dimension names, and drift counts.
+   */
+  abstract getDeviceConfigTemplate(): Observable<GetDeviceConfigTemplateResponse>;
+
+  /**
+   * Replaces the controller's device config template and returns the key-level
+   * diff against the previous template.
+   */
+  abstract updateDeviceConfigTemplate(
+    request: UpdateDeviceConfigTemplateRequest,
+  ): Observable<UpdateDeviceConfigTemplateResponse>;
+
+  /**
+   * Retrieves, for each requested dimension, the existing devices whose
+   * values differ from the saved template, grouped by their current values.
+   */
+  abstract getDeviceConfigTemplateDrift(
+    request: GetDeviceConfigTemplateDriftRequest,
+  ): Observable<GetDeviceConfigTemplateDriftResponse>;
+
+  /**
+   * Applies template values to the explicitly selected devices, one entry per
+   * dimension.
+   */
+  abstract applyDeviceConfigTemplate(
+    request: ApplyDeviceConfigTemplateRequest,
+  ): Observable<ApplyDeviceConfigTemplateResponse>;
 
   // ===== Host Config Methods =====
 
