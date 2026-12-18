@@ -44,6 +44,7 @@ import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.common.metrics.stability.converter.ErrorModelConverter;
 import com.google.devtools.common.metrics.stability.model.proto.ErrorTypeProto.ErrorType;
 import com.google.devtools.common.metrics.stability.model.proto.ExceptionProto.ExceptionDetail;
+import com.google.devtools.common.metrics.stability.util.ErrorIdComparator;
 import com.google.devtools.mobileharness.api.messaging.proto.MessagingProto.MessageSend;
 import com.google.devtools.mobileharness.api.model.allocation.Allocation;
 import com.google.devtools.mobileharness.api.model.error.ErrorId;
@@ -524,6 +525,10 @@ public class JobRunner implements Runnable {
 
             for (AllocationWithStats allocationWithStats : deviceAllocator.pollAllocations()) {
               handleNewAllocation(allocationWithStats, startDeviceAllocationTime);
+            }
+            if (jobInfo.tests().allDone() && !testManager.isAnyTestRunning()) {
+              jobInfo.log().atInfo().alsoTo(logger).log("Job done");
+              break;
             }
 
             if (!hasAllocation) {
@@ -1419,6 +1424,18 @@ public class JobRunner implements Runnable {
               testIdForDisplayMhfeLink = testInfo.locator().getId();
               break;
             case ERROR:
+              if (jobInfo.params().getBool(JobInfo.PARAM_IGNORE_NOT_ASSIGNED_TESTS, false)
+                  && isUnstartedRemoteAllocFailure(testInfo)) {
+                jobInfo
+                    .log()
+                    .atInfo()
+                    .alsoTo(logger)
+                    .log("%s: ignore device allocation error.", jobInfo.locator().getId());
+              } else {
+                hasErrorTests = true;
+                testIdForDisplayMhfeLink = testInfo.locator().getId();
+              }
+              break;
             case TIMEOUT:
             case ABORT:
             case UNKNOWN:
@@ -1525,6 +1542,18 @@ public class JobRunner implements Runnable {
               InfraErrorId.CLIENT_JR_JOB_START_WITHOUT_TEST, "No tests of the job are executed"),
           /* logStackTrace= */ false);
     }
+  }
+
+  private static boolean isUnstartedRemoteAllocFailure(TestInfo testInfo) {
+    return testInfo.properties().getBoolean(PropertyName.Test.UNSTARTED_TEST).orElse(false)
+        && testInfo
+            .resultWithCause()
+            .get()
+            .causeProto()
+            .map(cause ->
+                ErrorIdComparator.equal(
+                    cause.getSummary().getErrorId(), InfraErrorId.CLIENT_REMOTE_MODE_ALLOC_FAILED))
+            .orElse(false);
   }
 
   @VisibleForTesting

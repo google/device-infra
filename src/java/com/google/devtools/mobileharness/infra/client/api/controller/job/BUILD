@@ -37,6 +37,7 @@ java_library(
         "//src/devtools/mobileharness/api/model/proto:test_java_proto",
         "//src/devtools/mobileharness/api/query/proto:device_query_java_proto",
         "//src/java/com/google/devtools/common/metrics/stability/converter",
+        "//src/java/com/google/devtools/common/metrics/stability/util:error_id_comparator",
         "//src/java/com/google/devtools/mobileharness/api/messaging:exception",
         "//src/java/com/google/devtools/mobileharness/api/model/allocation",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
