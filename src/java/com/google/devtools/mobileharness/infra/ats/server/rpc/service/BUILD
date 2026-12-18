@@ -48,3 +48,22 @@ java_library(
         "@grpc-java//stub",
     ],
 )
+
+java_library(
+    name = "ats_settings_service",
+    srcs = ["AtsSettingsServiceImpl.java"],
+    deps = [
+        ":ats_grpc_invoker",
+        ":ats_service_exception",
+        "//src/devtools/mobileharness/infra/ats/server/proto:settings_java_proto",
+        "//src/devtools/mobileharness/infra/ats/server/proto:settings_service_java_grpc",
+        "//src/devtools/mobileharness/infra/ats/server/proto:settings_service_java_proto",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/server/controller/settings:default_file_cleaner_settings",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/server/storage:ats_settings_store",
+        "@grpc-java//stub",
+        "@maven//:com_google_errorprone_error_prone_annotations",
+        "@maven//:com_google_protobuf_protobuf_java",
+        "@maven//:javax_inject_jsr330_api",
+        "@protobuf//:protobuf_java_util",
+    ],
+)
