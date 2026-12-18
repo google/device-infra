@@ -58,6 +58,7 @@ public final class RetryEvaluatorTest {
         "MoblyTest",
         "test-user",
         /* flakyTestAttempts= */ -1,
+        /* infraErrorAttempts= */ -1,
         /* flakyTestParallelRetry= */ false,
         /* retryOnTimeout= */ true,
         ContainerModePreference.CONTAINER_MODE_PREFERENCE_UNSPECIFIED.name());
@@ -184,6 +185,7 @@ public final class RetryEvaluatorTest {
               return "test-user";
             },
             /* flakyTestAttempts= */ -1,
+            /* infraErrorAttempts= */ -1,
             /* flakyTestParallelRetry= */ false,
             /* retryOnTimeout= */ true,
             ContainerModePreference.CONTAINER_MODE_PREFERENCE_UNSPECIFIED.name());
@@ -209,6 +211,7 @@ public final class RetryEvaluatorTest {
             "MoblyTest",
             user,
             /* flakyTestAttempts= */ -1,
+            /* infraErrorAttempts= */ -1,
             /* flakyTestParallelRetry= */ false,
             /* retryOnTimeout= */ true,
             ContainerModePreference.CONTAINER_MODE_PREFERENCE_UNSPECIFIED.name());
@@ -284,6 +287,7 @@ public final class RetryEvaluatorTest {
             "MoblyTest",
             "test-user",
             /* flakyTestAttempts= */ -1,
+            /* infraErrorAttempts= */ -1,
             /* flakyTestParallelRetry= */ false,
             /* retryOnTimeout= */ false,
             ContainerModePreference.CONTAINER_MODE_PREFERENCE_UNSPECIFIED.name());
@@ -448,6 +452,7 @@ public final class RetryEvaluatorTest {
             "MoblyTest",
             "test-user",
             /* flakyTestAttempts= */ 2,
+            /* infraErrorAttempts= */ -1,
             /* flakyTestParallelRetry= */ false,
             /* retryOnTimeout= */ true,
             ContainerModePreference.CONTAINER_MODE_PREFERENCE_UNSPECIFIED.name());
@@ -472,8 +477,74 @@ public final class RetryEvaluatorTest {
                 snapshot(
                     TestResult.ERROR,
                     Optional.empty(),
+                    ImmutableMap.of("flaky_attempt_index", "0", "error_attempt_index", "0")),
+                0L))
+        .isTrue();
+    assertThat(
+            RetryEvaluator.canWorkerEverRetry(
+                flakyJob,
+                snapshot(
+                    TestResult.ERROR,
+                    Optional.empty(),
+                    ImmutableMap.of("flaky_attempt_index", "0", "error_attempt_index", "1")),
+                1L))
+        .isFalse();
+  }
+
+  @Test
+  public void canWorkerEverRetry_flakyRetryWithConfiguredErrorAttempts_respectsJobCap() {
+    JobRetryContext flakyJob =
+        new JobRetryContext(
+            Retry.newBuilder().setRetryLevel(Retry.Level.ERROR).setTestAttempts(1).build(),
+            "MoblyTest",
+            "test-user",
+            /* flakyTestAttempts= */ 2,
+            /* infraErrorAttempts= */ 3,
+            /* flakyTestParallelRetry= */ false,
+            /* retryOnTimeout= */ true,
+            ContainerModePreference.CONTAINER_MODE_PREFERENCE_UNSPECIFIED.name());
+
+    assertThat(
+            RetryEvaluator.canWorkerEverRetry(
+                flakyJob,
+                snapshot(
+                    TestResult.ERROR,
+                    Optional.empty(),
+                    ImmutableMap.of("flaky_attempt_index", "0", "error_attempt_index", "1")),
+                1L))
+        .isTrue();
+    assertThat(
+            RetryEvaluator.canWorkerEverRetry(
+                flakyJob,
+                snapshot(
+                    TestResult.ERROR,
+                    Optional.empty(),
                     ImmutableMap.of("flaky_attempt_index", "0", "error_attempt_index", "2")),
                 2L))
+        .isFalse();
+  }
+
+  @Test
+  public void canWorkerEverRetry_flakyRetryWithConfiguredErrorAttemptsOne_stopsOnFirstError() {
+    JobRetryContext flakyJob =
+        new JobRetryContext(
+            Retry.newBuilder().setRetryLevel(Retry.Level.ERROR).setTestAttempts(1).build(),
+            "MoblyTest",
+            "test-user",
+            /* flakyTestAttempts= */ 2,
+            /* infraErrorAttempts= */ 1,
+            /* flakyTestParallelRetry= */ false,
+            /* retryOnTimeout= */ true,
+            ContainerModePreference.CONTAINER_MODE_PREFERENCE_UNSPECIFIED.name());
+
+    assertThat(
+            RetryEvaluator.canWorkerEverRetry(
+                flakyJob,
+                snapshot(
+                    TestResult.ERROR,
+                    Optional.empty(),
+                    ImmutableMap.of("flaky_attempt_index", "0", "error_attempt_index", "0")),
+                0L))
         .isFalse();
   }
 
@@ -536,6 +607,7 @@ public final class RetryEvaluatorTest {
     FlakyDecision retryDecision =
         RetryEvaluator.decideFlakyRetry(
             /* flakyTestAttempts= */ 2,
+            /* maxErrorAttempts= */ -1,
             /* isParallelRetry= */ false,
             failAttempt,
             /* currentFlakyAttemptIndex= */ 0,
@@ -555,6 +627,7 @@ public final class RetryEvaluatorTest {
     FlakyDecision stopDecision =
         RetryEvaluator.decideFlakyRetry(
             /* flakyTestAttempts= */ 2,
+            /* maxErrorAttempts= */ -1,
             /* isParallelRetry= */ false,
             failAttempt,
             /* currentFlakyAttemptIndex= */ 1,
@@ -592,6 +665,7 @@ public final class RetryEvaluatorTest {
             "MoblyTest",
             "test-user",
             /* flakyTestAttempts= */ -1,
+            /* infraErrorAttempts= */ -1,
             /* flakyTestParallelRetry= */ false,
             /* retryOnTimeout= */ false,
             ContainerModePreference.CONTAINER_MODE_PREFERENCE_UNSPECIFIED.name());
@@ -716,6 +790,7 @@ public final class RetryEvaluatorTest {
             "MoblyTest",
             "test-user",
             flakyTestAttempts,
+            /* infraErrorAttempts= */ -1,
             /* flakyTestParallelRetry= */ false,
             retryOnTimeout,
             ContainerModePreference.CONTAINER_MODE_PREFERENCE_UNSPECIFIED.name());
@@ -758,6 +833,7 @@ public final class RetryEvaluatorTest {
             "MoblyTest",
             "test-user",
             flakyTestAttempts,
+            /* infraErrorAttempts= */ -1,
             /* flakyTestParallelRetry= */ false,
             /* retryOnTimeout= */ true,
             ContainerModePreference.CONTAINER_MODE_PREFERENCE_UNSPECIFIED.name());

@@ -132,6 +132,8 @@ public final class RetryEvaluator {
    * @param driver the job driver name
    * @param runAsSupplier supplier of the effective run-as user for the job
    * @param flakyTestAttempts value of {@code flaky_test_attempts}, or non-positive if unset
+   * @param infraErrorAttempts value of {@code infra_error_attempts}, or non-positive to default to
+   *     {@link FlakyTestRetryConstants#DEFAULT_INFRA_ERROR_ATTEMPTS}
    * @param flakyTestParallelRetry whether {@code flaky_test_parallel_retry} is enabled
    * @param retryOnTimeout whether {@code retry_on_timeout} is enabled (default {@code true})
    * @param containerModePreference value of {@code container_mode_preference}
@@ -141,6 +143,7 @@ public final class RetryEvaluator {
       String driver,
       Supplier<String> runAsSupplier,
       int flakyTestAttempts,
+      int infraErrorAttempts,
       boolean flakyTestParallelRetry,
       boolean retryOnTimeout,
       String containerModePreference) {
@@ -150,6 +153,7 @@ public final class RetryEvaluator {
         String driver,
         String runAs,
         int flakyTestAttempts,
+        int infraErrorAttempts,
         boolean flakyTestParallelRetry,
         boolean retryOnTimeout,
         String containerModePreference) {
@@ -158,6 +162,7 @@ public final class RetryEvaluator {
           driver,
           () -> runAs,
           flakyTestAttempts,
+          infraErrorAttempts,
           flakyTestParallelRetry,
           retryOnTimeout,
           containerModePreference);
@@ -169,6 +174,7 @@ public final class RetryEvaluator {
           driver,
           runAsSupplier,
           flakyTestAttempts,
+          infraErrorAttempts,
           flakyTestParallelRetry,
           retryOnTimeout,
           ContainerModePreference.MANDATORY_CONTAINER.name());
@@ -234,6 +240,17 @@ public final class RetryEvaluator {
   /** Returns whether the job uses flaky test retry semantics instead of {@link Retry}. */
   public static boolean usesFlakyRetry(Retry.Level retryLevel, int flakyTestAttempts) {
     return retryLevel != Retry.Level.ALL && flakyTestAttempts > 0;
+  }
+
+  /**
+   * Returns the effective max infra error attempt count for flaky retry, defaulting to {@link
+   * FlakyTestRetryConstants#DEFAULT_INFRA_ERROR_ATTEMPTS} when {@code configuredErrorAttempts} is
+   * non-positive.
+   */
+  private static int effectiveInfraErrorAttempts(int configuredErrorAttempts) {
+    return configuredErrorAttempts > 0
+        ? configuredErrorAttempts
+        : FlakyTestRetryConstants.DEFAULT_INFRA_ERROR_ATTEMPTS;
   }
 
   /**
@@ -435,6 +452,8 @@ public final class RetryEvaluator {
    * Evaluates {@code FlakyTestRetryStrategy} rules for a finished attempt.
    *
    * @param flakyTestAttempts configured flaky attempt limit
+   * @param maxErrorAttempts configured infra error attempt limit, or non-positive to default to
+   *     {@link FlakyTestRetryConstants#DEFAULT_INFRA_ERROR_ATTEMPTS}
    * @param isParallelRetry whether {@code flaky_test_parallel_retry} is enabled
    * @param current snapshot of the finished attempt
    * @param currentFlakyAttemptIndex 0-based flaky attempt index of {@code current}
@@ -444,6 +463,7 @@ public final class RetryEvaluator {
    */
   static FlakyDecision decideFlakyRetry(
       int flakyTestAttempts,
+      int maxErrorAttempts,
       boolean isParallelRetry,
       AttemptSnapshot current,
       int currentFlakyAttemptIndex,
@@ -528,7 +548,8 @@ public final class RetryEvaluator {
                   currentFlakyAttemptIndex, flakyTestAttempts, current.testId())));
     }
     if (FLAKY_ERROR_RESULTS.contains(testResult)) {
-      if (errorAttemptsForCurrentFlakyIndex < FlakyTestRetryConstants.MAX_ERROR_ATTEMPTS) {
+      int effectiveMaxErrorAttempts = effectiveInfraErrorAttempts(maxErrorAttempts);
+      if (errorAttemptsForCurrentFlakyIndex < effectiveMaxErrorAttempts) {
         return new FlakyDecision(
             ImmutableList.of(
                 new RetryInfo(
@@ -551,7 +572,7 @@ public final class RetryEvaluator {
                     currentFlakyAttemptIndex,
                     flakyTestAttempts,
                     errorAttemptsForCurrentFlakyIndex - 1,
-                    FlakyTestRetryConstants.MAX_ERROR_ATTEMPTS,
+                    effectiveMaxErrorAttempts,
                     current.testId())));
       }
       return new FlakyDecision(
@@ -565,7 +586,7 @@ public final class RetryEvaluator {
                   currentFlakyAttemptIndex,
                   flakyTestAttempts,
                   errorAttemptsForCurrentFlakyIndex - 1,
-                  FlakyTestRetryConstants.MAX_ERROR_ATTEMPTS,
+                  effectiveMaxErrorAttempts,
                   current.testId())));
     }
     return new FlakyDecision(
@@ -607,6 +628,7 @@ public final class RetryEvaluator {
       ImmutableList<RetryInfo> retries =
           decideFlakyRetry(
                   job.flakyTestAttempts(),
+                  job.infraErrorAttempts(),
                   job.flakyTestParallelRetry(),
                   current,
                   flakyAttemptIndex,
@@ -684,6 +706,7 @@ public final class RetryEvaluator {
               current.properties(), FlakyTestRetryConstants.TEST_PROP_ERROR_ATTEMPT_INDEX);
       return !decideFlakyRetry(
               job.flakyTestAttempts(),
+              job.infraErrorAttempts(),
               job.flakyTestParallelRetry(),
               current,
               flakyAttemptIndex,
