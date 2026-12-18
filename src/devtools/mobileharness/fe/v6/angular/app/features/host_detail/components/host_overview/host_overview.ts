@@ -333,11 +333,15 @@ export class HostOverviewPage {
     {initialValue: [] as DeviceSummary[]},
   );
 
+  /** The selected devices that are MISSING, which Remove Missing removes. */
+  private readonly selectedMissingDevices = computed(() =>
+    this.selectedDevices().filter(
+      (device) => device.deviceStatus.status === 'MISSING',
+    ),
+  );
+
   readonly decommissionMissingCount = computed(
-    () =>
-      this.selectedDevices().filter(
-        (device) => device.deviceStatus.status === 'MISSING',
-      ).length,
+    () => this.selectedMissingDevices().length,
   );
 
   private readonly routeUniverse = toSignal(
@@ -701,6 +705,23 @@ export class HostOverviewPage {
   }
 
   // device table actions - Remove missing devices
+  /**
+   * Removes the selected MISSING devices when Remove Missing is clicked.
+   *
+   * Only the MISSING devices decide whether the action is ready. The backend
+   * hides the decommission action of every other device and leaves it not
+   * ready, so checking the whole selection would show Coming soon whenever the
+   * selection also has devices that are not missing.
+   */
+  decommissionSelectedMissingDevices(): void {
+    const missingDevices = this.selectedMissingDevices();
+    if (this.isDeviceActionReady(missingDevices, 'decommission')) {
+      this.decommission(missingDevices);
+    } else {
+      this.showComingSoonPopup('Decommission');
+    }
+  }
+
   decommission(devices: DeviceSummary | DeviceSummary[]) {
     const devicesList = Array.isArray(devices) ? devices : [devices];
     const devicesToDecommission = devicesList.filter(

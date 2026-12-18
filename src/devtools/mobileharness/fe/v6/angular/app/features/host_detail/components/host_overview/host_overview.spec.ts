@@ -1,5 +1,6 @@
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {MatButtonHarness} from '@angular/material/button/testing';
 import {MatCheckboxHarness} from '@angular/material/checkbox/testing';
 import {MatDialog, MatDialogRef} from '@angular/material/dialog';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
@@ -1661,6 +1662,122 @@ describe('HostOverview Component', () => {
 
       expect(component.decommissionMissingCount()).toBe(1);
       expect(compiled.textContent).toContain('Remove Missing (1)');
+    });
+
+    describe('Remove Missing button', () => {
+      // The decommission action as the backend sends it: hidden and not ready
+      // for a device that is not missing, ready for a MISSING one.
+      const idleDevice = {
+        ...mockDevice1,
+        actions: {
+          decommission: {
+            enabled: false,
+            visible: false,
+            tooltip: '',
+            isReady: false,
+          },
+        },
+      } as unknown as DeviceSummary;
+      const missingDevice1 = {
+        ...mockDevice1,
+        id: 'missing-1',
+        deviceStatus: {status: 'MISSING', isCritical: true},
+        actions: {
+          decommission: {
+            enabled: true,
+            visible: true,
+            tooltip: 'Remove the missing device',
+            isReady: true,
+          },
+        },
+      } as unknown as DeviceSummary;
+      const missingDevice2 = {...missingDevice1, id: 'missing-2'};
+
+      let decommissionSpy: jasmine.Spy<
+        FakeHostService['decommissionMissingDevices']
+      >;
+
+      beforeEach(() => {
+        spyOn(
+          TestBed.inject(EnvUniverseService),
+          'isGoogleInternal',
+        ).and.returnValue(true);
+        decommissionSpy = spyOn(
+          hostService,
+          'decommissionMissingDevices',
+        ).and.returnValue(of(undefined));
+      });
+
+      /** Selects every device with the header checkbox and clicks Remove Missing. */
+      async function selectAllAndClickRemoveMissing() {
+        const loader = TestbedHarnessEnvironment.loader(fixture);
+        const selectAll = await loader.getHarness(
+          MatCheckboxHarness.with({selector: 'th mat-checkbox'}),
+        );
+        await selectAll.check();
+        const removeMissing = await loader.getHarness(
+          MatButtonHarness.with({text: /Remove Missing/}),
+        );
+        await removeMissing.click();
+      }
+
+      it('lists only the MISSING devices of a mixed selection in the confirmation', async () => {
+        initComponentWithDevices([idleDevice, missingDevice1, missingDevice2]);
+
+        await selectAllAndClickRemoveMissing();
+
+        expect(comingSoonServiceSpy.showForHost).not.toHaveBeenCalled();
+        expect(dialogSpy.open).toHaveBeenCalledOnceWith(
+          ConfirmDialog,
+          jasmine.objectContaining({
+            data: jasmine.objectContaining({
+              title: 'Remove 2 Missing Devices?',
+              contentComponentInputs: {deviceIds: ['missing-1', 'missing-2']},
+            }),
+          }),
+        );
+      });
+
+      it('removes only the MISSING devices of a mixed selection once confirmed', async () => {
+        initComponentWithDevices([idleDevice, missingDevice1, missingDevice2]);
+        await selectAllAndClickRemoveMissing();
+        const dialogConfig = dialogSpy.open.calls.mostRecent().args[1] as {
+          data: {onConfirm: () => Observable<void>};
+        };
+
+        dialogConfig.data.onConfirm().subscribe();
+
+        expect(decommissionSpy).toHaveBeenCalledOnceWith(mockHost.hostName, [
+          'missing-1',
+          'missing-2',
+        ]);
+      });
+
+      it('shows Coming soon when the selected MISSING devices cannot be removed in this console', async () => {
+        const notReadyMissingDevice = {
+          ...missingDevice1,
+          actions: {
+            decommission: {
+              enabled: true,
+              visible: true,
+              tooltip: '',
+              isReady: false,
+            },
+          },
+        } as unknown as DeviceSummary;
+        initComponentWithDevices([idleDevice, notReadyMissingDevice]);
+
+        await selectAllAndClickRemoveMissing();
+
+        expect(comingSoonServiceSpy.showForHost).toHaveBeenCalledOnceWith(
+          ActionBarAction.DEVICE_DECOMMISSION,
+          component.legacyFeUrl,
+          mockHost.hostName,
+          mockHost.ip,
+          'hostDevices',
+        );
+        expect(dialogSpy.open).not.toHaveBeenCalled();
+      });
     });
 
     it('opens Remove Missing confirmation dialog with Remove wording for single and multiple devices', () => {
