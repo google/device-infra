@@ -23,6 +23,9 @@ import static org.junit.Assert.assertThrows;
 import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.infra.ats.server.controller.settings.DefaultFileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.AtsSettingsServiceGrpc;
+import com.google.devtools.mobileharness.infra.ats.server.proto.CreateTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteTestResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerCriterion;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerCriterion.LastAccessTimeCriterion;
@@ -36,8 +39,19 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolic
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolicy.Target;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.GetTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ResetFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceDef;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceParameters;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceType;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestRunParameters;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.VisibilityType;
+import com.google.devtools.mobileharness.infra.ats.server.storage.AtsSettingsStore;
 import com.google.devtools.mobileharness.infra.ats.server.storage.InMemoryAtsSettingsStore;
 import com.google.devtools.mobileharness.shared.util.flags.core.SetFlags;
 import io.grpc.ManagedChannel;
@@ -396,6 +410,256 @@ public final class AtsSettingsServiceImplTest {
             .collect(ImmutableList.toImmutableList());
     assertThat(directories)
         .containsExactly("/custom/storage/app_default_bucket/test_runs", "/custom/storage/tmp");
+  }
+
+  @Test
+  public void testDefinitions_crudVisibilityAndPasswordRoundTrip() {
+    TestDefinition cts =
+        TestDefinition.newBuilder()
+            .setId("android.cts")
+            .setName("CTS")
+            .setDescription("Compatibility Test Suite")
+            .setCommand("cts-suite")
+            .putEnvVars("TF_PATH", "/opt/cts")
+            .putJavaProperties("CTS_ROOT", "/opt/cts")
+            .putBuildAttributes("suite", "cts")
+            .setDefaultTestRunParameters(
+                TestRunParameters.newBuilder()
+                    .setMaxRetryOnTestFailures(2)
+                    .setInvocationTimeout(toProtoDuration(Duration.ofHours(6)))
+                    .setOutputIdleTimeout(toProtoDuration(Duration.ofMinutes(15)))
+                    .setQueueTimeout(toProtoDuration(Duration.ZERO)))
+            .addTestResourceDefs(
+                TestResourceDef.newBuilder()
+                    .setName("android-cts.zip")
+                    .setTestResourceType(TestResourceType.TEST_PACKAGE)
+                    .setDecompress(true)
+                    .setDecompressDir("cts/tools")
+                    .setParams(
+                        TestResourceParameters.newBuilder().addDecompressFiles("tools/cts.jar"))
+                    .setPassword("secret-pass"))
+            .addTestResourceDefs(
+                TestResourceDef.newBuilder()
+                    .setName("public-img.zip")
+                    .setTestResourceType(TestResourceType.DEVICE_IMAGE))
+            .build();
+
+    TestDefinition created =
+        settingsStub.createTest(CreateTestRequest.newBuilder().setTest(cts).build());
+    assertThat(created).isEqualTo(cts);
+    assertThat(created.getTestResourceDefs(0).getPassword()).isEqualTo("secret-pass");
+    assertThat(created.getTestResourceDefs(1).getPassword()).isEmpty();
+    assertThat(store.getTest("android.cts").orElseThrow().getTestResourceDefs(0).getPassword())
+        .isEqualTo("secret-pass");
+
+    // Auto-generate UUID when id is omitted.
+    TestDefinition autoId =
+        settingsStub.createTest(
+            CreateTestRequest.newBuilder()
+                .setTest(
+                    TestDefinition.newBuilder()
+                        .setName("Noop")
+                        .setCommand("util/timewaster")
+                        .setVisibilityType(VisibilityType.PUBLIC))
+                .build());
+    assertThat(autoId.getId()).isNotEmpty();
+
+    // Hidden test is excluded by default and included when requested.
+    TestDefinition hidden =
+        settingsStub.createTest(
+            CreateTestRequest.newBuilder()
+                .setTest(
+                    TestDefinition.newBuilder()
+                        .setId("hidden-test")
+                        .setName("Hidden")
+                        .setCommand("noop")
+                        .setVisibilityType(VisibilityType.HIDDEN))
+                .build());
+    assertThat(hidden.getVisibilityType()).isEqualTo(VisibilityType.HIDDEN);
+
+    ListTestsResponse publicOnly = settingsStub.listTests(ListTestsRequest.getDefaultInstance());
+    assertThat(publicOnly.getTestsList()).containsExactly(created, autoId);
+    assertThat(
+            settingsStub
+                .listTests(ListTestsRequest.newBuilder().setIncludeHidden(true).build())
+                .getTestsList())
+        .containsExactly(created, autoId, hidden);
+
+    TestDefinition fetched =
+        settingsStub.getTest(GetTestRequest.newBuilder().setTestId("android.cts").build());
+    assertThat(fetched).isEqualTo(created);
+
+    // Seed config_set ownership and verify update preserves config_set and round-trips password.
+    store.putTest(store.getTest("android.cts").orElseThrow(), "gs://bucket/cts.yaml");
+    TestDefinition updated =
+        settingsStub.updateTest(
+            UpdateTestRequest.newBuilder()
+                .setTestId("android.cts")
+                .setTest(created.toBuilder().clearId().setName("CTS Updated"))
+                .build());
+    assertThat(updated.getId()).isEqualTo("android.cts");
+    assertThat(updated.getName()).isEqualTo("CTS Updated");
+    assertThat(updated.getTestResourceDefs(0).getPassword()).isEqualTo("secret-pass");
+    assertThat(store.getEntityConfigSet(AtsSettingsStore.KIND_TEST, "android.cts"))
+        .hasValue("gs://bucket/cts.yaml");
+
+    // Supplying a new password replaces it, and clearing it removes the stored password.
+    TestDefinition updatedWithNewPassword =
+        settingsStub.updateTest(
+            UpdateTestRequest.newBuilder()
+                .setTestId("android.cts")
+                .setTest(
+                    updated.toBuilder()
+                        .setTestResourceDefs(
+                            0,
+                            updated.getTestResourceDefs(0).toBuilder().setPassword("rotated-pass")))
+                .build());
+    assertThat(updatedWithNewPassword.getTestResourceDefs(0).getPassword())
+        .isEqualTo("rotated-pass");
+
+    TestDefinition clearedPassword =
+        settingsStub.updateTest(
+            UpdateTestRequest.newBuilder()
+                .setTestId("android.cts")
+                .setTest(
+                    updatedWithNewPassword.toBuilder()
+                        .setTestResourceDefs(
+                            0,
+                            updatedWithNewPassword.getTestResourceDefs(0).toBuilder()
+                                .clearPassword()))
+                .build());
+    assertThat(clearedPassword.getTestResourceDefs(0).getPassword()).isEmpty();
+    assertThat(store.getTest("android.cts").orElseThrow().getTestResourceDefs(0).getPassword())
+        .isEmpty();
+
+    DeleteTestRequest deleteCtsRequest =
+        DeleteTestRequest.newBuilder().setTestId("android.cts").build();
+    assertThat(settingsStub.deleteTest(deleteCtsRequest))
+        .isEqualTo(DeleteTestResponse.getDefaultInstance());
+    GetTestRequest getCtsRequest = GetTestRequest.newBuilder().setTestId("android.cts").build();
+    StatusRuntimeException notFoundAfterDelete =
+        assertThrows(StatusRuntimeException.class, () -> settingsStub.getTest(getCtsRequest));
+    assertThat(notFoundAfterDelete.getStatus().getCode()).isEqualTo(Code.NOT_FOUND);
+    StatusRuntimeException deleteAgain =
+        assertThrows(StatusRuntimeException.class, () -> settingsStub.deleteTest(deleteCtsRequest));
+    assertThat(deleteAgain.getStatus().getCode()).isEqualTo(Code.NOT_FOUND);
+  }
+
+  @Test
+  public void testDefinitions_rejectsInvalidInputsAndConflicts() {
+    TestDefinition valid = validTest("cts-1");
+    CreateTestRequest createValidRequest = CreateTestRequest.newBuilder().setTest(valid).build();
+    assertThat(settingsStub.createTest(createValidRequest)).isEqualTo(valid);
+
+    StatusRuntimeException duplicate =
+        assertThrows(
+            StatusRuntimeException.class, () -> settingsStub.createTest(createValidRequest));
+    assertThat(duplicate.getStatus().getCode()).isEqualTo(Code.ALREADY_EXISTS);
+
+    for (String badId :
+        ImmutableList.of(
+            "   ",
+            " cts ",
+            "cfg::cts",
+            "bad\0id",
+            "a".repeat(AtsSettingsStore.MAX_ENTITY_ID_LENGTH + 1))) {
+      assertCreateTestInvalidArgument(validTest(badId));
+    }
+
+    assertCreateTestInvalidArgument(validTest("bad-name").toBuilder().setName("  ").build());
+    assertCreateTestInvalidArgument(validTest("padded-name").toBuilder().setName(" CTS ").build());
+    assertCreateTestInvalidArgument(validTest("bad-cmd").toBuilder().setCommand("  ").build());
+    assertCreateTestInvalidArgument(
+        validTest("bad-vis").toBuilder().setVisibilityTypeValue(99).build());
+    assertCreateTestInvalidArgument(
+        validTest("neg-retry").toBuilder()
+            .setDefaultTestRunParameters(
+                TestRunParameters.newBuilder().setMaxRetryOnTestFailures(-1))
+            .build());
+    assertCreateTestInvalidArgument(
+        validTest("neg-inv-timeout").toBuilder()
+            .setDefaultTestRunParameters(
+                TestRunParameters.newBuilder()
+                    .setInvocationTimeout(toProtoDuration(Duration.ofSeconds(-1))))
+            .build());
+    assertCreateTestInvalidArgument(
+        validTest("bad-idle-timeout").toBuilder()
+            .setDefaultTestRunParameters(
+                TestRunParameters.newBuilder()
+                    .setOutputIdleTimeout(
+                        com.google.protobuf.Duration.newBuilder().setSeconds(315_576_000_001L)))
+            .build());
+    assertCreateTestInvalidArgument(
+        validTest("neg-queue-timeout").toBuilder()
+            .setDefaultTestRunParameters(
+                TestRunParameters.newBuilder()
+                    .setQueueTimeout(toProtoDuration(Duration.ofSeconds(-5))))
+            .build());
+    assertCreateTestInvalidArgument(
+        validTest("blank-res").toBuilder()
+            .addTestResourceDefs(TestResourceDef.newBuilder().setName(" "))
+            .build());
+    assertCreateTestInvalidArgument(
+        validTest("padded-res").toBuilder()
+            .addTestResourceDefs(TestResourceDef.newBuilder().setName(" zip "))
+            .build());
+    assertCreateTestInvalidArgument(
+        validTest("dup-res").toBuilder()
+            .addTestResourceDefs(TestResourceDef.newBuilder().setName("zip"))
+            .addTestResourceDefs(TestResourceDef.newBuilder().setName("zip"))
+            .build());
+    assertCreateTestInvalidArgument(
+        validTest("bad-res-type").toBuilder()
+            .addTestResourceDefs(
+                TestResourceDef.newBuilder().setName("zip").setTestResourceTypeValue(99))
+            .build());
+    for (String badDecompressDir :
+        ImmutableList.of(" ", " dir ", "/abs/path", "../escape", "sub/../escape", "bad\0dir")) {
+      assertCreateTestInvalidArgument(
+          validTest("bad-decompress").toBuilder()
+              .addTestResourceDefs(
+                  TestResourceDef.newBuilder().setName("zip").setDecompressDir(badDecompressDir))
+              .build());
+    }
+
+    UpdateTestRequest mismatchedUpdateRequest =
+        UpdateTestRequest.newBuilder().setTestId("cts-1").setTest(validTest("other-id")).build();
+    StatusRuntimeException mismatchedUpdateId =
+        assertThrows(
+            StatusRuntimeException.class, () -> settingsStub.updateTest(mismatchedUpdateRequest));
+    assertThat(mismatchedUpdateId.getStatus().getCode()).isEqualTo(Code.INVALID_ARGUMENT);
+
+    UpdateTestRequest missingUpdateRequest =
+        UpdateTestRequest.newBuilder().setTestId("missing").setTest(validTest("missing")).build();
+    StatusRuntimeException missingUpdate =
+        assertThrows(
+            StatusRuntimeException.class, () -> settingsStub.updateTest(missingUpdateRequest));
+    assertThat(missingUpdate.getStatus().getCode()).isEqualTo(Code.NOT_FOUND);
+
+    for (String badPathId : ImmutableList.of("", "  ", " cts-1 ")) {
+      GetTestRequest badGetRequest = GetTestRequest.newBuilder().setTestId(badPathId).build();
+      StatusRuntimeException badGet =
+          assertThrows(StatusRuntimeException.class, () -> settingsStub.getTest(badGetRequest));
+      assertThat(badGet.getStatus().getCode()).isEqualTo(Code.INVALID_ARGUMENT);
+
+      DeleteTestRequest badDeleteRequest =
+          DeleteTestRequest.newBuilder().setTestId(badPathId).build();
+      StatusRuntimeException badDelete =
+          assertThrows(
+              StatusRuntimeException.class, () -> settingsStub.deleteTest(badDeleteRequest));
+      assertThat(badDelete.getStatus().getCode()).isEqualTo(Code.INVALID_ARGUMENT);
+    }
+  }
+
+  private void assertCreateTestInvalidArgument(TestDefinition invalid) {
+    CreateTestRequest request = CreateTestRequest.newBuilder().setTest(invalid).build();
+    StatusRuntimeException ex =
+        assertThrows(StatusRuntimeException.class, () -> settingsStub.createTest(request));
+    assertThat(ex.getStatus().getCode()).isEqualTo(Code.INVALID_ARGUMENT);
+  }
+
+  private static TestDefinition validTest(String id) {
+    return TestDefinition.newBuilder().setId(id).setName("CTS").setCommand("cts-suite").build();
   }
 
   private void assertInvalidArgument(FileCleanerSettings invalid) {

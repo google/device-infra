@@ -62,6 +62,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/ats/server/storage:ats_settings_store",
         "@grpc-java//stub",
         "@maven//:com_google_errorprone_error_prone_annotations",
+        "@maven//:com_google_guava_guava",
         "@maven//:com_google_protobuf_protobuf_java",
         "@maven//:javax_inject_jsr330_api",
         "@protobuf//:protobuf_java_util",

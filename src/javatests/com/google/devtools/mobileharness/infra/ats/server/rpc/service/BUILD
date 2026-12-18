@@ -32,6 +32,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/ats/server/rpc/service:ats_grpc_invoker",
         "//src/java/com/google/devtools/mobileharness/infra/ats/server/rpc/service:ats_service_exception",
         "//src/java/com/google/devtools/mobileharness/infra/ats/server/rpc/service:ats_settings_service",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/server/storage:ats_settings_store",
         "//src/java/com/google/devtools/mobileharness/infra/ats/server/storage:in_memory_ats_settings_store",
         "//src/java/com/google/devtools/mobileharness/shared/util/flags/core:testing",
         "//src/java/com/google/devtools/mobileharness/shared/util/time:time_utils",

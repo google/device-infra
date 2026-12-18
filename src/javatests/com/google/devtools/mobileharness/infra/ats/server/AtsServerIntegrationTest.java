@@ -26,6 +26,9 @@ import com.google.common.collect.ImmutableMap;
 import com.google.devtools.mobileharness.infra.ats.server.AtsServerModule.Config;
 import com.google.devtools.mobileharness.infra.ats.server.controller.settings.DefaultFileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.AtsSettingsServiceGrpc;
+import com.google.devtools.mobileharness.infra.ats.server.proto.CreateTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteTestResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerCriterion;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerCriterion.LastModifiedTimeCriterion;
@@ -35,8 +38,15 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolic
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolicy.Target;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.GetTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ResetFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceDef;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceType;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestRunParameters;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.storage.Annotations.AtsDatabaseConnections;
 import com.google.devtools.mobileharness.infra.ats.server.storage.AtsSettingsStore;
 import com.google.devtools.mobileharness.shared.util.database.DatabaseConnections;
@@ -55,6 +65,8 @@ import io.grpc.MethodDescriptor;
 import io.grpc.MethodDescriptor.Marshaller;
 import io.grpc.MethodDescriptor.MethodType;
 import io.grpc.Status;
+import io.grpc.Status.Code;
+import io.grpc.StatusRuntimeException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -260,5 +272,48 @@ public final class AtsServerIntegrationTest {
     lifecycleServer.close();
     assertThat(lifecycleServer.getPublicPort()).isEqualTo(-1);
     assertThrows(IllegalStateException.class, () -> lifecycleServer.start(/* publicPort= */ 0));
+  }
+
+  @Test
+  public void atsServer_servesTestDefinitionCrudOverGrpc() {
+    TestDefinition created =
+        settingsStub.createTest(
+            CreateTestRequest.newBuilder()
+                .setTest(
+                    TestDefinition.newBuilder()
+                        .setId("cts")
+                        .setName("CTS")
+                        .setCommand("cts-suite")
+                        .setDefaultTestRunParameters(
+                            TestRunParameters.newBuilder()
+                                .setInvocationTimeout(toProtoDuration(Duration.ofHours(2))))
+                        .addTestResourceDefs(
+                            TestResourceDef.newBuilder()
+                                .setName("android-cts.zip")
+                                .setTestResourceType(TestResourceType.TEST_PACKAGE)
+                                .setPassword("archive-secret")))
+                .build());
+    assertThat(created.getId()).isEqualTo("cts");
+    assertThat(created.getTestResourceDefs(0).getPassword()).isEqualTo("archive-secret");
+
+    GetTestRequest getCtsRequest = GetTestRequest.newBuilder().setTestId("cts").build();
+    assertThat(settingsStub.getTest(getCtsRequest)).isEqualTo(created);
+    assertThat(settingsStub.listTests(ListTestsRequest.getDefaultInstance()).getTestsList())
+        .containsExactly(created);
+
+    TestDefinition updated =
+        settingsStub.updateTest(
+            UpdateTestRequest.newBuilder()
+                .setTestId("cts")
+                .setTest(created.toBuilder().setName("CTS v2"))
+                .build());
+    assertThat(updated.getName()).isEqualTo("CTS v2");
+    assertThat(updated.getTestResourceDefs(0).getPassword()).isEqualTo("archive-secret");
+
+    assertThat(settingsStub.deleteTest(DeleteTestRequest.newBuilder().setTestId("cts").build()))
+        .isEqualTo(DeleteTestResponse.getDefaultInstance());
+    StatusRuntimeException notFound =
+        assertThrows(StatusRuntimeException.class, () -> settingsStub.getTest(getCtsRequest));
+    assertThat(notFound.getStatus().getCode()).isEqualTo(Code.NOT_FOUND);
   }
 }

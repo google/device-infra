@@ -16,9 +16,15 @@
 
 package com.google.devtools.mobileharness.infra.ats.server.rpc.service;
 
+import static com.google.common.base.Strings.isNullOrEmpty;
+import static com.google.common.collect.ImmutableList.toImmutableList;
+
 import com.google.devtools.mobileharness.infra.ats.server.controller.settings.DefaultFileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.AtsSettingsServiceGrpc;
 import com.google.devtools.mobileharness.infra.ats.server.proto.AtsSettingsServiceGrpc.AtsSettingsServiceImplBase;
+import com.google.devtools.mobileharness.infra.ats.server.proto.CreateTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteTestResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerCriterion;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerOperation;
@@ -26,8 +32,17 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolic
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolicy.Target;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.GetTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ResetFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceDef;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceType;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestRunParameters;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.VisibilityType;
 import com.google.devtools.mobileharness.infra.ats.server.storage.AtsSettingsStore;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.protobuf.Duration;
@@ -37,18 +52,22 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
-/** gRPC implementation of {@code AtsSettingsService} for file cleaner settings CRUD. */
+/** gRPC implementation of {@code AtsSettingsService} for ATS backend settings CRUD. */
 @Singleton
 public final class AtsSettingsServiceImpl extends AtsSettingsServiceImplBase {
 
   private static final int MAX_REGEX_PATTERN_LENGTH = 1024;
+  private static final String CONFIG_SET_NAMESPACE_SEPARATOR = "::";
 
   private final AtsSettingsStore store;
+  private final Object mutationLock = new Object();
 
   @Inject
   AtsSettingsServiceImpl(AtsSettingsStore store) {
@@ -93,6 +112,101 @@ public final class AtsSettingsServiceImpl extends AtsSettingsServiceImplBase {
           store.deleteFileCleanerSettings();
           return DefaultFileCleanerSettings.getDefault();
         });
+  }
+
+  // ---- Test definitions ----
+
+  @Override
+  public void listTests(
+      ListTestsRequest request, StreamObserver<ListTestsResponse> responseObserver) {
+    AtsGrpcInvoker.invoke(
+        AtsSettingsServiceGrpc.getListTestsMethod(),
+        responseObserver,
+        () ->
+            ListTestsResponse.newBuilder()
+                .addAllTests(
+                    store.listTests().stream()
+                        .filter(test ->
+                            request.getIncludeHidden()
+                                || test.getVisibilityType() != VisibilityType.HIDDEN)
+                        .collect(toImmutableList()))
+                .build());
+  }
+
+  @Override
+  public void getTest(GetTestRequest request, StreamObserver<TestDefinition> responseObserver) {
+    AtsGrpcInvoker.invoke(
+        AtsSettingsServiceGrpc.getGetTestMethod(),
+        responseObserver,
+        () -> {
+          String id = requireTrimmedNonBlank(request.getTestId(), "test_id");
+          return store
+              .getTest(id)
+              .orElseThrow(() -> AtsServiceException.notFound("Test not found: " + id));
+        });
+  }
+
+  @Override
+  public void createTest(
+      CreateTestRequest request, StreamObserver<TestDefinition> responseObserver) {
+    AtsGrpcInvoker.invoke(
+        AtsSettingsServiceGrpc.getCreateTestMethod(),
+        responseObserver,
+        () ->
+            executeMutation(() -> {
+              TestDefinition input = request.getTest();
+              validateTest(input);
+              String id = resolveNewEntityId(input.getId(), "test.id");
+              if (store.getTest(id).isPresent()) {
+                throw AtsServiceException.alreadyExists("Test already exists: " + id);
+              }
+              TestDefinition toStore = input.toBuilder().setId(id).build();
+              store.putTest(toStore, /* configSetUrl= */ null);
+              return toStore;
+            }));
+  }
+
+  @Override
+  public void updateTest(
+      UpdateTestRequest request, StreamObserver<TestDefinition> responseObserver) {
+    AtsGrpcInvoker.invoke(
+        AtsSettingsServiceGrpc.getUpdateTestMethod(),
+        responseObserver,
+        () ->
+            executeMutation(() -> {
+              String id = requireTrimmedNonBlank(request.getTestId(), "test_id");
+              TestDefinition input = request.getTest();
+              if (!input.getId().isEmpty() && !input.getId().equals(id)) {
+                throw AtsServiceException.invalidArgument(
+                    "test.id must match test_id when provided");
+              }
+              validateTest(input);
+              if (store.getTest(id).isEmpty()) {
+                throw AtsServiceException.notFound("Test not found: " + id);
+              }
+              TestDefinition toStore = input.toBuilder().setId(id).build();
+              // Preserve config set ownership when updating an imported test definition.
+              String configSetUrl =
+                  store.getEntityConfigSet(AtsSettingsStore.KIND_TEST, id).orElse(null);
+              store.putTest(toStore, configSetUrl);
+              return toStore;
+            }));
+  }
+
+  @Override
+  public void deleteTest(
+      DeleteTestRequest request, StreamObserver<DeleteTestResponse> responseObserver) {
+    AtsGrpcInvoker.invoke(
+        AtsSettingsServiceGrpc.getDeleteTestMethod(),
+        responseObserver,
+        () ->
+            executeMutation(() -> {
+              String id = requireTrimmedNonBlank(request.getTestId(), "test_id");
+              if (!store.deleteTest(id)) {
+                throw AtsServiceException.notFound("Test not found: " + id);
+              }
+              return DeleteTestResponse.getDefaultInstance();
+            }));
   }
 
   /** Validates strongly typed {@link FileCleanerSettings} policies and config references. */
@@ -254,5 +368,106 @@ public final class AtsSettingsServiceImpl extends AtsSettingsServiceImplBase {
           fieldName + " must not have leading or trailing whitespace");
     }
     return nonBlank;
+  }
+
+  /** Validates a {@link TestDefinition} before persisting it. */
+  private static void validateTest(TestDefinition test) {
+    requireTrimmedNonBlank(test.getName(), "test.name");
+    requireNonBlank(test.getCommand(), "test.command");
+    if (test.getVisibilityType() == VisibilityType.UNRECOGNIZED) {
+      throw AtsServiceException.invalidArgument("test.visibility_type is unrecognized");
+    }
+    if (test.hasDefaultTestRunParameters()) {
+      TestRunParameters params = test.getDefaultTestRunParameters();
+      if (params.getMaxRetryOnTestFailures() < 0) {
+        throw AtsServiceException.invalidArgument(
+            "test.default_test_run_parameters.max_retry_on_test_failures must be non-negative");
+      }
+      if (params.hasInvocationTimeout()) {
+        validateNonNegativeDuration(
+            params.getInvocationTimeout(), "test.default_test_run_parameters.invocation_timeout");
+      }
+      if (params.hasOutputIdleTimeout()) {
+        validateNonNegativeDuration(
+            params.getOutputIdleTimeout(), "test.default_test_run_parameters.output_idle_timeout");
+      }
+      if (params.hasQueueTimeout()) {
+        validateNonNegativeDuration(
+            params.getQueueTimeout(), "test.default_test_run_parameters.queue_timeout");
+      }
+    }
+    Set<String> resourceNames = new HashSet<>();
+    for (TestResourceDef def : test.getTestResourceDefsList()) {
+      String resourceName = requireTrimmedNonBlank(def.getName(), "test_resource_def.name");
+      if (!resourceNames.add(resourceName)) {
+        throw AtsServiceException.invalidArgument(
+            "Duplicate test_resource_def.name: " + resourceName);
+      }
+      if (def.getTestResourceType() == TestResourceType.UNRECOGNIZED) {
+        throw AtsServiceException.invalidArgument(
+            "Test resource '" + resourceName + "' has unrecognized test_resource_type");
+      }
+      if (!def.getDecompressDir().isEmpty()) {
+        validateRelativeDecompressDir(def.getDecompressDir(), resourceName);
+      }
+    }
+  }
+
+  private static void validateNonNegativeDuration(Duration duration, String fieldName) {
+    if (!Durations.isValid(duration) || Durations.compare(duration, Durations.ZERO) < 0) {
+      throw AtsServiceException.invalidArgument(fieldName + " must be valid and non-negative");
+    }
+  }
+
+  /** Ensures {@code decompressDir} is a relative path without {@code ..} traversal segments. */
+  private static void validateRelativeDecompressDir(String decompressDir, String resourceName) {
+    requireTrimmedNonBlank(decompressDir, "test_resource_def.decompress_dir");
+    Path path;
+    try {
+      path = Path.of(decompressDir);
+    } catch (InvalidPathException e) {
+      throw AtsServiceException.invalidArgument(
+          "Test resource '" + resourceName + "' has invalid decompress_dir: " + e.getMessage());
+    }
+    if (path.isAbsolute()) {
+      throw AtsServiceException.invalidArgument(
+          "Test resource '" + resourceName + "' decompress_dir must be a relative path");
+    }
+    for (Path segment : path) {
+      if (segment.toString().equals("..")) {
+        throw AtsServiceException.invalidArgument(
+            "Test resource '" + resourceName + "' decompress_dir must not contain '..' segments");
+      }
+    }
+  }
+
+  /** Resolves an optional caller-supplied entity ID or generates a random UUID when omitted. */
+  private static String resolveNewEntityId(String rawId, String fieldName) {
+    if (isNullOrEmpty(rawId)) {
+      return UUID.randomUUID().toString();
+    }
+    String id = requireTrimmedNonBlank(rawId, fieldName);
+    if (id.length() > AtsSettingsStore.MAX_ENTITY_ID_LENGTH) {
+      throw AtsServiceException.invalidArgument(
+          fieldName + " exceeds max length " + AtsSettingsStore.MAX_ENTITY_ID_LENGTH);
+    }
+    if (id.indexOf('\0') >= 0) {
+      throw AtsServiceException.invalidArgument(fieldName + " must not contain NUL characters");
+    }
+    if (id.contains(CONFIG_SET_NAMESPACE_SEPARATOR)) {
+      throw AtsServiceException.invalidArgument(
+          fieldName
+              + " must not contain reserved config set separator '"
+              + CONFIG_SET_NAMESPACE_SEPARATOR
+              + "'");
+    }
+    return id;
+  }
+
+  @CanIgnoreReturnValue
+  private <T> T executeMutation(Supplier<T> work) {
+    synchronized (mutationLock) {
+      return work.get();
+    }
   }
 }
