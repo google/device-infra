@@ -14,6 +14,7 @@
 #
 
 # Session Plugin messages used for serving ATS server and ATS Web UI.
+load("@grpc-java//:java_grpc_library.bzl", "java_grpc_library")
 load("@protobuf//bazel:java_proto_library.bzl", "java_proto_library")
 load("@protobuf//bazel:proto_library.bzl", "proto_library")
 load("@protobuf//bazel:py_proto_library.bzl", "py_proto_library")
@@ -44,4 +45,37 @@ py_proto_library(
 java_proto_library(
     name = "service_java_proto",
     deps = [":service_proto"],
+)
+
+proto_library(
+    name = "settings_proto",
+    srcs = ["settings.proto"],
+    deps = [
+        "@protobuf//:duration_proto",
+    ],
+)
+
+java_proto_library(
+    name = "settings_java_proto",
+    deps = [":settings_proto"],
+)
+
+proto_library(
+    name = "settings_service_proto",
+    srcs = ["settings_service.proto"],
+    deps = [
+        ":settings_proto",
+        "@googleapis//google/api:annotations_proto",
+    ],
+)
+
+java_proto_library(
+    name = "settings_service_java_proto",
+    deps = [":settings_service_proto"],
+)
+
+java_grpc_library(
+    name = "settings_service_java_grpc",
+    srcs = [":settings_service_proto"],
+    deps = [":settings_service_java_proto"],
 )
