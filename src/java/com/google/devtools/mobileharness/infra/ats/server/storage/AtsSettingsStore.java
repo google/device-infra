@@ -17,6 +17,7 @@
 package com.google.devtools.mobileharness.infra.ats.server.storage;
 
 import com.google.common.collect.ImmutableList;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeviceAction;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import java.util.Optional;
@@ -27,6 +28,7 @@ public interface AtsSettingsStore {
 
   String KIND_FILE_CLEANER_SETTINGS = "FILE_CLEANER_SETTINGS";
   String KIND_TEST = "TEST";
+  String KIND_DEVICE_ACTION = "DEVICE_ACTION";
 
   /** Maximum character length of an entity ID matching {@code ats_config_entity.id}. */
   int MAX_ENTITY_ID_LENGTH = 640;
@@ -60,4 +62,16 @@ public interface AtsSettingsStore {
 
   /** Deletes the {@link TestDefinition} with {@code id}, returning {@code true} if it existed. */
   boolean deleteTest(String id);
+
+  /** Lists all persisted {@link DeviceAction} entities ordered by ID. */
+  ImmutableList<DeviceAction> listDeviceActions();
+
+  /** Returns the persisted {@link DeviceAction} with {@code id}, or empty if absent. */
+  Optional<DeviceAction> getDeviceAction(String id);
+
+  /** Stores or replaces {@code action} with optional owning {@code configSetUrl}. */
+  void putDeviceAction(DeviceAction action, @Nullable String configSetUrl);
+
+  /** Deletes the {@link DeviceAction} with {@code id}, returning {@code true} if it existed. */
+  boolean deleteDeviceAction(String id);
 }

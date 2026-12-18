@@ -24,6 +24,7 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeviceAction;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
@@ -173,5 +174,25 @@ public final class InMemoryAtsSettingsStore implements AtsSettingsStore {
   @Override
   public boolean deleteTest(String id) {
     return delete(KIND_TEST, id);
+  }
+
+  @Override
+  public ImmutableList<DeviceAction> listDeviceActions() {
+    return list(KIND_DEVICE_ACTION, DeviceAction.parser());
+  }
+
+  @Override
+  public Optional<DeviceAction> getDeviceAction(String id) {
+    return get(KIND_DEVICE_ACTION, id, DeviceAction.parser());
+  }
+
+  @Override
+  public void putDeviceAction(DeviceAction action, @Nullable String configSetUrl) {
+    put(KIND_DEVICE_ACTION, checkNotNull(action).getId(), configSetUrl, action);
+  }
+
+  @Override
+  public boolean deleteDeviceAction(String id) {
+    return delete(KIND_DEVICE_ACTION, id);
   }
 }

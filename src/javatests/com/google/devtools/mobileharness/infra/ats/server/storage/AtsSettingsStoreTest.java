@@ -28,6 +28,7 @@ import static org.mockito.Mockito.when;
 
 import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableList;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeviceAction;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
@@ -73,6 +74,12 @@ public final class AtsSettingsStoreTest {
 
   private static final TestDefinition TEST_BETA =
       TestDefinition.newBuilder().setId("beta").setName("Beta").setCommand("cts-beta").build();
+
+  private static final DeviceAction ACTION_ALPHA =
+      DeviceAction.newBuilder().setId("alpha").setName("Flash Alpha").build();
+
+  private static final DeviceAction ACTION_BETA =
+      DeviceAction.newBuilder().setId("beta").setName("Flash Beta").build();
 
   @Test
   public void databaseSchema_executesAllDdlStatements() throws Exception {
@@ -307,5 +314,80 @@ public final class AtsSettingsStoreTest {
     }
     assertThat(inMemoryStore.listTests()).isEmpty();
     verifyNoInteractions(db);
+  }
+
+  @Test
+  public void inMemoryStore_deviceActionCrudAndConfigSet() {
+    InMemoryAtsSettingsStore store = new InMemoryAtsSettingsStore();
+    assertThat(store.listDeviceActions()).isEmpty();
+    assertThat(store.getDeviceAction("alpha")).isEmpty();
+    assertThat(store.deleteDeviceAction("alpha")).isFalse();
+
+    store.putDeviceAction(ACTION_BETA, /* configSetUrl= */ null);
+    store.putDeviceAction(ACTION_ALPHA, "gs://bucket/suite.yaml");
+    store.putTest(TEST_ALPHA, /* configSetUrl= */ null);
+
+    assertThat(store.listDeviceActions()).containsExactly(ACTION_ALPHA, ACTION_BETA).inOrder();
+    assertThat(store.getDeviceAction("alpha")).hasValue(ACTION_ALPHA);
+    assertThat(store.getEntityConfigSet(AtsSettingsStore.KIND_DEVICE_ACTION, "alpha"))
+        .hasValue("gs://bucket/suite.yaml");
+    assertThat(store.getEntityConfigSet(AtsSettingsStore.KIND_DEVICE_ACTION, "beta")).isEmpty();
+    assertThrows(
+        NullPointerException.class,
+        () -> store.putDeviceAction(/* action= */ null, /* configSetUrl= */ null));
+
+    assertThat(store.deleteDeviceAction("alpha")).isTrue();
+    assertThat(store.deleteDeviceAction("alpha")).isFalse();
+    assertThat(store.listDeviceActions()).containsExactly(ACTION_BETA);
+    assertThat(store.getTest("alpha")).hasValue(TEST_ALPHA);
+  }
+
+  @Test
+  public void jdbcStore_deviceActionCrudAndConfigSet() throws Exception {
+    DatabaseConnections db = mock(DatabaseConnections.class);
+    Connection conn = mock(Connection.class);
+    PreparedStatement upsertPs = mock(PreparedStatement.class);
+    PreparedStatement getPs = mock(PreparedStatement.class);
+    PreparedStatement listPs = mock(PreparedStatement.class);
+    PreparedStatement deletePs = mock(PreparedStatement.class);
+    ResultSet getRs = mock(ResultSet.class);
+    ResultSet listRs = mock(ResultSet.class);
+    when(db.getConnection()).thenReturn(conn);
+    when(conn.prepareStatement(contains("INSERT INTO ats_config_entity"))).thenReturn(upsertPs);
+    when(conn.prepareStatement(
+            contains("SELECT payload FROM ats_config_entity WHERE kind = ? AND id")))
+        .thenReturn(getPs);
+    when(conn.prepareStatement(contains("ORDER BY id"))).thenReturn(listPs);
+    when(conn.prepareStatement(contains("DELETE FROM ats_config_entity"))).thenReturn(deletePs);
+    when(getPs.executeQuery()).thenReturn(getRs);
+    when(getRs.next()).thenReturn(true, false);
+    when(getRs.getBytes(1)).thenReturn(ACTION_ALPHA.toByteArray());
+    when(listPs.executeQuery()).thenReturn(listRs);
+    when(listRs.next()).thenReturn(true, true, false);
+    when(listRs.getBytes(1)).thenReturn(ACTION_ALPHA.toByteArray(), ACTION_BETA.toByteArray());
+    when(deletePs.executeUpdate()).thenReturn(1, 0);
+
+    JdbcAtsSettingsStore store = new JdbcAtsSettingsStore(db);
+    assertThrows(
+        NullPointerException.class,
+        () -> store.putDeviceAction(/* action= */ null, /* configSetUrl= */ null));
+    verifyNoInteractions(db);
+
+    store.putDeviceAction(ACTION_ALPHA, "gs://bucket/suite.yaml");
+    verify(upsertPs).setString(1, AtsSettingsStore.KIND_DEVICE_ACTION);
+    verify(upsertPs).setString(2, "alpha");
+    verify(upsertPs).setString(3, "gs://bucket/suite.yaml");
+    verify(upsertPs).setBytes(4, ACTION_ALPHA.toByteArray());
+    verify(upsertPs).setString(5, "gs://bucket/suite.yaml");
+    verify(upsertPs).setBytes(6, ACTION_ALPHA.toByteArray());
+    verify(upsertPs).executeUpdate();
+
+    assertThat(store.getDeviceAction("alpha")).hasValue(ACTION_ALPHA);
+    assertThat(store.getDeviceAction("missing")).isEmpty();
+    assertThat(store.listDeviceActions()).containsExactly(ACTION_ALPHA, ACTION_BETA).inOrder();
+    verify(listPs).setString(1, AtsSettingsStore.KIND_DEVICE_ACTION);
+
+    assertThat(store.deleteDeviceAction("alpha")).isTrue();
+    assertThat(store.deleteDeviceAction("alpha")).isFalse();
   }
 }
