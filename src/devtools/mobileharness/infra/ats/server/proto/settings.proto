@@ -126,7 +126,7 @@ message TestResourceParameters {
   repeated string decompress_files = 1;
 }
 
-// Declarative resource requirement on a TestDefinition.
+// Declarative resource requirement on a TestDefinition or DeviceAction.
 message TestResourceDef {
   // Test resource name.
   string name = 1;
@@ -205,4 +205,34 @@ message TestDefinition {
   bool use_dynamic_download_mcts = 21;
   // Build attributes referenced by Tradefed result reporters.
   map<string, string> build_attributes = 22;
+}
+
+// Values for a multi-valued Tradefed option.
+message TradefedOptionValues {
+  repeated string values = 1;
+}
+
+// Tradefed XML configuration object (target preparer or result reporter).
+message TradefedConfigObject {
+  // Tradefed config class name.
+  string class_name = 1;
+  // Option names mapped to their values.
+  map<string, TradefedOptionValues> option_values = 2;
+}
+
+// Reusable device preparation action (target preparers and Tradefed options).
+message DeviceAction {
+  string id = 1;
+  // Device action name.
+  string name = 2;
+  // Device action description.
+  string description = 3;
+  // Test resource definitions.
+  repeated TestResourceDef test_resource_defs = 4;
+  // Tradefed target preparers.
+  repeated TradefedConfigObject tradefed_target_preparers = 5;
+  // Key-value pairs to add to the Tradefed configuration.
+  map<string, TradefedOptionValues> tradefed_options = 6;
+  // Regular expression of the device specs that require the device action.
+  string device_spec = 7;
 }

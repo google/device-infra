@@ -91,6 +91,47 @@ service AtsSettingsService {
       delete: "/ats/v1/tests/{test_id}"
     };
   }
+
+  // ---- Device actions ----
+
+  // Lists stored device preparation actions.
+  rpc ListDeviceActions(ListDeviceActionsRequest)
+      returns (ListDeviceActionsResponse) {
+    option (google.api.http) = {
+      get: "/ats/v1/device_actions"
+    };
+  }
+
+  // Gets a device preparation action by ID.
+  rpc GetDeviceAction(GetDeviceActionRequest) returns (DeviceAction) {
+    option (google.api.http) = {
+      get: "/ats/v1/device_actions/{device_action_id}"
+    };
+  }
+
+  // Creates a new device preparation action.
+  rpc CreateDeviceAction(CreateDeviceActionRequest) returns (DeviceAction) {
+    option (google.api.http) = {
+      post: "/ats/v1/device_actions"
+      body: "device_action"
+    };
+  }
+
+  // Updates an existing device preparation action.
+  rpc UpdateDeviceAction(UpdateDeviceActionRequest) returns (DeviceAction) {
+    option (google.api.http) = {
+      put: "/ats/v1/device_actions/{device_action_id}"
+      body: "device_action"
+    };
+  }
+
+  // Deletes a device preparation action by ID.
+  rpc DeleteDeviceAction(DeleteDeviceActionRequest)
+      returns (DeleteDeviceActionResponse) {
+    option (google.api.http) = {
+      delete: "/ats/v1/device_actions/{device_action_id}"
+    };
+  }
 }
 
 message GetFileCleanerSettingsRequest {}
@@ -128,3 +169,30 @@ message DeleteTestRequest {
 
 // Empty response for DeleteTest; named message allows future field additions.
 message DeleteTestResponse {}
+
+message ListDeviceActionsRequest {}
+
+message ListDeviceActionsResponse {
+  repeated DeviceAction device_actions = 1;
+}
+
+message GetDeviceActionRequest {
+  string device_action_id = 1;
+}
+
+message CreateDeviceActionRequest {
+  DeviceAction device_action = 1;
+}
+
+message UpdateDeviceActionRequest {
+  string device_action_id = 1;
+  DeviceAction device_action = 2;
+}
+
+message DeleteDeviceActionRequest {
+  string device_action_id = 1;
+}
+
+// Empty response for DeleteDeviceAction; named message allows future field
+// additions.
+message DeleteDeviceActionResponse {}
