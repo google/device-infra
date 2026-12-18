@@ -1,0 +1,27 @@
+<!-- The steps on one row; styles add scroll buttons, fading edges and the step count while
+     not all steps fit. -->
+<div class="csb-steps">
+  <mat-stepper
+    class="csb-stepper"
+    linear
+    [selectedIndex]="activeIndex()"
+    (selectionChange)="selectStep($event.selectedIndex)"
+  >
+    <ng-template matStepperIcon="edit">
+      <mat-icon class="material-symbols-outlined">check</mat-icon>
+    </ng-template>
+    @for (label of steps(); track $index) {
+      <mat-step [stepControl]="stepControls()[$index]">
+        <ng-template matStepLabel>
+          <span class="csb-step-name" [title]="label">{{ label }}</span>
+          @if (subLabel(); as subLabel) {
+            <span class="csb-step-sub">
+              <ng-container [ngTemplateOutlet]="subLabel" [ngTemplateOutletContext]="{$implicit: $index}" />
+            </span>
+          }
+        </ng-template>
+      </mat-step>
+    }
+  </mat-stepper>
+  <span class="csb-steps-count">Step {{ activeIndex() + 1 }} of {{ steps().length }}</span>
+</div>

@@ -1,0 +1,56 @@
+@use '@angular/material' as mat;
+@use '../../../../shared/styles/config_dialog_theme';
+
+@include config_dialog_theme.base;
+
+.adt-body {
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+}
+
+.hwd-subtitle {
+  margin-top: 4px;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface-variant;
+
+  strong {
+    font-weight: 500;
+    color: config_dialog_theme.$on-surface;
+  }
+}
+
+// The host has no Wi-Fi yet.
+.hwd-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f0f4f9;
+  color: config_dialog_theme.$on-surface-variant;
+
+  mat-icon {
+    flex: none;
+    font-size: 20px;
+    width: 20px;
+    height: 20px;
+    line-height: 20px;
+  }
+}
+
+// "Remove Wi-Fi": GM3 text button in the error colour.
+.hwd-btn-danger {
+  @include mat.button-overrides(
+    (
+      text-label-text-color: config_dialog_theme.$error,
+      text-state-layer-color: config_dialog_theme.$error,
+    )
+  );
+}

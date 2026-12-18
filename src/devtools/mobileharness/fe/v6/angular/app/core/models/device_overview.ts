@@ -356,3 +356,10 @@ export declare interface GetDeviceErrorsResponse {
   deviceErrors?: DeviceError[];
 }
 
+
+/**
+ * The source key in {@link Dimensions} of the dimensions that come from the
+ * device configuration. The backend sets it (`DIMENSION_SOURCE_DEVICE_CONFIG`
+ * in `GetDeviceOverviewHandler`).
+ */
+export const DEVICE_CONFIG_DIMENSION_SOURCE = 'From Device Config';
