@@ -1,0 +1,116 @@
+@use '@angular/material' as mat;
+@use '../../../shared/styles/config_dialog_theme';
+
+@include config_dialog_theme.base;
+
+$row-border: 1px solid config_dialog_theme.$outline-variant;
+
+.adt-body {
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+}
+
+.ata-heading {
+  margin: 0 0 8px;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+}
+
+// Review: every dimension with its change, the devices selected for it, and
+// Edit to return to its step.
+.ata-review {
+  @include config_dialog_theme.table;
+
+  border-radius: 12px;
+
+  // Cells start at the top, next to the chips of a change.
+  td {
+    vertical-align: top;
+  }
+}
+
+.ata-review-key-col {
+  width: 184px;
+}
+
+.ata-review-devices-col {
+  width: 120px;
+}
+
+.ata-review-edit-col {
+  width: 72px;
+}
+
+.ata-review-key {
+  font-weight: 500;
+  letter-spacing: 0.1px;
+}
+
+.ata-review-key,
+.ata-review-devices {
+  line-height: 32px;
+}
+
+.ata-muted {
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.ata-review-edit {
+  text-align: right;
+}
+
+// "Edit": GM3 text button, dense.
+.ata-edit {
+  @include mat.button-overrides(
+    (
+      text-container-height: 32px,
+      text-container-shape: 16px,
+    )
+  );
+}
+
+.ata-note {
+  margin: 12px 0 0;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+// What happened to each change.
+.ata-results {
+  width: min(100%, 520px);
+  margin: 8px 0;
+  border-top: $row-border;
+  text-align: left;
+}
+
+.ata-result {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: $row-border;
+}
+
+.ata-result-key {
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  overflow-wrap: anywhere;
+}
+
+.ata-result-label {
+  color: config_dialog_theme.$on-surface-variant;
+  text-align: right;
+}
+
+.ata-error {
+  color: config_dialog_theme.$error;
+}

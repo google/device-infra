@@ -7,6 +7,7 @@ import {
   inject,
   input,
   OnInit,
+  output,
 } from '@angular/core';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {MatDialog} from '@angular/material/dialog';
@@ -55,6 +56,9 @@ import {ComingSoonService} from '../../../../shared/services/coming_soon_service
 })
 export class DeviceActionBar implements OnInit {
   protected readonly deviceActions = useDeviceActions();
+
+  /** Emits when an action changed the device so that its data is stale. */
+  readonly deviceChanged = output<void>();
 
   /**
    * Configuration driving the UI for device actions.
@@ -214,9 +218,7 @@ export class DeviceActionBar implements OnInit {
               );
             }),
             catchError((err) => {
-              this.snackBar.showError(
-                err.message || 'Failed to remove device',
-              );
+              this.snackBar.showError(err.message || 'Failed to remove device');
               return throwError(() => err);
             }),
           ),
@@ -256,6 +258,15 @@ export class DeviceActionBar implements OnInit {
       this.hostName(),
       this.pageData().overview.host.ip,
       this.universe,
+      // The page shows the dimensions that the Device configuration dialog
+      // of ATS edits.
+      this.featureEnablementService.isDeviceDimensionsConfigEnabled()
+        ? {
+            onSuccess: () => {
+              this.deviceChanged.emit();
+            },
+          }
+        : undefined,
     );
   };
 

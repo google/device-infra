@@ -1,0 +1,215 @@
+@use '@angular/material' as mat;
+@use '../../../shared/styles/config_dialog_theme';
+
+@include config_dialog_theme.base;
+
+:host {
+  // Top-aligned so the header stays put when the content height changes.
+  --dialog-container-align: flex-start;
+  --dialog-container-padding: 32px 48px;
+}
+
+.adt-body {
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+}
+
+// Subtitle: "For N selected hosts", which opens the list of the hosts.
+.bw-sub-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 4px;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.bw-sel-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: -1px -2px;
+  padding: 1px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: config_dialog_theme.$primary;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(config_dialog_theme.$primary, 0.08);
+  }
+
+  &:focus-visible {
+    outline: 2px solid config_dialog_theme.$primary;
+  }
+
+  mat-icon {
+    font-size: 16px;
+    width: 16px;
+    height: 16px;
+    line-height: 16px;
+    transition: transform 200ms ease;
+  }
+
+  &[aria-expanded='true'] mat-icon {
+    transform: rotate(180deg);
+  }
+}
+
+.bw-sel-drawer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 112px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  overflow-y: auto;
+  border: 1px solid config_dialog_theme.$outline-variant;
+  border-radius: 10px;
+  background: #f8fafd;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.bw-sel-id-chip {
+  max-width: 100%;
+  padding: 2px 8px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #e9eef6;
+  color: config_dialog_theme.$on-surface;
+  font:
+    400 12px/18px 'Roboto Mono',
+    monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// Review.
+.bw-section + .bw-section {
+  margin-top: 24px;
+}
+
+.bw-heading {
+  margin: 0 0 8px;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+}
+
+.bw-hint {
+  margin: -4px 0 12px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.bw-note {
+  margin: 12px 0 0;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.bw-empty {
+  margin: 0;
+  padding: 24px 0;
+  text-align: center;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+// The Wi-Fi that the selected hosts get.
+.bw-target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid config_dialog_theme.$outline-variant;
+  border-radius: 12px;
+  background: #f8fafd;
+}
+
+.bw-target-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  background: #e8f0fe;
+  color: config_dialog_theme.$primary;
+
+  mat-icon {
+    font-size: 20px;
+    width: 20px;
+    height: 20px;
+    line-height: 20px;
+  }
+}
+
+.bw-target-remove {
+  background: #fce8e6;
+  color: config_dialog_theme.$error;
+}
+
+.bw-target-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bw-target-name {
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  overflow-wrap: anywhere;
+}
+
+.bw-target-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.bw-target-psk {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #e9eef6;
+  color: config_dialog_theme.$on-surface;
+  font-family: 'Roboto Mono', monospace;
+}
+
+// "Show password", "Show details": GM3 text button within a line of text.
+.bw-inline-btn {
+  @include mat.button-overrides(
+    (
+      text-container-height: 20px,
+      text-container-shape: 12px,
+      text-horizontal-padding: 8px,
+      text-label-text-size: 12px,
+      text-label-text-tracking: 0.2px,
+    )
+  );
+
+  min-width: 0;
+}

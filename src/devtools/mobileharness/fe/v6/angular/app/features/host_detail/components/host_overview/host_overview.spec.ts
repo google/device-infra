@@ -162,8 +162,10 @@ describe('HostOverview Component', () => {
     featureEnablementSpy = jasmine.createSpyObj('FeatureEnablementService', [
       'isBulkWifiConfigEnabled',
       'isBulkDimensionConfigEnabled',
+      'isBulkHostWifiConfigEnabled',
       'isDeviceConfigEnabled',
     ]);
+    featureEnablementSpy.isBulkHostWifiConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isDeviceConfigEnabled.and.returnValue(true);

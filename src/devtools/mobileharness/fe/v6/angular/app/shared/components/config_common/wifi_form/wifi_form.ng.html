@@ -1,0 +1,92 @@
+@let stacked = isStacked();
+<div class="wf-fields">
+  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+    <mat-label>Network name (SSID)</mat-label>
+    <input
+      #ssidInput
+      matInput
+      type="text"
+      autocomplete="off"
+      spellcheck="false"
+      [placeholder]="suggestions().length > 0 ? 'Enter or choose SSID' : 'Enter SSID'"
+      [ngModel]="wifi().ssid"
+      [matAutocomplete]="ssidPicker"
+      (ngModelChange)="setSsid($event)"
+      (keydown.enter)="submit($event)"
+    />
+    <mat-autocomplete
+      #ssidPicker="matAutocomplete"
+      [displayWith]="displaySsid"
+      (optionSelected)="useWifi($event.option.value.wifi)"
+    >
+      @if (suggestionsStatus(); as status) {
+        <mat-option class="wf-option wf-option-status" disabled>{{ status }}</mat-option>
+      }
+      @for (option of options(); track $index) {
+        <mat-option class="wf-option" [value]="option">
+          <span class="wf-option-main">
+            <mat-icon class="wf-option-icon material-symbols-outlined">wifi</mat-icon>
+            <span class="wf-option-text">
+              <span class="wf-option-title">{{ option.wifi.ssid }}</span>
+              <span class="wf-option-sub">{{ option.securityText }}</span>
+            </span>
+          </span>
+          <span class="wf-option-meta">
+            Used on {{ option.usageCount | plural: 'other ' + noun() }}
+          </span>
+        </mat-option>
+      }
+    </mat-autocomplete>
+  </mat-form-field>
+
+  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+    <mat-label>Password</mat-label>
+    <input
+      matInput
+      autocomplete="off"
+      [placeholder]="stacked ? '' : 'Optional (open network)'"
+      [type]="showsPassword() ? 'text' : 'password'"
+      [ngModel]="wifi().psk ?? ''"
+      (ngModelChange)="setPsk($event)"
+      (keydown.enter)="submit($event)"
+    />
+    <button
+      mat-icon-button
+      matSuffix
+      type="button"
+      [attr.aria-label]="showsPassword() ? 'Hide password' : 'Show password'"
+      [title]="showsPassword() ? 'Hide password' : 'Show password'"
+      (mousedown)="$event.preventDefault()"
+      (click)="showsPassword.set(!showsPassword())"
+    >
+      <mat-icon class="material-symbols-outlined">
+        {{ showsPassword() ? 'visibility' : 'visibility_off' }}
+      </mat-icon>
+    </button>
+    @if (stacked) {
+      <mat-hint>Leave empty for an open network.</mat-hint>
+    }
+  </mat-form-field>
+</div>
+
+<div class="wf-options-row">
+  <mat-checkbox [checked]="!!wifi().scanSsid" (change)="setScanSsid($event.checked)">
+    <span class="wf-hidden-label">
+      <span class="wf-hidden-title">Hidden network</span>
+      <span class="wf-hidden-hint">
+        {{ stacked ? 'Enable when this network does not broadcast its SSID.' : 'SSID is not broadcast' }}
+      </span>
+    </span>
+  </mat-checkbox>
+  @if (showsClear() && hasValue()) {
+    <button
+      mat-button
+      type="button"
+      class="wf-clear"
+      (mousedown)="$event.preventDefault()"
+      (click)="clear()"
+    >
+      Clear fields
+    </button>
+  }
+</div>

@@ -1,14 +1,20 @@
 import {InjectionToken} from '@angular/core';
 import {Observable} from 'rxjs';
 import {
+  ApplyDeviceConfigTemplateRequest,
+  ApplyDeviceConfigTemplateResponse,
   BatchGetDeviceDimensionConfigsRequest,
   BatchGetDeviceDimensionConfigsResponse,
   BatchGetDeviceWifiConfigsRequest,
   BatchGetDeviceWifiConfigsResponse,
+  BatchGetHostWifiConfigsRequest,
+  BatchGetHostWifiConfigsResponse,
   BatchUpdateDeviceDimensionConfigsRequest,
   BatchUpdateDeviceDimensionConfigsResponse,
   BatchUpdateDeviceWifiConfigsRequest,
   BatchUpdateDeviceWifiConfigsResponse,
+  BatchUpdateHostWifiConfigsRequest,
+  BatchUpdateHostWifiConfigsResponse,
   CheckDeviceConfigPermissionResult,
   DeviceConfig,
   GetBatchConfigDimensionKeySuggestionsRequest,
@@ -16,13 +22,28 @@ import {
   GetBatchConfigOptionsRequest,
   GetBatchConfigOptionsResponse,
   GetDeviceConfigResult,
+  GetDeviceConfigTemplateDriftRequest,
+  GetDeviceConfigTemplateDriftResponse,
+  GetDeviceConfigTemplateResponse,
+  GetDeviceDimensionConfigRequest,
+  GetDeviceDimensionConfigResponse,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
+  GetHostWifiConfigRequest,
+  GetHostWifiConfigResponse,
   GetWifiSuggestionsRequest,
   GetWifiSuggestionsResponse,
+  PreviewBatchHostWifiConfigUpdateRequest,
+  PreviewBatchHostWifiConfigUpdateResponse,
   RecommendedWifi,
   UpdateDeviceConfigRequest,
   UpdateDeviceConfigResult,
+  UpdateDeviceConfigTemplateRequest,
+  UpdateDeviceConfigTemplateResponse,
+  UpdateDeviceDimensionConfigRequest,
+  UpdateDeviceDimensionConfigResponse,
+  UpdateHostWifiConfigRequest,
+  UpdateHostWifiConfigResponse,
 } from '../../models/device_config_models';
 import {
   CheckHostConfigPermissionResult,
@@ -114,6 +135,45 @@ export abstract class ConfigService {
   ): Observable<BatchUpdateDeviceWifiConfigsResponse>;
 
   /**
+   * Retrieves the configured Wi-Fi of a host and the networks configured on
+   * other hosts. ATS only.
+   */
+  abstract getHostWifiConfig(
+    request: GetHostWifiConfigRequest,
+  ): Observable<GetHostWifiConfigResponse>;
+
+  /** Sets or removes the Wi-Fi of a host. ATS only. */
+  abstract updateHostWifiConfig(
+    request: UpdateHostWifiConfigRequest,
+  ): Observable<UpdateHostWifiConfigResponse>;
+
+  /**
+   * Retrieves the configured Wi-Fi of the selected hosts grouped by network,
+   * the selected hosts that cannot be updated, and the networks configured on
+   * hosts outside the selection. ATS only.
+   */
+  abstract batchGetHostWifiConfigs(
+    request: BatchGetHostWifiConfigsRequest,
+  ): Observable<BatchGetHostWifiConfigsResponse>;
+
+  /**
+   * Previews setting or clearing Wi-Fi on the selected hosts: the hosts that
+   * would change, how many already match, and the hosts that cannot be
+   * updated. ATS only.
+   */
+  abstract previewBatchHostWifiConfigUpdate(
+    request: PreviewBatchHostWifiConfigUpdateRequest,
+  ): Observable<PreviewBatchHostWifiConfigUpdateResponse>;
+
+  /**
+   * Sets or clears Wi-Fi on the selected hosts. ATS only.
+   * @return An Observable emitting the updated hosts and per-host errors.
+   */
+  abstract batchUpdateHostWifiConfigs(
+    request: BatchUpdateHostWifiConfigsRequest,
+  ): Observable<BatchUpdateHostWifiConfigsResponse>;
+
+  /**
    * Retrieves batch configuration availability, curated dimension shortcuts,
    * and custom-dimension policy for the selection toolbar menu.
    * @param request Optional request object.
@@ -159,6 +219,56 @@ export abstract class ConfigService {
   abstract batchUpdateDeviceDimensionConfigs(
     request: BatchUpdateDeviceDimensionConfigsRequest,
   ): Observable<BatchUpdateDeviceDimensionConfigsResponse>;
+
+  // ===== Device Config Template Methods (ATS only) =====
+
+  /**
+   * Retrieves the controller's device config template along with curated keys,
+   * existing controller candidate keys, blocked dimension names, and drift counts.
+   */
+  abstract getDeviceConfigTemplate(): Observable<GetDeviceConfigTemplateResponse>;
+
+  /**
+   * Replaces the controller's device config template and returns the key-level
+   * diff against the previous template.
+   */
+  abstract updateDeviceConfigTemplate(
+    request: UpdateDeviceConfigTemplateRequest,
+  ): Observable<UpdateDeviceConfigTemplateResponse>;
+
+  /**
+   * Retrieves, for each requested dimension, the existing devices whose
+   * values differ from the saved template, grouped by their current values.
+   */
+  abstract getDeviceConfigTemplateDrift(
+    request: GetDeviceConfigTemplateDriftRequest,
+  ): Observable<GetDeviceConfigTemplateDriftResponse>;
+
+  /**
+   * Applies template values to the explicitly selected devices, one entry per
+   * dimension.
+   */
+  abstract applyDeviceConfigTemplate(
+    request: ApplyDeviceConfigTemplateRequest,
+  ): Observable<ApplyDeviceConfigTemplateResponse>;
+
+  // ===== Single Device Dimensions Methods (ATS only) =====
+
+  /**
+   * Retrieves the configured dimensions of a device along with curated keys,
+   * existing controller candidate keys, blocked dimension names, and whether
+   * the device can be updated.
+   */
+  abstract getDeviceDimensionConfig(
+    request: GetDeviceDimensionConfigRequest,
+  ): Observable<GetDeviceDimensionConfigResponse>;
+
+  /**
+   * Replaces the configured supported and required dimensions of a device.
+   */
+  abstract updateDeviceDimensionConfig(
+    request: UpdateDeviceDimensionConfigRequest,
+  ): Observable<UpdateDeviceDimensionConfigResponse>;
 
   // ===== Host Config Methods =====
 

@@ -1,0 +1,270 @@
+@use '../../../shared/styles/gm3';
+
+:host {
+  display: block;
+}
+
+// Map Angular Material controls to GM3 color & typography roles (higher
+// specificity than M2's `.mat-mdc-radio-button.mat-primary` / `.mat-accent`).
+mat-radio-button.mat-mdc-radio-button.mat-primary {
+  --mat-radio-selected-icon-color: #{gm3.$primary};
+  --mat-radio-selected-hover-icon-color: #{gm3.$primary};
+  --mat-radio-selected-focus-icon-color: #{gm3.$primary};
+  --mat-radio-selected-pressed-icon-color: #{gm3.$primary};
+  --mat-radio-checked-ripple-color: #{gm3.$primary};
+  --mat-radio-unselected-icon-color: #{gm3.$on-surface-variant};
+  --mat-radio-unselected-hover-icon-color: #{gm3.$on-surface};
+  --mat-radio-unselected-focus-icon-color: #{gm3.$on-surface};
+  --mat-radio-label-text-color: #{gm3.$on-surface};
+  --mat-radio-label-text-size: 0.875rem;
+  --mat-radio-label-text-weight: 500;
+  --mat-radio-label-text-line-height: 1.25rem;
+  --mat-radio-label-text-tracking: 0.1px;
+  --mat-radio-state-layer-size: 36px;
+}
+
+.bw-action-step {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.bw-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bw-action-radios {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.bw-label {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: gm3.$on-surface;
+}
+
+.bw-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: gm3.$on-surface-variant;
+}
+
+.bw-remove-note {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: gm3.$on-surface-variant;
+}
+
+// --- Current networks table ---
+.bw-cur-table-wrap {
+  border: 1px solid gm3.$outline-variant;
+  border-radius: 12px;
+  overflow: hidden;
+  background: gm3.$surface;
+}
+
+.bw-cur-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.875rem;
+  color: gm3.$on-surface;
+
+  thead tr {
+    background: gm3.$surface-container-low;
+  }
+
+  th {
+    height: 44px;
+    padding: 0 16px;
+    font-weight: 500;
+    text-align: start;
+  }
+}
+
+.bw-cur-col-entity {
+  width: 260px;
+}
+
+.bw-cur-row {
+  border-top: 1px solid gm3.$outline-variant;
+
+  &:has(.bw-cur-pick:hover) {
+    background: rgba(gm3.$on-surface, 0.04);
+  }
+
+  &.is-selected,
+  &.is-selected:has(.bw-cur-pick:hover) {
+    background: rgba(gm3.$primary-container, 0.45);
+  }
+}
+
+.bw-cur-c1 {
+  padding: 8px 16px;
+  vertical-align: middle;
+}
+
+.bw-cur-c2 {
+  padding: 0;
+  vertical-align: middle;
+}
+
+.bw-cur-entity {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bw-cur-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  margin-left: -10px;
+  padding: 0 8px 0 10px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: gm3.$primary;
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(gm3.$primary, 0.08);
+  }
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+  }
+
+  mat-icon {
+    font-size: 18px;
+    width: 18px;
+    height: 18px;
+    line-height: 18px;
+    transition: transform 200ms ease;
+  }
+
+  &[aria-expanded='true'] mat-icon {
+    transform: rotate(180deg);
+  }
+}
+
+.bw-cur-static,
+.bw-cur-pick {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+}
+
+.bw-cur-static {
+  color: gm3.$on-surface-variant;
+}
+
+.bw-cur-pick {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+    outline-offset: -2px;
+  }
+}
+
+.bw-cur-wifi-icon {
+  flex: none;
+  font-size: 20px;
+  width: 20px;
+  height: 20px;
+  line-height: 20px;
+  color: gm3.$on-surface-variant;
+}
+
+.bw-cur-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bw-cur-ssid {
+  font-weight: 500;
+  color: gm3.$on-surface;
+  overflow-wrap: anywhere;
+}
+
+.bw-cur-sub {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: gm3.$on-surface-variant;
+}
+
+.bw-use-txt {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 14px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: gm3.$primary;
+}
+
+.bw-cur-check {
+  flex: none;
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+  line-height: 18px;
+  color: gm3.$primary;
+}
+
+.bw-cur-detail-row {
+  border-top: 1px solid gm3.$outline-variant;
+  background: gm3.$surface-container-low;
+
+  td {
+    padding: 0;
+  }
+}
+
+.bw-cur-entities {
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.bw-cur-entity-item {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 4px 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  & + & {
+    border-top: 1px solid gm3.$surface-container;
+  }
+}

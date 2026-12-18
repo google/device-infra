@@ -23,6 +23,8 @@ import {SnackBarService} from '../../../../../shared/services/snackbar_service';
 import {BulkConfigDimensionDialog} from '../../../../bulk_config/dimension_dialog/bulk_config_dimension_dialog';
 import {BulkConfigDialogResult} from '../../../../bulk_config/models/bulk_config_models';
 import {BulkConfigWifiDialog} from '../../../../bulk_config/wifi_dialog/bulk_config_wifi_dialog';
+import {BulkWifiWizardDialog} from '../../../../bulk_config/wifi_wizard/bulk_wifi_wizard_dialog';
+import {DeviceConfigTemplateFlow} from '../../../../device_config_template/device_config_template_flow';
 import {FleetScope} from '../../../models';
 import {FleetSearchStore} from '../../../services/fleet_search_store';
 import {FleetSearchResultsComponent} from './fleet_search_results';
@@ -153,11 +155,23 @@ describe('FleetSearchResultsComponent', () => {
     mockFeatureEnablementService =
       jasmine.createSpyObj<FeatureEnablementService>(
         'FeatureEnablementService',
-        ['isBulkWifiConfigEnabled', 'isBulkDimensionConfigEnabled'],
+        [
+          'isBulkWifiConfigEnabled',
+          'isBulkDimensionConfigEnabled',
+          'isBulkHostWifiConfigEnabled',
+          'isDeviceConfigTemplateEnabled',
+        ],
       );
+    // Host Wi-Fi is an ATS-only action, off unless a spec turns it on.
+    mockFeatureEnablementService.isBulkHostWifiConfigEnabled.and.returnValue(
+      false,
+    );
     mockFeatureEnablementService.isBulkWifiConfigEnabled.and.returnValue(true);
     mockFeatureEnablementService.isBulkDimensionConfigEnabled.and.returnValue(
       true,
+    );
+    mockFeatureEnablementService.isDeviceConfigTemplateEnabled.and.returnValue(
+      false,
     );
     mockClipboardService = jasmine.createSpyObj<ClipboardService>(
       'ClipboardService',
@@ -844,6 +858,51 @@ describe('FleetSearchResultsComponent', () => {
       component.bulkConfig.openWifiDialog();
       component.bulkConfig.openDimensionDialog('supported');
       expect(openSpy).not.toHaveBeenCalled();
+    });
+
+    it('shows Configure Wi-Fi for selected hosts only when host Wi-Fi config is enabled, and opens the host dialog', async () => {
+      mockStore.fleet.set('internal');
+      mockStore.entity.set('hosts');
+      mockStore.selectedItems.set(toSelectedMap(['host-1', 'host-2']));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const hasWifiButton = () =>
+        fixture.debugElement
+          .queryAll(By.css('.rt-toolbar button'))
+          .some((b) =>
+            b.nativeElement.textContent.trim().includes('Configure Wi-Fi'),
+          );
+      const openSpy = spyOn(
+        (component as unknown as {dialog: MatDialog}).dialog,
+        'open',
+      ).and.returnValue({
+        afterClosed: () => of({updated: true}),
+      } as unknown as ReturnType<MatDialog['open']>);
+
+      expect(hasWifiButton()).toBeFalse();
+      component.bulkConfig.openHostWifiDialog();
+      expect(openSpy).not.toHaveBeenCalled();
+
+      mockFeatureEnablementService.isBulkHostWifiConfigEnabled.and.returnValue(
+        true,
+      );
+      fixture = TestBed.createComponent(FleetSearchResultsComponent);
+      component = fixture.componentInstance;
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(hasWifiButton()).toBeTrue();
+      component.bulkConfig.openHostWifiDialog();
+
+      expect(openSpy).toHaveBeenCalledOnceWith(BulkWifiWizardDialog, {
+        autoFocus: false,
+        data: {entity: 'host', hostNames: ['host-1', 'host-2']},
+      });
+      expect(mockStore.clearSelection).toHaveBeenCalled();
+      expect(mockStore.executeSearch).toHaveBeenCalled();
     });
 
     it('hides Configure Wi-Fi and Configure Dimension buttons without fetching on Partner ATS fleet', async () => {
@@ -1601,6 +1660,79 @@ describe('FleetSearchResultsComponent', () => {
       component.exportSelection('csv');
       expect(clickSpy).not.toHaveBeenCalled();
       expect(mockSnackBarService.showSuccess).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Device Config Template Toolbar Button', () => {
+    it('shows button in flat and grouped device toolbars when enabled and zero rows are selected', () => {
+      mockFeatureEnablementService.isDeviceConfigTemplateEnabled.and.returnValue(
+        true,
+      );
+      fixture = TestBed.createComponent(FleetSearchResultsComponent);
+      component = fixture.componentInstance;
+
+      mockStore.entity.set('devices');
+      mockStore.groupByKeys.set([]);
+      mockStore.selectedItems.set(new Map());
+      fixture.detectChanges();
+
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-template')),
+      ).not.toBeNull();
+
+      mockStore.groupByKeys.set(['model']);
+      fixture.detectChanges();
+
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-template')),
+      ).not.toBeNull();
+    });
+
+    it('hides button when disabled, on hosts, or when rows are selected', () => {
+      mockStore.entity.set('devices');
+      mockStore.selectedItems.set(new Map());
+      fixture.detectChanges();
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-template')),
+      ).toBeNull();
+
+      mockFeatureEnablementService.isDeviceConfigTemplateEnabled.and.returnValue(
+        true,
+      );
+      fixture = TestBed.createComponent(FleetSearchResultsComponent);
+      component = fixture.componentInstance;
+
+      mockStore.entity.set('hosts');
+      fixture.detectChanges();
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-template')),
+      ).toBeNull();
+
+      mockStore.entity.set('devices');
+      mockStore.selectedItems.set(toSelectedMap(['dev-1']));
+      fixture.detectChanges();
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-template')),
+      ).toBeNull();
+    });
+
+    it('opens the device config template from the toolbar button', () => {
+      mockFeatureEnablementService.isDeviceConfigTemplateEnabled.and.returnValue(
+        true,
+      );
+      fixture = TestBed.createComponent(FleetSearchResultsComponent);
+      component = fixture.componentInstance;
+
+      mockStore.entity.set('devices');
+      mockStore.selectedItems.set(new Map());
+      fixture.detectChanges();
+
+      const openSpy = spyOn(TestBed.inject(DeviceConfigTemplateFlow), 'open');
+
+      const btn = fixture.debugElement.query(By.css('button.rt-btn-template'));
+      btn.nativeElement.click();
+
+      expect(openSpy).toHaveBeenCalledTimes(1);
     });
   });
 });

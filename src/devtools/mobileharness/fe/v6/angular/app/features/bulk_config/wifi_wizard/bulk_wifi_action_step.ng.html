@@ -1,0 +1,143 @@
+@let remove = isRemove();
+@let summary = currentWifiSummary();
+
+<div class="bw-action-step">
+  <section class="bw-section">
+    <mat-radio-group
+      class="bw-action-radios"
+      color="primary"
+      aria-label="Wi-Fi action"
+      [ngModel]="actionMode()"
+      (ngModelChange)="actionMode.set($event)"
+    >
+      <mat-radio-button value="set">Set Wi-Fi network</mat-radio-button>
+      <span
+        [matTooltip]="allSelectedUnset() ? 'No Wi-Fi is set on any selected ' + entityNoun() : ''"
+      >
+        <mat-radio-button value="remove" [disabled]="removeDisabled()">
+          Remove Wi-Fi
+        </mat-radio-button>
+      </span>
+    </mat-radio-group>
+
+    @if (remove) {
+      <p class="bw-remove-note">
+        Clear the configured Wi-Fi network from selected {{ entityPlural() }}.
+      </p>
+      @if (summary) {
+        <p class="bw-hint">{{ summary }}</p>
+      }
+    } @else {
+      <app-wifi-form
+        [(wifi)]="wifi"
+        [suggestions]="suggestions()"
+        [suggestionsStatus]="suggestionsStatus()"
+        [noun]="entityNoun()"
+        [showsClear]="true"
+        (submitted)="proceed.emit()"
+      />
+
+      @if (!currentLoaded()) {
+        <app-bulk-panel-status
+          [task]="currentStatus()"
+          [loadingText]="'Checking current Wi-Fi on selected ' + entityPlural() + '…'"
+        />
+      } @else if (summary) {
+        <p class="bw-hint">
+          {{ summary }}
+          @if (allSelectedMatchTarget()) {
+            {{ suggestions().length > 0 ? 'Edit fields or select another network.' : 'Edit fields to update.' }}
+          }
+        </p>
+      }
+    }
+  </section>
+
+  @if (isMixedSelection()) {
+    <section class="bw-section">
+      <h3 class="bw-label">Current networks on selected {{ entityPlural() }}</h3>
+      <p class="bw-hint">
+        {{ entityPluralCap() }} are grouped by their current Wi-Fi settings.
+      </p>
+      <div class="bw-cur-table-wrap">
+        <table
+          class="bw-cur-table"
+          [attr.aria-label]="'Current networks on selected ' + entityPlural()"
+        >
+          <thead>
+            <tr>
+              <th scope="col" class="bw-cur-col-entity">{{ entityPluralCap() }}</th>
+              <th scope="col">Current Wi-Fi</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (group of currentWifiRows(); track group.key) {
+              <tr class="bw-cur-row" [class.is-selected]="group.isActive">
+                <td class="bw-cur-c1">
+                  @if (group.ids.length === 1) {
+                    <div class="bw-cur-entity" [title]="group.ids[0]">
+                      {{ group.ids[0] }}
+                    </div>
+                  } @else {
+                    <button
+                      type="button"
+                      class="bw-cur-more"
+                      [attr.aria-expanded]="group.isExpanded"
+                      (click)="toggleGroup(group.key)"
+                    >
+                      <span>{{ group.countLabel }}</span>
+                      <mat-icon class="material-symbols-outlined">expand_more</mat-icon>
+                    </button>
+                  }
+                </td>
+                <td class="bw-cur-c2">
+                  @if (group.isUnset) {
+                    <span class="bw-cur-static">No Wi-Fi</span>
+                  } @else if (remove) {
+                    <span class="bw-cur-static">
+                      <mat-icon class="bw-cur-wifi-icon material-symbols-outlined">wifi</mat-icon>
+                      <span class="bw-cur-text">
+                        <span class="bw-cur-ssid">{{ group.wifi.ssid }}</span>
+                        <span class="bw-cur-sub">{{ group.securityText }}</span>
+                      </span>
+                    </span>
+                  } @else {
+                    <button
+                      type="button"
+                      class="bw-cur-pick"
+                      [attr.aria-label]="'Use ' + group.wifi.ssid"
+                      [attr.aria-pressed]="group.isActive"
+                      (click)="useWifi(group.wifi)"
+                    >
+                      <mat-icon class="bw-cur-wifi-icon material-symbols-outlined">wifi</mat-icon>
+                      <span class="bw-cur-text">
+                        <span class="bw-cur-ssid">{{ group.wifi.ssid }}</span>
+                        <span class="bw-cur-sub">{{ group.securityText }}</span>
+                      </span>
+                      @if (group.isActive) {
+                        <mat-icon class="bw-cur-check material-symbols-outlined">check</mat-icon>
+                      } @else {
+                        <span class="bw-use-txt">Use</span>
+                      }
+                    </button>
+                  }
+                </td>
+              </tr>
+              @if (group.isExpanded && group.ids.length > 1) {
+                <tr class="bw-cur-detail-row">
+                  <td colspan="2">
+                    <div class="bw-cur-entities">
+                      @for (id of group.ids; track id) {
+                        <div class="bw-cur-entity-item" [title]="id">{{ id }}</div>
+                      }
+                    </div>
+                  </td>
+                </tr>
+              }
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  }
+</div>

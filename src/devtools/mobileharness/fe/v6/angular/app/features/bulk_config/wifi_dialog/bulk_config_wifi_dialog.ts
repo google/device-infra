@@ -24,6 +24,7 @@ import {
 } from '../../../core/models/device_config_models';
 import {CONFIG_SERVICE} from '../../../core/services/config/config_service';
 import {Dialog} from '../../../shared/components/dialog/dialog';
+import {formatPlural} from '../../../shared/utils/plural_utils';
 import {BulkClearBanner} from '../common/bulk_clear_banner';
 import {BulkPanelStatus} from '../common/bulk_panel_status';
 import {BulkReviewHeaderBanner} from '../common/bulk_review_header_banner';
@@ -37,7 +38,6 @@ import {BulkWizardStatusView} from '../common/bulk_wizard_status_view';
 import {BulkConfigDialogData} from '../models/bulk_config_models';
 import {
   filterCandidateWifiOptions,
-  formatDeviceCount,
   formatNothingToUpdateMessage,
   formatWizardHeadline,
   formatWizardSupportText,
@@ -84,7 +84,7 @@ export class BulkConfigWifiDialog {
     viewChild<ElementRef<HTMLInputElement>>('ssidInput');
 
   /** Pluralized device label (e.g. '1 device' or '3 devices'). */
-  readonly deviceLabel = formatDeviceCount(this.dialogData.devices.length);
+  readonly deviceLabel = formatPlural(this.dialogData.devices.length, 'device');
 
   /** Whether the target operation is to clear/remove the default Wi-Fi. */
   readonly isClearWifi = signal<boolean>(false);

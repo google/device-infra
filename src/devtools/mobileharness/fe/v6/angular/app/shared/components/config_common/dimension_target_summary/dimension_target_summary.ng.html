@@ -1,0 +1,21 @@
+@let name = this.name();
+<div class="dts-summary">
+  <div class="dts-key">
+    {{ name }}
+    @if (isRequired()) {
+      <span class="dts-key-type">Required dimension</span>
+    }
+  </div>
+  <app-diff-chips [kept]="kept()" [removed]="removed()" [added]="added()" />
+  @if (isRequired()) {
+    <div class="dts-caution" role="note">
+      <mat-icon class="material-symbols-outlined">warning_amber</mat-icon>
+      @if (isRemoval()) {
+        Removing {{ name }} allows tests that don&rsquo;t specify {{ name }} to run on these
+        devices.
+      } @else {
+        Tests must explicitly request matching {{ name }} values to use these devices.
+      }
+    </div>
+  }
+</div>
