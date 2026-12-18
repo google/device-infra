@@ -561,6 +561,151 @@ public final class GkiArtifactResolverTest {
     assertThat(exception.getErrorId()).isEqualTo(AndroidErrorId.ANDROID_GKI_ARTIFACT_INVALID_NAME);
   }
 
+  @Test
+  public void findFileInArchiveOrDir_realZipEndToEnd_extractsOnlyRequestedEntry() throws Exception {
+    Path zipFile = tempFolder.getRoot().toPath().resolve("device_image_selective.zip");
+    try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(zipFile))) {
+      zos.putNextEntry(new ZipEntry("boot.img"));
+      zos.write("boot-bytes".getBytes(UTF_8));
+      zos.closeEntry();
+      zos.putNextEntry(new ZipEntry("system.img"));
+      zos.write("system-bytes".getBytes(UTF_8));
+      zos.closeEntry();
+    }
+
+    Optional<File> result =
+        realResolver.findFileInArchiveOrDir(tmpDir, "boot.img", zipFile.toFile());
+
+    assertThat(result).isPresent();
+    assertThat(Files.readString(result.get().toPath())).isEqualTo("boot-bytes");
+    assertThat(Files.exists(result.get().toPath().resolveSibling("system.img"))).isFalse();
+  }
+
+  @Test
+  public void findFileInArchiveOrDir_repeatedZipLookup_reusesExtractedFile() throws Exception {
+    File deviceImageZip = new File("/path/to/device_image.zip");
+    Path deviceImageDestDir = tempFolder.newFolder("device_image_cached").toPath();
+    Path deviceBootImg = deviceImageDestDir.resolve("boot.img");
+    when(mockLocalFileUtil.createTempDir(tmpDir, "device_image.zip_"))
+        .thenReturn(deviceImageDestDir);
+    when(mockLocalFileUtil.isFileExist(deviceBootImg)).thenReturn(false, true, true);
+
+    Optional<File> unusedFirst =
+        resolver.findFileInArchiveOrDir(tmpDir, "boot.img", deviceImageZip);
+    Optional<File> unusedSecond =
+        resolver.findFileInArchiveOrDir(tmpDir, "boot.img", deviceImageZip);
+
+    verify(mockLocalFileUtil)
+        .unzipFile(deviceImageZip.toString(), "boot.img", deviceImageDestDir.toString());
+  }
+
+  @Test
+  public void findFileInArchiveOrDir_missingFirstZipEntry_reusesExtractTempDir() throws Exception {
+    File deviceImageZip = new File("/path/to/device_image.zip");
+    Path deviceImageDestDir = tempFolder.newFolder("device_image_reuse").toPath();
+    Path deviceVendorDlkmImg = deviceImageDestDir.resolve("vendor_dlkm.img");
+    when(mockLocalFileUtil.createTempDir(tmpDir, "device_image.zip_"))
+        .thenReturn(deviceImageDestDir);
+    when(mockLocalFileUtil.unzipFile(
+            deviceImageZip.toString(), "boot.img", deviceImageDestDir.toString()))
+        .thenThrow(
+            new MobileHarnessException(
+                BasicErrorId.LOCAL_FILE_UNZIP_FILENAME_NOT_MATCHED, "filename not matched"));
+    when(mockLocalFileUtil.isFileExist(deviceVendorDlkmImg)).thenReturn(false, true);
+
+    Optional<File> unusedMissing =
+        resolver.findFileInArchiveOrDir(tmpDir, "boot.img", deviceImageZip);
+    Optional<File> unusedPresent =
+        resolver.findFileInArchiveOrDir(tmpDir, "vendor_dlkm.img", deviceImageZip);
+
+    verify(mockLocalFileUtil).createTempDir(tmpDir, "device_image.zip_");
+  }
+
+  @Test
+  public void findFileInArchiveOrDir_missingZipEntry_returnsEmpty() throws Exception {
+    Path zipFile = tempFolder.getRoot().toPath().resolve("device_image_missing.zip");
+    try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(zipFile))) {
+      zos.putNextEntry(new ZipEntry("dtbo.img"));
+      zos.write("dtbo".getBytes(UTF_8));
+      zos.closeEntry();
+    }
+
+    Optional<File> result =
+        realResolver.findFileInArchiveOrDir(tmpDir, "boot.img", zipFile.toFile());
+
+    assertThat(result).isEmpty();
+  }
+
+  @Test
+  public void findFileInArchiveOrDir_corruptZip_throwsUnzipError() throws Exception {
+    File deviceImageZip = new File("/path/to/device_image.zip");
+    Path deviceImageDestDir = tempFolder.newFolder("device_image_corrupt").toPath();
+    when(mockLocalFileUtil.createTempDir(tmpDir, "device_image.zip_"))
+        .thenReturn(deviceImageDestDir);
+    when(mockLocalFileUtil.unzipFile(
+            deviceImageZip.toString(), "boot.img", deviceImageDestDir.toString()))
+        .thenThrow(
+            new MobileHarnessException(
+                BasicErrorId.LOCAL_FILE_UNZIP_PARTICULAR_FILES_ERROR, "corrupt zip"));
+
+    MobileHarnessException exception =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> resolver.findFileInArchiveOrDir(tmpDir, "boot.img", deviceImageZip));
+
+    assertThat(exception.getErrorId())
+        .isEqualTo(BasicErrorId.LOCAL_FILE_UNZIP_PARTICULAR_FILES_ERROR);
+  }
+
+  @Test
+  public void findFileInArchiveOrDir_escapingSymlinkInZipExtractDir_throwsPathEscape()
+      throws Exception {
+    Path deviceImageDestDir = tempFolder.newFolder("device_image_escape").toPath();
+    Path outsideSecret = Files.writeString(tempFolder.newFile("secret_boot.img").toPath(), "bad");
+    Files.createSymbolicLink(deviceImageDestDir.resolve("boot.img"), outsideSecret);
+    when(mockLocalFileUtil.createTempDir(tmpDir, "device_image.zip_"))
+        .thenReturn(deviceImageDestDir);
+
+    MobileHarnessException exception =
+        assertThrows(
+            MobileHarnessException.class,
+            () ->
+                resolver.findFileInArchiveOrDir(
+                    tmpDir, "boot.img", new File("/path/to/device_image.zip")));
+
+    assertThat(exception.getErrorId()).isEqualTo(AndroidErrorId.ANDROID_GKI_ARTIFACT_PATH_ESCAPE);
+  }
+
+  @Test
+  public void findFileInArchiveOrDir_directoryExistingFile_returnsFile() throws Exception {
+    Path deviceImageDir = tempFolder.newFolder("device_image_dir_hit").toPath();
+    Path bootImg = Files.writeString(deviceImageDir.resolve("boot.img"), "boot");
+
+    Optional<File> result =
+        realResolver.findFileInArchiveOrDir(tmpDir, "boot.img", deviceImageDir.toFile());
+
+    assertThat(result).hasValue(bootImg.toFile());
+  }
+
+  @Test
+  public void findFileInArchiveOrDir_directoryMissingFile_returnsEmpty() throws Exception {
+    File deviceImageDir = tempFolder.newFolder("device_image_dir_miss");
+
+    Optional<File> result = realResolver.findFileInArchiveOrDir(tmpDir, "boot.img", deviceImageDir);
+
+    assertThat(result).isEmpty();
+  }
+
+  @Test
+  public void findFileInArchiveOrDir_regularFile_returnsEmpty() throws Exception {
+    File regularDeviceImage = tempFolder.newFile("single_boot.img");
+
+    Optional<File> result =
+        realResolver.findFileInArchiveOrDir(tmpDir, "boot.img", regularDeviceImage);
+
+    assertThat(result).isEmpty();
+  }
+
   private void assertGetRequestedFileError(
       GkiArtifactResolver targetResolver,
       String requestedFileName,
