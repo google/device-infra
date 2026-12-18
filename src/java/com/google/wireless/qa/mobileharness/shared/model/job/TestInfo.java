@@ -260,9 +260,10 @@ public class TestInfo extends TestScheduleUnit implements Cloneable {
   /**
    * Input files.
    *
-   * <p>Prefer {@link #inputFiles()} in new code once the runtime supports it (see its Javadoc and
-   * b/577939484).
+   * @deprecated Use {@link #inputFiles()} once the runtime that runs the caller has it (see its
+   *     {@code @since} and b/577939484).
    */
+  @Deprecated
   public Files files() {
     return files;
   }
