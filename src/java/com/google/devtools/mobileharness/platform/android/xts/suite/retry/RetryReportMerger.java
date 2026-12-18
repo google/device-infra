@@ -20,6 +20,7 @@ import com.google.auto.value.AutoValue;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.SetMultimap;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.RetryType;
@@ -156,10 +157,12 @@ public class RetryReportMerger {
     try {
       SubPlanFilters subPlanFilters =
           retryResult == null
-                  || (!subPlan.hasAnyTfIncludeFilters() && !subPlan.hasAnyNonTfIncludeFilters())
+                  || (!subPlan.hasAnyTfIncludeFilters()
+                      && !subPlan.hasAnyTfStrictIncludeFilters()
+                      && !subPlan.hasAnyNonTfIncludeFilters())
               ? null
               : new SubPlanFilters(
-                  subPlan.getIncludeFiltersMultimap(),
+                  getTfIncludeFilters(subPlan),
                   subPlan.getNonTfIncludeFiltersMultimap(),
                   subPlan.getExcludeFiltersMultimap(),
                   subPlan.getNonTfExcludeFiltersMultimap(),
@@ -174,5 +177,15 @@ public class RetryReportMerger {
           "Done merging previous result and retry result, took %s [RetryArgs: %s]",
           Duration.between(Instant.ofEpochMilli(startTime), clock.instant()), retryArgs);
     }
+  }
+
+  /**
+   * Returns the include filters and the strict include filters of TF tests in the retry subplan.
+   * Strict include filters select the retried TF tests in the same way as include filters.
+   */
+  private static SetMultimap<String, String> getTfIncludeFilters(SubPlan subPlan) {
+    SetMultimap<String, String> tfIncludeFilters = subPlan.getIncludeFiltersMultimap();
+    tfIncludeFilters.putAll(subPlan.getStrictIncludeFiltersMultimap());
+    return tfIncludeFilters;
   }
 }

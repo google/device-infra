@@ -1276,6 +1276,41 @@ public final class ConsoleJobCreatorTest {
   }
 
   @Test
+  public void createXtsTradefedTestJobInfo_retrySubPlanWithOnlyStrictIncludeFilters()
+      throws Exception {
+    SubPlan subPlan = new SubPlan();
+    subPlan.setPreviousSessionXtsTestPlan("cts");
+    subPlan.addStrictIncludeFilter("armeabi-v7a ModuleA android.test.Foo#test1");
+    File xtsRootDir = folder.newFolder("xts_root_dir_strict_include_retry");
+    SessionRequestInfo.Builder builder =
+        SessionRequestInfo.newBuilder()
+            .setTestPlan("retry")
+            .setCommandLineArgs("retry --retry 0")
+            .setXtsType("cts")
+            .setXtsRootDir(xtsRootDir.getAbsolutePath())
+            .setRetrySessionIndex(0)
+            .setEnableDefaultLogs(false);
+    SessionRequestInfo sessionRequestInfo = SessionRequestInfoUtil.buildAndValidate(builder);
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<Map<String, String>> driverParamsCaptor = ArgumentCaptor.forClass(Map.class);
+
+    when(retryGenerator.generateRetrySubPlan(any())).thenReturn(subPlan);
+    doCallRealMethod().when(localFileUtil).prepareDir(any(Path.class));
+    when(sessionRequestHandlerUtil.initializeJobConfig(eq(sessionRequestInfo), any(), any(), any()))
+        .thenReturn(JobConfig.getDefaultInstance());
+
+    ImmutableList<TradefedJobInfo> tradefedJobInfoList =
+        jobCreator.createXtsTradefedTestJobInfo(
+            sessionRequestInfo, ImmutableList.of("mock_module"));
+
+    assertThat(tradefedJobInfoList).hasSize(1);
+    verify(sessionRequestHandlerUtil)
+        .initializeJobConfig(eq(sessionRequestInfo), driverParamsCaptor.capture(), any(), any());
+    assertThat(Files.readString(Path.of(driverParamsCaptor.getValue().get("subplan_xml"))))
+        .contains("strict_include=\"armeabi-v7a ModuleA android.test.Foo#test1\"");
+  }
+
+  @Test
   public void createXtsTradefedTestJobInfo_withPrevSessionTestPlanInTestReportProperties()
       throws Exception {
     SubPlan subPlan = new SubPlan();

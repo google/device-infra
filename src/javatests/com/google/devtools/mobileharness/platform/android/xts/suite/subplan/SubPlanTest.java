@@ -286,6 +286,45 @@ public final class SubPlanTest {
     assertThat(subPlan.hasAnyTfStrictIncludeFilters()).isFalse();
   }
 
+  @Test
+  public void makeTfIncludeFiltersStrict_onlyChangesTfIncludeFilters() {
+    SubPlan subPlan = new SubPlan();
+    subPlan.addIncludeFilter(MODULE_A + " " + TEST_1);
+    subPlan.addStrictIncludeFilter(MODULE_B);
+    subPlan.addExcludeFilter(MODULE_A + " " + TEST_2);
+    subPlan.addNonTfIncludeFilter(NON_TF_MODULE_C);
+
+    subPlan.makeTfIncludeFiltersStrict();
+
+    assertThat(subPlan.hasAnyTfIncludeFilters()).isFalse();
+    assertThat(Multimaps.asMap(subPlan.getStrictIncludeFiltersMultimap()))
+        .containsExactly(
+            MODULE_A,
+            ImmutableSet.of(TEST_1),
+            MODULE_B,
+            ImmutableSet.of(SubPlan.ALL_TESTS_IN_MODULE));
+    assertThat(Multimaps.asMap(subPlan.getExcludeFiltersMultimap()))
+        .containsExactly(MODULE_A, ImmutableSet.of(TEST_2));
+    assertThat(Multimaps.asMap(subPlan.getNonTfIncludeFiltersMultimap()))
+        .containsExactly(NON_TF_MODULE_C, ImmutableSet.of(SubPlan.ALL_TESTS_IN_MODULE));
+  }
+
+  @Test
+  public void makeTfIncludeFiltersStrict_noTfIncludeFilters_clearsTfExcludeFilters() {
+    SubPlan subPlan = new SubPlan();
+    subPlan.addExcludeFilter(MODULE_A + " " + TEST_2);
+    subPlan.addNonTfIncludeFilter(NON_TF_MODULE_C);
+    subPlan.addNonTfExcludeFilter(NON_TF_MODULE_C + " " + TEST_2);
+
+    subPlan.makeTfIncludeFiltersStrict();
+
+    assertThat(Multimaps.asMap(subPlan.getExcludeFiltersMultimap())).isEmpty();
+    assertThat(Multimaps.asMap(subPlan.getNonTfIncludeFiltersMultimap()))
+        .containsExactly(NON_TF_MODULE_C, ImmutableSet.of(SubPlan.ALL_TESTS_IN_MODULE));
+    assertThat(Multimaps.asMap(subPlan.getNonTfExcludeFiltersMultimap()))
+        .containsExactly(NON_TF_MODULE_C, ImmutableSet.of(TEST_2));
+  }
+
   private File writeSubPlanXml(String entries) throws IOException {
     File subPlanFile = temporaryFolder.newFile();
     Files.writeString(

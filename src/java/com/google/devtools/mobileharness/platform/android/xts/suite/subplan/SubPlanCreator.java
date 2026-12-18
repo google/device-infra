@@ -46,6 +46,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
 
@@ -107,6 +108,7 @@ public class SubPlanCreator {
             startTimeMillis == null ? 0L : startTimeMillis);
 
     List<String> includeFiltersFromPrevResult = previousResult.getIncludeFilterList();
+    List<String> strictIncludeFiltersFromPrevResult = previousResult.getStrictIncludeFilterList();
     List<String> excludeFiltersFromPrevResult = previousResult.getExcludeFilterList();
 
     SubPlan subPlan =
@@ -114,7 +116,9 @@ public class SubPlanCreator {
             previousResult,
             resultTypes,
             /* addSubPlanCmd= */ true,
-            includeFiltersFromPrevResult.stream()
+            Stream.concat(
+                    includeFiltersFromPrevResult.stream(),
+                    strictIncludeFiltersFromPrevResult.stream())
                 .map(SuiteTestFilter::create)
                 .collect(toImmutableSet()),
             excludeFiltersFromPrevResult.stream()
@@ -160,6 +164,10 @@ public class SubPlanCreator {
       } else {
         subPlan.addIncludeFilter(includeEntry);
       }
+    }
+    if (!strictIncludeFiltersFromPrevResult.isEmpty()) {
+      // Keep the new subplan limited to the TF tests that the previous session's subplan selected.
+      subPlan.makeTfIncludeFiltersStrict();
     }
 
     try {

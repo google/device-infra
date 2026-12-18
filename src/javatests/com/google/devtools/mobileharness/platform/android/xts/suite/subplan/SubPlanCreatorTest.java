@@ -452,6 +452,64 @@ public final class SubPlanCreatorTest {
   }
 
   @Test
+  public void createAndSerializeSubPlan_prevResultWithStrictIncludes_writesStrictIncludes()
+      throws Exception {
+    int sessionIndex = 0;
+    String xtsType = "cts";
+    File xtsRootDir = temporaryFolder.newFolder("xts_root_dir");
+    temporaryFolder.newFolder(xtsRootDir.getName(), String.format("android-%s", xtsType));
+
+    Result prevReport =
+        TextFormat.parse(
+            realLocalFileUtil.readFile(PREV_REPORT_SOME_FAILED_AND_NOT_EXECUTED_TEXTPROTO),
+            Result.class);
+    // A filter for a test of the TF module that was not done in the previous session.
+    String notDoneModule = "armeabi-v7a CtsAccelerationTestCases";
+    String testName = "android.acceleration.cts.SoftwareAccelerationTest#testNotAttachedView";
+    String testFilter = notDoneModule + " " + testName;
+    when(previousResultLoader.loadPreviousResult(
+            XtsDirUtil.getXtsResultsDir(xtsRootDir.toPath(), xtsType),
+            sessionIndex,
+            /* previousSessionResultDirName= */ null))
+        .thenReturn(prevReport.toBuilder().addIncludeFilter(testFilter).build())
+        .thenReturn(prevReport.toBuilder().addStrictIncludeFilter(testFilter).build());
+
+    SubPlan subPlan =
+        parseSubPlan(
+            subPlanCreator
+                .createAndSerializeSubPlan(
+                    AddSubPlanArgs.builder()
+                        .setXtsRootDir(xtsRootDir.toPath())
+                        .setXtsType(xtsType)
+                        .setSessionIndex(sessionIndex)
+                        .setSubPlanName("test-subplan")
+                        .build())
+                .get());
+    SubPlan strictSubPlan =
+        parseSubPlan(
+            subPlanCreator
+                .createAndSerializeSubPlan(
+                    AddSubPlanArgs.builder()
+                        .setXtsRootDir(xtsRootDir.toPath())
+                        .setXtsType(xtsType)
+                        .setSessionIndex(sessionIndex)
+                        .setSubPlanName("test-strict-subplan")
+                        .build())
+                .get());
+
+    assertThat(subPlan.hasAnyTfIncludeFilters()).isTrue();
+    assertThat(strictSubPlan.hasAnyTfIncludeFilters()).isFalse();
+    assertThat(strictSubPlan.getStrictIncludeFiltersMultimap())
+        .isEqualTo(subPlan.getIncludeFiltersMultimap());
+    assertThat(strictSubPlan.getStrictIncludeFiltersMultimap())
+        .containsEntry(notDoneModule, testName);
+    assertThat(strictSubPlan.getExcludeFiltersMultimap())
+        .isEqualTo(subPlan.getExcludeFiltersMultimap());
+    assertThat(strictSubPlan.getNonTfIncludeFiltersMultimap())
+        .isEqualTo(subPlan.getNonTfIncludeFiltersMultimap());
+  }
+
+  @Test
   public void createAndSerializeSubPlan_setModuleForNonTf() throws Exception {
     String subPlanName = "test-subplan";
     int sessionIndex = 0;
@@ -491,5 +549,13 @@ public final class SubPlanCreatorTest {
 
   private static String replaceLineBreak(String str) {
     return Joiner.on("\n").join(LINE_SPLITTER.omitEmptyStrings().splitToList(str));
+  }
+
+  private static SubPlan parseSubPlan(File subPlanFile) throws Exception {
+    SubPlan subPlan = new SubPlan();
+    try (InputStream inputStream = new FileInputStream(subPlanFile)) {
+      subPlan.parse(inputStream);
+    }
+    return subPlan;
   }
 }

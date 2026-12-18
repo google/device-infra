@@ -1204,7 +1204,7 @@ public abstract class XtsJobCreator {
       retryContexts.put(sessionRequestInfo, retryContext);
     }
     SubPlan subPlan = retryContext.subPlan();
-    if ((forTf && !subPlan.hasAnyTfIncludeFilters() && !subPlan.hasAnyTfExcludeFilters())
+    if ((forTf && !subPlan.hasAnyTfFilters())
         || (!forTf
             && !subPlan.hasAnyNonTfIncludeFilters()
             && !subPlan.hasAnyNonTfExcludeFilters())) {

@@ -174,6 +174,9 @@ public final class RetryResultMergerHelper {
     if (!baseline.getIncludeFilterList().isEmpty()) {
       mergedResult.addAllIncludeFilter(baseline.getIncludeFilterList());
     }
+    if (!baseline.getStrictIncludeFilterList().isEmpty()) {
+      mergedResult.addAllStrictIncludeFilter(baseline.getStrictIncludeFilterList());
+    }
     if (!baseline.getExcludeFilterList().isEmpty()) {
       mergedResult.addAllExcludeFilter(baseline.getExcludeFilterList());
     }

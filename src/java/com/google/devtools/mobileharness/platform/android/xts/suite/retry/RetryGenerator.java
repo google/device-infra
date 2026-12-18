@@ -29,6 +29,7 @@ import com.google.devtools.mobileharness.platform.android.xts.suite.subplan.SubP
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import javax.inject.Inject;
 
 /** To generate the subplan for retrying a previous session. */
@@ -63,6 +64,7 @@ public class RetryGenerator {
             .orElseGet(() -> ImmutableSet.of(RetryType.FAILED, RetryType.NOT_EXECUTED));
 
     List<String> includeFiltersFromPrevResult = previousResult.getIncludeFilterList();
+    List<String> strictIncludeFiltersFromPrevResult = previousResult.getStrictIncludeFilterList();
     List<String> excludeFiltersFromPrevResult = previousResult.getExcludeFilterList();
 
     ImmutableSet<String> retryTypesStr =
@@ -73,7 +75,9 @@ public class RetryGenerator {
             previousResult,
             retryTypesStr,
             /* addSubPlanCmd= */ false,
-            includeFiltersFromPrevResult.stream()
+            Stream.concat(
+                    includeFiltersFromPrevResult.stream(),
+                    strictIncludeFiltersFromPrevResult.stream())
                 .map(SuiteTestFilter::create)
                 .collect(toImmutableSet()),
             excludeFiltersFromPrevResult.stream()
@@ -85,6 +89,10 @@ public class RetryGenerator {
         retryArgs.passedInIncludeFilters(),
         retryArgs.passedInExcludeFilters(),
         retryArgs.allNonTfModules());
+    if (!strictIncludeFiltersFromPrevResult.isEmpty()) {
+      // Keep the retry limited to the TF tests that the previous session's subplan selected.
+      subPlan.makeTfIncludeFiltersStrict();
+    }
     return subPlan;
   }
 }

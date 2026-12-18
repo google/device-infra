@@ -323,6 +323,71 @@ public final class RetryGeneratorTest {
   }
 
   @org.junit.Test
+  public void generateRetrySubPlan_previousResultRanWithStrictIncludeFilters_makesTfIncludesStrict()
+      throws Exception {
+    Path resultsDir = Path.of("/path/to/results_dir");
+    int previousSessionIndex = 0;
+    when(previousResultLoader.loadPreviousResult(
+            resultsDir, previousSessionIndex, /* previousSessionResultDirName= */ null))
+        .thenReturn(
+            REPORT_1.toBuilder()
+                .addStrictIncludeFilter("armeabi-v7a Module5 TestClass3#Test1")
+                .build());
+
+    SubPlan subPlan =
+        retryGenerator.generateRetrySubPlan(
+            RetryArgs.builder()
+                .setResultsDir(resultsDir)
+                .setPreviousSessionIndex(previousSessionIndex)
+                .build());
+
+    assertThat(subPlan.hasAnyTfIncludeFilters()).isFalse();
+    assertThat(Multimaps.asMap(subPlan.getStrictIncludeFiltersMultimap()))
+        .containsExactly(
+            "arm64-v8a Module1",
+            ImmutableSet.of("ALL", "TestClass1#Test2", "TestClass2#Test1", "TestClass2#Test2"),
+            "arm64-v8a Module2",
+            ImmutableSet.of("ALL"),
+            "armeabi-v7a Module1",
+            ImmutableSet.of("ALL"),
+            "armeabi-v7a Module5",
+            ImmutableSet.of("ALL", "TestClass3#Test1"));
+    assertThat(Multimaps.asMap(subPlan.getExcludeFiltersMultimap()))
+        .containsExactly(
+            "arm64-v8a Module2", ImmutableSet.of("ALL"),
+            "armeabi-v7a Module5", ImmutableSet.of("TestClass1#Test1"));
+    assertThat(Multimaps.asMap(subPlan.getNonTfIncludeFiltersMultimap()))
+        .containsExactly("arm64-v8a Module3", ImmutableSet.of("ALL", "TestClass1#Test2"));
+  }
+
+  @org.junit.Test
+  public void generateRetrySubPlan_strictIncludeFiltersButNoTfModule_dropsTfExcludeFilters()
+      throws Exception {
+    Path resultsDir = Path.of("/path/to/results_dir");
+    int previousSessionIndex = 0;
+    when(previousResultLoader.loadPreviousResult(
+            resultsDir, previousSessionIndex, /* previousSessionResultDirName= */ null))
+        .thenReturn(
+            Result.newBuilder()
+                .addModuleInfo(NON_TF_MODULE_3_V8A)
+                .addStrictIncludeFilter("arm64-v8a Module1 TestClass1#Test2")
+                .addExcludeFilter("arm64-v8a Module1")
+                .build());
+
+    SubPlan subPlan =
+        retryGenerator.generateRetrySubPlan(
+            RetryArgs.builder()
+                .setResultsDir(resultsDir)
+                .setPreviousSessionIndex(previousSessionIndex)
+                .build());
+
+    // With only TF exclude filters, TF would run all the other tests of the test plan.
+    assertThat(subPlan.hasAnyTfFilters()).isFalse();
+    assertThat(Multimaps.asMap(subPlan.getNonTfIncludeFiltersMultimap()))
+        .containsExactly("arm64-v8a Module3", ImmutableSet.of("ALL", "TestClass1#Test2"));
+  }
+
+  @org.junit.Test
   public void generateRetrySubPlan_excludeModule() throws Exception {
     Path resultsDir = Path.of("/path/to/results_dir");
     String previousSessionId = "session_id";

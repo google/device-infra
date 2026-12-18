@@ -233,6 +233,50 @@ public final class RetryReportMergerTest {
   }
 
   @Test
+  public void mergeReports_retrySubPlanWithStrictIncludeFilters() throws Exception {
+    String strictIncludeFilter = "arm64-v8a CtsAccelerationTestCases";
+    Result prevReport =
+        TextFormat.parse(localFileUtil.readFile(PREV_REPORT_SOME_FAILED_TEXTPROTO), Result.class)
+            .toBuilder()
+            .addStrictIncludeFilter(strictIncludeFilter)
+            .build();
+    Result retryReport =
+        TextFormat.parse(
+            localFileUtil.readFile(RETRY_REPORT_FOR_SOME_FAILED_TEXTPROTO), Result.class);
+    Result expectedMergedReport =
+        TextFormat.parse(
+                localFileUtil.readFile(MERGED_REPORT_FOR_SOME_FAILED_TEXTPROTO), Result.class)
+            .toBuilder()
+            .addStrictIncludeFilter(strictIncludeFilter)
+            .build();
+    when(previousResultLoader.loadPreviousResult(
+            RESULTS_DIR_PATH, 0, /* previousSessionResultDirName= */ null))
+        .thenReturn(prevReport);
+    SubPlan subPlan = new SubPlan();
+    subPlan.addStrictIncludeFilter(
+        "arm64-v8a CtsAccelerationTestCases"
+            + " android.acceleration.cts.HardwareAccelerationTest#testIsHardwareAccelerated");
+    subPlan.addStrictIncludeFilter(
+        "arm64-v8a CtsAccelerationTestCases"
+            + " android.acceleration.cts.SoftwareAccelerationTest#testIsHardwareAccelerated");
+    subPlan.addStrictIncludeFilter(
+        "arm64-v8a CtsAccelerationTestCases"
+            + " android.acceleration.cts.SoftwareAccelerationTest#testNotAttachedView");
+    when(retryGenerator.generateRetrySubPlan(any())).thenReturn(subPlan);
+
+    MergedResult mergedResult =
+        retryReportMerger.mergeReports(
+            RESULTS_DIR_PATH,
+            0,
+            /* previousSessionResultDirName= */ null,
+            /* retryType= */ null,
+            retryReport,
+            /* passedInModules= */ ImmutableList.of());
+
+    assertThat(mergedResult.mergedResult()).isEqualTo(expectedMergedReport);
+  }
+
+  @Test
   public void mergeReports_prevReportAllFailedTests() throws Exception {
     Result prevReport =
         TextFormat.parse(localFileUtil.readFile(PREV_REPORT_ALL_FAILED_TEXTPROTO), Result.class);

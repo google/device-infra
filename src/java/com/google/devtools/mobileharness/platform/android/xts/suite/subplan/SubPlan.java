@@ -115,6 +115,22 @@ public class SubPlan extends AbstractXmlParser {
     }
   }
 
+  /**
+   * Turns all the include filters of TF tests into strict include filters, so the test plan, the
+   * command line and the module args can't add more TF tests to run.
+   *
+   * <p>If the subplan then has no strict include filter, also removes its TF exclude filters. TF is
+   * only strict for a subplan that has strict include filters, so with only exclude filters it
+   * would run all the other tests of the test plan.
+   */
+  public void makeTfIncludeFiltersStrict() {
+    strictIncludeFiltersMultimap.putAll(includeFiltersMultimap);
+    includeFiltersMultimap.clear();
+    if (strictIncludeFiltersMultimap.isEmpty()) {
+      excludeFiltersMultimap.clear();
+    }
+  }
+
   /** Adds a filter of which non-TF tests to include. */
   public void addNonTfIncludeFilter(String filter) {
     addFilterHelper(nonTfIncludeFiltersMultimap, filter);
