@@ -3,7 +3,6 @@ import {
   extractDeviceTarget,
   extractDimensionTokens,
   formatCurrentSelectionBadge,
-  formatDeviceCount,
   formatNothingToUpdateMessage,
   formatSuccessSupportText,
   formatWizardHeadline,
@@ -136,14 +135,6 @@ describe('bulk_config_utils', () => {
           hostName: 'host-empty-uuid.example.com',
         }),
       ).toBe('@@host-empty-uuid.example.com');
-    });
-  });
-
-  describe('formatDeviceCount', () => {
-    it('formats singular and plural device counts', () => {
-      expect(formatDeviceCount(1)).toBe('1 device');
-      expect(formatDeviceCount(0)).toBe('0 devices');
-      expect(formatDeviceCount(1200)).toBe('1,200 devices');
     });
   });
 

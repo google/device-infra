@@ -1,0 +1,53 @@
+@let drift = this.drift();
+@let name = drift.name;
+<section>
+  <h3 class="tcs-heading">{{ step().change ? 'Template change' : 'Template value' }}</h3>
+  <!-- What the change does to the template values, or the saved values as they are. -->
+  @if (step().change; as change) {
+    <app-dimension-target-summary
+      [name]="name"
+      [isRequired]="isRequired()"
+      [kept]="change.keptValues ?? []"
+      [removed]="change.removedValues ?? []"
+      [added]="change.addedValues ?? []"
+      [isRemoval]="!drift.templateValues?.length"
+    />
+  } @else {
+    <app-dimension-target-summary
+      [name]="name"
+      [isRequired]="isRequired()"
+      [kept]="drift.templateValues ?? []"
+      [isRemoval]="!drift.templateValues?.length"
+    />
+  }
+</section>
+
+<section>
+  <h3 class="tcs-heading">Select devices to update</h3>
+  <p class="tcs-hint">Devices are grouped by their current {{ name }} values.</p>
+  <app-selectable-groups-table
+    [groups]="groups()"
+    [(selectedKeys)]="selectedDeviceKeys"
+    [changesHeader]="'Changes to current ' + name"
+  >
+    <ng-template #changesCell let-group>
+      <app-diff-chips
+        [kept]="group.keptValues ?? []"
+        [removed]="group.removedValues ?? []"
+        [added]="group.addedValues ?? []"
+      />
+    </ng-template>
+  </app-selectable-groups-table>
+  @if (selectedDeviceKeys().size === 0) {
+    <p class="tcs-note">
+      No devices are selected, so existing devices keep their current {{ name }}.
+    </p>
+  }
+  @let alreadyMatchesCount = drift.alreadyMatchesCount ?? 0;
+  @if (alreadyMatchesCount > 0) {
+    <p class="tcs-note">
+      {{ alreadyMatchesCount | plural: 'device' }} already
+      {{ alreadyMatchesCount === 1 ? 'has' : 'have' }} the template values.
+    </p>
+  }
+</section>

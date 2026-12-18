@@ -1,0 +1,175 @@
+@use '@angular/material' as mat;
+@use '../../../styles/config_dialog_theme';
+
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  // GM3 outlined fields and checkbox in the primary colour.
+  @include mat.form-field-overrides(
+    (
+      outlined-caret-color: config_dialog_theme.$primary,
+      outlined-focus-outline-color: config_dialog_theme.$primary,
+      outlined-focus-label-text-color: config_dialog_theme.$primary,
+      outlined-outline-color: config_dialog_theme.$outline,
+      outlined-hover-outline-color: config_dialog_theme.$on-surface,
+      outlined-label-text-color: config_dialog_theme.$on-surface-variant,
+      outlined-input-text-color: config_dialog_theme.$on-surface,
+      outlined-container-shape: 4px,
+    )
+  );
+  @include mat.checkbox-overrides(
+    (
+      state-layer-size: 36px,
+      selected-icon-color: config_dialog_theme.$primary,
+      selected-hover-icon-color: config_dialog_theme.$primary,
+      selected-focus-icon-color: config_dialog_theme.$primary,
+      selected-pressed-icon-color: config_dialog_theme.$primary,
+      selected-hover-state-layer-color: config_dialog_theme.$primary,
+      selected-focus-state-layer-color: config_dialog_theme.$primary,
+      selected-checkmark-color: #fff,
+      unselected-icon-color: config_dialog_theme.$on-surface-variant,
+      label-text-color: config_dialog_theme.$on-surface,
+    )
+  );
+}
+
+// Name and password side by side; one under the other when stacked or narrow.
+.wf-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 4px;
+
+  @media (max-width: 600px) {
+    grid-template-columns: 1fr;
+  }
+
+  :host(.wf-stacked) & {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  mat-form-field {
+    width: 100%;
+  }
+}
+
+.wf-options-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+}
+
+.wf-hidden-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+
+  :host(.wf-stacked) & {
+    flex-direction: column;
+    gap: 2px;
+  }
+}
+
+.wf-hidden-title {
+  :host(.wf-stacked) & {
+    font-weight: 500;
+  }
+}
+
+.wf-hidden-hint {
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+// "Clear fields": GM3 text button, dense.
+.wf-clear {
+  @include mat.button-overrides(
+    (
+      text-container-height: 28px,
+      text-container-shape: 14px,
+      text-horizontal-padding: 12px,
+      text-label-text-color: config_dialog_theme.$primary,
+      text-label-text-size: 14px,
+      text-label-text-weight: 500,
+      text-label-text-tracking: 0.1px,
+      text-state-layer-color: config_dialog_theme.$primary,
+    )
+  );
+
+  flex: none;
+}
+
+// A suggested network: the network on the left, where it is used on the right.
+$option-meta-width: 152px;
+
+.wf-option {
+  position: relative;
+  min-height: 48px;
+  padding-inline-end: $option-meta-width + 16px;
+}
+
+.wf-option-status {
+  padding-inline-end: 16px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.wf-option-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.wf-option-icon {
+  flex: none;
+  margin: 0;
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+  line-height: 18px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.wf-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wf-option-title {
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.wf-option-sub {
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.wf-option-meta {
+  position: absolute;
+  inset-inline-end: 16px;
+  top: 50%;
+  max-width: $option-meta-width;
+  overflow: hidden;
+  transform: translateY(-50%);
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: config_dialog_theme.$on-surface-variant;
+}
