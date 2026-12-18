@@ -172,7 +172,7 @@ public class LocalTestRunner extends BaseTestRunner<LocalTestRunner> {
                     allocation,
                     newDeviceInfos,
                     deviceFeatures.get(0),
-                    devices.get(0)),
+                    LocalTestFlow.resolveExecutionDevice(devices.get(0))),
             (decorated, decoratorClass) ->
                 new DecoratorEventGenerator(
                     decorated,
@@ -180,7 +180,7 @@ public class LocalTestRunner extends BaseTestRunner<LocalTestRunner> {
                     allocation,
                     newDeviceInfos,
                     deviceFeatures.get(0),
-                    devices.get(0),
+                    LocalTestFlow.resolveExecutionDevice(devices.get(0)),
                     decoratorClass));
 
     // Lets the driver, decorators and their steps subscribe messages of the test.

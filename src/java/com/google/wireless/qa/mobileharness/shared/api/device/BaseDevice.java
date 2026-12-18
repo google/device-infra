@@ -19,7 +19,6 @@ package com.google.wireless.qa.mobileharness.shared.api.device;
 import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.collect.ImmutableSet.toImmutableSet;
 
-import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Ascii;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableListMultimap;
@@ -159,7 +158,6 @@ public abstract class BaseDevice implements Device {
                     : LiteDeviceInfoFactory.create(deviceId)));
   }
 
-  @VisibleForTesting
   BaseDevice(
       @Nullable ApiConfig apiConfig, ValidatorFactory validatorFactory, DeviceInfo deviceInfo) {
     this.apiConfig = apiConfig;

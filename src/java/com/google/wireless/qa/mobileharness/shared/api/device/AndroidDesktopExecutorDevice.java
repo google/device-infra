@@ -22,8 +22,11 @@ import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.api.model.lab.DeviceInfo;
+import com.google.devtools.mobileharness.api.model.lab.LiteDeviceInfoFactory;
 import com.google.devtools.mobileharness.api.model.proto.Device.PostTestDeviceOp;
 import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
+import com.google.devtools.mobileharness.infra.controller.device.config.ApiConfig;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidAdbInternalUtil;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.DeviceState;
 import com.google.devtools.mobileharness.platform.androiddesktop.device.AndroidDesktopDeviceHelper;
@@ -35,6 +38,7 @@ import com.google.devtools.mobileharness.shared.util.error.MoreThrowables;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.wireless.qa.mobileharness.shared.api.spec.CrosDecoratorSpec;
+import com.google.wireless.qa.mobileharness.shared.api.validator.ValidatorFactory;
 import com.google.wireless.qa.mobileharness.shared.constant.PropertyName;
 import com.google.wireless.qa.mobileharness.shared.model.job.TestInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.in.Params;
@@ -44,6 +48,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import javax.annotation.Nullable;
 
@@ -64,6 +69,7 @@ public class AndroidDesktopExecutorDevice extends BaseDevice {
           CrosDecoratorSpec.DT_CONVERTER_CIPD_TAG.replace('_', '-'));
 
   private volatile String deviceIdOverride;
+  @Nullable private volatile AndroidDesktopExecutorDevice executionDevice;
 
   private final AndroidDesktopDeviceHelper androidDesktopDeviceHelper;
   private final AndroidAdbInternalUtil adbInternalUtil;
@@ -89,6 +95,21 @@ public class AndroidDesktopExecutorDevice extends BaseDevice {
     this.adbInternalUtil = adbInternalUtil;
     this.commandExecutor = commandExecutor;
     this.fileUtil = new LocalFileUtil();
+  }
+
+  private AndroidDesktopExecutorDevice(
+      @Nullable ApiConfig apiConfig,
+      ValidatorFactory validatorFactory,
+      DeviceInfo deviceInfo,
+      AndroidDesktopDeviceHelper androidDesktopDeviceHelper,
+      AndroidAdbInternalUtil adbInternalUtil,
+      CommandExecutor commandExecutor,
+      LocalFileUtil fileUtil) {
+    super(apiConfig, validatorFactory, deviceInfo);
+    this.androidDesktopDeviceHelper = androidDesktopDeviceHelper;
+    this.adbInternalUtil = adbInternalUtil;
+    this.commandExecutor = commandExecutor;
+    this.fileUtil = fileUtil;
   }
 
   @Override
@@ -132,49 +153,87 @@ public class AndroidDesktopExecutorDevice extends BaseDevice {
   }
 
   @Override
+  public Optional<Device> getTestExecutionDevice() {
+    return Optional.ofNullable(executionDevice);
+  }
+
+  @Override
   public void preRunTest(TestInfo testInfo) throws MobileHarnessException, InterruptedException {
     super.preRunTest(testInfo);
-    deviceIdOverride = getDeviceIdOverride(testInfo);
-    testInfo.log().atInfo().alsoTo(logger).log("deviceIdOverride: %s", deviceIdOverride);
-    if (deviceIdOverride != null) {
-      String rawDutName = getDutName(testInfo);
-      String dutName = AndroidDesktopDeviceHelper.extractHostname(rawDutName);
-      testInfo.properties().add(PropertyName.Test.DUT_NAME, dutName);
-
-      try {
-        // TODO: Support multi-duts units in the future.
-        String connectedDeviceId = establishDeviceConnection(testInfo, deviceIdOverride, dutName);
-        deviceIdOverride = connectedDeviceId;
-      } catch (MobileHarnessException e) {
-        testInfo.log().atWarning().alsoTo(logger).log("Failed to connect to %s", deviceIdOverride);
-        if (testInfo.jobInfo().params().isTrue(PARAM_IGNORE_DEVICE_PRE_RUN_ADB_CONNECT_FAILURE)) {
-          testInfo
-              .log()
-              .atInfo()
-              .alsoTo(logger)
-              .log(
-                  "Failed to connect to %s, but continuing because %s is set.",
-                  deviceIdOverride, PARAM_IGNORE_DEVICE_PRE_RUN_ADB_CONNECT_FAILURE);
-          return;
-        }
-        testInfo.log().atWarning().log(
-            "Failed to connect to %s. Setting device to needs_repair.", deviceIdOverride);
-        try {
-          androidDesktopDeviceHelper.updateDeviceDutState(
-              dutName,
-              "needs_repair",
-              /* provision= */ true,
-              /* reimage= */ false,
-              /* usbkey= */ false,
-              /* clearRepairRequests= */ false);
-        } catch (MobileHarnessException | InterruptedException ex) {
-          testInfo.log().atWarning().log(
-              "Failed to update device DUT state to needs_repair: %s", ex.getMessage());
-          MoreThrowables.addSuppressed(e, ex);
-        }
-        throw e;
-      }
+    String resolvedDeviceId = getDeviceIdOverride(testInfo);
+    deviceIdOverride = resolvedDeviceId;
+    executionDevice = null;
+    testInfo.log().atInfo().alsoTo(logger).log("deviceIdOverride: %s", resolvedDeviceId);
+    if (resolvedDeviceId == null) {
+      return;
     }
+    String rawDutName = getDutName(testInfo);
+    String dutName = AndroidDesktopDeviceHelper.extractHostname(rawDutName);
+    testInfo.properties().add(PropertyName.Test.DUT_NAME, dutName);
+
+    try {
+      // TODO: Support multi-duts units in the future.
+      resolvedDeviceId = establishDeviceConnection(testInfo, resolvedDeviceId, dutName);
+      deviceIdOverride = resolvedDeviceId;
+    } catch (MobileHarnessException e) {
+      handleConnectFailure(testInfo, resolvedDeviceId, dutName, e);
+    }
+    executionDevice = createExecutionDevice(resolvedDeviceId);
+  }
+
+  private void handleConnectFailure(
+      TestInfo testInfo, String targetDeviceId, String dutName, MobileHarnessException e)
+      throws MobileHarnessException {
+    testInfo.log().atWarning().alsoTo(logger).log("Failed to connect to %s", targetDeviceId);
+    if (testInfo.jobInfo().params().isTrue(PARAM_IGNORE_DEVICE_PRE_RUN_ADB_CONNECT_FAILURE)) {
+      testInfo
+          .log()
+          .atInfo()
+          .alsoTo(logger)
+          .log(
+              "Failed to connect to %s, but continuing because %s is set.",
+              targetDeviceId, PARAM_IGNORE_DEVICE_PRE_RUN_ADB_CONNECT_FAILURE);
+      return;
+    }
+    testInfo.log().atWarning().log(
+        "Failed to connect to %s. Setting device to needs_repair.", targetDeviceId);
+    try {
+      androidDesktopDeviceHelper.updateDeviceDutState(
+          dutName,
+          "needs_repair",
+          /* provision= */ true,
+          /* reimage= */ false,
+          /* usbkey= */ false,
+          /* clearRepairRequests= */ false);
+    } catch (MobileHarnessException | InterruptedException ex) {
+      if (ex instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+      }
+      testInfo.log().atWarning().log(
+          "Failed to update device DUT state to needs_repair: %s", ex.getMessage());
+      MoreThrowables.addSuppressed(e, ex);
+    }
+    throw e;
+  }
+
+  private AndroidDesktopExecutorDevice createExecutionDevice(String resolvedDeviceId) {
+    DeviceInfo slotInfo = info();
+    // Properties are intentionally not copied so per-DUT caches stay scoped to one test and never
+    // leak across sequential DUTs sharing this placeholder slot.
+    DeviceInfo executionInfo = LiteDeviceInfoFactory.create(resolvedDeviceId);
+    executionInfo.dimensions().supported().addAll(slotInfo.dimensions().supported().getAll());
+    executionInfo.dimensions().required().addAll(slotInfo.dimensions().required().getAll());
+    executionInfo.deviceTypes().addAll(slotInfo.deviceTypes().getAll());
+    executionInfo.supportedDrivers().addAll(slotInfo.supportedDrivers().getAll());
+    executionInfo.supportedDecorators().addAll(slotInfo.supportedDecorators().getAll());
+    return new AndroidDesktopExecutorDevice(
+        getApiConfig(),
+        new ValidatorFactory(),
+        executionInfo,
+        androidDesktopDeviceHelper,
+        adbInternalUtil,
+        commandExecutor,
+        fileUtil);
   }
 
   @Override
@@ -252,6 +311,7 @@ public class AndroidDesktopExecutorDevice extends BaseDevice {
         }
       }
       deviceIdOverride = null;
+      executionDevice = null;
     }
     return super.postRunTest(testInfo);
   }
