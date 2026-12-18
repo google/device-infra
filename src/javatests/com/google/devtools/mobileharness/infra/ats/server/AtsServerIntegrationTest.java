@@ -1,0 +1,264 @@
+/*
+ * Copyright 2022 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.google.devtools.mobileharness.infra.ats.server;
+
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.devtools.mobileharness.shared.util.time.TimeUtils.toProtoDuration;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.junit.Assert.assertThrows;
+
+import com.google.common.collect.ImmutableMap;
+import com.google.devtools.mobileharness.infra.ats.server.AtsServerModule.Config;
+import com.google.devtools.mobileharness.infra.ats.server.controller.settings.DefaultFileCleanerSettings;
+import com.google.devtools.mobileharness.infra.ats.server.proto.AtsSettingsServiceGrpc;
+import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerConfig;
+import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerCriterion;
+import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerCriterion.LastModifiedTimeCriterion;
+import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerOperation;
+import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerOperation.DeleteOperation;
+import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolicy;
+import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolicy.Target;
+import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
+import com.google.devtools.mobileharness.infra.ats.server.proto.GetFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.ResetFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.storage.Annotations.AtsDatabaseConnections;
+import com.google.devtools.mobileharness.infra.ats.server.storage.AtsSettingsStore;
+import com.google.devtools.mobileharness.shared.util.database.DatabaseConnections;
+import com.google.inject.Guice;
+import com.google.inject.Injector;
+import com.google.inject.Key;
+import com.google.inject.ProvisionException;
+import com.google.inject.Stage;
+import io.grpc.CallOptions;
+import io.grpc.ClientCall;
+import io.grpc.ClientCall.Listener;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
+import io.grpc.Metadata;
+import io.grpc.MethodDescriptor;
+import io.grpc.MethodDescriptor.Marshaller;
+import io.grpc.MethodDescriptor.MethodType;
+import io.grpc.Status;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.junit.runners.JUnit4;
+
+@RunWith(JUnit4.class)
+public final class AtsServerIntegrationTest {
+
+  private AtsServer server;
+  private ManagedChannel channel;
+  private AtsSettingsServiceGrpc.AtsSettingsServiceBlockingStub settingsStub;
+
+  @Before
+  public void setUp() throws Exception {
+    server = AtsServer.create(new Config(/* useInMemoryStore= */ true, "", ImmutableMap.of()));
+    server.start(/* publicPort= */ 0);
+    channel =
+        ManagedChannelBuilder.forAddress(
+                InetAddress.getLoopbackAddress().getHostAddress(), server.getPublicPort())
+            .usePlaintext()
+            .build();
+    settingsStub = AtsSettingsServiceGrpc.newBlockingStub(channel);
+  }
+
+  @After
+  public void tearDown() {
+    if (channel != null) {
+      channel.shutdownNow();
+    }
+    if (server != null) {
+      server.close();
+    }
+  }
+
+  @Test
+  public void atsServer_servesFileCleanerSettingsCrudOverGrpc() {
+    assertThat(server.getPublicPort()).isGreaterThan(0);
+    assertThat(
+            settingsStub.getFileCleanerSettings(GetFileCleanerSettingsRequest.getDefaultInstance()))
+        .isEqualTo(DefaultFileCleanerSettings.getDefault());
+
+    FileCleanerSettings custom =
+        FileCleanerSettings.newBuilder()
+            .addPolicies(
+                FileCleanerPolicy.newBuilder()
+                    .setName("CleanTmp")
+                    .setTarget(Target.FILE)
+                    .setOperation(
+                        FileCleanerOperation.newBuilder()
+                            .setDeleteOperation(DeleteOperation.getDefaultInstance()))
+                    .addCriteria(
+                        FileCleanerCriterion.newBuilder()
+                            .setLastModifiedTime(
+                                LastModifiedTimeCriterion.newBuilder()
+                                    .setTtl(toProtoDuration(Duration.ofHours(6))))))
+            .addConfigs(
+                FileCleanerConfig.newBuilder()
+                    .setName("TmpCfg")
+                    .addDirectories("/data/tmp")
+                    .addPolicyNames("CleanTmp"))
+            .build();
+    assertThat(
+            settingsStub.updateFileCleanerSettings(
+                UpdateFileCleanerSettingsRequest.newBuilder().setSettings(custom).build()))
+        .isEqualTo(custom);
+    assertThat(
+            settingsStub.getFileCleanerSettings(GetFileCleanerSettingsRequest.getDefaultInstance()))
+        .isEqualTo(custom);
+    assertThat(
+            settingsStub.resetFileCleanerSettings(
+                ResetFileCleanerSettingsRequest.getDefaultInstance()))
+        .isEqualTo(DefaultFileCleanerSettings.getDefault());
+  }
+
+  @Test
+  public void atsServer_servesGrpcReflectionV1() throws Exception {
+    Marshaller<byte[]> rawMarshaller =
+        new Marshaller<>() {
+          @Override
+          public InputStream stream(byte[] value) {
+            return new ByteArrayInputStream(value);
+          }
+
+          @Override
+          public byte[] parse(InputStream stream) {
+            try {
+              return stream.readAllBytes();
+            } catch (IOException e) {
+              throw new IllegalStateException(e);
+            }
+          }
+        };
+    MethodDescriptor<byte[], byte[]> reflectionMethod =
+        MethodDescriptor.<byte[], byte[]>newBuilder()
+            .setType(MethodType.BIDI_STREAMING)
+            .setFullMethodName("grpc.reflection.v1.ServerReflection/ServerReflectionInfo")
+            .setRequestMarshaller(rawMarshaller)
+            .setResponseMarshaller(rawMarshaller)
+            .build();
+    CompletableFuture<byte[]> response = new CompletableFuture<>();
+    CompletableFuture<Status> status = new CompletableFuture<>();
+    ClientCall<byte[], byte[]> call = channel.newCall(reflectionMethod, CallOptions.DEFAULT);
+    call.start(
+        new Listener<>() {
+          @Override
+          public void onMessage(byte[] message) {
+            response.complete(message);
+          }
+
+          @Override
+          public void onClose(Status closeStatus, Metadata trailers) {
+            status.complete(closeStatus);
+          }
+        },
+        new Metadata());
+    call.request(2);
+    // ServerReflectionRequest { list_services = "" } (field 7, length-delimited, empty string).
+    call.sendMessage(new byte[] {0x3a, 0x00});
+    call.halfClose();
+
+    assertThat(status.get(5, SECONDS).isOk()).isTrue();
+    assertThat(new String(response.get(5, SECONDS), UTF_8))
+        .contains(AtsSettingsServiceGrpc.SERVICE_NAME);
+  }
+
+  @Test
+  public void atsServerModule_stageProductionInMemory_doesNotBindOrInitializeDatabase() {
+    Injector injector =
+        Guice.createInjector(
+            Stage.PRODUCTION,
+            new AtsServerModule(new Config(/* useInMemoryStore= */ true, "", ImmutableMap.of())));
+
+    assertThat(injector.getInstance(AtsSettingsStore.class)).isNotNull();
+    assertThat(injector.getExistingBinding(Key.get(DatabaseConnections.class))).isNull();
+    assertThat(
+            injector.getExistingBinding(
+                Key.get(DatabaseConnections.class, AtsDatabaseConnections.class)))
+        .isNull();
+  }
+
+  @Test
+  public void atsServerModule_jdbcMode_usesQualifiedBindingAndFailsOnInvalidUrl() {
+    Injector injector =
+        Guice.createInjector(
+            new AtsServerModule(
+                new Config(
+                    /* useInMemoryStore= */ false, "jdbc:invalid://test", ImmutableMap.of())));
+
+    assertThat(injector.getExistingBinding(Key.get(DatabaseConnections.class))).isNull();
+    assertThat(
+            injector.getExistingBinding(
+                Key.get(DatabaseConnections.class, AtsDatabaseConnections.class)))
+        .isNotNull();
+    ProvisionException e =
+        assertThrows(ProvisionException.class, () -> injector.getInstance(AtsSettingsStore.class));
+    assertThat(e).hasCauseThat().isInstanceOf(IllegalStateException.class);
+    assertThat(e)
+        .hasCauseThat()
+        .hasMessageThat()
+        .contains("Failed initializing ATS MySQL connection pool");
+  }
+
+  @Test
+  public void config_rejectsNullFields() {
+    ImmutableMap<String, String> emptyProps = ImmutableMap.of();
+    assertThrows(
+        NullPointerException.class,
+        () -> new Config(/* useInMemoryStore= */ true, /* jdbcUrl= */ null, emptyProps));
+    assertThrows(
+        NullPointerException.class,
+        () -> new Config(/* useInMemoryStore= */ true, "", /* jdbcProperties= */ null));
+  }
+
+  @Test
+  public void atsServer_lifecycleGuardsDoubleStartAndIsIdempotentOnClose() throws Exception {
+    try (AtsServer lifecycleServer =
+        AtsServer.create(new Config(/* useInMemoryStore= */ true, "", ImmutableMap.of()))) {
+      assertThat(lifecycleServer.getPublicPort()).isEqualTo(-1);
+
+      lifecycleServer.start(/* publicPort= */ 0);
+      assertThat(lifecycleServer.getPublicPort()).isGreaterThan(0);
+      assertThrows(IllegalStateException.class, () -> lifecycleServer.start(/* publicPort= */ 0));
+
+      lifecycleServer.close();
+      lifecycleServer.close();
+      assertThat(lifecycleServer.getPublicPort()).isEqualTo(-1);
+      assertThrows(IllegalStateException.class, () -> lifecycleServer.start(/* publicPort= */ 0));
+    }
+  }
+
+  @Test
+  public void atsServer_closeBeforeStart_isNoOpAndPreventsStart() {
+    AtsServer lifecycleServer =
+        AtsServer.create(new Config(/* useInMemoryStore= */ true, "", ImmutableMap.of()));
+    lifecycleServer.close();
+    lifecycleServer.close();
+    assertThat(lifecycleServer.getPublicPort()).isEqualTo(-1);
+    assertThrows(IllegalStateException.class, () -> lifecycleServer.start(/* publicPort= */ 0));
+  }
+}

@@ -336,6 +336,25 @@ public class Flags {
               + "emulator is allowed. Default is false.")
   public static final Flag<Boolean> atsRunTfOnAndroidRealDevice = Flag.value(false);
 
+  @FlagSpec(name = "ats_server_database_jdbc_property", help = "ATS server database JDBC property.")
+  public static final Flag<Map<String, String>> atsServerDatabaseJdbcProperty = Flag.stringMap();
+
+  @FlagSpec(
+      name = "ats_server_database_jdbc_url",
+      help = "MySQL JDBC URL used by AtsServer when not running with an in-memory store.")
+  public static final Flag<String> atsServerDatabaseJdbcUrl = Flag.value("jdbc:mysql:///ats_db");
+
+  @FlagSpec(
+      name = "ats_server_grpc_port",
+      help =
+          "Public gRPC port for AtsServer (transcoded via Envoy under /ats/v1/). Default is 9003.")
+  public static final Flag<Integer> atsServerGrpcPort = Flag.value(9003);
+
+  @FlagSpec(
+      name = "ats_server_use_in_memory_store",
+      help = "Whether AtsServer uses in-memory stores instead of MySQL (for dev/tests).")
+  public static final Flag<Boolean> atsServerUseInMemoryStore = Flag.value(false);
+
   @FlagSpec(name = "ats_storage_path", help = "The ATS server storage path.")
   public static final Flag<String> atsStoragePath = Flag.value("/data");
 

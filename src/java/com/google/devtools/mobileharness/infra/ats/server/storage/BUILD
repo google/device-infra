@@ -30,6 +30,14 @@ package(
 )
 
 java_library(
+    name = "annotations",
+    srcs = [
+        "Annotations.java",
+    ],
+    deps = ["@maven//:javax_inject_jsr330_api"],
+)
+
+java_library(
     name = "ats_settings_store",
     srcs = [
         "AtsSettingsStore.java",
@@ -57,6 +65,7 @@ java_library(
         "JdbcAtsSettingsStore.java",
     ],
     deps = [
+        ":annotations",
         ":ats_settings_store",
         "//src/devtools/mobileharness/infra/ats/server/proto:settings_java_proto",
         "//src/java/com/google/devtools/mobileharness/api/model/error",

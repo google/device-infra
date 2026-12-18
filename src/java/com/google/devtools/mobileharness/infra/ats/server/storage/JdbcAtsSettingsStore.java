@@ -22,6 +22,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.rpc.service.AtsServiceException;
+import com.google.devtools.mobileharness.infra.ats.server.storage.Annotations.AtsDatabaseConnections;
 import com.google.devtools.mobileharness.shared.util.database.DatabaseConnections;
 import com.google.protobuf.ExtensionRegistry;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -55,7 +56,7 @@ public final class JdbcAtsSettingsStore implements AtsSettingsStore {
   private final DatabaseConnections databaseConnections;
 
   @Inject
-  JdbcAtsSettingsStore(DatabaseConnections databaseConnections) {
+  JdbcAtsSettingsStore(@AtsDatabaseConnections DatabaseConnections databaseConnections) {
     this.databaseConnections = databaseConnections;
   }
 
