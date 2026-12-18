@@ -20,7 +20,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 /** Provides plugin classes from a list of canonical class names provided. */
@@ -40,7 +40,7 @@ public class NamedPluginClassProvider implements PluginClassProvider {
 
   @Override
   public Set<Class<?>> getPluginClasses() throws MobileHarnessException {
-    Set<Class<?>> pluginClasses = new HashSet<>();
+    Set<Class<?>> pluginClasses = new LinkedHashSet<>();
 
     for (String className : classNames) {
       try {
