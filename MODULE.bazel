@@ -224,6 +224,14 @@ oci.pull(
 )
 use_repo(oci, "distroless_static", "distroless_static_linux_amd64")
 
+oci.pull(
+    name = "distroless_java25",
+    digest = "sha256:1824306a43ade0e23658a606e8b6bd4422778a5e5d437cfc7c4035dce32396ca",
+    image = "gcr.io/distroless/java25-debian13",
+    platforms = ["linux/amd64"],
+)
+use_repo(oci, "distroless_java25", "distroless_java25_linux_amd64")
+
 #########
 # Maven #
 #########

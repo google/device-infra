@@ -1140,6 +1140,18 @@ public class Flags {
   public static final Flag<Integer> grpcPort = Flag.value(9994);
 
   @FlagSpec(
+      name = "grpc_relay_olc_backend",
+      help =
+          "Only for the standalone gRPC relay server. The gRPC target of the OLC server, e.g."
+              + " \"mtt:7030\". Calls without a relay destination header are relayed to it.")
+  public static final Flag<String> grpcRelayOlcBackend = Flag.nullString();
+
+  @FlagSpec(
+      name = "grpc_relay_port",
+      help = "Only for the standalone gRPC relay server. Port of the relay. Default is 7040.")
+  public static final Flag<Integer> grpcRelayPort = Flag.value(7040);
+
+  @FlagSpec(
       name = "ignore_check_device_failure",
       help = "Whether to ignore failures during checking device. Default is false.")
   public static final Flag<Boolean> ignoreCheckDeviceFailure = Flag.value(false);
@@ -1502,7 +1514,7 @@ public class Flags {
       name = "restrict_olc_service_to_users",
       help =
           "A list of authorized users. If the list is nonempty, restrict the OLC service to users"
-              + " on the list.")
+              + " on the list. Requires --use_alts=true.")
   public static final Flag<List<String>> restrictOlcServiceToUsers = Flag.stringList();
 
   @FlagSpec(
@@ -1784,6 +1796,11 @@ public class Flags {
         "--android_jit_emulator_modem_simulator_sim_type must be 1 (a regular SIM) or 2 (a SIM with"
             + " carrier privileges), but was %s.",
         modemSimulatorSimType);
+
+    // Without ALTS the server can't check the users, so the list would be silently ignored.
+    checkArgument(
+        Flags.useAlts.getNonNull() || Flags.restrictOlcServiceToUsers.getNonNull().isEmpty(),
+        "--restrict_olc_service_to_users requires --use_alts=true.");
   }
 
   private Flags() {}
