@@ -60,8 +60,7 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.channels.SeekableByteChannel;
+import java.io.OutputStream;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
@@ -86,7 +85,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -177,20 +175,22 @@ public class LocalFileUtil {
   /**
    * Appends content of file {@code srcFile} to file {@code dstFile}. {@code srcFile} must exist
    * before using this method.
+   *
+   * @throws MobileHarnessException if {@code srcFile} does not exist or is a directory, refers to
+   *     the same file as {@code dstFile} ({@link BasicErrorId#LOCAL_FILE_APPEND_ERROR}), or
+   *     appending fails
    */
   public void appendToFile(Path srcFile, Path dstFile) throws MobileHarnessException {
     checkFile(srcFile);
-    try (SeekableByteChannel out =
-        Files.newByteChannel(dstFile, EnumSet.of(WRITE, CREATE, APPEND))) {
-      ByteBuffer buffer = ByteBuffer.allocate(BUFFER_SIZE);
-      try (SeekableByteChannel in = Files.newByteChannel(srcFile)) {
-        while (in.read(buffer) >= 0) {
-          in.read(buffer);
-          buffer.flip();
-
-          out.write(buffer);
-          buffer.clear();
-        }
+    try {
+      if (Files.exists(dstFile) && Files.isSameFile(srcFile, dstFile)) {
+        throw new MobileHarnessException(
+            BasicErrorId.LOCAL_FILE_APPEND_ERROR,
+            String.format("Cannot append file %s to itself (%s)", srcFile, dstFile));
+      }
+      try (InputStream in = Files.newInputStream(srcFile);
+          OutputStream out = Files.newOutputStream(dstFile, WRITE, CREATE, APPEND)) {
+        in.transferTo(out);
       }
     } catch (IOException e) {
       throw new MobileHarnessException(
@@ -236,7 +236,7 @@ public class LocalFileUtil {
    */
   public File checkDir(String dirPath) throws MobileHarnessException {
     File dir = checkFileOrDir(dirPath);
-    if (dir.isFile()) {
+    if (!dir.isDirectory()) {
       throw new MobileHarnessException(BasicErrorId.LOCAL_DIR_IS_FILE, dir + " is not a directory");
     }
     return dir;
@@ -1216,7 +1216,7 @@ public class LocalFileUtil {
    * @param depth the sub-directories depth need to scan
    *     <p>If depth is 2, for dirPath/level1/level2, only the directories with the same depth with
    *     level2 will be listed.
-   * @param fileFilter filter for the sub-files
+   * @param fileFilter filter for the returned directories
    */
   public List<String> listDirs(String dirPath, int depth, @Nullable FileFilter fileFilter)
       throws MobileHarnessException {
@@ -1231,7 +1231,7 @@ public class LocalFileUtil {
    * @param recursively whether to scan the sub-directories recursively
    *     <p>If depth is 2 and recursively is true, for dirPath/level1/level2, the directories with
    *     the same depth with level1&level2 will be listed.
-   * @param fileFilter filter for the sub-files
+   * @param fileFilter filter for the returned directories
    */
   public List<String> listDirs(
       String dirPath, int depth, boolean recursively, @Nullable FileFilter fileFilter)
@@ -1251,14 +1251,12 @@ public class LocalFileUtil {
         dirs.add(dirPath);
       }
     } else {
-      for (File subFileOrDir : listFilesOrDirs(dir, /* filter= */ null)) {
-        String subFileOrDirPath = subFileOrDir.getAbsolutePath();
-        if (recursively && (fileFilter == null || fileFilter.accept(subFileOrDir))) {
-          dirs.add(subFileOrDirPath);
+      for (File subDir : listFilesOrDirs(dir, File::isDirectory)) {
+        String subDirPath = subDir.getAbsolutePath();
+        if (recursively && (fileFilter == null || fileFilter.accept(subDir))) {
+          dirs.add(subDirPath);
         }
-        if (subFileOrDir.isDirectory()) {
-          dirs.addAll(listDirs(subFileOrDirPath, depth - 1, recursively, fileFilter));
-        }
+        dirs.addAll(listDirs(subDirPath, depth - 1, recursively, fileFilter));
       }
     }
     return dirs;
@@ -1423,7 +1421,7 @@ public class LocalFileUtil {
     }
     if (recursively) {
       for (File subDir : listDirs(dirPath, dirFilter)) {
-        files.addAll(listFiles(subDir.getAbsolutePath(), true, fileFilter));
+        files.addAll(listFiles(subDir.getAbsolutePath(), true, fileFilter, dirFilter));
       }
     }
     return files;
@@ -1681,7 +1679,7 @@ public class LocalFileUtil {
     ByteArrayOutputStream outputStream = new ByteArrayOutputStream((int) fileLength);
     try (BufferedInputStream inputStream = new BufferedInputStream(new FileInputStream(file))) {
       byte[] buffer = new byte[BUFFER_SIZE];
-      for (int len = inputStream.read(buffer); len > 0; len = inputStream.read(buffer)) {
+      for (int len = inputStream.read(buffer); len != -1; len = inputStream.read(buffer)) {
         outputStream.write(buffer, 0, len);
       }
     } catch (IOException e) {
@@ -1717,7 +1715,7 @@ public class LocalFileUtil {
     StringBuilder content = new StringBuilder();
     try (BufferedReader reader = Files.newBufferedReader(checkFile(filePath).toPath(), UTF_8)) {
       char[] buffer = new char[BUFFER_SIZE];
-      for (int len = reader.read(buffer); len > 0; len = reader.read(buffer)) {
+      for (int len = reader.read(buffer); len != -1; len = reader.read(buffer)) {
         content.append(buffer, 0, len);
       }
     } catch (IOException e) {
@@ -2204,13 +2202,8 @@ public class LocalFileUtil {
 
     // Creates the parent folder if not exist.
     prepareParentDir(filePath);
-    long fileSize = 0;
     try (BufferedOutputStream output = new BufferedOutputStream(new FileOutputStream(filePath))) {
-      byte[] buf = new byte[BUFFER_SIZE];
-      for (int len = input.read(buf); len > 0; len = input.read(buf)) {
-        output.write(buf, 0, len);
-        fileSize += len;
-      }
+      long fileSize = input.transferTo(output);
       output.flush();
       return fileSize;
     } catch (SecurityException | IOException e) {
