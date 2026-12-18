@@ -44,11 +44,13 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolic
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.GetNodeConfigRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListDeviceActionsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListDeviceActionsResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsResponse;
+import com.google.devtools.mobileharness.infra.ats.server.proto.NodeConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ResetFileCleanerSettingsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceDef;
@@ -59,6 +61,7 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.TradefedConfigOb
 import com.google.devtools.mobileharness.infra.ats.server.proto.TradefedOptionValues;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateNodeConfigRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.VisibilityType;
 import com.google.devtools.mobileharness.infra.ats.server.storage.AtsSettingsStore;
@@ -874,6 +877,65 @@ public final class AtsSettingsServiceImplTest {
                   .getCode())
           .isEqualTo(Code.INVALID_ARGUMENT);
     }
+  }
+
+  @Test
+  public void nodeConfig_defaultGetUpdateAndClear() {
+    assertThat(settingsStub.getNodeConfig(GetNodeConfigRequest.getDefaultInstance()))
+        .isEqualTo(NodeConfig.getDefaultInstance());
+    // Reading an unset config does not lazily persist an empty row.
+    assertThat(store.getNodeConfig()).isEmpty();
+
+    NodeConfig config =
+        NodeConfig.newBuilder()
+            .putEnvVars("FOO", "bar")
+            .putEnvVars("WIFI_PSK", "")
+            .putTestResourceDefaultDownloadUrls("android-cts.zip", "file:///android-cts.zip")
+            .putTestResourceDefaultDownloadUrls("optional.zip", "")
+            .build();
+    assertThat(
+            settingsStub.updateNodeConfig(
+                UpdateNodeConfigRequest.newBuilder().setNodeConfig(config).build()))
+        .isEqualTo(config);
+    assertThat(settingsStub.getNodeConfig(GetNodeConfigRequest.getDefaultInstance()))
+        .isEqualTo(config);
+
+    // Explicitly passing an empty NodeConfig replaces and clears existing entries.
+    NodeConfig cleared =
+        settingsStub.updateNodeConfig(
+            UpdateNodeConfigRequest.newBuilder()
+                .setNodeConfig(NodeConfig.getDefaultInstance())
+                .build());
+    assertThat(cleared).isEqualTo(NodeConfig.getDefaultInstance());
+    assertThat(settingsStub.getNodeConfig(GetNodeConfigRequest.getDefaultInstance()))
+        .isEqualTo(NodeConfig.getDefaultInstance());
+  }
+
+  @Test
+  public void nodeConfig_validationErrors() {
+    UpdateNodeConfigRequest missingBody = UpdateNodeConfigRequest.getDefaultInstance();
+    StatusRuntimeException missingEx =
+        assertThrows(
+            StatusRuntimeException.class, () -> settingsStub.updateNodeConfig(missingBody));
+    assertThat(missingEx.getStatus().getCode()).isEqualTo(Code.INVALID_ARGUMENT);
+
+    ImmutableList.of("", " ", " FOO ")
+        .forEach(badKey -> {
+          assertUpdateNodeConfigInvalidArgument(
+              NodeConfig.newBuilder().putEnvVars(badKey, "value").build());
+          assertUpdateNodeConfigInvalidArgument(
+              NodeConfig.newBuilder()
+                  .putTestResourceDefaultDownloadUrls(badKey, "https://example.com/a.zip")
+                  .build());
+        });
+  }
+
+  private void assertUpdateNodeConfigInvalidArgument(NodeConfig invalid) {
+    UpdateNodeConfigRequest request =
+        UpdateNodeConfigRequest.newBuilder().setNodeConfig(invalid).build();
+    StatusRuntimeException ex =
+        assertThrows(StatusRuntimeException.class, () -> settingsStub.updateNodeConfig(request));
+    assertThat(ex.getStatus().getCode()).isEqualTo(Code.INVALID_ARGUMENT);
   }
 
   private void assertCreateDeviceActionInvalidArgument(DeviceAction invalid) {

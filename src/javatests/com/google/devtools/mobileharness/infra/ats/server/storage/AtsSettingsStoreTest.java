@@ -31,6 +31,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.infra.ats.server.proto.DeviceAction;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
+import com.google.devtools.mobileharness.infra.ats.server.proto.NodeConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import com.google.devtools.mobileharness.shared.util.database.DatabaseConnections;
 import java.sql.Connection;
@@ -217,7 +218,7 @@ public final class AtsSettingsStoreTest {
     JdbcAtsSettingsStore store = new JdbcAtsSettingsStore(db);
     store.putFileCleanerSettings(SAMPLE_SETTINGS);
     verify(upsertPs).setString(1, AtsSettingsStore.KIND_FILE_CLEANER_SETTINGS);
-    verify(upsertPs).setString(2, JdbcAtsSettingsStore.SINGLETON_ID);
+    verify(upsertPs).setString(2, AtsSettingsStore.SINGLETON_ID);
     verify(upsertPs).setNull(3, Types.VARCHAR);
     verify(upsertPs).setBytes(4, SAMPLE_SETTINGS.toByteArray());
     verify(upsertPs).setNull(5, Types.VARCHAR);
@@ -228,7 +229,7 @@ public final class AtsSettingsStoreTest {
 
     store.deleteFileCleanerSettings();
     verify(deletePs).setString(1, AtsSettingsStore.KIND_FILE_CLEANER_SETTINGS);
-    verify(deletePs).setString(2, JdbcAtsSettingsStore.SINGLETON_ID);
+    verify(deletePs).setString(2, AtsSettingsStore.SINGLETON_ID);
     verify(deletePs).executeUpdate();
     assertThat(store.getFileCleanerSettings()).isEmpty();
   }
@@ -389,5 +390,65 @@ public final class AtsSettingsStoreTest {
 
     assertThat(store.deleteDeviceAction("alpha")).isTrue();
     assertThat(store.deleteDeviceAction("alpha")).isFalse();
+  }
+
+  @Test
+  public void inMemoryStore_nodeConfigGetPutAndReplace() {
+    InMemoryAtsSettingsStore store = new InMemoryAtsSettingsStore();
+    assertThat(store.getNodeConfig()).isEmpty();
+    store.putFileCleanerSettings(SAMPLE_SETTINGS);
+
+    NodeConfig initial =
+        NodeConfig.newBuilder()
+            .putEnvVars("FOO", "bar")
+            .putTestResourceDefaultDownloadUrls("cts.zip", "file:///cts.zip")
+            .build();
+    store.putNodeConfig(initial);
+    assertThat(store.getNodeConfig()).hasValue(initial);
+    assertThat(store.getFileCleanerSettings()).hasValue(SAMPLE_SETTINGS);
+
+    NodeConfig updated = NodeConfig.newBuilder().putEnvVars("EMPTY", "").build();
+    store.putNodeConfig(updated);
+    assertThat(store.getNodeConfig()).hasValue(updated);
+
+    assertThrows(NullPointerException.class, () -> store.putNodeConfig(/* config= */ null));
+  }
+
+  @Test
+  public void jdbcStore_nodeConfigGetAndPut() throws Exception {
+    DatabaseConnections db = mock(DatabaseConnections.class);
+    Connection conn = mock(Connection.class);
+    PreparedStatement upsertPs = mock(PreparedStatement.class);
+    PreparedStatement getPs = mock(PreparedStatement.class);
+    ResultSet getRs = mock(ResultSet.class);
+    NodeConfig config =
+        NodeConfig.newBuilder()
+            .putEnvVars("FOO", "bar")
+            .putTestResourceDefaultDownloadUrls("cts.zip", "file:///cts.zip")
+            .build();
+    when(db.getConnection()).thenReturn(conn);
+    when(conn.prepareStatement(contains("INSERT INTO ats_config_entity"))).thenReturn(upsertPs);
+    when(conn.prepareStatement(
+            contains("SELECT payload FROM ats_config_entity WHERE kind = ? AND id")))
+        .thenReturn(getPs);
+    when(getPs.executeQuery()).thenReturn(getRs);
+    when(getRs.next()).thenReturn(true, false);
+    when(getRs.getBytes(1)).thenReturn(config.toByteArray());
+
+    JdbcAtsSettingsStore store = new JdbcAtsSettingsStore(db);
+    assertThrows(NullPointerException.class, () -> store.putNodeConfig(/* config= */ null));
+    verifyNoInteractions(db);
+
+    store.putNodeConfig(config);
+    verify(upsertPs).setString(1, AtsSettingsStore.KIND_NODE_CONFIG);
+    verify(upsertPs).setString(2, AtsSettingsStore.SINGLETON_ID);
+    verify(upsertPs).setNull(3, Types.VARCHAR);
+    verify(upsertPs).setBytes(4, config.toByteArray());
+    verify(upsertPs).setNull(5, Types.VARCHAR);
+    verify(upsertPs).setBytes(6, config.toByteArray());
+    verify(upsertPs).executeUpdate();
+
+    assertThat(store.getNodeConfig()).hasValue(config);
+    assertThat(store.getNodeConfig()).isEmpty();
   }
 }

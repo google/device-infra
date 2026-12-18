@@ -37,11 +37,13 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolic
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.GetNodeConfigRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListDeviceActionsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListDeviceActionsResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsResponse;
+import com.google.devtools.mobileharness.infra.ats.server.proto.NodeConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ResetFileCleanerSettingsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceDef;
@@ -50,6 +52,7 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.TestRunParameter
 import com.google.devtools.mobileharness.infra.ats.server.proto.TradefedConfigObject;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateNodeConfigRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.VisibilityType;
 import com.google.devtools.mobileharness.infra.ats.server.storage.AtsSettingsStore;
@@ -318,6 +321,35 @@ public final class AtsSettingsServiceImpl extends AtsSettingsServiceImplBase {
             }));
   }
 
+  // ---- Node config ----
+
+  @Override
+  public void getNodeConfig(
+      GetNodeConfigRequest request, StreamObserver<NodeConfig> responseObserver) {
+    AtsGrpcInvoker.invoke(
+        AtsSettingsServiceGrpc.getGetNodeConfigMethod(),
+        responseObserver,
+        () -> store.getNodeConfig().orElse(NodeConfig.getDefaultInstance()));
+  }
+
+  @Override
+  public void updateNodeConfig(
+      UpdateNodeConfigRequest request, StreamObserver<NodeConfig> responseObserver) {
+    AtsGrpcInvoker.invoke(
+        AtsSettingsServiceGrpc.getUpdateNodeConfigMethod(),
+        responseObserver,
+        () ->
+            executeMutation(() -> {
+              if (!request.hasNodeConfig()) {
+                throw AtsServiceException.invalidArgument("node_config is required");
+              }
+              NodeConfig config = request.getNodeConfig();
+              validateNodeConfig(config);
+              store.putNodeConfig(config);
+              return config;
+            }));
+  }
+
   /** Validates strongly typed {@link FileCleanerSettings} policies and config references. */
   public static void validateFileCleanerSettings(FileCleanerSettings settings) {
     Set<String> policyNames = new HashSet<>();
@@ -540,6 +572,19 @@ public final class AtsSettingsServiceImpl extends AtsSettingsServiceImplBase {
             "device_action.device_spec is not a valid regex: " + e.getMessage());
       }
     }
+  }
+
+  /** Validates a {@link NodeConfig} before persisting it. */
+  private static void validateNodeConfig(NodeConfig config) {
+    config
+        .getEnvVarsMap()
+        .keySet()
+        .forEach(key -> requireTrimmedNonBlank(key, "node_config.env_vars key"));
+    config
+        .getTestResourceDefaultDownloadUrlsMap()
+        .keySet()
+        .forEach(key ->
+            requireTrimmedNonBlank(key, "node_config.test_resource_default_download_urls key"));
   }
 
   /** Validates uniqueness, enum values, and safe relative decompress paths for resource defs. */

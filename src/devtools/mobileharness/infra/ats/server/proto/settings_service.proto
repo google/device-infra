@@ -132,6 +132,23 @@ service AtsSettingsService {
       delete: "/ats/v1/device_actions/{device_action_id}"
     };
   }
+
+  // ---- Node config ----
+
+  // Gets node-wide public settings.
+  rpc GetNodeConfig(GetNodeConfigRequest) returns (NodeConfig) {
+    option (google.api.http) = {
+      get: "/ats/v1/node_config"
+    };
+  }
+
+  // Updates node-wide public settings.
+  rpc UpdateNodeConfig(UpdateNodeConfigRequest) returns (NodeConfig) {
+    option (google.api.http) = {
+      put: "/ats/v1/node_config"
+      body: "node_config"
+    };
+  }
 }
 
 message GetFileCleanerSettingsRequest {}
@@ -196,3 +213,9 @@ message DeleteDeviceActionRequest {
 // Empty response for DeleteDeviceAction; named message allows future field
 // additions.
 message DeleteDeviceActionResponse {}
+
+message GetNodeConfigRequest {}
+
+message UpdateNodeConfigRequest {
+  NodeConfig node_config = 1;
+}

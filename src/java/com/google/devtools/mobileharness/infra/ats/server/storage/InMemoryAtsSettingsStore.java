@@ -26,6 +26,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.infra.ats.server.proto.DeviceAction;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
+import com.google.devtools.mobileharness.infra.ats.server.proto.NodeConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.protobuf.ByteString;
@@ -44,8 +45,6 @@ import javax.inject.Singleton;
 /** Thread-safe in-memory {@link AtsSettingsStore} for unit tests and local dev runs. */
 @Singleton
 public final class InMemoryAtsSettingsStore implements AtsSettingsStore {
-
-  private static final String SINGLETON_ID = "default";
 
   private record EntityKey(String kind, String id) {}
 
@@ -139,6 +138,16 @@ public final class InMemoryAtsSettingsStore implements AtsSettingsStore {
       }
       return Optional.of(entry.configSet());
     }
+  }
+
+  @Override
+  public Optional<NodeConfig> getNodeConfig() {
+    return get(KIND_NODE_CONFIG, SINGLETON_ID, NodeConfig.parser());
+  }
+
+  @Override
+  public void putNodeConfig(NodeConfig config) {
+    put(KIND_NODE_CONFIG, SINGLETON_ID, /* configSet= */ null, config);
   }
 
   @Override

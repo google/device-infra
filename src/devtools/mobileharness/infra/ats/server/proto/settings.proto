@@ -236,3 +236,11 @@ message DeviceAction {
   // Regular expression of the device specs that require the device action.
   string device_spec = 7;
 }
+
+// Node-wide public settings.
+message NodeConfig {
+  // Default environment variables.
+  map<string, string> env_vars = 1;
+  // Default download URLs for test resources.
+  map<string, string> test_resource_default_download_urls = 2;
+}

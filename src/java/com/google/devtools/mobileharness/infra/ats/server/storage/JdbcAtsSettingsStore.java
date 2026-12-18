@@ -20,11 +20,11 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.base.Strings.isNullOrEmpty;
 
-import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.server.proto.DeviceAction;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
+import com.google.devtools.mobileharness.infra.ats.server.proto.NodeConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import com.google.devtools.mobileharness.infra.ats.server.rpc.service.AtsServiceException;
 import com.google.devtools.mobileharness.infra.ats.server.storage.Annotations.AtsDatabaseConnections;
@@ -47,8 +47,6 @@ import javax.inject.Singleton;
 /** MySQL JDBC implementation of {@link AtsSettingsStore}. */
 @Singleton
 public final class JdbcAtsSettingsStore implements AtsSettingsStore {
-
-  @VisibleForTesting static final String SINGLETON_ID = "default";
 
   private static final String SQL_UPSERT_ENTITY =
       "INSERT INTO ats_config_entity (kind, id, config_set, payload) VALUES (?, ?, ?, ?) "
@@ -198,6 +196,16 @@ public final class JdbcAtsSettingsStore implements AtsSettingsStore {
           }
         },
         "Failed to delete entity " + kind + "/" + id);
+  }
+
+  @Override
+  public Optional<NodeConfig> getNodeConfig() {
+    return get(KIND_NODE_CONFIG, SINGLETON_ID, NodeConfig.parser());
+  }
+
+  @Override
+  public void putNodeConfig(NodeConfig config) {
+    put(KIND_NODE_CONFIG, SINGLETON_ID, /* configSet= */ null, config);
   }
 
   @Override

@@ -19,6 +19,7 @@ package com.google.devtools.mobileharness.infra.ats.server.storage;
 import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.infra.ats.server.proto.DeviceAction;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
+import com.google.devtools.mobileharness.infra.ats.server.proto.NodeConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import java.util.Optional;
 import javax.annotation.Nullable;
@@ -26,9 +27,12 @@ import javax.annotation.Nullable;
 /** Persistence abstraction for ATS backend settings entities. */
 public interface AtsSettingsStore {
 
+  String KIND_NODE_CONFIG = "NODE_CONFIG";
   String KIND_FILE_CLEANER_SETTINGS = "FILE_CLEANER_SETTINGS";
   String KIND_TEST = "TEST";
   String KIND_DEVICE_ACTION = "DEVICE_ACTION";
+
+  String SINGLETON_ID = "default";
 
   /** Maximum character length of an entity ID matching {@code ats_config_entity.id}. */
   int MAX_ENTITY_ID_LENGTH = 640;
@@ -41,6 +45,12 @@ public interface AtsSettingsStore {
 
   /** Returns the owning config set URL for {@code (kind, id)}, if any. */
   Optional<String> getEntityConfigSet(String kind, String id);
+
+  /** Returns persisted {@link NodeConfig}, or empty if none has been stored. */
+  Optional<NodeConfig> getNodeConfig();
+
+  /** Stores or replaces the singleton {@link NodeConfig} document. */
+  void putNodeConfig(NodeConfig config);
 
   /** Returns persisted {@link FileCleanerSettings}, or empty if none have been stored. */
   Optional<FileCleanerSettings> getFileCleanerSettings();

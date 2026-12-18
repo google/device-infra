@@ -43,9 +43,11 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolic
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.GetNodeConfigRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListDeviceActionsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.NodeConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ResetFileCleanerSettingsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceDef;
@@ -55,6 +57,7 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.TradefedConfigOb
 import com.google.devtools.mobileharness.infra.ats.server.proto.TradefedOptionValues;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateFileCleanerSettingsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateNodeConfigRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.storage.Annotations.AtsDatabaseConnections;
 import com.google.devtools.mobileharness.infra.ats.server.storage.AtsSettingsStore;
@@ -375,5 +378,23 @@ public final class AtsServerIntegrationTest {
     StatusRuntimeException notFound =
         assertThrows(StatusRuntimeException.class, () -> settingsStub.getDeviceAction(getRequest));
     assertThat(notFound.getStatus().getCode()).isEqualTo(Code.NOT_FOUND);
+  }
+
+  @Test
+  public void atsServer_servesNodeConfigGetAndUpdateOverGrpc() {
+    assertThat(settingsStub.getNodeConfig(GetNodeConfigRequest.getDefaultInstance()))
+        .isEqualTo(NodeConfig.getDefaultInstance());
+
+    NodeConfig config =
+        NodeConfig.newBuilder()
+            .putEnvVars("WIFI_SSID", "lab-wifi")
+            .putTestResourceDefaultDownloadUrls("cts.zip", "file:///cts.zip")
+            .build();
+    NodeConfig updated =
+        settingsStub.updateNodeConfig(
+            UpdateNodeConfigRequest.newBuilder().setNodeConfig(config).build());
+    assertThat(updated).isEqualTo(config);
+    assertThat(settingsStub.getNodeConfig(GetNodeConfigRequest.getDefaultInstance()))
+        .isEqualTo(config);
   }
 }
