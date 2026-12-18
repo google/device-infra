@@ -52,6 +52,45 @@ service AtsSettingsService {
       body: "*"
     };
   }
+
+  // ---- Test definitions ----
+
+  // Lists stored test suite definitions.
+  rpc ListTests(ListTestsRequest) returns (ListTestsResponse) {
+    option (google.api.http) = {
+      get: "/ats/v1/tests"
+    };
+  }
+
+  // Gets a test suite definition by ID.
+  rpc GetTest(GetTestRequest) returns (TestDefinition) {
+    option (google.api.http) = {
+      get: "/ats/v1/tests/{test_id}"
+    };
+  }
+
+  // Creates a new test suite definition.
+  rpc CreateTest(CreateTestRequest) returns (TestDefinition) {
+    option (google.api.http) = {
+      post: "/ats/v1/tests"
+      body: "test"
+    };
+  }
+
+  // Updates an existing test suite definition.
+  rpc UpdateTest(UpdateTestRequest) returns (TestDefinition) {
+    option (google.api.http) = {
+      put: "/ats/v1/tests/{test_id}"
+      body: "test"
+    };
+  }
+
+  // Deletes a test suite definition by ID.
+  rpc DeleteTest(DeleteTestRequest) returns (DeleteTestResponse) {
+    option (google.api.http) = {
+      delete: "/ats/v1/tests/{test_id}"
+    };
+  }
 }
 
 message GetFileCleanerSettingsRequest {}
@@ -61,3 +100,31 @@ message UpdateFileCleanerSettingsRequest {
 }
 
 message ResetFileCleanerSettingsRequest {}
+
+message ListTestsRequest {
+  bool include_hidden = 1;
+}
+
+message ListTestsResponse {
+  repeated TestDefinition tests = 1;
+}
+
+message GetTestRequest {
+  string test_id = 1;
+}
+
+message CreateTestRequest {
+  TestDefinition test = 1;
+}
+
+message UpdateTestRequest {
+  string test_id = 1;
+  TestDefinition test = 2;
+}
+
+message DeleteTestRequest {
+  string test_id = 1;
+}
+
+// Empty response for DeleteTest; named message allows future field additions.
+message DeleteTestResponse {}

@@ -102,3 +102,107 @@ message FileCleanerSettings {
   repeated FileCleanerPolicy policies = 1;
   repeated FileCleanerConfig configs = 2;
 }
+
+// Category of a test resource.
+enum TestResourceType {
+  TEST_RESOURCE_TYPE_UNSPECIFIED = 0;
+  DEVICE_IMAGE = 1;
+  TEST_PACKAGE = 2;
+  SYSTEM_IMAGE = 3;
+}
+
+// Visibility of a TestDefinition in UI lists.
+enum VisibilityType {
+  VISIBILITY_TYPE_UNSPECIFIED = 0;
+  // Test is visible to any user.
+  PUBLIC = 1;
+  // Test is not visible to any user.
+  HIDDEN = 2;
+}
+
+// Extra parameters controlling test resource decompression.
+message TestResourceParameters {
+  // Files to be decompressed from the downloaded file.
+  repeated string decompress_files = 1;
+}
+
+// Declarative resource requirement on a TestDefinition.
+message TestResourceDef {
+  // Test resource name.
+  string name = 1;
+  // Default download URL.
+  string default_download_url = 2;
+  // Test resource type.
+  TestResourceType test_resource_type = 3;
+  // Whether the host should decompress the downloaded file.
+  bool decompress = 4;
+  // Directory where the host decompresses the file.
+  string decompress_dir = 5;
+  // Whether to mount the zip file.
+  bool mount_zip = 6;
+  // Test resource parameters.
+  TestResourceParameters params = 7;
+  // Optional password for protected zip archives.
+  string password = 8 [debug_redact = true];
+}
+
+// Default timeout and retry parameters for a TestDefinition.
+message TestRunParameters {
+  // Maximum number of retries on test failure.
+  int32 max_retry_on_test_failures = 1;
+  // Maximum time for each invocation to run. If an invocation (attempt) runs
+  // longer than this timeout, it is force stopped.
+  google.protobuf.Duration invocation_timeout = 2;
+  // How long a test run's output can be idle before attempting recovery.
+  google.protobuf.Duration output_idle_timeout = 3;
+  // How long a test run can stay in QUEUED state before being canceled.
+  google.protobuf.Duration queue_timeout = 4;
+}
+
+// Reusable test suite configuration.
+message TestDefinition {
+  string id = 1;
+  // Test name.
+  string name = 2;
+  // User-friendly string that describes the test suite.
+  string description = 3;
+  // Test resource definitions.
+  repeated TestResourceDef test_resource_defs = 4;
+  // Tradefed command line.
+  string command = 5;
+  // Environment variables to set before running a test.
+  map<string, string> env_vars = 6;
+  // File patterns to collect after a test run.
+  repeated string output_file_patterns = 7;
+  // XML result file path.
+  string result_file = 8;
+  // Scripts to run before running a test.
+  repeated string setup_scripts = 9;
+  // JVM options to pass to Tradefed.
+  repeated string jvm_options = 10;
+  // Java properties to pass to Tradefed.
+  map<string, string> java_properties = 11;
+  // Directory where the context file to pass across attempts is located.
+  string context_file_dir = 12;
+  // Regex pattern for the filename of the context file to pass across attempts.
+  string context_file_pattern = 13;
+  // Command line to use in retry invocations.
+  string retry_command_line = 14;
+  // Extra args to enable runner sharding. May reference a desired shard count
+  // (for example, ${TF_SHARD_COUNT}).
+  string runner_sharding_args = 15;
+  // Default test run parameters.
+  TestRunParameters default_test_run_parameters = 16;
+  // Regex pattern for module config files.
+  string module_config_pattern = 17;
+  // Extra args to run a specific module.
+  string module_execution_args = 18;
+  // Visibility of the test.
+  VisibilityType visibility_type = 19;
+  // Regex patterns for filenames of test artifacts to upload to GCS.
+  repeated string upload_file_patterns = 20;
+  // Whether to enable dynamic downloading of MCTS.
+  bool use_dynamic_download_mcts = 21;
+  // Build attributes referenced by Tradefed result reporters.
+  map<string, string> build_attributes = 22;
+}
