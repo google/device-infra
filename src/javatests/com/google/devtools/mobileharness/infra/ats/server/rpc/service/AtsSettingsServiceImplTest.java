@@ -23,9 +23,13 @@ import static org.junit.Assert.assertThrows;
 import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.infra.ats.server.controller.settings.DefaultFileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.AtsSettingsServiceGrpc;
+import com.google.devtools.mobileharness.infra.ats.server.proto.CreateDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.CreateTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteDeviceActionRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteDeviceActionResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteTestResponse;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeviceAction;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerCriterion;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerCriterion.LastAccessTimeCriterion;
@@ -38,8 +42,11 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerOpera
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolicy;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolicy.Target;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
+import com.google.devtools.mobileharness.infra.ats.server.proto.GetDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetFileCleanerSettingsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.ListDeviceActionsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.ListDeviceActionsResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ResetFileCleanerSettingsRequest;
@@ -48,6 +55,9 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceDef;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceParameters;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceType;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestRunParameters;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TradefedConfigObject;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TradefedOptionValues;
+import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateFileCleanerSettingsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.VisibilityType;
@@ -649,6 +659,233 @@ public final class AtsSettingsServiceImplTest {
               StatusRuntimeException.class, () -> settingsStub.deleteTest(badDeleteRequest));
       assertThat(badDelete.getStatus().getCode()).isEqualTo(Code.INVALID_ARGUMENT);
     }
+  }
+
+  @Test
+  public void deviceActions_crudConfigSetPreservationAndPasswordRoundTrip() {
+    DeviceAction flash =
+        DeviceAction.newBuilder()
+            .setId("flash-device")
+            .setName("Flash Device")
+            .setDescription("Flashes device image")
+            .setDeviceSpec("model:pixel8")
+            .addTradefedTargetPreparers(
+                TradefedConfigObject.newBuilder()
+                    .setClassName("com.android.tradefed.targetprep.DeviceFlashPreparer")
+                    .putOptionValues(
+                        "flash-arg", TradefedOptionValues.newBuilder().addValues("--wipe").build()))
+            .putTradefedOptions(
+                "skip-system-status-check",
+                TradefedOptionValues.newBuilder().addValues("SystemStatusChecker").build())
+            .addTestResourceDefs(
+                TestResourceDef.newBuilder()
+                    .setName("device-img.zip")
+                    .setTestResourceType(TestResourceType.DEVICE_IMAGE)
+                    .setDecompress(true)
+                    .setDecompressDir("images/device")
+                    .setPassword("flash-secret"))
+            .build();
+
+    DeviceAction created =
+        settingsStub.createDeviceAction(
+            CreateDeviceActionRequest.newBuilder().setDeviceAction(flash).build());
+    assertThat(created).isEqualTo(flash);
+    assertThat(created.getTestResourceDefs(0).getPassword()).isEqualTo("flash-secret");
+
+    // Creating with an empty ID auto-generates a UUID.
+    DeviceAction generated =
+        settingsStub.createDeviceAction(
+            CreateDeviceActionRequest.newBuilder()
+                .setDeviceAction(DeviceAction.newBuilder().setName("Reboot Device"))
+                .build());
+    assertThat(generated.getId()).isNotEmpty();
+
+    // Duplicate ID is rejected with ALREADY_EXISTS.
+    CreateDeviceActionRequest duplicateRequest =
+        CreateDeviceActionRequest.newBuilder().setDeviceAction(flash).build();
+    StatusRuntimeException duplicate =
+        assertThrows(
+            StatusRuntimeException.class, () -> settingsStub.createDeviceAction(duplicateRequest));
+    assertThat(duplicate.getStatus().getCode()).isEqualTo(Code.ALREADY_EXISTS);
+
+    // List and Get return passwords verbatim.
+    ListDeviceActionsResponse listed =
+        settingsStub.listDeviceActions(ListDeviceActionsRequest.getDefaultInstance());
+    assertThat(listed.getDeviceActionsList()).containsExactly(created, generated);
+    assertThat(
+            settingsStub.getDeviceAction(
+                GetDeviceActionRequest.newBuilder().setDeviceActionId("flash-device").build()))
+        .isEqualTo(created);
+
+    // Seed config_set ownership and verify update preserves config_set and round-trips password.
+    store.putDeviceAction(
+        store.getDeviceAction("flash-device").orElseThrow(), "gs://bucket/suite.yaml");
+    DeviceAction updated =
+        settingsStub.updateDeviceAction(
+            UpdateDeviceActionRequest.newBuilder()
+                .setDeviceActionId("flash-device")
+                .setDeviceAction(created.toBuilder().setName("Flash Device v2"))
+                .build());
+    assertThat(updated.getName()).isEqualTo("Flash Device v2");
+    assertThat(updated.getTestResourceDefs(0).getPassword()).isEqualTo("flash-secret");
+    assertThat(store.getEntityConfigSet(AtsSettingsStore.KIND_DEVICE_ACTION, "flash-device"))
+        .hasValue("gs://bucket/suite.yaml");
+
+    // Supplying a new password replaces it, and clearing it removes the stored password.
+    DeviceAction rotated =
+        settingsStub.updateDeviceAction(
+            UpdateDeviceActionRequest.newBuilder()
+                .setDeviceActionId("flash-device")
+                .setDeviceAction(
+                    updated.toBuilder()
+                        .clearTestResourceDefs()
+                        .addTestResourceDefs(
+                            updated.getTestResourceDefs(0).toBuilder().setPassword("new-secret")))
+                .build());
+    assertThat(rotated.getTestResourceDefs(0).getPassword()).isEqualTo("new-secret");
+
+    DeviceAction cleared =
+        settingsStub.updateDeviceAction(
+            UpdateDeviceActionRequest.newBuilder()
+                .setDeviceActionId("flash-device")
+                .setDeviceAction(
+                    rotated.toBuilder()
+                        .clearTestResourceDefs()
+                        .addTestResourceDefs(
+                            rotated.getTestResourceDefs(0).toBuilder().clearPassword()))
+                .build());
+    assertThat(cleared.getTestResourceDefs(0).getPassword()).isEmpty();
+    assertThat(
+            store
+                .getDeviceAction("flash-device")
+                .orElseThrow()
+                .getTestResourceDefs(0)
+                .getPassword())
+        .isEmpty();
+
+    // Delete removes the entity and subsequent Delete/Get return NOT_FOUND.
+    DeleteDeviceActionRequest deleteRequest =
+        DeleteDeviceActionRequest.newBuilder().setDeviceActionId("flash-device").build();
+    assertThat(settingsStub.deleteDeviceAction(deleteRequest))
+        .isEqualTo(DeleteDeviceActionResponse.getDefaultInstance());
+    StatusRuntimeException deletedAgain =
+        assertThrows(
+            StatusRuntimeException.class, () -> settingsStub.deleteDeviceAction(deleteRequest));
+    assertThat(deletedAgain.getStatus().getCode()).isEqualTo(Code.NOT_FOUND);
+    GetDeviceActionRequest getFlashRequest =
+        GetDeviceActionRequest.newBuilder().setDeviceActionId("flash-device").build();
+    StatusRuntimeException missingGet =
+        assertThrows(
+            StatusRuntimeException.class, () -> settingsStub.getDeviceAction(getFlashRequest));
+    assertThat(missingGet.getStatus().getCode()).isEqualTo(Code.NOT_FOUND);
+  }
+
+  @Test
+  public void deviceActions_validationErrors() {
+    StatusRuntimeException missingCreateBody =
+        assertThrows(
+            StatusRuntimeException.class,
+            () -> settingsStub.createDeviceAction(CreateDeviceActionRequest.getDefaultInstance()));
+    assertThat(missingCreateBody.getStatus().getCode()).isEqualTo(Code.INVALID_ARGUMENT);
+
+    UpdateDeviceActionRequest missingUpdateRequest =
+        UpdateDeviceActionRequest.newBuilder().setDeviceActionId("da-1").build();
+    StatusRuntimeException missingUpdateBody =
+        assertThrows(
+            StatusRuntimeException.class,
+            () -> settingsStub.updateDeviceAction(missingUpdateRequest));
+    assertThat(missingUpdateBody.getStatus().getCode()).isEqualTo(Code.INVALID_ARGUMENT);
+
+    assertCreateDeviceActionInvalidArgument(DeviceAction.newBuilder().setName(" ").build());
+    assertCreateDeviceActionInvalidArgument(DeviceAction.newBuilder().setName(" Flash ").build());
+    assertCreateDeviceActionInvalidArgument(validDeviceAction(" bad-id "));
+    assertCreateDeviceActionInvalidArgument(validDeviceAction("bad\0id"));
+    assertCreateDeviceActionInvalidArgument(validDeviceAction("ns::bad"));
+    assertCreateDeviceActionInvalidArgument(
+        validDeviceAction("a".repeat(AtsSettingsStore.MAX_ENTITY_ID_LENGTH + 1)));
+    assertCreateDeviceActionInvalidArgument(
+        validDeviceAction("blank-prep").toBuilder()
+            .addTradefedTargetPreparers(TradefedConfigObject.newBuilder().setClassName(" "))
+            .build());
+    assertCreateDeviceActionInvalidArgument(
+        validDeviceAction("blank-prep-opt").toBuilder()
+            .addTradefedTargetPreparers(
+                TradefedConfigObject.newBuilder()
+                    .setClassName("com.example.Preparer")
+                    .putOptionValues(" ", TradefedOptionValues.getDefaultInstance()))
+            .build());
+    assertCreateDeviceActionInvalidArgument(
+        validDeviceAction("blank-tf-opt").toBuilder()
+            .putTradefedOptions(" ", TradefedOptionValues.getDefaultInstance())
+            .build());
+    assertCreateDeviceActionInvalidArgument(
+        validDeviceAction("dup-res").toBuilder()
+            .addTestResourceDefs(TestResourceDef.newBuilder().setName("img.zip"))
+            .addTestResourceDefs(TestResourceDef.newBuilder().setName("img.zip"))
+            .build());
+    assertCreateDeviceActionInvalidArgument(
+        validDeviceAction("bad-decompress").toBuilder()
+            .addTestResourceDefs(
+                TestResourceDef.newBuilder().setName("img.zip").setDecompressDir("../escape"))
+            .build());
+    assertCreateDeviceActionInvalidArgument(
+        validDeviceAction("blank-spec").toBuilder().setDeviceSpec("   ").build());
+    assertCreateDeviceActionInvalidArgument(
+        validDeviceAction("bad-spec").toBuilder().setDeviceSpec("[unclosed").build());
+    assertCreateDeviceActionInvalidArgument(
+        validDeviceAction("long-spec").toBuilder().setDeviceSpec("a".repeat(1025)).build());
+
+    UpdateDeviceActionRequest mismatchedUpdate =
+        UpdateDeviceActionRequest.newBuilder()
+            .setDeviceActionId("da-1")
+            .setDeviceAction(validDeviceAction("other-id"))
+            .build();
+    StatusRuntimeException mismatchedEx =
+        assertThrows(
+            StatusRuntimeException.class, () -> settingsStub.updateDeviceAction(mismatchedUpdate));
+    assertThat(mismatchedEx.getStatus().getCode()).isEqualTo(Code.INVALID_ARGUMENT);
+
+    UpdateDeviceActionRequest missingUpdate =
+        UpdateDeviceActionRequest.newBuilder()
+            .setDeviceActionId("missing")
+            .setDeviceAction(validDeviceAction("missing"))
+            .build();
+    StatusRuntimeException missingEx =
+        assertThrows(
+            StatusRuntimeException.class, () -> settingsStub.updateDeviceAction(missingUpdate));
+    assertThat(missingEx.getStatus().getCode()).isEqualTo(Code.NOT_FOUND);
+
+    for (String badPathId : ImmutableList.of("", "  ", " da-1 ")) {
+      GetDeviceActionRequest badGet =
+          GetDeviceActionRequest.newBuilder().setDeviceActionId(badPathId).build();
+      assertThat(
+              assertThrows(StatusRuntimeException.class, () -> settingsStub.getDeviceAction(badGet))
+                  .getStatus()
+                  .getCode())
+          .isEqualTo(Code.INVALID_ARGUMENT);
+
+      DeleteDeviceActionRequest badDelete =
+          DeleteDeviceActionRequest.newBuilder().setDeviceActionId(badPathId).build();
+      assertThat(
+              assertThrows(
+                      StatusRuntimeException.class,
+                      () -> settingsStub.deleteDeviceAction(badDelete))
+                  .getStatus()
+                  .getCode())
+          .isEqualTo(Code.INVALID_ARGUMENT);
+    }
+  }
+
+  private void assertCreateDeviceActionInvalidArgument(DeviceAction invalid) {
+    CreateDeviceActionRequest request =
+        CreateDeviceActionRequest.newBuilder().setDeviceAction(invalid).build();
+    StatusRuntimeException ex =
+        assertThrows(StatusRuntimeException.class, () -> settingsStub.createDeviceAction(request));
+    assertThat(ex.getStatus().getCode()).isEqualTo(Code.INVALID_ARGUMENT);
+  }
+
+  private static DeviceAction validDeviceAction(String id) {
+    return DeviceAction.newBuilder().setId(id).setName("Flash").build();
   }
 
   private void assertCreateTestInvalidArgument(TestDefinition invalid) {

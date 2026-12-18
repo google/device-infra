@@ -22,17 +22,24 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import com.google.devtools.mobileharness.infra.ats.server.controller.settings.DefaultFileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.AtsSettingsServiceGrpc;
 import com.google.devtools.mobileharness.infra.ats.server.proto.AtsSettingsServiceGrpc.AtsSettingsServiceImplBase;
+import com.google.devtools.mobileharness.infra.ats.server.proto.CreateDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.CreateTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteDeviceActionRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteDeviceActionResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteTestResponse;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeviceAction;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerCriterion;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerOperation;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolicy;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolicy.Target;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
+import com.google.devtools.mobileharness.infra.ats.server.proto.GetDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetFileCleanerSettingsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.ListDeviceActionsRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.ListDeviceActionsResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ResetFileCleanerSettingsRequest;
@@ -40,6 +47,8 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceDef;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceType;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestRunParameters;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TradefedConfigObject;
+import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateFileCleanerSettingsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.VisibilityType;
@@ -51,6 +60,7 @@ import io.grpc.stub.StreamObserver;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -206,6 +216,105 @@ public final class AtsSettingsServiceImpl extends AtsSettingsServiceImplBase {
                 throw AtsServiceException.notFound("Test not found: " + id);
               }
               return DeleteTestResponse.getDefaultInstance();
+            }));
+  }
+
+  // ---- Device actions ----
+
+  @Override
+  public void listDeviceActions(
+      ListDeviceActionsRequest request,
+      StreamObserver<ListDeviceActionsResponse> responseObserver) {
+    AtsGrpcInvoker.invoke(
+        AtsSettingsServiceGrpc.getListDeviceActionsMethod(),
+        responseObserver,
+        () ->
+            ListDeviceActionsResponse.newBuilder()
+                .addAllDeviceActions(store.listDeviceActions())
+                .build());
+  }
+
+  @Override
+  public void getDeviceAction(
+      GetDeviceActionRequest request, StreamObserver<DeviceAction> responseObserver) {
+    AtsGrpcInvoker.invoke(
+        AtsSettingsServiceGrpc.getGetDeviceActionMethod(),
+        responseObserver,
+        () -> {
+          String id = requireTrimmedNonBlank(request.getDeviceActionId(), "device_action_id");
+          return store
+              .getDeviceAction(id)
+              .orElseThrow(() -> AtsServiceException.notFound("DeviceAction not found: " + id));
+        });
+  }
+
+  @Override
+  public void createDeviceAction(
+      CreateDeviceActionRequest request, StreamObserver<DeviceAction> responseObserver) {
+    AtsGrpcInvoker.invoke(
+        AtsSettingsServiceGrpc.getCreateDeviceActionMethod(),
+        responseObserver,
+        () ->
+            executeMutation(() -> {
+              if (!request.hasDeviceAction()) {
+                throw AtsServiceException.invalidArgument("device_action is required");
+              }
+              DeviceAction input = request.getDeviceAction();
+              validateDeviceAction(input);
+              String id = resolveNewEntityId(input.getId(), "device_action.id");
+              if (store.getDeviceAction(id).isPresent()) {
+                throw AtsServiceException.alreadyExists("DeviceAction already exists: " + id);
+              }
+              DeviceAction toStore = input.toBuilder().setId(id).build();
+              store.putDeviceAction(toStore, /* configSetUrl= */ null);
+              return toStore;
+            }));
+  }
+
+  @Override
+  public void updateDeviceAction(
+      UpdateDeviceActionRequest request, StreamObserver<DeviceAction> responseObserver) {
+    AtsGrpcInvoker.invoke(
+        AtsSettingsServiceGrpc.getUpdateDeviceActionMethod(),
+        responseObserver,
+        () ->
+            executeMutation(() -> {
+              String id = requireTrimmedNonBlank(request.getDeviceActionId(), "device_action_id");
+              if (!request.hasDeviceAction()) {
+                throw AtsServiceException.invalidArgument("device_action is required");
+              }
+              DeviceAction input = request.getDeviceAction();
+              if (!input.getId().isEmpty() && !input.getId().equals(id)) {
+                throw AtsServiceException.invalidArgument(
+                    "device_action.id must match device_action_id when provided");
+              }
+              validateDeviceAction(input);
+              if (store.getDeviceAction(id).isEmpty()) {
+                throw AtsServiceException.notFound("DeviceAction not found: " + id);
+              }
+              DeviceAction toStore = input.toBuilder().setId(id).build();
+              // Preserve config set ownership when updating an imported device action.
+              String configSetUrl =
+                  store.getEntityConfigSet(AtsSettingsStore.KIND_DEVICE_ACTION, id).orElse(null);
+              store.putDeviceAction(toStore, configSetUrl);
+              return toStore;
+            }));
+  }
+
+  @Override
+  public void deleteDeviceAction(
+      DeleteDeviceActionRequest request,
+      StreamObserver<DeleteDeviceActionResponse> responseObserver) {
+    AtsGrpcInvoker.invoke(
+        AtsSettingsServiceGrpc.getDeleteDeviceActionMethod(),
+        responseObserver,
+        () ->
+            executeMutation(() -> {
+              String id = requireTrimmedNonBlank(request.getDeviceActionId(), "device_action_id");
+              if (!store.deleteDeviceAction(id)) {
+                throw AtsServiceException.notFound("DeviceAction not found: " + id);
+              }
+              return DeleteDeviceActionResponse.getDefaultInstance();
             }));
   }
 
@@ -396,8 +505,47 @@ public final class AtsSettingsServiceImpl extends AtsSettingsServiceImplBase {
             params.getQueueTimeout(), "test.default_test_run_parameters.queue_timeout");
       }
     }
+    validateTestResourceDefs(test.getTestResourceDefsList());
+  }
+
+  /** Validates a {@link DeviceAction} before persisting it. */
+  private static void validateDeviceAction(DeviceAction action) {
+    requireTrimmedNonBlank(action.getName(), "device_action.name");
+    for (TradefedConfigObject preparer : action.getTradefedTargetPreparersList()) {
+      requireTrimmedNonBlank(preparer.getClassName(), "tradefed_target_preparer.class_name");
+      preparer
+          .getOptionValuesMap()
+          .keySet()
+          .forEach(
+              key -> requireTrimmedNonBlank(key, "tradefed_target_preparer.option_values key"));
+    }
+    action
+        .getTradefedOptionsMap()
+        .keySet()
+        .forEach(key -> requireTrimmedNonBlank(key, "device_action.tradefed_options key"));
+    validateTestResourceDefs(action.getTestResourceDefsList());
+    String deviceSpec = action.getDeviceSpec();
+    if (!deviceSpec.isEmpty()) {
+      if (deviceSpec.isBlank()) {
+        throw AtsServiceException.invalidArgument("device_action.device_spec must not be blank");
+      }
+      if (deviceSpec.length() > MAX_REGEX_PATTERN_LENGTH) {
+        throw AtsServiceException.invalidArgument(
+            "device_action.device_spec exceeds max length " + MAX_REGEX_PATTERN_LENGTH);
+      }
+      try {
+        Pattern unusedCompiled = Pattern.compile(deviceSpec);
+      } catch (PatternSyntaxException e) {
+        throw AtsServiceException.invalidArgument(
+            "device_action.device_spec is not a valid regex: " + e.getMessage());
+      }
+    }
+  }
+
+  /** Validates uniqueness, enum values, and safe relative decompress paths for resource defs. */
+  private static void validateTestResourceDefs(List<TestResourceDef> resourceDefs) {
     Set<String> resourceNames = new HashSet<>();
-    for (TestResourceDef def : test.getTestResourceDefsList()) {
+    for (TestResourceDef def : resourceDefs) {
       String resourceName = requireTrimmedNonBlank(def.getName(), "test_resource_def.name");
       if (!resourceNames.add(resourceName)) {
         throw AtsServiceException.invalidArgument(

@@ -26,9 +26,13 @@ import com.google.common.collect.ImmutableMap;
 import com.google.devtools.mobileharness.infra.ats.server.AtsServerModule.Config;
 import com.google.devtools.mobileharness.infra.ats.server.controller.settings.DefaultFileCleanerSettings;
 import com.google.devtools.mobileharness.infra.ats.server.proto.AtsSettingsServiceGrpc;
+import com.google.devtools.mobileharness.infra.ats.server.proto.CreateDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.CreateTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteDeviceActionRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteDeviceActionResponse;
 import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.DeleteTestResponse;
+import com.google.devtools.mobileharness.infra.ats.server.proto.DeviceAction;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerCriterion;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerCriterion.LastModifiedTimeCriterion;
@@ -37,14 +41,19 @@ import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerOpera
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolicy;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerPolicy.Target;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
+import com.google.devtools.mobileharness.infra.ats.server.proto.GetDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetFileCleanerSettingsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.GetTestRequest;
+import com.google.devtools.mobileharness.infra.ats.server.proto.ListDeviceActionsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ListTestsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ResetFileCleanerSettingsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceDef;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestResourceType;
 import com.google.devtools.mobileharness.infra.ats.server.proto.TestRunParameters;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TradefedConfigObject;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TradefedOptionValues;
+import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateDeviceActionRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateFileCleanerSettingsRequest;
 import com.google.devtools.mobileharness.infra.ats.server.proto.UpdateTestRequest;
 import com.google.devtools.mobileharness.infra.ats.server.storage.Annotations.AtsDatabaseConnections;
@@ -314,6 +323,57 @@ public final class AtsServerIntegrationTest {
         .isEqualTo(DeleteTestResponse.getDefaultInstance());
     StatusRuntimeException notFound =
         assertThrows(StatusRuntimeException.class, () -> settingsStub.getTest(getCtsRequest));
+    assertThat(notFound.getStatus().getCode()).isEqualTo(Code.NOT_FOUND);
+  }
+
+  @Test
+  public void atsServer_servesDeviceActionCrudOverGrpc() {
+    DeviceAction created =
+        settingsStub.createDeviceAction(
+            CreateDeviceActionRequest.newBuilder()
+                .setDeviceAction(
+                    DeviceAction.newBuilder()
+                        .setId("flash")
+                        .setName("Flash Device")
+                        .addTradefedTargetPreparers(
+                            TradefedConfigObject.newBuilder()
+                                .setClassName("com.android.tradefed.targetprep.DeviceFlashPreparer")
+                                .putOptionValues(
+                                    "wipe",
+                                    TradefedOptionValues.newBuilder().addValues("true").build()))
+                        .addTestResourceDefs(
+                            TestResourceDef.newBuilder()
+                                .setName("device-img.zip")
+                                .setTestResourceType(TestResourceType.DEVICE_IMAGE)
+                                .setPassword("flash-secret")))
+                .build());
+    assertThat(created.getId()).isEqualTo("flash");
+    assertThat(created.getTestResourceDefs(0).getPassword()).isEqualTo("flash-secret");
+
+    GetDeviceActionRequest getRequest =
+        GetDeviceActionRequest.newBuilder().setDeviceActionId("flash").build();
+    assertThat(settingsStub.getDeviceAction(getRequest)).isEqualTo(created);
+    assertThat(
+            settingsStub
+                .listDeviceActions(ListDeviceActionsRequest.getDefaultInstance())
+                .getDeviceActionsList())
+        .containsExactly(created);
+
+    DeviceAction updated =
+        settingsStub.updateDeviceAction(
+            UpdateDeviceActionRequest.newBuilder()
+                .setDeviceActionId("flash")
+                .setDeviceAction(created.toBuilder().setName("Flash Device v2"))
+                .build());
+    assertThat(updated.getName()).isEqualTo("Flash Device v2");
+    assertThat(updated.getTestResourceDefs(0).getPassword()).isEqualTo("flash-secret");
+
+    assertThat(
+            settingsStub.deleteDeviceAction(
+                DeleteDeviceActionRequest.newBuilder().setDeviceActionId("flash").build()))
+        .isEqualTo(DeleteDeviceActionResponse.getDefaultInstance());
+    StatusRuntimeException notFound =
+        assertThrows(StatusRuntimeException.class, () -> settingsStub.getDeviceAction(getRequest));
     assertThat(notFound.getStatus().getCode()).isEqualTo(Code.NOT_FOUND);
   }
 }
