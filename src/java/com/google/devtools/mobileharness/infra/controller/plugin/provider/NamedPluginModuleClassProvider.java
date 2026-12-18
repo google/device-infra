@@ -21,7 +21,7 @@ import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.inject.Module;
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 /** Provides plugin {@link Module} classes from a list of canonical class names provided. */
@@ -41,7 +41,7 @@ public class NamedPluginModuleClassProvider implements PluginModuleClassProvider
 
   @Override
   public Set<Class<? extends Module>> getPluginModuleClasses() throws MobileHarnessException {
-    Set<Class<? extends Module>> pluginClasses = new HashSet<>();
+    Set<Class<? extends Module>> pluginClasses = new LinkedHashSet<>();
 
     for (String className : classNames) {
       try {

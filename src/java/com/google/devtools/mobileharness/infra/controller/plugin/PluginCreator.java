@@ -564,7 +564,7 @@ public class PluginCreator implements AutoCloseable {
   private Set<Class<? extends Module>> getPluginModuleClasses(List<URL> jarUrls)
       throws MobileHarnessException {
     synchronized (lock) {
-      Set<Class<? extends Module>> moduleClasses = new HashSet<>();
+      Set<Class<? extends Module>> moduleClasses = new LinkedHashSet<>();
       if (moduleClassNames == null) {
         logInfo(
             "No plugin module class name given, scanning the jars to search plugin module classes"
@@ -625,7 +625,7 @@ public class PluginCreator implements AutoCloseable {
    */
   private Set<Class<?>> getPluginClasses(List<URL> jarUrls) throws MobileHarnessException {
     synchronized (lock) {
-      Set<Class<?>> classes = new HashSet<>();
+      Set<Class<?>> classes = new LinkedHashSet<>();
       if (classNames == null) {
         logInfo("No plugin class name given, searching plugin class by plugin annotation");
         scanJars(jarUrls);
