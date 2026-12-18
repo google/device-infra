@@ -16,11 +16,29 @@
 
 package com.google.devtools.mobileharness.infra.ats.server.storage;
 
+import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import java.util.Optional;
+import javax.annotation.Nullable;
 
 /** Persistence abstraction for ATS backend settings entities. */
 public interface AtsSettingsStore {
+
+  String KIND_FILE_CLEANER_SETTINGS = "FILE_CLEANER_SETTINGS";
+  String KIND_TEST = "TEST";
+
+  /** Maximum character length of an entity ID matching {@code ats_config_entity.id}. */
+  int MAX_ENTITY_ID_LENGTH = 640;
+
+  /**
+   * Maximum character length of an owning config set URL matching {@code
+   * ats_config_entity.config_set}.
+   */
+  int MAX_CONFIG_SET_URL_LENGTH = 512;
+
+  /** Returns the owning config set URL for {@code (kind, id)}, if any. */
+  Optional<String> getEntityConfigSet(String kind, String id);
 
   /** Returns persisted {@link FileCleanerSettings}, or empty if none have been stored. */
   Optional<FileCleanerSettings> getFileCleanerSettings();
@@ -30,4 +48,16 @@ public interface AtsSettingsStore {
 
   /** Deletes the persisted singleton {@link FileCleanerSettings} document if present. */
   void deleteFileCleanerSettings();
+
+  /** Lists all persisted {@link TestDefinition} entities ordered by ID. */
+  ImmutableList<TestDefinition> listTests();
+
+  /** Returns the persisted {@link TestDefinition} with {@code id}, or empty if absent. */
+  Optional<TestDefinition> getTest(String id);
+
+  /** Stores or replaces {@code test} with optional owning {@code configSetUrl}. */
+  void putTest(TestDefinition test, @Nullable String configSetUrl);
+
+  /** Deletes the {@link TestDefinition} with {@code id}, returning {@code true} if it existed. */
+  boolean deleteTest(String id);
 }

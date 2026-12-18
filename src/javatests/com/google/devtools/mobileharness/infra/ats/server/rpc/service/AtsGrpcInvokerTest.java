@@ -74,6 +74,32 @@ public final class AtsGrpcInvokerTest {
     assertThat(invalidStatus.getStatus().getCode()).isEqualTo(Code.INVALID_ARGUMENT);
     assertThat(invalidStatus.getStatus().getDescription()).isEqualTo("bad field");
 
+    StreamObserver<String> notFoundObserver = mock(StreamObserver.class);
+    AtsGrpcInvoker.invoke(
+        testMethod("NotFound"),
+        notFoundObserver,
+        () -> {
+          throw AtsServiceException.notFound("missing test");
+        });
+    ArgumentCaptor<Throwable> notFoundCaptor = ArgumentCaptor.forClass(Throwable.class);
+    verify(notFoundObserver).onError(notFoundCaptor.capture());
+    StatusRuntimeException notFoundStatus = (StatusRuntimeException) notFoundCaptor.getValue();
+    assertThat(notFoundStatus.getStatus().getCode()).isEqualTo(Code.NOT_FOUND);
+    assertThat(notFoundStatus.getStatus().getDescription()).isEqualTo("missing test");
+
+    StreamObserver<String> existsObserver = mock(StreamObserver.class);
+    AtsGrpcInvoker.invoke(
+        testMethod("AlreadyExists"),
+        existsObserver,
+        () -> {
+          throw AtsServiceException.alreadyExists("duplicate test");
+        });
+    ArgumentCaptor<Throwable> existsCaptor = ArgumentCaptor.forClass(Throwable.class);
+    verify(existsObserver).onError(existsCaptor.capture());
+    StatusRuntimeException existsStatus = (StatusRuntimeException) existsCaptor.getValue();
+    assertThat(existsStatus.getStatus().getCode()).isEqualTo(Code.ALREADY_EXISTS);
+    assertThat(existsStatus.getStatus().getDescription()).isEqualTo("duplicate test");
+
     StreamObserver<String> internalObserver = mock(StreamObserver.class);
     AtsGrpcInvoker.invoke(
         testMethod("Internal"),

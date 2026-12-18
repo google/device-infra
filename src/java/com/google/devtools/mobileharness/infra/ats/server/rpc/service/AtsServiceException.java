@@ -71,10 +71,22 @@ public final class AtsServiceException extends RuntimeException {
         .asRuntimeException();
   }
 
+  /** Creates an {@code INVALID_ARGUMENT} exception. */
   public static AtsServiceException invalidArgument(String message) {
     return new AtsServiceException(Code.INVALID_ARGUMENT, message);
   }
 
+  /** Creates a {@code NOT_FOUND} exception. */
+  public static AtsServiceException notFound(String message) {
+    return new AtsServiceException(Code.NOT_FOUND, message);
+  }
+
+  /** Creates an {@code ALREADY_EXISTS} exception. */
+  public static AtsServiceException alreadyExists(String message) {
+    return new AtsServiceException(Code.ALREADY_EXISTS, message);
+  }
+
+  /** Creates an {@code INTERNAL} exception with the underlying cause. */
   public static AtsServiceException internal(String message, Throwable cause) {
     return new AtsServiceException(Code.INTERNAL, message, cause);
   }

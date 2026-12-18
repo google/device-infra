@@ -30,11 +30,13 @@ import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerConfig;
 import com.google.devtools.mobileharness.infra.ats.server.proto.FileCleanerSettings;
+import com.google.devtools.mobileharness.infra.ats.server.proto.TestDefinition;
 import com.google.devtools.mobileharness.shared.util.database.DatabaseConnections;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -65,6 +67,12 @@ public final class AtsSettingsStoreTest {
                   .addDirectories("/data/tmp")
                   .addPolicyNames("DeleteOld"))
           .build();
+
+  private static final TestDefinition TEST_ALPHA =
+      TestDefinition.newBuilder().setId("alpha").setName("Alpha").setCommand("cts-alpha").build();
+
+  private static final TestDefinition TEST_BETA =
+      TestDefinition.newBuilder().setId("beta").setName("Beta").setCommand("cts-beta").build();
 
   @Test
   public void databaseSchema_executesAllDdlStatements() throws Exception {
@@ -149,6 +157,30 @@ public final class AtsSettingsStoreTest {
   }
 
   @Test
+  public void inMemoryStore_testDefinitionCrudAndConfigSet() {
+    InMemoryAtsSettingsStore store = new InMemoryAtsSettingsStore();
+    assertThat(store.listTests()).isEmpty();
+    assertThat(store.getTest("alpha")).isEmpty();
+    assertThat(store.getEntityConfigSet(AtsSettingsStore.KIND_TEST, "alpha")).isEmpty();
+    assertThat(store.deleteTest("alpha")).isFalse();
+
+    store.putTest(TEST_BETA, /* configSetUrl= */ null);
+    store.putTest(TEST_ALPHA, "gs://bucket/suite.yaml");
+    store.putFileCleanerSettings(SAMPLE_SETTINGS);
+
+    assertThat(store.listTests()).containsExactly(TEST_ALPHA, TEST_BETA).inOrder();
+    assertThat(store.getTest("alpha")).hasValue(TEST_ALPHA);
+    assertThat(store.getEntityConfigSet(AtsSettingsStore.KIND_TEST, "alpha"))
+        .hasValue("gs://bucket/suite.yaml");
+    assertThat(store.getEntityConfigSet(AtsSettingsStore.KIND_TEST, "beta")).isEmpty();
+
+    assertThat(store.deleteTest("alpha")).isTrue();
+    assertThat(store.deleteTest("alpha")).isFalse();
+    assertThat(store.listTests()).containsExactly(TEST_BETA);
+    assertThat(store.getFileCleanerSettings()).hasValue(SAMPLE_SETTINGS);
+  }
+
+  @Test
   public void jdbcStore_rejectsNullFileCleanerSettingsWithoutOpeningConnection() {
     DatabaseConnections db = mock(DatabaseConnections.class);
     JdbcAtsSettingsStore store = new JdbcAtsSettingsStore(db);
@@ -167,7 +199,8 @@ public final class AtsSettingsStoreTest {
     ResultSet rs = mock(ResultSet.class);
     when(db.getConnection()).thenReturn(conn);
     when(conn.prepareStatement(contains("INSERT INTO ats_config_entity"))).thenReturn(upsertPs);
-    when(conn.prepareStatement(contains("SELECT payload FROM ats_config_entity")))
+    when(conn.prepareStatement(
+            contains("SELECT payload FROM ats_config_entity WHERE kind = ? AND id = ?")))
         .thenReturn(getPs);
     when(conn.prepareStatement(contains("DELETE FROM ats_config_entity"))).thenReturn(deletePs);
     when(getPs.executeQuery()).thenReturn(rs);
@@ -176,18 +209,103 @@ public final class AtsSettingsStoreTest {
 
     JdbcAtsSettingsStore store = new JdbcAtsSettingsStore(db);
     store.putFileCleanerSettings(SAMPLE_SETTINGS);
-    verify(upsertPs).setString(1, JdbcAtsSettingsStore.KIND_FILE_CLEANER_SETTINGS);
+    verify(upsertPs).setString(1, AtsSettingsStore.KIND_FILE_CLEANER_SETTINGS);
     verify(upsertPs).setString(2, JdbcAtsSettingsStore.SINGLETON_ID);
-    verify(upsertPs).setBytes(3, SAMPLE_SETTINGS.toByteArray());
+    verify(upsertPs).setNull(3, Types.VARCHAR);
     verify(upsertPs).setBytes(4, SAMPLE_SETTINGS.toByteArray());
+    verify(upsertPs).setNull(5, Types.VARCHAR);
+    verify(upsertPs).setBytes(6, SAMPLE_SETTINGS.toByteArray());
     verify(upsertPs).executeUpdate();
 
     assertThat(store.getFileCleanerSettings()).hasValue(SAMPLE_SETTINGS);
 
     store.deleteFileCleanerSettings();
-    verify(deletePs).setString(1, JdbcAtsSettingsStore.KIND_FILE_CLEANER_SETTINGS);
+    verify(deletePs).setString(1, AtsSettingsStore.KIND_FILE_CLEANER_SETTINGS);
     verify(deletePs).setString(2, JdbcAtsSettingsStore.SINGLETON_ID);
     verify(deletePs).executeUpdate();
     assertThat(store.getFileCleanerSettings()).isEmpty();
+  }
+
+  @Test
+  public void jdbcStore_testDefinitionCrudAndConfigSet() throws Exception {
+    DatabaseConnections db = mock(DatabaseConnections.class);
+    Connection conn = mock(Connection.class);
+    PreparedStatement upsertPs = mock(PreparedStatement.class);
+    PreparedStatement getPs = mock(PreparedStatement.class);
+    PreparedStatement listPs = mock(PreparedStatement.class);
+    PreparedStatement configSetPs = mock(PreparedStatement.class);
+    PreparedStatement deletePs = mock(PreparedStatement.class);
+    ResultSet getRs = mock(ResultSet.class);
+    ResultSet listRs = mock(ResultSet.class);
+    ResultSet configSetRs = mock(ResultSet.class);
+    when(db.getConnection()).thenReturn(conn);
+    when(conn.prepareStatement(contains("INSERT INTO ats_config_entity"))).thenReturn(upsertPs);
+    when(conn.prepareStatement(
+            contains("SELECT payload FROM ats_config_entity WHERE kind = ? AND id = ?")))
+        .thenReturn(getPs);
+    when(conn.prepareStatement(contains("ORDER BY id ASC"))).thenReturn(listPs);
+    when(conn.prepareStatement(contains("SELECT config_set FROM ats_config_entity")))
+        .thenReturn(configSetPs);
+    when(conn.prepareStatement(contains("DELETE FROM ats_config_entity"))).thenReturn(deletePs);
+    when(getPs.executeQuery()).thenReturn(getRs);
+    when(getRs.next()).thenReturn(true, false);
+    when(getRs.getBytes(1)).thenReturn(TEST_ALPHA.toByteArray());
+    when(listPs.executeQuery()).thenReturn(listRs);
+    when(listRs.next()).thenReturn(true, true, false);
+    when(listRs.getBytes(1)).thenReturn(TEST_ALPHA.toByteArray(), TEST_BETA.toByteArray());
+    when(configSetPs.executeQuery()).thenReturn(configSetRs);
+    when(configSetRs.next()).thenReturn(true, true, false);
+    when(configSetRs.getString(1)).thenReturn("gs://bucket/suite.yaml", (String) null);
+    when(deletePs.executeUpdate()).thenReturn(1, 0);
+
+    JdbcAtsSettingsStore store = new JdbcAtsSettingsStore(db);
+    store.putTest(TEST_ALPHA, "gs://bucket/suite.yaml");
+    verify(upsertPs).setString(1, AtsSettingsStore.KIND_TEST);
+    verify(upsertPs).setString(2, "alpha");
+    verify(upsertPs).setString(3, "gs://bucket/suite.yaml");
+    verify(upsertPs).setBytes(4, TEST_ALPHA.toByteArray());
+    verify(upsertPs).setString(5, "gs://bucket/suite.yaml");
+    verify(upsertPs).setBytes(6, TEST_ALPHA.toByteArray());
+    verify(upsertPs).executeUpdate();
+
+    assertThat(store.getTest("alpha")).hasValue(TEST_ALPHA);
+    assertThat(store.getTest("missing")).isEmpty();
+    assertThat(store.listTests()).containsExactly(TEST_ALPHA, TEST_BETA).inOrder();
+    verify(listPs).setString(1, AtsSettingsStore.KIND_TEST);
+
+    assertThat(store.getEntityConfigSet(AtsSettingsStore.KIND_TEST, "alpha"))
+        .hasValue("gs://bucket/suite.yaml");
+    assertThat(store.getEntityConfigSet(AtsSettingsStore.KIND_TEST, "beta")).isEmpty();
+    assertThat(store.getEntityConfigSet(AtsSettingsStore.KIND_TEST, "missing")).isEmpty();
+
+    assertThat(store.deleteTest("alpha")).isTrue();
+    assertThat(store.deleteTest("alpha")).isFalse();
+  }
+
+  @Test
+  public void stores_rejectInvalidEntityIdAndConfigSetUrl() {
+    InMemoryAtsSettingsStore inMemoryStore = new InMemoryAtsSettingsStore();
+    DatabaseConnections db = mock(DatabaseConnections.class);
+    JdbcAtsSettingsStore jdbcStore = new JdbcAtsSettingsStore(db);
+
+    TestDefinition emptyId = TEST_ALPHA.toBuilder().setId("").build();
+    TestDefinition untrimmedId = TEST_ALPHA.toBuilder().setId("alpha ").build();
+    TestDefinition overlongId =
+        TEST_ALPHA.toBuilder().setId("a".repeat(AtsSettingsStore.MAX_ENTITY_ID_LENGTH + 1)).build();
+    String untrimmedConfigSet = " gs://bucket/suite.yaml";
+    String overlongConfigSet = "a".repeat(AtsSettingsStore.MAX_CONFIG_SET_URL_LENGTH + 1);
+
+    for (AtsSettingsStore store : ImmutableList.of(inMemoryStore, jdbcStore)) {
+      assertThrows(NullPointerException.class, () -> store.putTest(null, null));
+      assertThrows(IllegalArgumentException.class, () -> store.putTest(emptyId, null));
+      assertThrows(IllegalArgumentException.class, () -> store.putTest(untrimmedId, null));
+      assertThrows(IllegalArgumentException.class, () -> store.putTest(overlongId, null));
+      assertThrows(
+          IllegalArgumentException.class, () -> store.putTest(TEST_ALPHA, untrimmedConfigSet));
+      assertThrows(
+          IllegalArgumentException.class, () -> store.putTest(TEST_ALPHA, overlongConfigSet));
+    }
+    assertThat(inMemoryStore.listTests()).isEmpty();
+    verifyNoInteractions(db);
   }
 }

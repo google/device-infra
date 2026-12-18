@@ -42,7 +42,11 @@ java_library(
     srcs = [
         "AtsSettingsStore.java",
     ],
-    deps = ["//src/devtools/mobileharness/infra/ats/server/proto:settings_java_proto"],
+    deps = [
+        "//src/devtools/mobileharness/infra/ats/server/proto:settings_java_proto",
+        "@maven//:com_google_code_findbugs_jsr305",
+        "@maven//:com_google_guava_guava",
+    ],
 )
 
 java_library(
@@ -53,8 +57,11 @@ java_library(
     deps = [
         ":ats_settings_store",
         "//src/devtools/mobileharness/infra/ats/server/proto:settings_java_proto",
+        "@maven//:com_google_code_findbugs_jsr305",
+        "@maven//:com_google_errorprone_error_prone_annotations",
         "@maven//:com_google_guava_guava",
         "@maven//:javax_inject_jsr330_api",
+        "@protobuf//:protobuf_java",
     ],
 )
 
@@ -72,6 +79,8 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/ats/server/rpc/service:ats_service_exception",
         "//src/java/com/google/devtools/mobileharness/shared/util/database:database_connections",
         "//src/java/com/google/devtools/mobileharness/shared/util/logging:google_logger",
+        "@maven//:com_google_code_findbugs_jsr305",
+        "@maven//:com_google_errorprone_error_prone_annotations",
         "@maven//:com_google_guava_guava",
         "@maven//:javax_inject_jsr330_api",
         "@protobuf//:protobuf_java",

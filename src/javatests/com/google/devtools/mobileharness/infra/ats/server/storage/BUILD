@@ -26,6 +26,7 @@ java_library(
     srcs = glob(["*Test.java"]),
     deps = [
         "//src/devtools/mobileharness/infra/ats/server/proto:settings_java_proto",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/server/storage:ats_settings_store",
         "//src/java/com/google/devtools/mobileharness/infra/ats/server/storage:in_memory_ats_settings_store",
         "//src/java/com/google/devtools/mobileharness/infra/ats/server/storage:jdbc_ats_settings_store",
         "//src/java/com/google/devtools/mobileharness/shared/util/database:database_connections",
