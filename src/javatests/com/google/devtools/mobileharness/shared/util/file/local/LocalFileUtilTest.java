@@ -35,12 +35,14 @@ import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -69,6 +71,79 @@ public final class LocalFileUtilTest {
   // Runs the real operations on real files, so that the tests below describe behavior that callers
   // see and hold for any implementation.
   private final LocalFileUtil fileUtil = new LocalFileUtil();
+
+  @Test
+  public void appendToFile_missingDestination_createsFile() throws Exception {
+    Path src = writeFile(tempDir().resolve("src.txt"), "hello");
+    Path dst = tempDir().resolve("dst.txt");
+
+    fileUtil.appendToFile(src, dst);
+
+    assertThat(Files.readString(dst)).isEqualTo("hello");
+    assertThat(hasOpenFdFor(src)).isFalse();
+    assertThat(hasOpenFdFor(dst)).isFalse();
+  }
+
+  @Test
+  public void appendToFile_existingDestination_appendsBytesAndClosesFiles() throws Exception {
+    byte[] expected = randomBytes(32 * 1024 + 140);
+    Path dst = tempDir().resolve("dst.bin");
+    Path src = tempDir().resolve("src.bin");
+    Files.write(dst, Arrays.copyOf(expected, 123));
+    Files.write(src, Arrays.copyOfRange(expected, 123, expected.length));
+
+    fileUtil.appendToFile(src, dst);
+
+    assertThat(Files.readAllBytes(dst)).isEqualTo(expected);
+    assertThat(hasOpenFdFor(src)).isFalse();
+    assertThat(hasOpenFdFor(dst)).isFalse();
+  }
+
+  @Test
+  public void appendToFile_sameFile_throwsWithoutModifyingFile() throws Exception {
+    Path file = writeFile(tempDir().resolve("same.txt"), "content");
+
+    MobileHarnessException thrown =
+        assertThrows(MobileHarnessException.class, () -> fileUtil.appendToFile(file, file));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_APPEND_ERROR);
+    assertThat(Files.readString(file)).isEqualTo("content");
+  }
+
+  @Test
+  public void appendToFile_symlinkToSameFile_throwsWithoutModifyingFile() throws Exception {
+    Path file = writeFile(tempDir().resolve("target.txt"), "content");
+    Path link = Files.createSymbolicLink(tempDir().resolve("link.txt"), file);
+
+    MobileHarnessException thrown =
+        assertThrows(MobileHarnessException.class, () -> fileUtil.appendToFile(file, link));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_APPEND_ERROR);
+    assertThat(Files.readString(file)).isEqualTo("content");
+  }
+
+  @Test
+  public void appendToFile_hardLinkToSameFile_throwsWithoutModifyingFile() throws Exception {
+    Path file = writeFile(tempDir().resolve("target.txt"), "content");
+    Path hardLink = Files.createLink(tempDir().resolve("hard_link.txt"), file);
+
+    MobileHarnessException thrown =
+        assertThrows(MobileHarnessException.class, () -> fileUtil.appendToFile(file, hardLink));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_APPEND_ERROR);
+    assertThat(Files.readString(file)).isEqualTo("content");
+  }
+
+  @Test
+  public void checkDir_namedPipe_throwsLocalDirIsFile() throws Exception {
+    Path fifo = tempDir().resolve("pipe");
+    new CommandExecutor().exec(Command.of("mkfifo", "--", fifo.toString()));
+
+    MobileHarnessException thrown =
+        assertThrows(MobileHarnessException.class, () -> fileUtil.checkDir(fifo.toString()));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_DIR_IS_FILE);
+  }
 
   @Test
   public void copyFileOrDir_dirToMissingDestination_copiesTree() throws Exception {
@@ -497,6 +572,61 @@ public final class LocalFileUtilTest {
   }
 
   @Test
+  public void listDirs_withDepthRecursively_excludesRegularFiles() throws Exception {
+    Path root = tempFolder.newFolder("root").toPath();
+    Path sub1 = Files.createDirectory(root.resolve("sub1"));
+    Path sub2 = Files.createDirectory(sub1.resolve("sub2"));
+    writeFile(root.resolve("top.txt"), "top");
+    writeFile(sub1.resolve("nested.txt"), "nested");
+
+    List<String> dirs =
+        fileUtil.listDirs(
+            root.toString(), /* depth= */ 2, /* recursively= */ true, /* fileFilter= */ null);
+
+    assertThat(dirs)
+        .containsExactly(sub1.toAbsolutePath().toString(), sub2.toAbsolutePath().toString());
+  }
+
+  @Test
+  public void listDirs_withDepthRecursivelyAndFilter_skipsFilterForRegularFiles() throws Exception {
+    Path root = tempFolder.newFolder("root").toPath();
+    Path sub = Files.createDirectory(root.resolve("sub"));
+    writeFile(root.resolve("top.txt"), "top");
+    List<File> visited = new ArrayList<>();
+
+    List<String> dirs =
+        fileUtil.listDirs(
+            root.toString(),
+            /* depth= */ 1,
+            /* recursively= */ true,
+            entry -> {
+              visited.add(entry);
+              return true;
+            });
+
+    assertThat(dirs).containsExactly(sub.toAbsolutePath().toString());
+    assertThat(visited).containsExactly(sub.toFile());
+  }
+
+  @Test
+  public void listFiles_recursivelyWithDirFilter_appliesFilterAtNestedDepths() throws Exception {
+    Path root = tempFolder.newFolder("root").toPath();
+    Path topFile = writeFile(root.resolve("top.txt"), "top");
+    Path keptNestedFile = writeFile(root.resolve("keep/keep_nested/a.txt"), "a");
+    writeFile(root.resolve("keep/skip_nested/b.txt"), "b");
+    writeFile(root.resolve("skip/keep_child/c.txt"), "c");
+
+    List<File> files =
+        fileUtil.listFiles(
+            root.toString(),
+            /* recursively= */ true,
+            /* fileFilter= */ null,
+            dir -> dir.getName().startsWith("keep"));
+
+    assertThat(files).containsExactly(topFile.toFile(), keptNestedFile.toFile());
+  }
+
+  @Test
   public void moveFileOrDir_destinationMissing_renamesFile() throws Exception {
     Path src = writeFile(tempDir().resolve("src.txt"), "content");
     Path dst = tempDir().resolve("dst.txt");
@@ -551,6 +681,18 @@ public final class LocalFileUtilTest {
 
     assertThat(Files.exists(srcDir)).isFalse();
     assertThat(Files.readString(dstDir.resolve("src/file.txt"))).isEqualTo("content");
+  }
+
+  @Test
+  public void readBinaryFile_existingFile_returnsAllBytes() throws Exception {
+    byte[] expected = randomBytes(32 * 1024 + 17);
+    Path file = tempDir().resolve("data.bin");
+    Files.write(file, expected);
+
+    byte[] actual = fileUtil.readBinaryFile(file.toString());
+
+    assertThat(actual).isEqualTo(expected);
+    assertThat(hasOpenFdFor(file)).isFalse();
   }
 
   @Test
@@ -827,6 +969,36 @@ public final class LocalFileUtilTest {
 
     assertThat(Files.readString(dstDir.resolve("-dash.txt"))).isEqualTo("dash");
     assertThat(Files.exists(dstDir.resolve("other.txt"))).isFalse();
+  }
+
+  @Test
+  public void writeToFile_inputStreamReturnsZeroMidStream_writesAllBytes() throws Exception {
+    Path file = tempDir().resolve("out.txt");
+    byte[][] chunks = {"hello ".getBytes(UTF_8), new byte[0], "world".getBytes(UTF_8)};
+    InputStream stream =
+        new InputStream() {
+          private int index;
+
+          @Override
+          public int read() {
+            throw new UnsupportedOperationException("Expected buffered read");
+          }
+
+          @Override
+          public int read(byte[] b, int off, int len) {
+            if (index >= chunks.length) {
+              return -1;
+            }
+            byte[] chunk = chunks[index++];
+            System.arraycopy(chunk, 0, b, off, chunk.length);
+            return chunk.length;
+          }
+        };
+
+    long written = fileUtil.writeToFile(file.toString(), stream);
+
+    assertThat(written).isEqualTo(11L);
+    assertThat(Files.readString(file)).isEqualTo("hello world");
   }
 
   @Test
