@@ -16,8 +16,10 @@
 
 package com.google.devtools.mobileharness.platform.android.packagemanager;
 
+import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
+import com.google.devtools.mobileharness.api.model.error.ErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.wireless.qa.mobileharness.shared.util.DeviceUtil;
 import javax.annotation.Nullable;
@@ -214,6 +216,28 @@ public final class PackageManagerErrors {
             cause);
       }
     }
+  }
+
+  /**
+   * Returns whether {@code throwable} or any cause in its causal chain is a package-manager command
+   * timeout (from {@code adb} or {@code bundletool}).
+   *
+   * <p>When an install or uninstall command times out, the operation may still be running in
+   * Android's PackageManagerService; queueing an uninstall ahead of a pending {@code POST_INSTALL}
+   * handler can crash {@code system_server} on Android 8-10, and post-timeout retries rarely
+   * recover across SDK versions, so callers should skip uninstall and retry.
+   */
+  public static boolean isCommandTimeout(Throwable throwable) {
+    for (Throwable cause : Throwables.getCausalChain(throwable)) {
+      if (cause instanceof MobileHarnessException mhe) {
+        ErrorId errorId = mhe.getErrorId();
+        if (errorId == AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_TIMEOUT
+            || errorId == AndroidErrorId.ANDROID_BUNDLETOOL_COMMAND_TIMEOUT) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
