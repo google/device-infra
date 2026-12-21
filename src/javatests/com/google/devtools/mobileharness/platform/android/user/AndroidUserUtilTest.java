@@ -29,6 +29,7 @@ import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.a
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidAdbUtil;
+import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidProperty;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.DumpSysType;
 import com.google.devtools.mobileharness.shared.util.command.LineCallback;
 import com.google.devtools.mobileharness.shared.util.time.Sleeper;
@@ -152,6 +153,7 @@ public final class AndroidUserUtilTest {
         .thenThrow(
             new MobileHarnessException(
                 AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_ERROR, "Error"));
+    when(adbUtil.getIntProperty(SERIAL, AndroidProperty.SDK_VERSION)).thenReturn(24);
 
     assertThat(userUtil.getCurrentUser(SERIAL)).isEqualTo(10);
     assertThat(
@@ -162,6 +164,45 @@ public final class AndroidUserUtilTest {
             assertThrows(MobileHarnessException.class, () -> userUtil.getCurrentUser(SERIAL))
                 .getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_GET_FOREGROUND_USER_ERROR);
+  }
+
+  @Test
+  public void getCurrentUser_api22() throws Exception {
+    // Fire TV AFTT (API 22) prints the "am" usage text and exits 0, shortened here.
+    String getCurrentUserOutput =
+        """
+        usage: am [subcommand] [options]
+
+        Error: unknown command 'get-current-user'
+        """;
+    String dumpsysActivityOutputMultiUser =
+        """
+        mStartedUserArray: [0, 10, 11]
+        mUserLru: [10, 0, 11]
+        mHomeProcess: ProcessRecord{f0a222 12264:com.android.settings/u10s1000}
+        """;
+    String dumpsysActivityOutputSingleUser =
+        """
+        mStartedUserArray: [0, 10, 11]
+        mUserLru: [0]
+        mHomeProcess: ProcessRecord{f0a222 12264:com.android.settings/u10s1000}
+        """;
+    when(adb.runShell(SERIAL, AndroidUserUtil.ADB_SHELL_GET_CURRENT_USER))
+        .thenReturn(getCurrentUserOutput);
+    when(adbUtil.getIntProperty(SERIAL, AndroidProperty.SDK_VERSION)).thenReturn(22);
+    when(adbUtil.dumpSys(SERIAL, DumpSysType.ACTIVITY))
+        .thenReturn(dumpsysActivityOutputMultiUser)
+        .thenReturn(dumpsysActivityOutputSingleUser)
+        .thenReturn("Some Error Information");
+
+    assertThat(userUtil.getCurrentUser(SERIAL)).isEqualTo(11);
+    assertThat(userUtil.getCurrentUser(SERIAL)).isEqualTo(0);
+    MobileHarnessException e =
+        assertThrows(MobileHarnessException.class, () -> userUtil.getCurrentUser(SERIAL));
+    assertThat(e.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_GET_FOREGROUND_USER_ERROR);
+    assertThat(((MobileHarnessException) e.getCause()).getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_USER_UTIL_GET_RUNNING_USER_ERROR);
   }
 
   @Test

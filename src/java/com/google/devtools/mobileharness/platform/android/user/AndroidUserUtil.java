@@ -20,11 +20,13 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Joiner;
 import com.google.common.base.Splitter;
 import com.google.common.collect.Iterables;
+import com.google.common.collect.Lists;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidAdbUtil;
+import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidProperty;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidVersion;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.DumpSysType;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.WaitArgs;
@@ -88,6 +90,8 @@ public class AndroidUserUtil {
 
   private static final Pattern STARTED_USER_REGEX =
       Pattern.compile("\\s+User\\s#(?<ID>\\d+):\\s+state=(?<STATE>.*)");
+
+  private static final Pattern USER_LRU_REGEX = Pattern.compile("mUserLru:\\s\\[(?<LRU>.*)\\]");
 
   /** Output of a successful installation/uninstallation. */
   private static final String OUTPUT_SUCCESS = "Success";
@@ -251,7 +255,17 @@ public class AndroidUserUtil {
   public int getCurrentUser(String serial) throws MobileHarnessException, InterruptedException {
     try {
       String currentUserId = adb.runShell(serial, ADB_SHELL_GET_CURRENT_USER);
-      return Integer.parseInt(currentUserId);
+      try {
+        return Integer.parseInt(currentUserId);
+      } catch (NumberFormatException e) {
+        // Command "am get-current-user" is only available from API 24.
+        // TODO: Remove this fallback once Fire TV AFTT (API 22) is retired.
+        if (adbUtil.getIntProperty(serial, AndroidProperty.SDK_VERSION)
+            >= AndroidVersion.NOUGAT.getStartSdkVersion()) {
+          throw e;
+        }
+        return getCurrentUsersHistory(serial).get(0);
+      }
     } catch (MobileHarnessException | NumberFormatException e) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_USER_UTIL_GET_FOREGROUND_USER_ERROR, e.getMessage(), e);
@@ -569,7 +583,7 @@ public class AndroidUserUtil {
           AndroidErrorId.ANDROID_USER_UTIL_WAIT_FOR_USER_NOT_READY,
           String.format(
               "After wait for %s seconds, user is still not in state %s",
-              checkUserReadyTimeout.getSeconds(), DEFAULT_USER_READY_STATE.name()));
+              checkUserReadyTimeout.toSeconds(), DEFAULT_USER_READY_STATE.name()));
     }
   }
 
@@ -583,6 +597,54 @@ public class AndroidUserUtil {
           String.format(
               "User %s not exist on device (%s), create the user first.", userId, userList));
     }
+  }
+
+  /**
+   * Get LRU list of history of current users by parsing "mUserLru" in "dumpsys activity". Most
+   * recently current is at the head. See detail definition of mUserLru in:
+   * frameworks/base/services/core/java/com/android/server/am/UserController.java
+   *
+   * <p>Use mUserLru but not mCurrentUserId in "dumpsys activity", because mCurrentUserId is not
+   * available for API below 24.
+   *
+   * <p>Running user IDs are listed in order of latest login time.
+   */
+  private List<Integer> getCurrentUsersHistory(String serial)
+      throws MobileHarnessException, InterruptedException {
+    List<Integer> results = new ArrayList<>();
+    Exception exception = null;
+    String cmdOutput = "";
+    try {
+      // Output of dumpsys activity could be:
+      //  mStartedUsers:
+      //  User #0: state=RUNNING_UNLOCKED
+      //  User #10: state=RUNNING_UNLOCKED
+      //  User #11: state=BOOTING
+      //  mStartedUserArray: [0, 10, 11]
+      //  mUserLru: [0, 10, 11]
+      //  mLastActiveUsers:[]
+      //  mHomeProcess: ProcessRecord{9d61466 21454:com.google.android.setupwizard/u11a111}
+      cmdOutput = adbUtil.dumpSys(serial, DumpSysType.ACTIVITY);
+      Matcher lruMatcher = USER_LRU_REGEX.matcher(cmdOutput);
+      if (lruMatcher.find()) {
+        List<String> userLruString =
+            Splitter.on(",").trimResults().splitToList(lruMatcher.group("LRU"));
+        userLruString.forEach(s -> results.add(Integer.parseInt(s)));
+      }
+    } catch (MobileHarnessException | NumberFormatException e) {
+      exception = e;
+    }
+
+    if (exception != null || results.isEmpty()) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_USER_UTIL_GET_RUNNING_USER_ERROR,
+          String.format(
+              "Failed to get running user list from \"dumpsys activity\": %s",
+              exception != null ? exception.getMessage() : cmdOutput),
+          exception);
+    }
+    // Reverse the order so that latest user is in the head.
+    return Lists.reverse(results);
   }
 
   /** Helper function to check if Optional exist and value is true. */
