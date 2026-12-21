@@ -44,6 +44,8 @@ java_library(
     deps = [
         ":dataclass",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
+        "//src/java/com/google/devtools/mobileharness/shared/util/auth:credential_file_util",
+        "//src/java/com/google/devtools/mobileharness/shared/util/auth:google_credentials_util",
         "//src/java/com/google/devtools/mobileharness/shared/util/auto:auto_value",
         "//src/java/com/google/devtools/mobileharness/shared/util/concurrent:thread_pools",
         "//src/java/com/google/devtools/mobileharness/shared/util/file/checksum",
@@ -55,6 +57,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/shared/util/time:sleeper",
         "@maven//:com_google_api_client_google_api_client",
         "@maven//:com_google_apis_google_api_services_storage",
+        "@maven//:com_google_auth_google_auth_library_oauth2_http",
         "@maven//:com_google_code_findbugs_jsr305",
         "@maven//:com_google_errorprone_error_prone_annotations",
         "@maven//:com_google_guava_guava",
@@ -79,9 +82,9 @@ java_library(
     deps = [
         ":gcs_util",
         "//src/java/com/google/devtools/mobileharness/shared/util/auth:credential_file_util",
+        "//src/java/com/google/devtools/mobileharness/shared/util/auth:google_credentials_util",
         "//src/java/com/google/devtools/mobileharness/shared/util/logging:google_logger",
         "//src/java/com/google/devtools/mobileharness/shared/util/system",
-        "@maven//:com_google_auth_google_auth_library_oauth2_http",
         "@maven//:com_google_code_findbugs_jsr305",
         "@maven//:com_google_guava_guava",
     ],

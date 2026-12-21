@@ -36,7 +36,6 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/shared/util/auth:rotatable_key_file_credentials",
         "//src/java/com/google/devtools/mobileharness/shared/util/comm/server:sever_builder_factory",
         "//src/java/com/google/devtools/mobileharness/shared/util/comm/stub:channel_factory",
-        "//src/java/com/google/devtools/mobileharness/shared/util/file/local",
         "//src/java/com/google/devtools/mobileharness/shared/util/flags/core:testing",
         "//src/javatests/com/google/devtools/mobileharness/builddefs:truth",
         "@grpc-java//core",

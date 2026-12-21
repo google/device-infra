@@ -32,16 +32,45 @@
 
 package com.google.devtools.mobileharness.shared.util.auth;
 
+import com.google.common.base.Strings;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.flags.Flags;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.Optional;
+import javax.annotation.Nullable;
 
-/** Utility for getting credential files. */
+/** Utility for resolving and validating credential files. */
 public class CredentialFileUtil {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   private CredentialFileUtil() {}
+
+  /**
+   * Validates that {@code credFilePath} is a readable regular file and returns its {@link Path}, or
+   * empty when {@code credFilePath} is null or empty.
+   *
+   * @throws IOException if the path syntax is invalid or does not refer to a readable regular file
+   */
+  public static Optional<Path> validateReadableFile(@Nullable String credFilePath)
+      throws IOException {
+    if (Strings.isNullOrEmpty(credFilePath)) {
+      return Optional.empty();
+    }
+    Path credPath;
+    try {
+      credPath = Path.of(credFilePath);
+    } catch (InvalidPathException e) {
+      throw new IOException("Invalid credential file path: " + credFilePath, e);
+    }
+    if (!Files.isRegularFile(credPath) || !Files.isReadable(credPath)) {
+      throw new IOException("Credential file is not a readable regular file: " + credFilePath);
+    }
+    return Optional.of(credPath);
+  }
 
   /** Returns the credential file. */
   public static Optional<String> getInternalServiceCredentialFile() {
