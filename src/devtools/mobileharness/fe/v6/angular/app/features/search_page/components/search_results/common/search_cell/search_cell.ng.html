@@ -19,9 +19,11 @@
   }
   @case ('status') {
     @let statusObj = cell()!.status!;
-    <span class="status-cell" [matTooltip]="statusObj.text" tooltipIfTruncated>
+    <!-- The tooltip sits on the text, which is what the ellipsis cuts, so it
+         shows exactly when the text no longer fits next to the dot. -->
+    <span class="status-cell">
       <span class="rt-dot" [class]="statusDotClass()"></span>
-      <span class="status-text">{{ statusObj.text }}</span>
+      <span class="status-text" [matTooltip]="statusObj.text" tooltipIfTruncated>{{ statusObj.text }}</span>
     </span>
   }
   @case ('chips') {

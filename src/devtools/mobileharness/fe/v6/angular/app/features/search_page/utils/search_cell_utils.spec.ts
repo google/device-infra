@@ -55,6 +55,9 @@ describe('search_cell_utils', () => {
       expect(getStatusClass(Indicator.INDICATOR_NEUTRAL)).toBe(
         'status-neutral',
       );
+      expect(getStatusClass(Indicator.INDICATOR_WARNING)).toBe(
+        'status-warning',
+      );
       expect(getStatusClass(Indicator.INDICATOR_UNSPECIFIED)).toBe(
         'status-neutral',
       );

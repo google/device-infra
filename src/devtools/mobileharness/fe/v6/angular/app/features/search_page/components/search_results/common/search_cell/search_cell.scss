@@ -63,6 +63,11 @@
   &.status-neutral {
     background-color: var(--mat-sys-outline, #9aa0a6);
   }
+
+  // The amber of the health icons in the host page's Devices table.
+  &.status-warning {
+    background-color: var(--mat-sys-warning, #f29900);
+  }
 }
 
 .device-link {

@@ -14,6 +14,7 @@ import {
   FleetValueListResponse,
   IntComparisonOperator,
   ResolveAllSiteQueryResponse,
+  Row,
   SearchEntity,
   TjsEntity,
   TjsFilter,
@@ -32,6 +33,11 @@ import {
 import {FAKE_FAILURE_RATE_STORAGE_KEY} from '../mock_data/fake_failure_rate';
 import {FakeSearchService} from './fake_search_service';
 import {SEARCH_SERVICE} from './search_service';
+
+/** The status of a mock device row, which the fake sends as a plain text cell. */
+function deviceStatusOf(row: Row): string {
+  return (row.cells?.[2]?.text?.value || '').toUpperCase();
+}
 
 describe('FakeSearchService', () => {
   let service: FakeSearchService;
@@ -134,9 +140,10 @@ describe('FakeSearchService', () => {
         })
         .subscribe((res: FleetSearchResults) => {
           expect(res.flat).toBeDefined();
-          for (const row of res.flat!.rows || []) {
-            const status = (row.cells?.[2]?.status?.text || '').toUpperCase();
-            expect(status).toBe('IDLE');
+          const rows = res.flat!.rows || [];
+          expect(rows.length).toBeGreaterThan(0);
+          for (const row of rows) {
+            expect(deviceStatusOf(row)).toBe('IDLE');
           }
           done();
         });
@@ -159,9 +166,10 @@ describe('FakeSearchService', () => {
         })
         .subscribe((res: FleetSearchResults) => {
           expect(res.flat).toBeDefined();
-          for (const row of res.flat!.rows || []) {
-            const status = (row.cells?.[2]?.status?.text || '').toUpperCase();
-            expect(status).not.toBe('IDLE');
+          const rows = res.flat!.rows || [];
+          expect(rows.length).toBeGreaterThan(0);
+          for (const row of rows) {
+            expect(deviceStatusOf(row)).not.toBe('IDLE');
           }
           done();
         });

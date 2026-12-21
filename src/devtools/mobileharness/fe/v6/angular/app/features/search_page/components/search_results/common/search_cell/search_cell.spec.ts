@@ -1,5 +1,7 @@
 import {Component} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {MatTooltip} from '@angular/material/tooltip';
+import {By} from '@angular/platform-browser';
 import {provideNoopAnimations} from '@angular/platform-browser/animations';
 import {provideRouter} from '@angular/router';
 
@@ -92,16 +94,22 @@ describe('SearchCellComponent', () => {
     host.cell = {
       link: {
         text: 'device-12345',
-        target: {device: {id: 'device-12345', hostName: 'host1', universe: 'vivo'}},
+        target: {
+          device: {id: 'device-12345', hostName: 'host1', universe: 'vivo'},
+        },
       },
     };
     host.column = {key: 'id', displayName: 'Device ID'};
     fixture.detectChanges();
 
-    const anchor = fixture.nativeElement.querySelector('a.device-link') as HTMLAnchorElement;
+    const anchor = fixture.nativeElement.querySelector(
+      'a.device-link',
+    ) as HTMLAnchorElement;
     expect(anchor).toBeTruthy();
     expect(anchor.textContent.trim()).toBe('device-12345');
-    expect(anchor.getAttribute('href')).toBe('/devices/device-12345?host_name=host1&universe=vivo');
+    expect(anchor.getAttribute('href')).toBe(
+      '/devices/device-12345?host_name=host1&universe=vivo',
+    );
   });
 
   it('should render status cell with status dot and text', () => {
@@ -119,6 +127,68 @@ describe('SearchCellComponent', () => {
     expect(statusCell.querySelector('.status-text').textContent.trim()).toBe(
       'IDLE',
     );
+  });
+
+  it('should render a warning status cell with an amber dot', () => {
+    host.cell = {
+      status: {
+        text: 'In Auto Recovery',
+        indicator: Indicator.INDICATOR_WARNING,
+      },
+    };
+    host.column = {key: 'device_field::health', displayName: 'Health'};
+    fixture.detectChanges();
+
+    const statusCell = fixture.nativeElement.querySelector('.status-cell');
+    const dot = statusCell.querySelector('.rt-dot');
+    expect(dot.classList).toContain('status-warning');
+    expect(statusCell.querySelector('.status-text').textContent.trim()).toBe(
+      'In Auto Recovery',
+    );
+  });
+
+  describe('status cell tooltip', () => {
+    /** Renders a status cell `width` wide and hovers its text. */
+    function hoverStatusText(text: string, width: string) {
+      const root = fixture.nativeElement as HTMLElement;
+      root.style.display = 'block';
+      root.style.width = width;
+      host.cell = {status: {text, indicator: Indicator.INDICATOR_WARNING}};
+      host.column = {key: 'device_field::health', displayName: 'Health'};
+      fixture.detectChanges();
+      const statusText = fixture.debugElement.query(By.css('.status-text'));
+      statusText.nativeElement.dispatchEvent(new MouseEvent('mouseenter'));
+      return statusText;
+    }
+
+    it('sits on the status text, which the ellipsis cuts, not on the outer cell', () => {
+      const statusText = hoverStatusText(
+        'In Transition (Shutting Down)',
+        '120px',
+      );
+
+      expect(statusText.providerTokens).toContain(MatTooltip);
+      expect(
+        fixture.debugElement.query(By.css('.status-cell')).providerTokens,
+      ).not.toContain(MatTooltip);
+    });
+
+    it('shows the full text when it is cut next to the dot', () => {
+      const statusText = hoverStatusText(
+        'In Transition (Shutting Down)',
+        '120px',
+      );
+
+      const tooltip = statusText.injector.get(MatTooltip);
+      expect(tooltip.message).toBe('In Transition (Shutting Down)');
+      expect(tooltip.disabled).toBeFalse();
+    });
+
+    it('stays off when the text fits', () => {
+      const statusText = hoverStatusText('In Service (Idle)', '400px');
+
+      expect(statusText.injector.get(MatTooltip).disabled).toBeTrue();
+    });
   });
 
   it('should render chips cell with overflow chip list', () => {

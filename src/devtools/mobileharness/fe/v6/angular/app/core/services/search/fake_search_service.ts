@@ -153,8 +153,12 @@ export class FakeSearchService extends SearchService {
       filteredRows = allRows.filter((row) => {
         return request.filters!.every((f) => {
           if (f.key === 'field::status' && f.simple) {
+            // Device rows carry the status as plain text, host rows as a
+            // status cell (connectivity), so read whichever the row has.
             const statusCell = (
-              row.cells?.[2]?.status?.text || ''
+              row.cells?.[2]?.text?.value ??
+              row.cells?.[2]?.status?.text ??
+              ''
             ).toUpperCase();
             const vals = (f.simple.values || []).map((v) =>
               (v.value || '').toUpperCase(),

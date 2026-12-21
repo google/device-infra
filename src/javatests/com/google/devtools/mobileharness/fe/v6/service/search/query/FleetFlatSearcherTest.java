@@ -23,10 +23,13 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCompositeDimension;
+import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCondition;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceDimension;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceFeature;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceLocator;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceStatus;
+import com.google.devtools.mobileharness.api.model.proto.Device.HealthCategory;
+import com.google.devtools.mobileharness.api.model.proto.Device.TempDimension;
 import com.google.devtools.mobileharness.api.model.proto.Lab.HostProperties;
 import com.google.devtools.mobileharness.api.model.proto.Lab.HostProperty;
 import com.google.devtools.mobileharness.api.model.proto.Lab.LabLocator;
@@ -49,6 +52,7 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.search.Indicator;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Row;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.SearchEntity;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.SimpleMatch;
+import com.google.devtools.mobileharness.fe.v6.service.proto.search.StatusCell;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.CoreFleetRawData;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.DimensionOverlay;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.FleetIndex;
@@ -177,9 +181,8 @@ public final class FleetFlatSearcherTest {
     assertThat(hostCell.getLink().getTarget().getHost().getUniverse()).isEmpty();
 
     Cell statusCell = row.getCells(2);
-    assertThat(statusCell.getKindCase()).isEqualTo(Cell.KindCase.STATUS);
-    assertThat(statusCell.getStatus().getText()).isEqualTo("IDLE");
-    assertThat(statusCell.getStatus().getIndicator()).isEqualTo(Indicator.INDICATOR_OK);
+    assertThat(statusCell.getKindCase()).isEqualTo(Cell.KindCase.TEXT);
+    assertThat(statusCell.getText().getValue()).isEqualTo("IDLE");
 
     Cell osCell = row.getCells(3);
     assertThat(osCell.getKindCase()).isEqualTo(Cell.KindCase.TEXT);
@@ -187,7 +190,7 @@ public final class FleetFlatSearcherTest {
   }
 
   @Test
-  public void busyStatus_mapsToActiveIndicator() {
+  public void busyStatus_isPlainTextWithoutIndicator() {
     FleetFlatResults results =
         searcher.searchFlat(
             corpus,
@@ -197,8 +200,40 @@ public final class FleetFlatSearcherTest {
             FleetPageRequest.getDefaultInstance());
 
     Cell statusCell = results.getRows(0).getCells(2);
-    assertThat(statusCell.getStatus().getText()).isEqualTo("BUSY");
-    assertThat(statusCell.getStatus().getIndicator()).isEqualTo(Indicator.INDICATOR_ACTIVE);
+    assertThat(statusCell.getKindCase()).isEqualTo(Cell.KindCase.TEXT);
+    assertThat(statusCell.getText().getValue()).isEqualTo("BUSY");
+  }
+
+  @Test
+  public void health_isStatusCellWithIndicatorByHealthTitle() {
+    FleetSnapshot healthSnapshot =
+        Guice.createInjector()
+            .getInstance(FleetIndexBuilder.class)
+            .build(healthFleet(), BUILD_TIME);
+    DeviceCorpus healthCorpus =
+        new DeviceCorpus(healthSnapshot, new LazyPostings(healthSnapshot.devices()), null);
+
+    FleetFlatResults results =
+        searcher.searchFlat(
+            healthCorpus,
+            ImmutableList.of(),
+            ImmutableList.of("device_field::uuid", "device_field::health"),
+            FleetColumnSort.getDefaultInstance(),
+            FleetPageRequest.getDefaultInstance());
+
+    ImmutableMap.Builder<String, StatusCell> healthCells = ImmutableMap.builder();
+    for (Row row : results.getRowsList()) {
+      assertThat(row.getCells(1).getKindCase()).isEqualTo(Cell.KindCase.STATUS);
+      healthCells.put(row.getId(), row.getCells(1).getStatus());
+    }
+    assertThat(healthCells.buildOrThrow())
+        .containsExactly(
+            "busy", statusCell("In Service (Busy)", Indicator.INDICATOR_ACTIVE),
+            "idle", statusCell("In Service (Idle)", Indicator.INDICATOR_OK),
+            "quarantined", statusCell("Quarantined", Indicator.INDICATOR_WARNING),
+            "recovery", statusCell("In Auto Recovery", Indicator.INDICATOR_WARNING),
+            "repair", statusCell("Needs Manual Repair", Indicator.INDICATOR_ERROR),
+            "transition", statusCell("In Transition (Initializing)", Indicator.INDICATOR_WARNING));
   }
 
   @Test
@@ -1208,6 +1243,48 @@ public final class FleetFlatSearcherTest {
 
   private static DeviceDimension dimension(String name, String value) {
     return DeviceDimension.newBuilder().setName(name).setValue(value).build();
+  }
+
+  // A single-host fleet with one device per health state; each device's UUID names its state.
+  private static LabQueryResult healthFleet() {
+    DeviceInfo recovery =
+        healthDevice("recovery", DeviceStatus.BUSY).toBuilder()
+            .setHealthCategory(HealthCategory.HEALTH_CATEGORY_IN_AUTO_RECOVERY)
+            .build();
+    DeviceInfo quarantined =
+        healthDevice("quarantined", DeviceStatus.IDLE).toBuilder()
+            .setDeviceCondition(
+                DeviceCondition.newBuilder()
+                    .addTempDimension(
+                        TempDimension.newBuilder().setDimension(dimension("quarantined", "true"))))
+            .build();
+    return LabQueryResult.newBuilder()
+        .setLabView(
+            LabQueryResult.LabView.newBuilder()
+                .setLabTotalCount(1)
+                .addLabData(
+                    labData(
+                        "lab1",
+                        "1.1.1.1",
+                        healthDevice("idle", DeviceStatus.IDLE),
+                        healthDevice("busy", DeviceStatus.BUSY),
+                        healthDevice("repair", DeviceStatus.FAILED),
+                        healthDevice("transition", DeviceStatus.INIT),
+                        recovery,
+                        quarantined)))
+        .build();
+  }
+
+  private static DeviceInfo healthDevice(String id, DeviceStatus status) {
+    return DeviceInfo.newBuilder()
+        .setDeviceLocator(DeviceLocator.newBuilder().setId(id))
+        .setDeviceStatus(status)
+        .setDeviceFeature(DeviceFeature.newBuilder().addType("AndroidRealDevice"))
+        .build();
+  }
+
+  private static StatusCell statusCell(String text, Indicator indicator) {
+    return StatusCell.newBuilder().setText(text).setIndicator(indicator).build();
   }
 
   private static final class CountingCorpus implements SearchCorpus {
