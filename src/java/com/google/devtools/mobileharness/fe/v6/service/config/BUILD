@@ -37,6 +37,7 @@ java_library(
         "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/ats:ats_device_config_template_handler",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/ats:ats_device_dimension_config_handler",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/ats:ats_host_wifi_handler",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/handlers:batch_get_device_dimension_configs_handler",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/handlers:batch_get_device_wifi_configs_handler",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/handlers:batch_update_device_dimension_configs_handler",

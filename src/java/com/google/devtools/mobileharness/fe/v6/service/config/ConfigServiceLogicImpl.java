@@ -21,6 +21,7 @@ import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsDeviceConfigTemplateHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsDeviceDimensionConfigHandler;
+import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsHostWifiHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchGetDeviceDimensionConfigsHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchGetDeviceWifiConfigsHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchUpdateDeviceDimensionConfigsHandler;
@@ -126,6 +127,7 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
   private final BatchUpdateDeviceWifiConfigsHandler batchUpdateDeviceWifiConfigsHandler;
   private final AtsDeviceConfigTemplateHandler atsDeviceConfigTemplateHandler;
   private final AtsDeviceDimensionConfigHandler atsDeviceDimensionConfigHandler;
+  private final AtsHostWifiHandler atsHostWifiHandler;
   private final Environment environment;
   private final UniverseFactory universeFactory;
 
@@ -150,6 +152,7 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
       BatchUpdateDeviceWifiConfigsHandler batchUpdateDeviceWifiConfigsHandler,
       AtsDeviceConfigTemplateHandler atsDeviceConfigTemplateHandler,
       AtsDeviceDimensionConfigHandler atsDeviceDimensionConfigHandler,
+      AtsHostWifiHandler atsHostWifiHandler,
       Environment environment,
       UniverseFactory universeFactory) {
     this.getDeviceConfigHandler = getDeviceConfigHandler;
@@ -172,6 +175,7 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
     this.batchUpdateDeviceWifiConfigsHandler = batchUpdateDeviceWifiConfigsHandler;
     this.atsDeviceConfigTemplateHandler = atsDeviceConfigTemplateHandler;
     this.atsDeviceDimensionConfigHandler = atsDeviceDimensionConfigHandler;
+    this.atsHostWifiHandler = atsHostWifiHandler;
     this.environment = environment;
     this.universeFactory = universeFactory;
   }
@@ -392,37 +396,46 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
   @Override
   public ListenableFuture<GetHostWifiConfigResponse> getHostWifiConfig(
       GetHostWifiConfigRequest request) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented("GetHostWifiConfig is not yet implemented."));
+    if (!environment.isAts()) {
+      return atsOnly("GetHostWifiConfig");
+    }
+    return atsHostWifiHandler.getHostWifiConfig(request);
   }
 
   @Override
   public ListenableFuture<BatchGetHostWifiConfigsResponse> batchGetHostWifiConfigs(
       BatchGetHostWifiConfigsRequest request) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented("BatchGetHostWifiConfigs is not yet implemented."));
+    if (!environment.isAts()) {
+      return atsOnly("BatchGetHostWifiConfigs");
+    }
+    return atsHostWifiHandler.batchGetHostWifiConfigs(request);
   }
 
   @Override
   public ListenableFuture<PreviewBatchHostWifiConfigUpdateResponse>
       previewBatchHostWifiConfigUpdate(PreviewBatchHostWifiConfigUpdateRequest request) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented(
-            "PreviewBatchHostWifiConfigUpdate is not yet implemented."));
+    if (!environment.isAts()) {
+      return atsOnly("PreviewBatchHostWifiConfigUpdate");
+    }
+    return atsHostWifiHandler.previewBatchHostWifiConfigUpdate(request);
   }
 
   @Override
   public ListenableFuture<UpdateHostWifiConfigResponse> updateHostWifiConfig(
       UpdateHostWifiConfigRequest request) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented("UpdateHostWifiConfig is not yet implemented."));
+    if (!environment.isAts()) {
+      return atsOnly("UpdateHostWifiConfig");
+    }
+    return atsHostWifiHandler.updateHostWifiConfig(request);
   }
 
   @Override
   public ListenableFuture<BatchUpdateHostWifiConfigsResponse> batchUpdateHostWifiConfigs(
       BatchUpdateHostWifiConfigsRequest request) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented("BatchUpdateHostWifiConfigs is not yet implemented."));
+    if (!environment.isAts()) {
+      return atsOnly("BatchUpdateHostWifiConfigs");
+    }
+    return atsHostWifiHandler.batchUpdateHostWifiConfigs(request);
   }
 
   /** Fails an RPC that only the ATS deployment serves. */

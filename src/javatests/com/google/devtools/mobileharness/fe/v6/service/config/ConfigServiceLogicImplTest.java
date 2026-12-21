@@ -564,7 +564,7 @@ public final class ConfigServiceLogicImplTest {
   }
 
   @Test
-  public void atsTemplateAndDeviceDimensionRpcs_inAts_delegateToHandlers() throws Exception {
+  public void atsConfigRpcs_inAts_delegateToHandlers() throws Exception {
     when(environment.isGoogleInternal()).thenReturn(false);
     when(environment.isAts()).thenReturn(true);
     when(configurationProvider.getGlobalConfig(SELF))
@@ -616,6 +616,37 @@ public final class ConfigServiceLogicImplTest {
                                 .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
                                 .addValues("pixel"))
                         .build())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .getHostWifiConfig(GetHostWifiConfigRequest.getDefaultInstance())
+                .get());
+    assertThat(
+            configServiceLogicImpl
+                .batchGetHostWifiConfigs(BatchGetHostWifiConfigsRequest.getDefaultInstance())
+                .get()
+                .getGroupsList())
+        .isEmpty();
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .previewBatchHostWifiConfigUpdate(
+                    PreviewBatchHostWifiConfigUpdateRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .updateHostWifiConfig(UpdateHostWifiConfigRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .batchUpdateHostWifiConfigs(BatchUpdateHostWifiConfigsRequest.getDefaultInstance())
                 .get());
   }
 
