@@ -633,6 +633,12 @@ message GetDimensionValueSuggestionsRequest {
   // Which dimension list in composite_dimension to query candidate value-sets
   // from.
   DimensionList dimension_list = 2;
+
+  // Optional device being configured in a single-device dialog. When set,
+  // candidates leave this device out: each used_on_other_devices_count excludes
+  // it, and a value-set configured only on this device is not returned.
+  // Deployment scope: ATS only; 1P ignores it.
+  string target_device_id = 5;
 }
 
 // Response for GetDimensionValueSuggestions.
@@ -645,9 +651,13 @@ message GetDimensionValueSuggestionsResponse {
     // Total number of devices across the fleet configured with this exact
     // value-set.
     int32 device_count = 2;
+    // Number of devices other than request.target_device_id configured with
+    // this exact value-set (equal to device_count when target_device_id is
+    // unset or ignored).
+    int32 used_on_other_devices_count = 3;
   }
 
-  // Candidate value-sets ranked by device_count descending.
+  // Candidate value-sets ranked by used_on_other_devices_count descending.
   repeated CandidateDimensionValue candidate_values = 1;
 }
 

@@ -19,6 +19,8 @@ package com.google.devtools.mobileharness.fe.v6.service.config;
 import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 
 import com.google.common.util.concurrent.ListenableFuture;
+import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsDeviceConfigTemplateHandler;
+import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsDeviceDimensionConfigHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchGetDeviceDimensionConfigsHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchGetDeviceWifiConfigsHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchUpdateDeviceDimensionConfigsHandler;
@@ -93,6 +95,7 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostCo
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostConfigResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostWifiConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostWifiConfigResponse;
+import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseFactory;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import java.util.Optional;
@@ -121,6 +124,9 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
   private final GetWifiSuggestionsHandler getWifiSuggestionsHandler;
   private final BatchGetDeviceWifiConfigsHandler batchGetDeviceWifiConfigsHandler;
   private final BatchUpdateDeviceWifiConfigsHandler batchUpdateDeviceWifiConfigsHandler;
+  private final AtsDeviceConfigTemplateHandler atsDeviceConfigTemplateHandler;
+  private final AtsDeviceDimensionConfigHandler atsDeviceDimensionConfigHandler;
+  private final Environment environment;
   private final UniverseFactory universeFactory;
 
   @Inject
@@ -142,6 +148,9 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
       GetWifiSuggestionsHandler getWifiSuggestionsHandler,
       BatchGetDeviceWifiConfigsHandler batchGetDeviceWifiConfigsHandler,
       BatchUpdateDeviceWifiConfigsHandler batchUpdateDeviceWifiConfigsHandler,
+      AtsDeviceConfigTemplateHandler atsDeviceConfigTemplateHandler,
+      AtsDeviceDimensionConfigHandler atsDeviceDimensionConfigHandler,
+      Environment environment,
       UniverseFactory universeFactory) {
     this.getDeviceConfigHandler = getDeviceConfigHandler;
     this.checkDeviceConfigPermissionHandler = checkDeviceConfigPermissionHandler;
@@ -161,6 +170,9 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
     this.getWifiSuggestionsHandler = getWifiSuggestionsHandler;
     this.batchGetDeviceWifiConfigsHandler = batchGetDeviceWifiConfigsHandler;
     this.batchUpdateDeviceWifiConfigsHandler = batchUpdateDeviceWifiConfigsHandler;
+    this.atsDeviceConfigTemplateHandler = atsDeviceConfigTemplateHandler;
+    this.atsDeviceDimensionConfigHandler = atsDeviceDimensionConfigHandler;
+    this.environment = environment;
     this.universeFactory = universeFactory;
   }
 
@@ -326,43 +338,55 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
   @Override
   public ListenableFuture<GetDeviceConfigTemplateResponse> getDeviceConfigTemplate(
       GetDeviceConfigTemplateRequest request) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented("GetDeviceConfigTemplate is not yet implemented."));
+    if (!environment.isAts()) {
+      return atsOnly("GetDeviceConfigTemplate");
+    }
+    return atsDeviceConfigTemplateHandler.getDeviceConfigTemplate(request);
   }
 
   @Override
   public ListenableFuture<UpdateDeviceConfigTemplateResponse> updateDeviceConfigTemplate(
       UpdateDeviceConfigTemplateRequest request) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented("UpdateDeviceConfigTemplate is not yet implemented."));
+    if (!environment.isAts()) {
+      return atsOnly("UpdateDeviceConfigTemplate");
+    }
+    return atsDeviceConfigTemplateHandler.updateDeviceConfigTemplate(request);
   }
 
   @Override
   public ListenableFuture<GetDeviceConfigTemplateDriftResponse> getDeviceConfigTemplateDrift(
       GetDeviceConfigTemplateDriftRequest request) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented("GetDeviceConfigTemplateDrift is not yet implemented."));
+    if (!environment.isAts()) {
+      return atsOnly("GetDeviceConfigTemplateDrift");
+    }
+    return atsDeviceConfigTemplateHandler.getDeviceConfigTemplateDrift(request);
   }
 
   @Override
   public ListenableFuture<ApplyDeviceConfigTemplateResponse> applyDeviceConfigTemplate(
       ApplyDeviceConfigTemplateRequest request) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented("ApplyDeviceConfigTemplate is not yet implemented."));
+    if (!environment.isAts()) {
+      return atsOnly("ApplyDeviceConfigTemplate");
+    }
+    return atsDeviceConfigTemplateHandler.applyDeviceConfigTemplate(request);
   }
 
   @Override
   public ListenableFuture<GetDeviceDimensionConfigResponse> getDeviceDimensionConfig(
       GetDeviceDimensionConfigRequest request) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented("GetDeviceDimensionConfig is not yet implemented."));
+    if (!environment.isAts()) {
+      return atsOnly("GetDeviceDimensionConfig");
+    }
+    return atsDeviceDimensionConfigHandler.getDeviceDimensionConfig(request);
   }
 
   @Override
   public ListenableFuture<UpdateDeviceDimensionConfigResponse> updateDeviceDimensionConfig(
       UpdateDeviceDimensionConfigRequest request) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented("UpdateDeviceDimensionConfig is not yet implemented."));
+    if (!environment.isAts()) {
+      return atsOnly("UpdateDeviceDimensionConfig");
+    }
+    return atsDeviceDimensionConfigHandler.updateDeviceDimensionConfig(request);
   }
 
   @Override
@@ -399,5 +423,11 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
       BatchUpdateHostWifiConfigsRequest request) {
     return immediateFailedFuture(
         FeServiceException.unimplemented("BatchUpdateHostWifiConfigs is not yet implemented."));
+  }
+
+  /** Fails an RPC that only the ATS deployment serves. */
+  private static <T> ListenableFuture<T> atsOnly(String rpcName) {
+    return immediateFailedFuture(
+        FeServiceException.unimplemented(rpcName + " is only supported in ATS."));
   }
 }

@@ -66,6 +66,7 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostCon
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ClearDeviceWifi;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ClearDimensionValues;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfiguredDimension;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceConfigChangeStatus;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceWifi;
@@ -334,7 +335,11 @@ public final class ConfigServiceLogicImplTest {
                 .get()
                 .getCandidateValuesList())
         .containsExactly(
-            CandidateDimensionValue.newBuilder().addValues("shared").setDeviceCount(1).build());
+            CandidateDimensionValue.newBuilder()
+                .addValues("shared")
+                .setDeviceCount(1)
+                .setUsedOnOtherDevicesCount(1)
+                .build());
 
     DeviceDimensionConfigEntry dimensionEntry =
         configServiceLogicImpl
@@ -483,7 +488,10 @@ public final class ConfigServiceLogicImplTest {
   }
 
   @Test
-  public void atsConfigRpcs_returnUnimplemented() {
+  public void atsConfigRpcs_in1p_returnUnimplemented() {
+    when(environment.isGoogleInternal()).thenReturn(true);
+    when(environment.isAts()).thenReturn(false);
+
     assertFeStatusCode(
         Status.Code.UNIMPLEMENTED,
         () ->
@@ -552,6 +560,62 @@ public final class ConfigServiceLogicImplTest {
         () ->
             configServiceLogicImpl
                 .batchUpdateHostWifiConfigs(BatchUpdateHostWifiConfigsRequest.getDefaultInstance())
+                .get());
+  }
+
+  @Test
+  public void atsTemplateAndDeviceDimensionRpcs_inAts_delegateToHandlers() throws Exception {
+    when(environment.isGoogleInternal()).thenReturn(false);
+    when(environment.isAts()).thenReturn(true);
+    when(configurationProvider.getGlobalConfig(SELF))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.empty())));
+    when(labInfoProvider.getLabInfoAsync(any(), eq(SELF)))
+        .thenReturn(immediateFuture(GetLabInfoResponse.getDefaultInstance()));
+
+    assertThat(
+            configServiceLogicImpl
+                .getDeviceConfigTemplate(GetDeviceConfigTemplateRequest.getDefaultInstance())
+                .get()
+                .getDeviceCount())
+        .isEqualTo(0);
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .getDeviceDimensionConfig(GetDeviceDimensionConfigRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .updateDeviceDimensionConfig(
+                    UpdateDeviceDimensionConfigRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .getDeviceConfigTemplateDrift(
+                    GetDeviceConfigTemplateDriftRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .applyDeviceConfigTemplate(ApplyDeviceConfigTemplateRequest.getDefaultInstance())
+                .get());
+    assertFeStatusCode(
+        Status.Code.INVALID_ARGUMENT,
+        () ->
+            configServiceLogicImpl
+                .updateDeviceConfigTemplate(
+                    UpdateDeviceConfigTemplateRequest.newBuilder()
+                        .addDimensions(
+                            ConfiguredDimension.newBuilder()
+                                .setName("model")
+                                .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
+                                .addValues("pixel"))
+                        .build())
                 .get());
   }
 
