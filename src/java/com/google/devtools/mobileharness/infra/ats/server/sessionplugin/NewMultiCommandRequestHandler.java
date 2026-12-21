@@ -35,6 +35,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Iterables;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.io.Files;
 import com.google.devtools.deviceinfra.shared.util.file.remote.constant.RemoteFileType;
@@ -144,6 +145,9 @@ final class NewMultiCommandRequestHandler {
   private static final String NOOP_TEST_COMMAND_LINE = "util/timewaster";
 
   private static final String SLATE_JOB_PROP = "slate-job";
+
+  /** Flag that ATS appends to every command line; it isn't passed to the slate binary. */
+  private static final String SLATE_ATS_INVOCATION_DATA_FLAG = "--invocation-data";
 
   @VisibleForTesting
   static final String REQUEST_ERROR_MESSAGE_FOR_TRADEFED_INVOCATION_ERROR =
@@ -419,7 +423,9 @@ final class NewMultiCommandRequestHandler {
           e);
     }
     ImmutableList<String> targets = ImmutableList.of();
-    for (int i = 0; i < tokens.size(); i++) {
+    ImmutableList.Builder<String> extraArgs = ImmutableList.builder();
+    // tokens[0] is the "slate" command itself.
+    for (int i = 1; i < tokens.size(); i++) {
       String token = tokens.get(i);
       // Keep the last target to align with the behavior of the slate binary.
       if (token.startsWith("--target=") || token.startsWith("-t=")) {
@@ -429,15 +435,18 @@ final class NewMultiCommandRequestHandler {
       }
       if (token.equals("--target") || token.equals("-t")) {
         ImmutableList.Builder<String> builder = ImmutableList.builder();
-        for (int j = i + 1; j < tokens.size(); j++) {
-          String nextToken = tokens.get(j);
-          if (nextToken.startsWith("-")) {
-            break;
-          }
-          builder.add(nextToken);
+        while (i + 1 < tokens.size() && !tokens.get(i + 1).startsWith("-")) {
+          builder.add(tokens.get(++i));
         }
         targets = builder.build();
+        continue;
       }
+      // Added by ATS to every command; not a slate flag.
+      if (token.equals(SLATE_ATS_INVOCATION_DATA_FLAG)) {
+        i++;
+        continue;
+      }
+      extraArgs.add(token);
     }
     if (targets.isEmpty()) {
       throw MobileHarnessExceptionFactory.createUserFacingException(
@@ -446,9 +455,24 @@ final class NewMultiCommandRequestHandler {
               "Invalid command line: %s, missing or invalid --target parameter.", commandLine),
           null);
     }
+    ImmutableList<String> extraArgList = extraArgs.build();
+    // Targets and extra args are joined with ',' and trimmed when parsed into SlateDriverSpec, so
+    // reject values that would change in that round trip. SlateDriver validates the flags.
+    for (String value : Iterables.concat(targets, extraArgList)) {
+      if (value.isEmpty() || value.contains(",") || !value.equals(value.strip())) {
+        throw MobileHarnessExceptionFactory.createUserFacingException(
+            InfraErrorId.ATS_SERVER_INVALID_REQUEST_ERROR,
+            String.format(
+                "Invalid command line: %s, invalid slate argument: \"%s\"", commandLine, value),
+            null);
+      }
+    }
 
     String targetParam = String.join(",", targets);
     params.put("target", targetParam);
+    if (!extraArgList.isEmpty()) {
+      params.put("extra_args", String.join(",", extraArgList));
+    }
 
     Duration jobTimeout = toJavaDuration(request.getTestEnvironment().getInvocationTimeout());
     if (jobTimeout.isZero()) {

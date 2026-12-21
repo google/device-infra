@@ -45,4 +45,13 @@ message SlateDriverSpec {
   optional int32 timeout_mins = 4 [(field_detail) = {
     help: "The timeout for the slate binary execution in minutes. Default is 60 mins."
   }];
+
+  repeated string extra_args = 5 [(field_detail) = {
+    help: "Additional slate flags, one command-line token per entry (e.g. "
+          "\"--runs\", \"2\"). Only these flags are allowed: --runs/-r <N>, "
+          "--preview_only, --[no-]enable_caching, --[no-]enable_auto_mode, "
+          "--[no-]enable_action_batching, --allow_mixed_devices, --use_beyond. "
+          "--target, -t, --device, --d, --config and --output_base_dir are set "
+          "by the driver."
+  }];
 }

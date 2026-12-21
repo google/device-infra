@@ -18,6 +18,7 @@ package com.google.wireless.qa.mobileharness.shared.api.driver;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Joiner;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
@@ -57,6 +58,23 @@ import javax.inject.Inject;
 public class SlateDriver extends BaseDriver implements SpecConfigable<SlateDriverSpec> {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
+  /** Slate flags without a value that can be passed through {@code extra_args}. */
+  private static final ImmutableSet<String> EXTRA_ARGS_ALLOWED_BOOLEAN_FLAGS =
+      ImmutableSet.of(
+          "--preview_only",
+          "--enable_caching",
+          "--no-enable_caching",
+          "--enable_auto_mode",
+          "--no-enable_auto_mode",
+          "--enable_action_batching",
+          "--no-enable_action_batching",
+          "--allow_mixed_devices",
+          "--use_beyond");
+
+  /** Slate flags with a positive integer value that can be passed through {@code extra_args}. */
+  private static final ImmutableSet<String> EXTRA_ARGS_ALLOWED_INT_FLAGS =
+      ImmutableSet.of("--runs", "-r");
+
   private final CommandExecutor cmdExecutor;
   private final LocalFileUtil localFileUtil;
   private final SystemUtil systemUtil;
@@ -80,6 +98,8 @@ public class SlateDriver extends BaseDriver implements SpecConfigable<SlateDrive
   @Override
   public void run(TestInfo testInfo) throws MobileHarnessException, InterruptedException {
     SlateDriverSpec spec = testInfo.jobInfo().combinedSpec(this);
+    // Fail fast on invalid extra args, before preparing the workspace.
+    ImmutableList<String> extraArgs = validateExtraArgs(spec.getExtraArgsList());
     testInfo.log().atInfo().alsoTo(logger).log(">>> SLATE DRIVER ACTIVATED <<<");
 
     // 1. Prepare Workspace
@@ -151,6 +171,7 @@ public class SlateDriver extends BaseDriver implements SpecConfigable<SlateDrive
         args.add("--config", configPath);
       }
       args.add("--output_base_dir", slateHistoryDir.toString());
+      args.addAll(extraArgs);
       ImmutableList<String> argsList = args.build();
 
       int timeoutMins = spec.getTimeoutMins() > 0 ? spec.getTimeoutMins() : 60;
@@ -234,6 +255,50 @@ public class SlateDriver extends BaseDriver implements SpecConfigable<SlateDrive
       return Optional.empty();
     }
     return Optional.ofNullable(new File(sdkToolPath).getParent());
+  }
+
+  /**
+   * Checks that {@code extraArgs} only contains allowlisted slate flags, so they can't override the
+   * flags set by the driver (--target, --device, --config, --output_base_dir), including via
+   * argparse prefix abbreviations such as "--dev".
+   */
+  @VisibleForTesting
+  static ImmutableList<String> validateExtraArgs(List<String> extraArgs)
+      throws MobileHarnessException {
+    for (int i = 0; i < extraArgs.size(); i++) {
+      String arg = extraArgs.get(i);
+      if (EXTRA_ARGS_ALLOWED_BOOLEAN_FLAGS.contains(arg)) {
+        continue;
+      }
+      if (EXTRA_ARGS_ALLOWED_INT_FLAGS.contains(arg)
+          && i + 1 < extraArgs.size()
+          && isPositiveInt(extraArgs.get(i + 1))) {
+        i++;
+        continue;
+      }
+      int equalsIndex = arg.indexOf('=');
+      if (equalsIndex > 0
+          && EXTRA_ARGS_ALLOWED_INT_FLAGS.contains(arg.substring(0, equalsIndex))
+          && isPositiveInt(arg.substring(equalsIndex + 1))) {
+        continue;
+      }
+      throw new MobileHarnessException(
+          BasicErrorId.JOB_PARAM_VALUE_FORMAT_ERROR,
+          String.format(
+              "Unsupported slate argument \"%s\" in %s. Allowed: %s, %s <N>.",
+              arg,
+              extraArgs,
+              Joiner.on(", ").join(EXTRA_ARGS_ALLOWED_BOOLEAN_FLAGS),
+              Joiner.on("/").join(EXTRA_ARGS_ALLOWED_INT_FLAGS)));
+    }
+    return ImmutableList.copyOf(extraArgs);
+  }
+
+  private static boolean isPositiveInt(String value) {
+    return !value.isEmpty()
+        && value.chars().allMatch(Character::isDigit)
+        && value.length() <= 6
+        && Integer.parseInt(value) > 0;
   }
 
   private ImmutableList<String> getDeviceSerials() {
