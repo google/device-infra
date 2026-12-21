@@ -41,5 +41,8 @@
     "karma-jasmine-html-reporter": "~2.1.0",
     "puppeteer": "^24.26.1",
     "typescript": "~5.9.0"
+  },
+  "overrides": {
+    "vite": "^7.3.8"
   }
 }
