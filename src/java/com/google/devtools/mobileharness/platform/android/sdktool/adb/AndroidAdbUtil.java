@@ -467,11 +467,17 @@ public class AndroidAdbUtil {
   public String dumpSys(
       String serial, DumpSysType dumpSysType, @Nullable Duration timeout, String... extraArgs)
       throws MobileHarnessException, InterruptedException {
+    String[] baseCommand;
+    int sdkVersion = getIntProperty(serial, AndroidProperty.SDK_VERSION);
     timeout = timeout == null ? DEFAULT_COMMAND_TIMEOUT : timeout;
-    String[] baseCommand =
-        new String[] {
-          "dumpsys", "-t", String.valueOf(timeout.toSeconds()), dumpSysType.getTypeValue()
-        };
+    if (sdkVersion >= AndroidVersion.NOUGAT.getStartSdkVersion()) {
+      baseCommand =
+          new String[] {
+            "dumpsys", "-t", String.valueOf(timeout.toSeconds()), dumpSysType.getTypeValue()
+          };
+    } else {
+      baseCommand = new String[] {"dumpsys", dumpSysType.getTypeValue()};
+    }
     ImmutableList<String> fullCommand =
         ImmutableList.<String>builder()
             .addAll(Arrays.asList(baseCommand))
