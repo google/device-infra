@@ -41,6 +41,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostCon
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigServiceGrpc;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionStateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionStateResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
@@ -63,6 +65,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetRecommend
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetRecommendedWifiResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetWifiSuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetWifiSuggestionsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchDeviceDimensionConfigUpdateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchDeviceDimensionConfigUpdateResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchHostWifiConfigUpdateRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchHostWifiConfigUpdateResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UnlockHostPropertiesRequest;
@@ -274,6 +278,32 @@ public final class ConfigServiceGrpcImpl extends ConfigServiceGrpc.ConfigService
         executor,
         ConfigServiceGrpc.getServiceDescriptor(),
         ConfigServiceGrpc.getBatchUpdateDeviceDimensionConfigsMethod());
+  }
+
+  @Override
+  public void getBatchConfigDimensionState(
+      GetBatchConfigDimensionStateRequest request,
+      StreamObserver<GetBatchConfigDimensionStateResponse> responseObserver) {
+    FeGrpcInvoker.invokeAsync(
+        request,
+        responseObserver,
+        req -> logic.getBatchConfigDimensionState(req, Optional.empty()),
+        executor,
+        ConfigServiceGrpc.getServiceDescriptor(),
+        ConfigServiceGrpc.getGetBatchConfigDimensionStateMethod());
+  }
+
+  @Override
+  public void previewBatchDeviceDimensionConfigUpdate(
+      PreviewBatchDeviceDimensionConfigUpdateRequest request,
+      StreamObserver<PreviewBatchDeviceDimensionConfigUpdateResponse> responseObserver) {
+    FeGrpcInvoker.invokeAsync(
+        request,
+        responseObserver,
+        req -> logic.previewBatchDeviceDimensionConfigUpdate(req, Optional.empty()),
+        executor,
+        ConfigServiceGrpc.getServiceDescriptor(),
+        ConfigServiceGrpc.getPreviewBatchDeviceDimensionConfigUpdateMethod());
   }
 
   @Override

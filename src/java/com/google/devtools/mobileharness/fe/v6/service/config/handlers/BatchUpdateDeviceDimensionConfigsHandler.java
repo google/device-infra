@@ -21,10 +21,13 @@ import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.util.concurrent.FluentFuture;
+import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCompositeDimension;
+import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsConfigSupport;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchDeviceConfigHelper.DeviceEvaluation;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceConfigPolicy;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceConfigUtil;
@@ -34,9 +37,11 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateD
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceDimensionConfigsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionList;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.TargetDimensionValues;
+import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
@@ -45,20 +50,29 @@ import javax.inject.Singleton;
 public final class BatchUpdateDeviceDimensionConfigsHandler {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
+  private static final String DEFAULT_UPDATE_ERROR_MESSAGE =
+      "Failed to update device configuration.";
+
   private final BatchDeviceConfigHelper batchDeviceConfigHelper;
+  private final AtsConfigSupport atsConfigSupport;
   private final ConfigServiceCapabilityFactory configServiceCapabilityFactory;
   private final BatchDeviceConfigPolicy policy;
+  private final Environment environment;
   private final ListeningExecutorService executor;
 
   @Inject
   BatchUpdateDeviceDimensionConfigsHandler(
       BatchDeviceConfigHelper batchDeviceConfigHelper,
+      AtsConfigSupport atsConfigSupport,
       ConfigServiceCapabilityFactory configServiceCapabilityFactory,
       BatchDeviceConfigPolicy policy,
+      Environment environment,
       ListeningExecutorService executor) {
     this.batchDeviceConfigHelper = batchDeviceConfigHelper;
+    this.atsConfigSupport = atsConfigSupport;
     this.configServiceCapabilityFactory = configServiceCapabilityFactory;
     this.policy = policy;
+    this.environment = environment;
     this.executor = executor;
   }
 
@@ -84,50 +98,54 @@ public final class BatchUpdateDeviceDimensionConfigsHandler {
 
     Optional<String> invalidReason =
         BatchDeviceConfigUtil.checkDimensionTarget(dimensionName, dimensionList, policy)
-            .or(() -> BatchDeviceConfigHelper.checkDeviceTargetCount(request.getDevicesList()));
+            .or(() -> AtsConfigSupport.checkDeviceTargetCount(request.getDevicesList()));
     if (invalidReason.isPresent()) {
       return immediateFailedFuture(FeServiceException.invalidArgument(invalidReason.get()));
     }
 
     ImmutableList<String> targetValues = parsedTarget.values();
+    UnaryOperator<DeviceConfig> configMutator =
+        existingConfig -> {
+          DeviceCompositeDimension updatedComposite =
+              BatchDeviceConfigUtil.replaceDimensionValues(
+                  existingConfig.getBasicConfig().getCompositeDimension(),
+                  dimensionName,
+                  dimensionList,
+                  targetValues);
+          BasicDeviceConfig updatedBasicConfig =
+              existingConfig.getBasicConfig().toBuilder()
+                  .setCompositeDimension(updatedComposite)
+                  .build();
+          return existingConfig.toBuilder().setBasicConfig(updatedBasicConfig).build();
+        };
+
+    if (environment.isAts()) {
+      return Futures.transform(
+          atsConfigSupport.commitDeviceConfigUpdates(
+              request.getDevicesList(), configMutator, DEFAULT_UPDATE_ERROR_MESSAGE),
+          errors ->
+              BatchUpdateDeviceDimensionConfigsResponse.newBuilder().putAllErrors(errors).build(),
+          executor);
+    }
 
     return FluentFuture.from(
             batchDeviceConfigHelper.evaluateDevices(request.getDevicesList(), username))
         .transformAsync(
-            evaluations ->
-                applyDimensionUpdates(evaluations, dimensionName, dimensionList, targetValues),
-            executor);
+            evaluations -> apply1pDimensionUpdates(evaluations, configMutator), executor);
   }
 
-  private ListenableFuture<BatchUpdateDeviceDimensionConfigsResponse> applyDimensionUpdates(
-      List<DeviceEvaluation> evaluations,
-      String dimensionName,
-      DimensionList dimensionList,
-      List<String> targetValues) {
+  private ListenableFuture<BatchUpdateDeviceDimensionConfigsResponse> apply1pDimensionUpdates(
+      List<DeviceEvaluation> evaluations, UnaryOperator<DeviceConfig> configMutator) {
     return FluentFuture.from(
             batchDeviceConfigHelper.commitDeviceConfigUpdates(
-                evaluations,
-                existingConfig -> {
-                  DeviceCompositeDimension updatedComposite =
-                      BatchDeviceConfigUtil.replaceDimensionValues(
-                          existingConfig.getBasicConfig().getCompositeDimension(),
-                          dimensionName,
-                          dimensionList,
-                          targetValues);
-                  BasicDeviceConfig updatedBasicConfig =
-                      existingConfig.getBasicConfig().toBuilder()
-                          .setCompositeDimension(updatedComposite)
-                          .build();
-                  return existingConfig.toBuilder().setBasicConfig(updatedBasicConfig).build();
-                },
-                "Failed to update device configuration."))
+                evaluations, configMutator, DEFAULT_UPDATE_ERROR_MESSAGE))
         .transform(
             errors ->
                 BatchUpdateDeviceDimensionConfigsResponse.newBuilder().putAllErrors(errors).build(),
             executor);
   }
 
-  private record ParsedTarget(ImmutableList<String> values, Optional<String> error) {
+  record ParsedTarget(ImmutableList<String> values, Optional<String> error) {
     static ParsedTarget valid(ImmutableList<String> values) {
       return new ParsedTarget(values, Optional.empty());
     }
@@ -137,8 +155,7 @@ public final class BatchUpdateDeviceDimensionConfigsHandler {
     }
   }
 
-  private static ParsedTarget parseTargetValues(
-      String dimensionName, TargetDimensionValues target) {
+  static ParsedTarget parseTargetValues(String dimensionName, TargetDimensionValues target) {
     return switch (target.getTargetCase()) {
       case CLEAR_VALUES -> ParsedTarget.valid(ImmutableList.of());
       case VALUE_LIST -> {

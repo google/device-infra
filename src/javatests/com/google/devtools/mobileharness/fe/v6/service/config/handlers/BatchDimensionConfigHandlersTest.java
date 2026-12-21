@@ -1476,6 +1476,61 @@ public final class BatchDimensionConfigHandlersTest {
             poolUpdateRequest("dedicated", "dev1"), Optional.empty()));
   }
 
+  @Test
+  public void batchUpdateDeviceDimensionConfigs_atsUpdatesDirectlyWithoutLabConfig()
+      throws Exception {
+    enterAtsMode();
+    fleet
+        .install()
+        .addDevice("dev1", "host1", Optional.of(poolConfig("dev1", "shared")))
+        .setFleetQueryResponse(
+            GetLabInfoResponse.newBuilder()
+                .setLabQueryResult(
+                    LabQueryResult.newBuilder()
+                        .setLabView(
+                            LabView.newBuilder()
+                                .addLabData(
+                                    LabData.newBuilder()
+                                        .setDeviceList(
+                                            DeviceList.newBuilder()
+                                                .addDeviceInfo(
+                                                    DeviceInfo.newBuilder()
+                                                        .setDeviceLocator(
+                                                            DeviceLocator.newBuilder()
+                                                                .setId("dev1")))))))
+                .build());
+    when(configurationProvider.updateDeviceConfigs(any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateFuture(ImmutableMap.of()));
+
+    BatchUpdateDeviceDimensionConfigsResponse response =
+        batchUpdateDeviceDimensionConfigsHandler
+            .batchUpdateDeviceDimensionConfigs(
+                poolUpdateRequest("dedicated", "dev1", "dev-missing"), Optional.empty())
+            .get();
+
+    verify(configurationProvider, never()).getLabConfig(any(), any());
+    assertThat(response.getErrorsMap())
+        .containsExactly(
+            "dev-missing",
+            UpdateError.newBuilder()
+                .setCode(UpdateError.Code.VALIDATION_ERROR)
+                .setMessage("Device not found")
+                .build());
+    assertThat(captureSingleWrite()).containsExactly("dev1", poolConfig("dev1", "dedicated"));
+
+    fleet.failLabInfo();
+    ExecutionException ex =
+        assertThrows(
+            ExecutionException.class,
+            () ->
+                batchUpdateDeviceDimensionConfigsHandler
+                    .batchUpdateDeviceDimensionConfigs(
+                        poolUpdateRequest("dedicated", "dev1"), Optional.empty())
+                    .get());
+    assertThat(ex).hasCauseThat().isInstanceOf(FeServiceException.class);
+    assertThat(((FeServiceException) ex.getCause()).getCode()).isEqualTo(Status.Code.INTERNAL);
+  }
+
   private static DeviceTarget target(String deviceId) {
     return DeviceTarget.newBuilder().setDeviceId(deviceId).build();
   }

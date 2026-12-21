@@ -29,6 +29,7 @@ import com.google.devtools.mobileharness.fe.v6.service.config.handlers.BatchUpda
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.CheckDeviceConfigPermissionHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.CheckHostConfigPermissionHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetBatchConfigDimensionKeySuggestionsHandler;
+import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetBatchConfigDimensionStateHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetBatchConfigOptionsHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetDeviceConfigHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetDimensionValueSuggestionsHandler;
@@ -36,6 +37,7 @@ import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetHostCo
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetHostDefaultDeviceConfigHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetRecommendedWifiHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.GetWifiSuggestionsHandler;
+import com.google.devtools.mobileharness.fe.v6.service.config.handlers.PreviewBatchDeviceDimensionConfigUpdateHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.UnlockHostPropertiesHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.UpdateDeviceConfigHandler;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.UpdateHostConfigHandler;
@@ -60,6 +62,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostCon
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionStateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionStateResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
@@ -82,6 +86,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetRecommend
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetRecommendedWifiResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetWifiSuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetWifiSuggestionsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchDeviceDimensionConfigUpdateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchDeviceDimensionConfigUpdateResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchHostWifiConfigUpdateRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchHostWifiConfigUpdateResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UnlockHostPropertiesRequest;
@@ -122,6 +128,9 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
   private final GetDimensionValueSuggestionsHandler getDimensionValueSuggestionsHandler;
   private final BatchGetDeviceDimensionConfigsHandler batchGetDeviceDimensionConfigsHandler;
   private final BatchUpdateDeviceDimensionConfigsHandler batchUpdateDeviceDimensionConfigsHandler;
+  private final GetBatchConfigDimensionStateHandler getBatchConfigDimensionStateHandler;
+  private final PreviewBatchDeviceDimensionConfigUpdateHandler
+      previewBatchDeviceDimensionConfigUpdateHandler;
   private final GetWifiSuggestionsHandler getWifiSuggestionsHandler;
   private final BatchGetDeviceWifiConfigsHandler batchGetDeviceWifiConfigsHandler;
   private final BatchUpdateDeviceWifiConfigsHandler batchUpdateDeviceWifiConfigsHandler;
@@ -147,6 +156,8 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
       GetDimensionValueSuggestionsHandler getDimensionValueSuggestionsHandler,
       BatchGetDeviceDimensionConfigsHandler batchGetDeviceDimensionConfigsHandler,
       BatchUpdateDeviceDimensionConfigsHandler batchUpdateDeviceDimensionConfigsHandler,
+      GetBatchConfigDimensionStateHandler getBatchConfigDimensionStateHandler,
+      PreviewBatchDeviceDimensionConfigUpdateHandler previewBatchDeviceDimensionConfigUpdateHandler,
       GetWifiSuggestionsHandler getWifiSuggestionsHandler,
       BatchGetDeviceWifiConfigsHandler batchGetDeviceWifiConfigsHandler,
       BatchUpdateDeviceWifiConfigsHandler batchUpdateDeviceWifiConfigsHandler,
@@ -170,6 +181,9 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
     this.getDimensionValueSuggestionsHandler = getDimensionValueSuggestionsHandler;
     this.batchGetDeviceDimensionConfigsHandler = batchGetDeviceDimensionConfigsHandler;
     this.batchUpdateDeviceDimensionConfigsHandler = batchUpdateDeviceDimensionConfigsHandler;
+    this.getBatchConfigDimensionStateHandler = getBatchConfigDimensionStateHandler;
+    this.previewBatchDeviceDimensionConfigUpdateHandler =
+        previewBatchDeviceDimensionConfigUpdateHandler;
     this.getWifiSuggestionsHandler = getWifiSuggestionsHandler;
     this.batchGetDeviceWifiConfigsHandler = batchGetDeviceWifiConfigsHandler;
     this.batchUpdateDeviceWifiConfigsHandler = batchUpdateDeviceWifiConfigsHandler;
@@ -318,6 +332,20 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
       batchUpdateDeviceDimensionConfigs(
           BatchUpdateDeviceDimensionConfigsRequest request, Optional<String> username) {
     return batchUpdateDeviceDimensionConfigsHandler.batchUpdateDeviceDimensionConfigs(
+        request, username);
+  }
+
+  @Override
+  public ListenableFuture<GetBatchConfigDimensionStateResponse> getBatchConfigDimensionState(
+      GetBatchConfigDimensionStateRequest request, Optional<String> username) {
+    return getBatchConfigDimensionStateHandler.getBatchConfigDimensionState(request, username);
+  }
+
+  @Override
+  public ListenableFuture<PreviewBatchDeviceDimensionConfigUpdateResponse>
+      previewBatchDeviceDimensionConfigUpdate(
+          PreviewBatchDeviceDimensionConfigUpdateRequest request, Optional<String> username) {
+    return previewBatchDeviceDimensionConfigUpdateHandler.previewBatchDeviceDimensionConfigUpdate(
         request, username);
   }
 

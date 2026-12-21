@@ -192,6 +192,40 @@ service ConfigService {
     };
   }
 
+  // Returns what the value step of the batch dimension dialog shows for the
+  // selected devices and one dimension: the selected updatable devices grouped
+  // by their current values, value suggestions from devices outside the
+  // selection, and (in 1P) any selected devices that cannot be updated.
+  //
+  // Deployment scope: 1P and ATS. template_suggestion is set only in ATS
+  // (which has a device config template); read_only_devices is populated only
+  // in 1P (always empty in ATS).
+  rpc GetBatchConfigDimensionState(GetBatchConfigDimensionStateRequest)
+      returns (GetBatchConfigDimensionStateResponse) {
+    option (google.api.http) = {
+      post: "/v6/configs/dimensions:batchState"
+      body: "*"
+    };
+  }
+
+  // Previews setting or removing one dimension on the selected devices for the
+  // review step of the batch dimension dialog: the devices whose values would
+  // change, grouped by their current values with the values kept, removed, and
+  // added, plus the number of devices that already match and (in 1P) any
+  // devices that cannot be updated. BatchUpdateDeviceDimensionConfigs applies
+  // the change.
+  //
+  // Deployment scope: 1P and ATS. read_only_devices is populated only in 1P
+  // (always empty in ATS).
+  rpc PreviewBatchDeviceDimensionConfigUpdate(
+      PreviewBatchDeviceDimensionConfigUpdateRequest)
+      returns (PreviewBatchDeviceDimensionConfigUpdateResponse) {
+    option (google.api.http) = {
+      post: "/v6/devices:previewBatchDimensionConfigUpdate"
+      body: "*"
+    };
+  }
+
   // Retrieves fleet-wide candidate Wi-Fi networks ranked by device_count.
   //
   // Deployment scope: 1P and ATS (ATS manages Wi-Fi per host with
@@ -750,6 +784,136 @@ message BatchUpdateDeviceDimensionConfigsResponse {
   // Per-device error details for devices that failed to update.
   // Key is device_id. An empty map indicates all target devices succeeded.
   map<string, UpdateError> errors = 1;
+}
+
+// A selected device whose configuration cannot be updated (1P only).
+message ReadOnlyDevice {
+  // Device identifier (serial or control ID).
+  string device_id = 1;
+
+  // Host name of the lab server managing the device.
+  string host_name = 2;
+
+  // Human-readable reason the device cannot be updated.
+  string read_only_reason = 3;
+}
+
+// Request for GetBatchConfigDimensionState.
+message GetBatchConfigDimensionStateRequest {
+  // Devices selected by the operator.
+  repeated DeviceTarget devices = 1;
+
+  // Dimension name being configured.
+  string dimension_name = 2;
+
+  // Which dimension list in composite_dimension to inspect.
+  DimensionList dimension_list = 3;
+}
+
+// Selected devices that can be updated and share the same current values for
+// a dimension.
+message BatchDimensionValueGroup {
+  // Current values of the devices (empty when the dimension is not set).
+  repeated string values = 1;
+
+  // Whether values equal the device config template values for the dimension.
+  // Always false in 1P, which has no device config template.
+  bool matches_template = 2;
+
+  // Number of distinct hosts the devices connect to.
+  int32 host_count = 3;
+
+  // Devices in the group.
+  repeated DeviceTarget devices = 4;
+}
+
+// A value-set offered for one-click reuse.
+message DimensionValueSuggestion {
+  // Complete value-set for the dimension.
+  repeated string values = 1;
+
+  // In ATS, number of devices outside the selection configured with exactly
+  // these values. In 1P, cached fleet-wide count of devices reporting these
+  // values in LabInfo (consistent with GetDimensionValueSuggestions, because
+  // LabInfo-reported dimensions can differ from configured DeviceConfig
+  // values).
+  int32 used_on_other_devices_count = 2;
+}
+
+// Response for GetBatchConfigDimensionState.
+message GetBatchConfigDimensionStateResponse {
+  // Selected updatable devices grouped by their current values. Groups with
+  // values come first (a group matching the device config template first,
+  // then larger groups first), and the group without the dimension comes
+  // last. When groups has one entry with non-empty values, every updatable
+  // selected device shares those values (for prefill in Step 1). Empty when
+  // no selected device can be updated.
+  repeated BatchDimensionValueGroup groups = 1;
+
+  // Device config template values for the dimension, offered first among the
+  // suggestions. Set only in ATS, when the template sets the dimension and no
+  // group in groups already has those values.
+  DimensionValueSuggestion template_suggestion = 2;
+
+  // Candidate value-sets for one-click reuse, ranked by
+  // used_on_other_devices_count descending. In ATS, comes from configured
+  // devices outside the selection; in 1P, comes from cached LabInfo-reported
+  // fleet values. Never repeats the values in groups or template_suggestion.
+  repeated DimensionValueSuggestion other_value_suggestions = 3;
+
+  // Selected devices whose configuration cannot be updated (1P only; always
+  // empty in ATS).
+  repeated ReadOnlyDevice read_only_devices = 4;
+}
+
+// Request for PreviewBatchDeviceDimensionConfigUpdate.
+message PreviewBatchDeviceDimensionConfigUpdateRequest {
+  // Devices selected by the operator.
+  repeated DeviceTarget devices = 1;
+
+  // Dimension name being configured.
+  string dimension_name = 2;
+
+  // Which dimension list in composite_dimension to update.
+  DimensionList dimension_list = 3;
+
+  // Dimension state to preview. Required; an unset target is rejected with
+  // INVALID_ARGUMENT.
+  TargetDimensionValues target = 4;
+}
+
+// Selected devices that can be updated and share the same current values for
+// a dimension, with what applying the target changes.
+message BatchDimensionChangeGroup {
+  // Current values that the target keeps.
+  repeated string kept_values = 1;
+
+  // Current values that applying the target removes.
+  repeated string removed_values = 2;
+
+  // Target values that applying the target adds.
+  repeated string added_values = 3;
+
+  // Number of distinct hosts the devices connect to.
+  int32 host_count = 4;
+
+  // Devices in the group.
+  repeated DeviceTarget devices = 5;
+}
+
+// Response for PreviewBatchDeviceDimensionConfigUpdate.
+message PreviewBatchDeviceDimensionConfigUpdateResponse {
+  // Selected devices that can be updated and whose values would change,
+  // grouped by their current values, largest group first.
+  repeated BatchDimensionChangeGroup groups = 1;
+
+  // Number of selected devices that can be updated and already have the
+  // target.
+  int32 already_matches_count = 2;
+
+  // Selected devices whose configuration cannot be updated (1P only; always
+  // empty in ATS).
+  repeated ReadOnlyDevice read_only_devices = 3;
 }
 // Default Wi-Fi network parameters for devices.
 // Unlike single-device WifiConfig in config_resources.proto, this message

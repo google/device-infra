@@ -37,6 +37,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostCon
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.CheckHostConfigPermissionResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionStateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionStateResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
@@ -59,6 +61,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetRecommend
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetRecommendedWifiResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetWifiSuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetWifiSuggestionsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchDeviceDimensionConfigUpdateRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchDeviceDimensionConfigUpdateResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchHostWifiConfigUpdateRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchHostWifiConfigUpdateResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UnlockHostPropertiesRequest;
@@ -116,6 +120,13 @@ public interface ConfigServiceLogic {
 
   ListenableFuture<BatchUpdateDeviceDimensionConfigsResponse> batchUpdateDeviceDimensionConfigs(
       BatchUpdateDeviceDimensionConfigsRequest request, Optional<String> username);
+
+  ListenableFuture<GetBatchConfigDimensionStateResponse> getBatchConfigDimensionState(
+      GetBatchConfigDimensionStateRequest request, Optional<String> username);
+
+  ListenableFuture<PreviewBatchDeviceDimensionConfigUpdateResponse>
+      previewBatchDeviceDimensionConfigUpdate(
+          PreviewBatchDeviceDimensionConfigUpdateRequest request, Optional<String> username);
 
   ListenableFuture<GetWifiSuggestionsResponse> getWifiSuggestions(
       GetWifiSuggestionsRequest request);

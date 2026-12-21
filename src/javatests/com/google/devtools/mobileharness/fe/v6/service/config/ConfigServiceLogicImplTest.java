@@ -73,6 +73,7 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceWifi;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionList;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionKeySuggestionsResponse.DimensionKeySuggestion;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionStateRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigOptionsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigTemplateDriftRequest;
@@ -82,6 +83,7 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimension
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDimensionValueSuggestionsResponse.CandidateDimensionValue;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostWifiConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetWifiSuggestionsRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchDeviceDimensionConfigUpdateRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchHostWifiConfigUpdateRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.TargetDeviceWifi;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.TargetDimensionValues;
@@ -375,6 +377,37 @@ public final class ConfigServiceLogicImplTest {
 
     assertThat(
             configServiceLogicImpl
+                .getBatchConfigDimensionState(
+                    GetBatchConfigDimensionStateRequest.newBuilder()
+                        .addDevices(DEV1_TARGET)
+                        .setDimensionName("pool")
+                        .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
+                        .build(),
+                    Optional.of("user"))
+                .get()
+                .getGroups(0)
+                .getValuesList())
+        .containsExactly("shared");
+
+    assertThat(
+            configServiceLogicImpl
+                .previewBatchDeviceDimensionConfigUpdate(
+                    PreviewBatchDeviceDimensionConfigUpdateRequest.newBuilder()
+                        .addDevices(DEV1_TARGET)
+                        .setDimensionName("pool")
+                        .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
+                        .setTarget(
+                            TargetDimensionValues.newBuilder()
+                                .setClearValues(ClearDimensionValues.getDefaultInstance()))
+                        .build(),
+                    Optional.of("user"))
+                .get()
+                .getGroups(0)
+                .getRemovedValuesList())
+        .containsExactly("shared");
+
+    assertThat(
+            configServiceLogicImpl
                 .getWifiSuggestions(GetWifiSuggestionsRequest.getDefaultInstance())
                 .get()
                 .getCandidateWifis(0)
@@ -470,6 +503,21 @@ public final class ConfigServiceLogicImplTest {
             configServiceLogicImpl
                 .batchUpdateDeviceDimensionConfigs(
                     BatchUpdateDeviceDimensionConfigsRequest.getDefaultInstance(), Optional.empty())
+                .get());
+    assertFeStatusCode(
+        Status.Code.FAILED_PRECONDITION,
+        () ->
+            configServiceLogicImpl
+                .getBatchConfigDimensionState(
+                    GetBatchConfigDimensionStateRequest.getDefaultInstance(), Optional.empty())
+                .get());
+    assertFeStatusCode(
+        Status.Code.FAILED_PRECONDITION,
+        () ->
+            configServiceLogicImpl
+                .previewBatchDeviceDimensionConfigUpdate(
+                    PreviewBatchDeviceDimensionConfigUpdateRequest.getDefaultInstance(),
+                    Optional.empty())
                 .get());
     assertFeStatusCode(
         Status.Code.FAILED_PRECONDITION,
