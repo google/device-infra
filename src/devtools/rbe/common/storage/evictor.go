@@ -33,10 +33,18 @@ type EvictorConfig struct {
 	// SampleBuckets is the number of random leaf directories sampled to estimate cutoff age.
 	// For TrimWith it is the least number read before anything is evicted.
 	SampleBuckets int
-	// BatchSize is the number of unlinks per batch before yielding execution.
+	// BatchSize is the number of unlinks per worker before pausing for
+	// BatchDelay (cooperative I/O pacing), and the aggregate number of unlinks
+	// across all workers between free-space (statfs) target checks.
 	BatchSize int
-	// BatchDelay is the cooperative pause duration between unlink batches.
+	// BatchDelay is the per-worker cooperative pause duration after each
+	// BatchSize unlinks.
 	BatchDelay time.Duration
+	// Workers is the number of concurrent workers scanning and unlinking leaf
+	// buckets during an eviction pass (clamped to [1, 16]). Non-positive values
+	// default to 1. Parallel workers improve sweep throughput on filesystems
+	// with per-allocation-group locking such as XFS.
+	Workers int
 	// LazyTouchInterval is the minimum age before touch updates mtime on read hit.
 	LazyTouchInterval time.Duration
 	// MinBlobAge is the grace period protecting newly written/renamed blobs from eviction.
@@ -62,6 +70,7 @@ func DefaultEvictorConfig() EvictorConfig {
 		SampleBuckets:           64,
 		BatchSize:               500,
 		BatchDelay:              1 * time.Millisecond,
+		Workers:                 1,
 		LazyTouchInterval:       4 * time.Hour,
 		MinBlobAge:              10 * time.Minute,
 		EmergencyLargeBlobFirst: true,
@@ -379,6 +388,7 @@ func NewEvictor(rootDir string, cfg EvictorConfig, statfs StatfsFunc) (*Evictor,
 	} else if cfg.BatchDelay > maxBatchDelay {
 		cfg.BatchDelay = maxBatchDelay
 	}
+	cfg.Workers = clampWorkers(cfg.Workers)
 	if cfg.LazyTouchInterval <= 0 {
 		cfg.LazyTouchInterval = 4 * time.Hour
 	}
@@ -458,6 +468,7 @@ type snapshotConfig struct {
 	sampleBuckets           int
 	batchSize               int
 	batchDelay              time.Duration
+	workers                 int
 	reservedBytes           int64
 	emergencyLargeBlobFirst bool
 }
@@ -485,6 +496,7 @@ func (e *Evictor) snapshot(stats ...DiskStats) snapshotConfig {
 		sampleBuckets:           e.config.SampleBuckets,
 		batchSize:               e.config.BatchSize,
 		batchDelay:              e.config.BatchDelay,
+		workers:                 e.config.Workers,
 		reservedBytes:           e.reservedBytes,
 		emergencyLargeBlobFirst: e.config.EmergencyLargeBlobFirst,
 	}
@@ -746,6 +758,7 @@ func (e *Evictor) UpdateConfig(newCfg EvictorConfig) error {
 	} else if newCfg.BatchDelay > maxBatchDelay {
 		newCfg.BatchDelay = maxBatchDelay
 	}
+	newCfg.Workers = clampWorkers(newCfg.Workers)
 	if newCfg.LazyTouchInterval <= 0 {
 		newCfg.LazyTouchInterval = 4 * time.Hour
 	}
@@ -777,13 +790,24 @@ const (
 	minSampleBuckets = 16
 	maxSampleBuckets = 64
 
-	// minBatchSize and maxBatchSize define the safe range of unlinks per batch.
+	// minBatchSize and maxBatchSize define the safe range of unlinks per
+	// worker batch (and aggregate unlinks between statfs target checks).
 	minBatchSize = 200
 	maxBatchSize = 2000
 
-	// minBatchDelay and maxBatchDelay define the safe range of cooperative sleep pauses.
+	// minBatchDelay and maxBatchDelay define the safe range of per-worker
+	// cooperative sleep pauses.
 	minBatchDelay = 500 * time.Microsecond
 	maxBatchDelay = 2 * time.Millisecond
+
+	// DefaultXFSEvictionWorkers is the default eviction worker concurrency for
+	// dedicated caches backed by XFS, where allocation groups allow concurrent
+	// leaf-bucket scans and unlinks without global inode/journal lock contention.
+	DefaultXFSEvictionWorkers = 4
+
+	// minWorkers and maxWorkers define the safe range for parallel eviction workers.
+	minWorkers = 1
+	maxWorkers = 16
 
 	// defaultStaleTempAge is the minimum age a .tmp.* file in a leaf bucket must
 	// reach before the evictor treats it as abandoned by a crashed or killed
@@ -801,6 +825,31 @@ func (e *Evictor) effectiveStaleTempAge() time.Duration {
 		return e.staleTempAge
 	}
 	return defaultStaleTempAge
+}
+
+// clampWorkers constrains worker concurrency to [minWorkers, maxWorkers],
+// defaulting non-positive values to minWorkers.
+func clampWorkers(n int) int {
+	if n <= minWorkers {
+		return minWorkers
+	}
+	if n > maxWorkers {
+		return maxWorkers
+	}
+	return n
+}
+
+// readBucketEntries reads all directory entries from a leaf bucket without
+// sorting them. Unlike os.ReadDir, skipping the sort avoids O(n log n) string
+// comparisons across millions of 64-char hex filenames while preserving d_type
+// metadata from getdents64.
+func readBucketEntries(path string) ([]os.DirEntry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.ReadDir(-1)
 }
 
 // sampleStats holds aggregated metrics from histogram sampling.
@@ -889,7 +938,7 @@ func (s *sampleStats) addBucket(path string, now time.Time, minBlobAge, staleTem
 	if staleTempAge <= 0 {
 		staleTempAge = defaultStaleTempAge
 	}
-	entries, err := os.ReadDir(path)
+	entries, err := readBucketEntries(path)
 	if err != nil {
 		return
 	}
@@ -1040,7 +1089,19 @@ func (e *Evictor) SetMaxAgeDays(days int) {
 	e.maxAgeDays = days
 }
 
+const (
+	evictStopNone int32 = iota
+	evictStopReclaimGoal
+	evictStopTargetFree
+	evictStopStopped
+	evictStopCanceled
+)
+
 // evictStream streams through leaf buckets, unlinking files matching eviction criteria.
+//
+// When f.cfg.workers > 1, a bounded pool of workers pulls leaf bucket indices
+// lock-free from bucketPerm via an atomic cursor and shares early-stop state
+// and byte/file counters.
 //
 // emergencyMode additionally unlinks every eligible blob larger than
 // emergencyBlobSizeThreshold, whatever its age. The flight passes it only when
@@ -1052,100 +1113,158 @@ func (f *evictionFlight) evictStream(ctx context.Context, cutoff time.Time, targ
 	reservedBytes := f.cfg.reservedBytes
 	staleTempAge := f.e.effectiveStaleTempAge()
 
-	var totalReclaimed int64
-	var totalDeleted int
-	var unlinksInBatch int
+	select {
+	case <-ctx.Done():
+		return 0, 0, ctx.Err()
+	case <-f.e.stopChan:
+		return 0, 0, nil
+	default:
+	}
 
 	// Random permutation of every leaf bucket in the layout
 	layout := f.e.bucketLayout()
 	bucketPerm := f.e.bucketPermutation(layout.NumBuckets())
+	workers := clampWorkers(f.cfg.workers)
+	if len(bucketPerm) > 0 && workers > len(bucketPerm) {
+		workers = len(bucketPerm)
+	}
 
-	for _, bucket := range bucketPerm {
-		select {
-		case <-ctx.Done():
-			return totalReclaimed, totalDeleted, ctx.Err()
-		case <-f.e.stopChan:
-			return totalReclaimed, totalDeleted, nil
-		default:
-		}
+	var (
+		nextBucket         atomic.Uint32
+		stopReason         atomic.Int32
+		totalReclaimed     atomic.Int64
+		totalDeleted       atomic.Int64
+		reapedTempFiles    atomic.Int64
+		reapedTempBytes    atomic.Int64
+		skippedLinkedFiles atomic.Int64
+		skippedLinkedBytes atomic.Int64
+	)
 
-		bucketPath := filepath.Join(f.e.rootDir, layout.Bucket(int(bucket)))
-		entries, err := os.ReadDir(bucketPath)
-		if err != nil {
-			continue
-		}
-
-		for _, entry := range entries {
-			isTemp := isTempFile(entry.Name(), entry.IsDir())
-			if !isTemp && !isCandidateBlob(entry.Name(), entry.IsDir()) {
-				continue
+	runWorker := func() {
+		var unlinksInBatch int
+		for {
+			if stopReason.Load() != evictStopNone {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				stopReason.CompareAndSwap(evictStopNone, evictStopCanceled)
+				return
+			case <-f.e.stopChan:
+				stopReason.CompareAndSwap(evictStopNone, evictStopStopped)
+				return
+			default:
 			}
 
-			info, err := entry.Info()
+			idx := int(nextBucket.Add(1) - 1)
+			if idx >= len(bucketPerm) {
+				return
+			}
+
+			bucketPath := filepath.Join(f.e.rootDir, layout.Bucket(int(bucketPerm[idx])))
+			entries, err := readBucketEntries(bucketPath)
 			if err != nil {
 				continue
 			}
 
-			var shouldEvict bool
-			if isTemp {
-				shouldEvict = isStaleTemp(info.ModTime(), now, staleTempAge)
-			} else {
-				// Enforce grace period using flight snapshot's MinBlobAge
-				if !f.isEligible(info.ModTime(), now) {
+			for _, entry := range entries {
+				if stopReason.Load() != evictStopNone {
+					return
+				}
+
+				isTemp := isTempFile(entry.Name(), entry.IsDir())
+				if !isTemp && !isCandidateBlob(entry.Name(), entry.IsDir()) {
 					continue
 				}
 
-				if emergencyMode && info.Size() > emergencyBlobSizeThreshold {
-					// Emergency large-blob priority mode
-					shouldEvict = true
-				} else if info.ModTime().Before(cutoff) {
-					// Standard sampled cutoff eviction
-					shouldEvict = true
+				info, err := entry.Info()
+				if err != nil {
+					continue
 				}
 
-				if shouldEvict && isLinkedElsewhere(info) {
-					// This applies in emergency mode too: the large blobs that
-					// mode targets first are exactly the images an active job
-					// has linked, and unlinking them frees nothing.
-					f.skippedLinkedFiles++
-					f.skippedLinkedBytes += info.Size()
-					shouldEvict = false
-				}
-			}
+				var shouldEvict bool
+				if isTemp {
+					shouldEvict = isStaleTemp(info.ModTime(), now, staleTempAge)
+				} else {
+					// Enforce grace period using flight snapshot's MinBlobAge
+					if !f.isEligible(info.ModTime(), now) {
+						continue
+					}
 
-			if shouldEvict {
+					if emergencyMode && info.Size() > emergencyBlobSizeThreshold {
+						// Emergency large-blob priority mode
+						shouldEvict = true
+					} else if info.ModTime().Before(cutoff) {
+						// Standard sampled cutoff eviction
+						shouldEvict = true
+					}
+
+					if shouldEvict && isLinkedElsewhere(info) {
+						// This applies in emergency mode too: the large blobs that
+						// mode targets first are exactly the images an active job
+						// has linked, and unlinking them frees nothing.
+						skippedLinkedFiles.Add(1)
+						skippedLinkedBytes.Add(info.Size())
+						shouldEvict = false
+					}
+				}
+
+				if !shouldEvict {
+					continue
+				}
+
 				filePath := filepath.Join(bucketPath, entry.Name())
-				if err := os.Remove(filePath); err == nil {
-					totalReclaimed += info.Size()
-					totalDeleted++
-					if isTemp {
-						f.reapedTempFiles++
-						f.reapedTempBytes += info.Size()
+				if err := os.Remove(filePath); err != nil {
+					continue
+				}
+
+				reclaimed := totalReclaimed.Add(info.Size())
+				deleted := totalDeleted.Add(1)
+				if isTemp {
+					reapedTempFiles.Add(1)
+					reapedTempBytes.Add(info.Size())
+				}
+				unlinksInBatch++
+
+				if f.reclaimGoal > 0 && reclaimed >= f.reclaimGoal {
+					stopReason.CompareAndSwap(evictStopNone, evictStopReclaimGoal)
+					return
+				}
+
+				// Cooperative Pacing: each worker yields for BatchDelay every
+				// BatchSize unlinks without cross-worker lock contention.
+				if unlinksInBatch >= batchSize {
+					unlinksInBatch = 0
+					if stopReason.Load() != evictStopNone {
+						return
 					}
-					unlinksInBatch++
-
-					if f.reclaimGoal > 0 && totalReclaimed >= f.reclaimGoal {
-						log.InfoContextf(ctx, "Storage eviction flight complete: reclaimed %.2f GB across %d files (%d stale temp files, %.2f GB), the %.2f GB it set out to reclaim. Skipped %d linked files (%.2f GB).",
-							float64(totalReclaimed)/gib, totalDeleted, f.reapedTempFiles, float64(f.reapedTempBytes)/gib, float64(f.reclaimGoal)/gib, f.skippedLinkedFiles, float64(f.skippedLinkedBytes)/gib)
-						return totalReclaimed, totalDeleted, nil
+					select {
+					case <-ctx.Done():
+						stopReason.CompareAndSwap(evictStopNone, evictStopCanceled)
+						return
+					case <-f.e.stopChan:
+						stopReason.CompareAndSwap(evictStopNone, evictStopStopped)
+						return
+					default:
 					}
+					if batchDelay > 0 {
+						time.Sleep(batchDelay)
+					}
+				}
 
-					// Cooperative Pacing: yield execution every BatchSize unlinks
-					if unlinksInBatch >= batchSize {
-						unlinksInBatch = 0
-						if batchDelay > 0 {
-							time.Sleep(batchDelay)
-						}
-
-						// Check if we reached the target free space
-						stats, err := f.e.statfs(f.e.rootDir)
-						if err == nil {
-							_, effectiveFree, _ := ComputeEffectiveSpace(stats, reservedBytes)
-							if effectiveFree >= targetFreeBytes {
-								log.InfoContextf(ctx, "Storage eviction flight complete: reclaimed %.2f GB across %d files (%d stale temp files, %.2f GB). Target free space achieved. Skipped %d linked files (%.2f GB).",
-									float64(totalReclaimed)/gib, totalDeleted, f.reapedTempFiles, float64(f.reapedTempBytes)/gib, f.skippedLinkedFiles, float64(f.skippedLinkedBytes)/gib)
-								return totalReclaimed, totalDeleted, nil
-							}
+				// Check if we reached the target free space every BatchSize
+				// aggregate unlinks across all workers so overshoot stays
+				// bounded independently of worker count.
+				if batchSize <= 0 || deleted%int64(batchSize) == 0 {
+					if stopReason.Load() != evictStopNone {
+						return
+					}
+					stats, err := f.e.statfs(f.e.rootDir)
+					if err == nil {
+						_, effectiveFree, _ := ComputeEffectiveSpace(stats, reservedBytes)
+						if effectiveFree >= targetFreeBytes {
+							stopReason.CompareAndSwap(evictStopNone, evictStopTargetFree)
+							return
 						}
 					}
 				}
@@ -1153,9 +1272,45 @@ func (f *evictionFlight) evictStream(ctx context.Context, cutoff time.Time, targ
 		}
 	}
 
-	log.InfoContextf(ctx, "Storage eviction flight finished pass: reclaimed %.2f GB across %d files (%d stale temp files, %.2f GB). Skipped %d linked files (%.2f GB) whose space other names still hold.",
-		float64(totalReclaimed)/gib, totalDeleted, f.reapedTempFiles, float64(f.reapedTempBytes)/gib, f.skippedLinkedFiles, float64(f.skippedLinkedBytes)/gib)
-	return totalReclaimed, totalDeleted, nil
+	if workers == 1 {
+		runWorker()
+	} else {
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				runWorker()
+			}()
+		}
+		wg.Wait()
+	}
+
+	reclaimed := totalReclaimed.Load()
+	deleted := int(totalDeleted.Load())
+	f.reapedTempFiles += reapedTempFiles.Load()
+	f.reapedTempBytes += reapedTempBytes.Load()
+	f.skippedLinkedFiles += skippedLinkedFiles.Load()
+	f.skippedLinkedBytes += skippedLinkedBytes.Load()
+
+	switch stopReason.Load() {
+	case evictStopCanceled:
+		return reclaimed, deleted, ctx.Err()
+	case evictStopStopped:
+		return reclaimed, deleted, nil
+	case evictStopReclaimGoal:
+		log.InfoContextf(ctx, "Storage eviction flight complete (%d workers): reclaimed %.2f GB across %d files (%d stale temp files, %.2f GB), the %.2f GB it set out to reclaim. Skipped %d linked files (%.2f GB).",
+			workers, float64(reclaimed)/gib, deleted, f.reapedTempFiles, float64(f.reapedTempBytes)/gib, float64(f.reclaimGoal)/gib, f.skippedLinkedFiles, float64(f.skippedLinkedBytes)/gib)
+		return reclaimed, deleted, nil
+	case evictStopTargetFree:
+		log.InfoContextf(ctx, "Storage eviction flight complete (%d workers): reclaimed %.2f GB across %d files (%d stale temp files, %.2f GB). Target free space achieved. Skipped %d linked files (%.2f GB).",
+			workers, float64(reclaimed)/gib, deleted, f.reapedTempFiles, float64(f.reapedTempBytes)/gib, f.skippedLinkedFiles, float64(f.skippedLinkedBytes)/gib)
+		return reclaimed, deleted, nil
+	default:
+		log.InfoContextf(ctx, "Storage eviction flight finished pass (%d workers): reclaimed %.2f GB across %d files (%d stale temp files, %.2f GB). Skipped %d linked files (%.2f GB) whose space other names still hold.",
+			workers, float64(reclaimed)/gib, deleted, f.reapedTempFiles, float64(f.reapedTempBytes)/gib, f.skippedLinkedFiles, float64(f.skippedLinkedBytes)/gib)
+		return reclaimed, deleted, nil
+	}
 }
 
 // bucketLayout returns the layout whose buckets the evictor samples and walks.
