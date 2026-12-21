@@ -740,14 +740,14 @@ describe('FakeSearchService', () => {
   });
 
   describe('getTjsSearchConfig', () => {
-    it('should return defaultChips with User filter set to current user for tests', (done) => {
+    it('should return defaultChips with Run As filter set to current user for tests', (done) => {
       service
         .getTjsSearchConfig({entity: TjsEntity.TJS_ENTITY_TEST})
         .subscribe((config: TjsSearchConfig) => {
           expect(config.defaultChips).toBeDefined();
           expect(config.defaultChips!.length).toBe(1);
           const chip = config.defaultChips![0];
-          expect(chip.pillKey).toBe('User');
+          expect(chip.pillKey).toBe('Run As');
           expect(chip.pillCondition).toBe('qiupingf');
           expect(chip.filter?.key).toBe('user');
           expect(chip.filter?.stringValue?.value).toBe('qiupingf');
@@ -755,14 +755,14 @@ describe('FakeSearchService', () => {
         });
     });
 
-    it('should return defaultChips with User filter set to current user for jobs', (done) => {
+    it('should return defaultChips with Run As filter set to current user for jobs', (done) => {
       service
         .getTjsSearchConfig({entity: TjsEntity.TJS_ENTITY_JOB})
         .subscribe((config: TjsSearchConfig) => {
           expect(config.defaultChips).toBeDefined();
           expect(config.defaultChips!.length).toBe(1);
           const chip = config.defaultChips![0];
-          expect(chip.pillKey).toBe('User');
+          expect(chip.pillKey).toBe('Run As');
           expect(chip.pillCondition).toBe('qiupingf');
           expect(chip.filter?.key).toBe('user');
           expect(chip.filter?.stringValue?.value).toBe('qiupingf');
@@ -1005,6 +1005,7 @@ describe('FakeSearchService', () => {
           expect(res.items).toBeDefined();
           expect(res.items!.length).toBe(2);
           expect(res.items![0].applyFilter?.filter?.key).toBe('user');
+          expect(res.items![0].applyFilter?.pillKey).toBe('Run As');
           expect(res.items![1].applyFilter?.filter?.key).toBe('result');
           expect(res.items![1].applyFilter?.filter?.enumValues?.values).toEqual(
             ['PASS'],
@@ -1023,6 +1024,7 @@ describe('FakeSearchService', () => {
           expect(res.items).toBeDefined();
           expect(res.items!.length).toBe(2);
           expect(res.items![0].applyFilter?.filter?.key).toBe('user');
+          expect(res.items![0].applyFilter?.pillKey).toBe('Run As');
           expect(res.items![1].applyFilter?.filter?.key).toBe('status');
           expect(res.items![1].applyFilter?.filter?.enumValues?.values).toEqual(
             ['RUNNING'],
@@ -1041,6 +1043,7 @@ describe('FakeSearchService', () => {
           expect(res.items).toBeDefined();
           expect(res.items!.length).toBe(1);
           expect(res.items![0].applyFilter?.filter?.key).toBe('user');
+          expect(res.items![0].applyFilter?.pillKey).toBe('User');
           done();
         });
     });
@@ -1138,7 +1141,7 @@ describe('FakeSearchService', () => {
           expect(res.chips).toBeDefined();
           expect(res.chips!.length).toBe(4);
 
-          expect(res.chips![0].pillKey).toBe('User');
+          expect(res.chips![0].pillKey).toBe('Run As');
           expect(res.chips![0].pillCondition).toBe('qiupingf');
 
           expect(res.chips![1].pillKey).toBe('Status');
@@ -1158,6 +1161,42 @@ describe('FakeSearchService', () => {
         expect(res.chips).toEqual([]);
         done();
       });
+    });
+
+    it('should resolve user and id labels for session entity', (done) => {
+      const filters: TjsFilter[] = [
+        {key: 'user', stringValue: {value: 'qiupingf'}},
+        {key: 'id', stringValue: {value: 'abc-123'}},
+      ];
+
+      service
+        .resolveTjsChips({
+          entity: TjsEntity.TJS_ENTITY_SESSION,
+          filters,
+        })
+        .subscribe((res: TjsResolveChipsResponse) => {
+          expect(res.chips![0].pillKey).toBe('User');
+          expect(res.chips![1].pillKey).toBe('Session ID');
+          done();
+        });
+    });
+
+    it('should resolve user and id labels for job entity', (done) => {
+      const filters: TjsFilter[] = [
+        {key: 'user', stringValue: {value: 'qiupingf'}},
+        {key: 'id', stringValue: {value: 'abc-123'}},
+      ];
+
+      service
+        .resolveTjsChips({
+          entity: TjsEntity.TJS_ENTITY_JOB,
+          filters,
+        })
+        .subscribe((res: TjsResolveChipsResponse) => {
+          expect(res.chips![0].pillKey).toBe('Run As');
+          expect(res.chips![1].pillKey).toBe('Job ID');
+          done();
+        });
     });
   });
 
