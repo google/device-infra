@@ -21,12 +21,14 @@ import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.testrunner.device.cache.DeviceCache;
+import com.google.devtools.mobileharness.platform.android.connectivity.UsbReverseTetheringUtil;
 import com.google.devtools.mobileharness.platform.android.lightning.shared.SharedLogUtil;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.AndroidAdbInternalUtil;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.DeviceConnectionState;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.DeviceState;
 import com.google.devtools.mobileharness.platform.android.sdktool.adb.RebootMode;
 import com.google.devtools.mobileharness.platform.android.systemstate.AndroidSystemStateUtil;
+import com.google.devtools.mobileharness.platform.android.systemstate.AndroidSystemStateUtil.BecomeRootResult;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.wireless.qa.mobileharness.shared.api.device.Device;
 import com.google.wireless.qa.mobileharness.shared.log.LogCollector;
@@ -54,6 +56,8 @@ public class SystemStateManager {
 
   private final DeviceCache deviceCache;
 
+  private final UsbReverseTetheringUtil usbReverseTetheringUtil;
+
   /**
    * Oxygen device is of the format <serverUrl>:<waterfallPort>:<session_id> server url has numbers
    * and "." is at least 8 digits waterfall port is upto 5 digits and session is an alphanuermic
@@ -63,7 +67,11 @@ public class SystemStateManager {
       "(^[0-9\\.]{8,}):([0-9]){2,5}:([a-zA-Z0-9-]{6,}$)";
 
   public SystemStateManager() {
-    this(new AndroidSystemStateUtil(), new AndroidAdbInternalUtil(), DeviceCache.getInstance());
+    this(
+        new AndroidSystemStateUtil(),
+        new AndroidAdbInternalUtil(),
+        DeviceCache.getInstance(),
+        new UsbReverseTetheringUtil());
   }
 
   @VisibleForTesting
@@ -71,9 +79,19 @@ public class SystemStateManager {
       AndroidSystemStateUtil systemStateUtil,
       AndroidAdbInternalUtil adbInternalUtil,
       DeviceCache deviceCache) {
+    this(systemStateUtil, adbInternalUtil, deviceCache, new UsbReverseTetheringUtil());
+  }
+
+  @VisibleForTesting
+  SystemStateManager(
+      AndroidSystemStateUtil systemStateUtil,
+      AndroidAdbInternalUtil adbInternalUtil,
+      DeviceCache deviceCache,
+      UsbReverseTetheringUtil usbReverseTetheringUtil) {
     this.systemStateUtil = systemStateUtil;
     this.adbInternalUtil = adbInternalUtil;
     this.deviceCache = deviceCache;
+    this.usbReverseTetheringUtil = usbReverseTetheringUtil;
   }
 
   /**
@@ -86,7 +104,7 @@ public class SystemStateManager {
    */
   @CanIgnoreReturnValue
   public boolean becomeRoot(Device device) throws MobileHarnessException, InterruptedException {
-    return becomeRoot(device.getDeviceId(), device.getClass().getSimpleName());
+    return becomeRoot(device, /* restoreUsbReverseTethering= */ true);
   }
 
   /**
@@ -102,6 +120,22 @@ public class SystemStateManager {
    */
   public boolean becomeRoot(String serial, String deviceType)
       throws MobileHarnessException, InterruptedException {
+    return becomeRootWithResult(serial, deviceType) != BecomeRootResult.NOT_ROOTED;
+  }
+
+  @CanIgnoreReturnValue
+  private boolean becomeRoot(Device device, boolean restoreUsbReverseTethering)
+      throws MobileHarnessException, InterruptedException {
+    BecomeRootResult result =
+        becomeRootWithResult(device.getDeviceId(), device.getClass().getSimpleName());
+    if (restoreUsbReverseTethering && result == BecomeRootResult.BECAME_ROOTED) {
+      usbReverseTetheringUtil.reestablishAfterAdbRestartIfEnabled(device, /* log= */ null);
+    }
+    return result != BecomeRootResult.NOT_ROOTED;
+  }
+
+  private BecomeRootResult becomeRootWithResult(String serial, String deviceType)
+      throws MobileHarnessException, InterruptedException {
     Duration waitUntilReadyTimeout = Duration.ofMinutes(5);
     Duration cacheDuration =
         AndroidSystemStateUtil.CHECK_ROOT_TIMEOUT
@@ -110,9 +144,9 @@ public class SystemStateManager {
             .plus(waitUntilReadyTimeout);
     cacheDevice(serial, deviceType, cacheDuration);
     try {
-      boolean rooted = systemStateUtil.becomeRoot(serial);
+      BecomeRootResult result = systemStateUtil.becomeRootWithResult(serial);
       systemStateUtil.waitUntilReady(serial, waitUntilReadyTimeout);
-      return rooted;
+      return result;
     } finally {
       invalidateCacheDevice(serial);
     }
@@ -228,7 +262,10 @@ public class SystemStateManager {
       invalidateCacheDevice(device);
     }
 
-    becomeRoot(device);
+    becomeRoot(device, /* restoreUsbReverseTethering= */ false);
+    if (mode == RebootMode.SYSTEM_IMAGE) {
+      usbReverseTetheringUtil.restoreAfterRebootIfEnabled(device, log);
+    }
     SharedLogUtil.logMsg(logger, log, "Device %s reboot finished.", deviceId);
   }
 

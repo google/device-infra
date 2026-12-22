@@ -293,6 +293,16 @@ public class AndroidSystemStateUtil {
         "Failed to check the root access of device " + serial + ": " + output);
   }
 
+  /** Result of attempting to restart {@code adbd} as root via {@code adb root}. */
+  public enum BecomeRootResult {
+    /** Device is not rooted or rooting is disabled. */
+    NOT_ROOTED,
+    /** {@code adbd} was already running as root and did not restart. */
+    ALREADY_ROOTED,
+    /** {@code adbd} was restarted as root. */
+    BECAME_ROOTED,
+  }
+
   /**
    * Becomes root if possible.
    *
@@ -304,9 +314,26 @@ public class AndroidSystemStateUtil {
    * @throws InterruptedException if the thread executing the commands is interrupted
    */
   public boolean becomeRoot(String serial) throws MobileHarnessException, InterruptedException {
+    return becomeRootWithResult(serial) != BecomeRootResult.NOT_ROOTED;
+  }
+
+  /**
+   * Becomes root if possible and distinguishes whether {@code adbd} actually restarted as root or
+   * was already running as root.
+   *
+   * <p>This method will disconnect device for a short while when {@code adbd} restarts, need to
+   * cache device before using it.
+   *
+   * @param serial serial number of the device
+   * @return {@link BecomeRootResult} describing the root outcome
+   * @throws MobileHarnessException if fails to execute the commands or timeout
+   * @throws InterruptedException if the thread executing the commands is interrupted
+   */
+  public BecomeRootResult becomeRootWithResult(String serial)
+      throws MobileHarnessException, InterruptedException {
     if (!Flags.enableRootDevice.get()) {
       logger.atInfo().log("Skip rooting device %s since rooting is disabled.", serial);
-      return false;
+      return BecomeRootResult.NOT_ROOTED;
     }
     // After rebooting, the first time running "adb root" command with Galaxy Nexus may return empty
     // output. Retries until we get the expected output.
@@ -332,7 +359,7 @@ public class AndroidSystemStateUtil {
         logger.atWarning().withCause(e).log(
             "Device %s failed to become root(attempt-%d)", serial, i);
         if (i >= CHECK_ROOT_RETRY_TIMES) {
-          return false;
+          return BecomeRootResult.NOT_ROOTED;
         }
         continue;
       } finally {
@@ -343,10 +370,12 @@ public class AndroidSystemStateUtil {
       }
       logger.atInfo().log("Device %s: %s", serial, output);
       if (!output.isEmpty()) {
-        if (output.contains(OUTPUT_BECAME_ROOTED) || output.contains(OUTPUT_IS_ROOTED)) {
-          return true;
+        if (output.contains(OUTPUT_BECAME_ROOTED)) {
+          return BecomeRootResult.BECAME_ROOTED;
+        } else if (output.contains(OUTPUT_IS_ROOTED)) {
+          return BecomeRootResult.ALREADY_ROOTED;
         } else if (output.contains(OUTPUT_NOT_ROOTED)) {
-          return false;
+          return BecomeRootResult.NOT_ROOTED;
         }
       }
     }

@@ -57,6 +57,7 @@ import com.google.devtools.mobileharness.platform.android.app.mtaastools.MtaasTo
 import com.google.devtools.mobileharness.platform.android.app.telephony.TelephonyHelper;
 import com.google.devtools.mobileharness.platform.android.connectivity.AndroidConnectivityUtil;
 import com.google.devtools.mobileharness.platform.android.connectivity.ConnectToWifiArgs;
+import com.google.devtools.mobileharness.platform.android.connectivity.UsbReverseTetheringUtil;
 import com.google.devtools.mobileharness.platform.android.device.AndroidDeviceHelper;
 import com.google.devtools.mobileharness.platform.android.deviceadmin.DeviceAdminUtil;
 import com.google.devtools.mobileharness.platform.android.file.AndroidFileUtil;
@@ -161,6 +162,7 @@ public abstract class AndroidRealDeviceDelegate {
   private final AndroidFileUtil androidFileUtil;
   private final AndroidFrpUtil androidFrpUtil;
   private final AndroidConnectivityUtil connectivityUtil;
+  private UsbReverseTetheringUtil usbReverseTetheringUtil;
   private final AndroidSystemStateUtil systemStateUtil;
   private final AndroidSystemSpecUtil systemSpecUtil;
   private final AndroidPackageManagerUtil androidPkgManagerUtil;
@@ -284,12 +286,18 @@ public abstract class AndroidRealDeviceDelegate {
     this.gsiTool =
         new GsiTool(androidAdbInternalUtil, androidAdbUtil, adb, systemStateUtil, fastboot);
     this.usbReverseTetheringHostDetector = new UsbReverseTetheringHostDetector();
+    this.usbReverseTetheringUtil = new UsbReverseTetheringUtil(adb, systemStateUtil);
   }
 
   @VisibleForTesting
   void setUsbReverseTetheringHostDetector(
       UsbReverseTetheringHostDetector usbReverseTetheringHostDetector) {
     this.usbReverseTetheringHostDetector = usbReverseTetheringHostDetector;
+  }
+
+  @VisibleForTesting
+  void setUsbReverseTetheringUtil(UsbReverseTetheringUtil usbReverseTetheringUtil) {
+    this.usbReverseTetheringUtil = usbReverseTetheringUtil;
   }
 
   /**
@@ -353,6 +361,7 @@ public abstract class AndroidRealDeviceDelegate {
         // Wait for device ready.
         waitForDeviceReady(AndroidRealDeviceConstants.WAIT_FOR_REBOOT_TIMEOUT);
         logger.atInfo().log("Reboot the wiped device %s successfully.", deviceId);
+        usbReverseTetheringUtil.clearStateProperties(device);
 
         // Become root
         systemStateManager.becomeRoot(device);
@@ -489,6 +498,14 @@ public abstract class AndroidRealDeviceDelegate {
     androidDeviceDelegate.ensureDeviceReady();
     resetDevice();
     validateDeviceOnceReady(deviceId, device.getClass().getSimpleName());
+    try {
+      usbReverseTetheringUtil.clearPersistedFunctionsIfSet(device);
+    } catch (MobileHarnessException e) {
+      logger.atWarning().withCause(e).log(
+          "Failed to clear persisted USB reverse tethering functions on device %s during setup;"
+              + " continuing device setup so recovery/flash support remains available.",
+          deviceId);
+    }
     androidDeviceDelegate.setUp(isRooted(), extraDimensionsForSetUpDevice());
 
     // Indicates the device is online.
@@ -730,6 +747,8 @@ public abstract class AndroidRealDeviceDelegate {
     }
     // HD Video decorator is supported by real device only.
     device.addSupportedDecorator("AndroidHdVideoDecorator");
+    // USB reverse tethering decorator is supported by real USB-connected devices only.
+    device.addSupportedDecorator("AndroidReverseUsbTetheringDecorator");
   }
 
   /** Returns {@code true} if need to enable device flash and reset decorators. */
@@ -1206,6 +1225,10 @@ public abstract class AndroidRealDeviceDelegate {
 
   /** Android real device preparations before running the test. */
   public void preRunTest(TestInfo testInfo) throws MobileHarnessException, InterruptedException {
+    // Clear any USB reverse tethering leaked from a previous test before starting a new one.
+    if (usbReverseTetheringUtil.isMarkedEnabled(device)) {
+      usbReverseTetheringUtil.disableUsbReverseTethering(device, testInfo.log());
+    }
     if (!androidAdbInternalUtil.getRealDeviceSerials(/* online= */ true).contains(deviceId)) {
       testInfo
           .log()
@@ -1334,11 +1357,35 @@ public abstract class AndroidRealDeviceDelegate {
 
     prependedRealDeviceAfterTestProcess(testInfo);
 
+    boolean needRebootForUsbTethering = false;
+    if (usbReverseTetheringUtil.isMarkedEnabled(device)) {
+      try {
+        usbReverseTetheringUtil.disableUsbReverseTethering(device, testInfo.log());
+      } catch (MobileHarnessException e) {
+        logger.atWarning().log(
+            "Failed to disable leaked USB reverse tethering on device %s after test, scheduling"
+                + " reboot: %s",
+            deviceId, e.getMessage());
+        needRebootForUsbTethering = true;
+      }
+    }
+
     // Unlocking should be done before resetting the device with test harness.
     // TODO Unlocking failure may cause the device fail to reset with test harness
     // mode.
     if (device.getDimension(Dimension.Name.DEVICE_ADMIN_LOCKED).contains(Dimension.Value.TRUE)) {
-      unlockWithDeviceAdmin();
+      if (needRebootForUsbTethering) {
+        try {
+          unlockWithDeviceAdmin();
+        } catch (MobileHarnessException e) {
+          logger.atWarning().withCause(e).log(
+              "Failed to unlock device %s with device admin while scheduling USB reverse tethering"
+                  + " recovery reboot.",
+              deviceId);
+        }
+      } else {
+        unlockWithDeviceAdmin();
+      }
     }
 
     // Core lab devices won't have "recovery" device dimension.
@@ -1353,6 +1400,10 @@ public abstract class AndroidRealDeviceDelegate {
             "Failed to check recovery status for device [%s]: %s",
             deviceId, MoreThrowables.shortDebugString(e));
       }
+    }
+
+    if (needRebootForUsbTethering) {
+      return PostTestDeviceOp.REBOOT;
     }
 
     if (!skipRealDeviceDefaultAfterTestProcess()) {
