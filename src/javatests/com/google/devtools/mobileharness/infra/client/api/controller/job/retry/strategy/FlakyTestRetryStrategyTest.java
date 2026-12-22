@@ -181,8 +181,7 @@ public class FlakyTestRetryStrategyTest {
     TestInfo otherAttempt = mockTestInfo("other_attempt_id", TestResult.ERROR);
     otherAttempt.properties().add("flaky_attempt_index", "0");
 
-    // Mock two error attempts, count = 2. Since errorAttempts < 2 condition checks, it should fail
-    // to retry.
+    // Default error cap is 2 (count = 2 reaches DEFAULT_INFRA_ERROR_ATTEMPTS).
     when(testInfos.getByName(TEST_NAME)).thenReturn(ImmutableList.of(currentAttempt, otherAttempt));
 
     List<RetryInfo> retryInfos = retryStrategy.decideRetryOnTestEnd(currentAttempt);
@@ -200,13 +199,109 @@ public class FlakyTestRetryStrategyTest {
     timeoutAttempt.properties().add("flaky_attempt_index", "0");
 
     // Mock two error-type attempts: TIMEOUT and ERROR. Both are in TEST_RESULTS_OF_ERROR_ATTEMPTS,
-    // so errorAttemptCount = 2, reaching MAX_ERROR_ATTEMPTS limit.
+    // so errorAttemptCount = 2, reaching DEFAULT_INFRA_ERROR_ATTEMPTS limit.
     when(testInfos.getByName(TEST_NAME))
         .thenReturn(ImmutableList.of(currentAttempt, timeoutAttempt));
 
     List<RetryInfo> retryInfos = retryStrategy.decideRetryOnTestEnd(currentAttempt);
 
     assertThat(retryInfos).isEmpty();
+  }
+
+  @Test
+  public void decideRetryOnTestEnd_errorRetryWithConfiguredCap_retriesSecondError()
+      throws Exception {
+    TestInfo currentAttempt = mockTestInfo("attempt_id", TestResult.ERROR);
+    currentAttempt.properties().add("flaky_attempt_index", "2");
+    currentAttempt.properties().add("error_attempt_index", "1");
+    jobParams.add("flaky_test_attempts", "3");
+    jobParams.add("infra_error_attempts", "3");
+
+    TestInfo firstAttempt = mockTestInfo("first_attempt_id", TestResult.ERROR);
+    firstAttempt.properties().add("flaky_attempt_index", "2");
+    firstAttempt.properties().add("error_attempt_index", "0");
+
+    when(testInfos.getByName(TEST_NAME)).thenReturn(ImmutableList.of(firstAttempt, currentAttempt));
+
+    List<RetryInfo> retryInfos = retryStrategy.decideRetryOnTestEnd(currentAttempt);
+
+    assertThat(retryInfos)
+        .containsExactly(
+            new RetryInfo(
+                "TEST_ERROR",
+                ImmutableMap.of(
+                    "error_attempt_index", "2",
+                    "flaky_attempt_index", "2")));
+  }
+
+  @Test
+  public void decideRetryOnTestEnd_errorRetryWithConfiguredCap_stopsAtConfiguredLimit()
+      throws Exception {
+    TestInfo currentAttempt = mockTestInfo("attempt_id", TestResult.ERROR);
+    currentAttempt.properties().add("flaky_attempt_index", "0");
+    jobParams.add("flaky_test_attempts", "3");
+    jobParams.add("infra_error_attempts", "3");
+
+    TestInfo timeoutAttempt = mockTestInfo("timeout_attempt_id", TestResult.TIMEOUT);
+    timeoutAttempt.properties().add("flaky_attempt_index", "0");
+
+    TestInfo unknownAttempt = mockTestInfo("unknown_attempt_id", TestResult.UNKNOWN);
+    unknownAttempt.properties().add("flaky_attempt_index", "0");
+
+    when(testInfos.getByName(TEST_NAME))
+        .thenReturn(ImmutableList.of(currentAttempt, timeoutAttempt, unknownAttempt));
+
+    List<RetryInfo> retryInfos = retryStrategy.decideRetryOnTestEnd(currentAttempt);
+
+    assertThat(retryInfos).isEmpty();
+  }
+
+  @Test
+  public void decideRetryOnTestEnd_errorRetryWithNonPositiveCap_defaultsToTwo() throws Exception {
+    TestInfo firstAttempt = mockTestInfo("first_attempt_id", TestResult.ERROR);
+    firstAttempt.properties().add("flaky_attempt_index", "0");
+    jobParams.add("flaky_test_attempts", "3");
+    jobParams.add("infra_error_attempts", "0");
+
+    when(testInfos.getByName(TEST_NAME)).thenReturn(ImmutableList.of(firstAttempt));
+
+    assertThat(retryStrategy.decideRetryOnTestEnd(firstAttempt))
+        .containsExactly(
+            new RetryInfo(
+                "TEST_ERROR",
+                ImmutableMap.of(
+                    "error_attempt_index", "1",
+                    "flaky_attempt_index", "0")));
+
+    TestInfo secondAttempt = mockTestInfo("second_attempt_id", TestResult.ERROR);
+    secondAttempt.properties().add("flaky_attempt_index", "0");
+    when(testInfos.getByName(TEST_NAME)).thenReturn(ImmutableList.of(firstAttempt, secondAttempt));
+
+    assertThat(retryStrategy.decideRetryOnTestEnd(secondAttempt)).isEmpty();
+  }
+
+  @Test
+  public void decideRetryOnTestEnd_errorRetryWithInvalidCap_defaultsToTwo() throws Exception {
+    TestInfo firstAttempt = mockTestInfo("first_attempt_id", TestResult.ERROR);
+    firstAttempt.properties().add("flaky_attempt_index", "0");
+    jobParams.add("flaky_test_attempts", "3");
+    jobParams.add("infra_error_attempts", "invalid");
+
+    when(testInfos.getByName(TEST_NAME)).thenReturn(ImmutableList.of(firstAttempt));
+
+    assertThat(retryStrategy.decideRetryOnTestEnd(firstAttempt))
+        .containsExactly(
+            new RetryInfo(
+                "TEST_ERROR",
+                ImmutableMap.of(
+                    "error_attempt_index", "1",
+                    "flaky_attempt_index", "0")));
+
+    TestInfo secondAttempt = mockTestInfo("second_attempt_id", TestResult.ERROR);
+    secondAttempt.properties().add("flaky_attempt_index", "0");
+    when(testInfos.getByName(TEST_NAME)).thenReturn(ImmutableList.of(firstAttempt, secondAttempt));
+
+    assertThat(retryStrategy.decideRetryOnTestEnd(secondAttempt)).isEmpty();
   }
 
   @Test
