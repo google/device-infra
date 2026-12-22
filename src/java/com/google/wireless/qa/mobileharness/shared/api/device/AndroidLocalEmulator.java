@@ -19,6 +19,7 @@ package com.google.wireless.qa.mobileharness.shared.api.device;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Ascii;
 import com.google.common.base.Splitter;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.controller.device.config.ApiConfig;
@@ -34,12 +35,15 @@ import com.google.wireless.qa.mobileharness.shared.proto.Communication;
 import com.google.wireless.qa.mobileharness.shared.proto.CommunicationList;
 import com.google.wireless.qa.mobileharness.shared.proto.TCP;
 import java.util.List;
+import java.util.Set;
 import javax.annotation.Nullable;
 
 /** Android emulator which is created and started manually. */
-public class AndroidLocalEmulator extends AndroidDevice {
+public class AndroidLocalEmulator extends AndroidDevice implements PortServiceDevice {
 
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
+
+  private volatile ImmutableSet<String> registeredPortNames = ImmutableSet.of();
 
   private final AndroidSystemSettingUtil androidSystemSettingUtil;
   private final AndroidSystemStateUtil androidSystemStateUtil;
@@ -140,5 +144,15 @@ public class AndroidLocalEmulator extends AndroidDevice {
   public boolean isRooted() {
     //  We suppose all emulators are rooted.
     return true;
+  }
+
+  @Override
+  public void setRegisteredPortNames(Set<String> portNames) {
+    this.registeredPortNames = ImmutableSet.copyOf(portNames);
+  }
+
+  @Override
+  public ImmutableSet<String> getRegisteredPortNames() {
+    return registeredPortNames;
   }
 }
