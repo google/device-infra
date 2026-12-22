@@ -20,6 +20,7 @@ package(
     default_visibility = [
         "//:omnilab_fusion",
         "//src/java/com/google/devtools/mobileharness/shared/util/command:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/shared/util/command/backend:__pkg__",
     ],
 )
 

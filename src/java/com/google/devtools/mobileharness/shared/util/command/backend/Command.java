@@ -139,6 +139,20 @@ public abstract class Command {
   /** Returns the executor to run the command. */
   public abstract CommandExecutor executor();
 
+  /**
+   * Returns the executable and arguments joined by spaces.
+   *
+   * <p>Omits {@link #environment()} and other configuration so sensitive environment variables are
+   * not exposed in logs or exceptions.
+   */
+  @Override
+  public final String toString() {
+    if (arguments().isEmpty()) {
+      return executable();
+    }
+    return executable() + " " + String.join(" ", arguments());
+  }
+
   //
   // Fluent methods.
   //
