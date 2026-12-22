@@ -25,13 +25,16 @@ import {MatTooltipModule} from '@angular/material/tooltip';
 
 import {DimensionList} from '../../../../../core/models/device_config_models';
 import {Column} from '../../../../../core/models/search';
+import {CONFIG_SERVICE} from '../../../../../core/services/config/config_service';
 import {EnvUniverseService} from '../../../../../core/services/env_universe_service';
+import {FeatureEnablementService} from '../../../../../core/services/feature_enablement_service';
 import {useCopyToClipboard} from '../../../../../shared/composables/copy';
 import {KeyDescriptionTooltipDirective} from '../../../../../shared/directives/key_description_tooltip/key_description_tooltip';
 import {TooltipIfTruncatedDirective} from '../../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
 import {SnackBarService} from '../../../../../shared/services/snackbar_service';
 import {useBulkConfigActions} from '../../../../bulk_config/bulk_config_actions';
 import {extractDeviceTarget} from '../../../../bulk_config/utils/bulk_config_utils';
+import {DeviceConfigTemplateFlow} from '../../../../device_config_template/device_config_template_flow';
 import {
   ColumnSelectorDialogData,
   ColumnSelectorResult,
@@ -109,10 +112,21 @@ export class FleetSearchResultsComponent {
     },
   });
   private readonly dialog = inject(MatDialog);
+  private readonly deviceConfigTemplateFlow = inject(DeviceConfigTemplateFlow);
   private readonly destroyRef = inject(DestroyRef);
   private readonly doc = inject(DOCUMENT);
   private readonly snackBarService = inject(SnackBarService);
   private readonly copyToClipboard = useCopyToClipboard();
+  private readonly configService = inject(CONFIG_SERVICE, {optional: true});
+  private readonly featureEnablementService = inject(FeatureEnablementService);
+
+  /** Whether the ATS Device config template toolbar button is available. */
+  readonly isDeviceConfigTemplateAvailable = computed<boolean>(
+    () =>
+      Boolean(this.configService) &&
+      this.store.entity() === 'devices' &&
+      this.featureEnablementService.isDeviceConfigTemplateEnabled(),
+  );
 
   readonly DimensionList = DimensionList;
   readonly utilizationBusyTooltip =
@@ -208,6 +222,14 @@ export class FleetSearchResultsComponent {
     if (this.store.searchError()) return 'error';
     return this.store.hasActiveFilters() ? 'empty_filtered' : 'empty_all';
   });
+
+  /** Opens the ATS Device config template dialog. */
+  openDeviceConfigTemplate(): void {
+    if (!this.isDeviceConfigTemplateAvailable()) return;
+    this.deviceConfigTemplateFlow.open(() => {
+      if (!this.destroyRef.destroyed) this.store.executeSearch();
+    });
+  }
 
   /** Opens the column selector dialog to configure visible table columns. */
   openColumnSelector() {

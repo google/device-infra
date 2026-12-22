@@ -12,10 +12,8 @@ import {MatIconModule} from '@angular/material/icon';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {MatTableModule} from '@angular/material/table';
 
-import {
-  formatDeviceCount,
-  formatSuccessSupportText,
-} from '../utils/bulk_config_utils';
+import {formatPlural} from '../../../shared/utils/plural_utils';
+import {formatSuccessSupportText} from '../utils/bulk_config_utils';
 import {BulkWizardSession} from './bulk_wizard_session';
 
 /**
@@ -60,13 +58,14 @@ export class BulkWizardStatusView {
   /** Formatted label for the number of devices that succeeded when errors occurred. */
   readonly applySuccessLabel = computed<string>(() => {
     const w = this.wizard();
-    return formatDeviceCount(
+    return formatPlural(
       Math.max(0, w.reviewSummary().willUpdateCount - w.applyErrors().length),
+      'device',
     );
   });
 
   /** Formatted label for the number of devices that failed when errors occurred. */
   readonly applyErrorLabel = computed<string>(() =>
-    formatDeviceCount(this.wizard().applyErrors().length),
+    formatPlural(this.wizard().applyErrors().length, 'device'),
   );
 }

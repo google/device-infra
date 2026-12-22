@@ -30,6 +30,7 @@ import {
 } from '../../../core/models/device_config_models';
 import {CONFIG_SERVICE} from '../../../core/services/config/config_service';
 import {Dialog} from '../../../shared/components/dialog/dialog';
+import {formatPlural} from '../../../shared/utils/plural_utils';
 import {BulkClearBanner} from '../common/bulk_clear_banner';
 import {BulkPanelStatus} from '../common/bulk_panel_status';
 import {BulkReviewHeaderBanner} from '../common/bulk_review_header_banner';
@@ -46,7 +47,6 @@ import {
   buildDimensionSuggestionRows,
   extractDimensionTokens,
   filterCandidateDimensionKeys,
-  formatDeviceCount,
   formatNothingToUpdateMessage,
   formatWizardHeadline,
   formatWizardSupportText,
@@ -113,7 +113,7 @@ export class BulkConfigDimensionDialog {
     DimensionList.DIMENSION_LIST_SUPPORTED;
 
   /** Pluralized device count text. */
-  readonly deviceLabel = formatDeviceCount(this.dialogData.devices.length);
+  readonly deviceLabel = formatPlural(this.dialogData.devices.length, 'device');
 
   /** Whether this dimension is in the required scope. */
   readonly isRequired =
