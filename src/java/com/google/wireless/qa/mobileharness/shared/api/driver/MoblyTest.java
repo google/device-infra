@@ -681,13 +681,22 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
       // This is causing crashes for some users. See b/324318060#comment14
       parFlags.add("--securewrapper_dummyimpl_auth_user=nobody");
     }
+    ArrayList<String> undefokFlags =
+        Lists.newArrayList(
+            "blog_dir",
+            "rpc_log_full_messages",
+            "alsologtostderr",
+            "uid",
+            "gid",
+            "loas_pwd_fallback_in_corp",
+            "securewrapper_dummyimpl_auth_user");
 
     // Create execution command.
     ArrayList<String> cmdElements = Lists.newArrayList(testLibPar);
     cmdElements.addAll(parFlags);
     cmdElements.addAll(
         ImmutableList.of(
-            "--undefok=blog_dir,rpc_log_full_messages,alsologtostderr,uid,gid,loas_pwd_fallback_in_corp,securewrapper_dummyimpl_auth_user",
+            "--undefok=" + Joiner.on(',').join(undefokFlags),
             "--convert_results_to_sponge",
             String.format(
                 "--sponge_root_directory=%s", testInfo.jobInfo().setting().getGenFileDir())));
