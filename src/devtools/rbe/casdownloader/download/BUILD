@@ -50,6 +50,7 @@ go_test(
     name = "download_test",
     srcs = [
         "cancel_test.go",
+        "chunked_filters_test.go",
         "copy_filters_test.go",
         "download_test.go",
         "enospc_test.go",
