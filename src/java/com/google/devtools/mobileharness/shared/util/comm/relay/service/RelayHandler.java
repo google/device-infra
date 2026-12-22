@@ -26,6 +26,7 @@ import io.grpc.ServerCall;
 import io.grpc.ServerCallHandler;
 import io.grpc.Status;
 import java.util.function.Function;
+import javax.annotation.Nullable;
 
 /** Relays the server call to a client call. */
 public final class RelayHandler<ReqT, RespT, RelayReqT, RelayRespT>
@@ -35,9 +36,10 @@ public final class RelayHandler<ReqT, RespT, RelayReqT, RelayRespT>
       methodDescriptorTransform;
   private final Function<ReqT, RelayReqT> requestTransform;
   private final Function<RelayRespT, RespT> responseTransform;
+  @Nullable private final Destination defaultDestination;
 
   /**
-   * Creates a new {@link RelayHandler}.
+   * Creates a new {@link RelayHandler} without a default destination.
    *
    * @param connectionManager manages the background connections
    * @param methodDescriptorTransform transforms the server call method descriptor to the client
@@ -51,23 +53,53 @@ public final class RelayHandler<ReqT, RespT, RelayReqT, RelayRespT>
           methodDescriptorTransform,
       Function<ReqT, RelayReqT> requestTransform,
       Function<RelayRespT, RespT> responseTransform) {
+    this(
+        connectionManager,
+        methodDescriptorTransform,
+        requestTransform,
+        responseTransform,
+        /* defaultDestination= */ null);
+  }
+
+  /**
+   * Creates a new {@link RelayHandler}.
+   *
+   * @param connectionManager manages the background connections
+   * @param methodDescriptorTransform transforms the server call method descriptor to the client
+   *     call method descriptor
+   * @param requestTransform transforms the server call request to the client call request
+   * @param responseTransform transforms the client call response to the server call response
+   * @param defaultDestination the destination of calls without a relay destination header. If null,
+   *     such calls fail
+   */
+  public RelayHandler(
+      ConnectionManager connectionManager,
+      Function<MethodDescriptor<ReqT, RespT>, MethodDescriptor<RelayReqT, RelayRespT>>
+          methodDescriptorTransform,
+      Function<ReqT, RelayReqT> requestTransform,
+      Function<RelayRespT, RespT> responseTransform,
+      @Nullable Destination defaultDestination) {
     this.connectionManager = connectionManager;
     this.methodDescriptorTransform = methodDescriptorTransform;
     this.requestTransform = requestTransform;
     this.responseTransform = responseTransform;
+    this.defaultDestination = defaultDestination;
   }
 
   @Override
   public ServerCall.Listener<ReqT> startCall(ServerCall<ReqT, RespT> serverCall, Metadata headers) {
     Destination destination = DestinationUtils.getDestination(headers);
     if (destination == null) {
-      return failRelay(
-          serverCall,
-          String.format(
-              "Method not found: %s in the registered service. No relay destination found in"
-                  + " the headers: %s",
-              serverCall.getMethodDescriptor().getFullMethodName(), headers),
-          headers);
+      if (defaultDestination == null) {
+        return failRelay(
+            serverCall,
+            String.format(
+                "Method not found: %s in the registered service. No relay destination found in"
+                    + " the headers: %s",
+                serverCall.getMethodDescriptor().getFullMethodName(), headers),
+            headers);
+      }
+      destination = defaultDestination;
     }
     try {
       ClientCall<RelayReqT, RelayRespT> clientCall =
