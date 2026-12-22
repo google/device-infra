@@ -123,5 +123,10 @@ message AndroidRoboTestSpec {
           "Mutually exclusive with robo_script."
   }];
 
+  optional bytes inline_crawl_guidance = 29 [(field_detail) = {
+    help: "Inline serialized CrawlGuidance binary proto. "
+          "Mutually exclusive with crawl_guidance_proto."
+  }];
+
   reserved 1, 10, 15;
 }
