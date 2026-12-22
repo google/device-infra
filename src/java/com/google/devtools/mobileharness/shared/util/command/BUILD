@@ -30,6 +30,8 @@ java_library(
         exclude = [
             "CommandResult.java",
             "CommandResults.java",
+            "SubprocessSandboxLauncher.java",
+            "SubprocessSandboxRegistry.java",
         ],
     ),
     exports = [
@@ -79,5 +81,21 @@ java_library(
     ],
     deps = [
         ":command_result",
+    ],
+)
+
+java_library(
+    name = "sandbox",
+    srcs = [
+        "SubprocessSandboxLauncher.java",
+        "SubprocessSandboxRegistry.java",
+    ],
+    visibility = [
+        "//:omnilab_fusion",
+        "//src/java/com/google/wireless/qa/mobileharness/shared/api/driver:__pkg__",
+    ],
+    deps = [
+        "//src/java/com/google/devtools/mobileharness/shared/util/auto:auto_value",
+        "@maven//:com_google_guava_guava",
     ],
 )
