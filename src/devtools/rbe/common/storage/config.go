@@ -24,6 +24,7 @@ const (
 	FlagSampleBuckets     = "eviction-sample-buckets"
 	FlagBatchSize         = "eviction-batch-size"
 	FlagBatchDelay        = "eviction-batch-delay"
+	FlagWorkers           = "eviction-workers"
 	FlagLazyTouchInterval = "lazy-touch-interval"
 	FlagMinBlobAge        = "min-blob-age"
 )
@@ -43,6 +44,7 @@ type ConfigFields struct {
 	SampleBuckets     bool
 	BatchSize         bool
 	BatchDelay        bool
+	Workers           bool
 	LazyTouchInterval bool
 	MinBlobAge        bool
 }
@@ -60,6 +62,7 @@ func ConfigFieldsFromFlagNames(explicit map[string]bool) ConfigFields {
 		SampleBuckets:     explicit[FlagSampleBuckets],
 		BatchSize:         explicit[FlagBatchSize],
 		BatchDelay:        explicit[FlagBatchDelay],
+		Workers:           explicit[FlagWorkers],
 		LazyTouchInterval: explicit[FlagLazyTouchInterval],
 		MinBlobAge:        explicit[FlagMinBlobAge],
 	}
@@ -111,6 +114,9 @@ func LoadConfigFile(path string, cfg *EvictorConfig) error {
 			return fmt.Errorf("invalid batch_delay: %w", err)
 		}
 		cfg.BatchDelay = d
+	}
+	if val, ok := updateMap["eviction_workers"].(float64); ok {
+		cfg.Workers = int(val)
 	}
 	if val, ok := updateMap["lazy_touch_interval"].(string); ok && val != "" {
 		d, err := time.ParseDuration(val)
@@ -201,6 +207,9 @@ func ResolveConfig(base EvictorConfig, explicit ConfigFields, configFilePath str
 	}
 	if explicit.BatchDelay {
 		cfg.BatchDelay = base.BatchDelay
+	}
+	if explicit.Workers {
+		cfg.Workers = base.Workers
 	}
 	if explicit.LazyTouchInterval {
 		cfg.LazyTouchInterval = base.LazyTouchInterval
