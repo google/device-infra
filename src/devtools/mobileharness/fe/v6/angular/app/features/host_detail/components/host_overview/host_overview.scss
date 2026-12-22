@@ -518,6 +518,11 @@
     @include overview.device-error-button;
   }
 
+  // styles for last check-in column (ATS only): one line, like "just now"
+  .mat-column-lastCheckIn {
+    white-space: nowrap;
+  }
+
   .mat-column-actions {
     width: 2.5rem;
   }

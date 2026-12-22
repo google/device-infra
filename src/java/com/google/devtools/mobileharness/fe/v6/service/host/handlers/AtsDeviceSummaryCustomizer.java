@@ -28,8 +28,10 @@ import javax.inject.Inject;
 
 /**
  * The standalone ATS {@link DeviceSummaryCustomizer}: adds the device columns of the ATS legacy
- * host page that no common field covers (run target, build alias, SDK version and battery level),
- * read the way that page reads them (olcs_lab_info_stub.py in multitest_transport).
+ * host page that no common field covers (run target, build alias, SDK version, battery level and
+ * last check-in time). It reads the dimensions the way that page reads them (olcs_lab_info_stub.py
+ * in multitest_transport). For the last check-in time, that page shows the time of its query for
+ * every device; this shows when the lab last reported the device instead.
  */
 public final class AtsDeviceSummaryCustomizer implements DeviceSummaryCustomizer {
 
@@ -49,6 +51,9 @@ public final class AtsDeviceSummaryCustomizer implements DeviceSummaryCustomizer
         // A device that cannot read its battery reports -1.
         .filter(level -> level >= 0 && level <= 100)
         .ifPresent(deviceSummary::setBatteryLevel);
+    if (deviceInfo.getDeviceCondition().hasLastUpdateFromLabTime()) {
+      deviceSummary.setLastCheckInTime(deviceInfo.getDeviceCondition().getLastUpdateFromLabTime());
+    }
   }
 
   /**

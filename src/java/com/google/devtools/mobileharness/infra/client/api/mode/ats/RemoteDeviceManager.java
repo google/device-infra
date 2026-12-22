@@ -89,6 +89,7 @@ import com.google.devtools.mobileharness.shared.util.comm.server.GrpcContexts;
 import com.google.devtools.mobileharness.shared.util.filter.CompiledDeviceInfoMask;
 import com.google.devtools.mobileharness.shared.util.filter.CompiledLabInfoMask;
 import com.google.devtools.mobileharness.shared.util.flags.Flags;
+import com.google.devtools.mobileharness.shared.util.time.TimeUtils;
 import com.google.devtools.mobileharness.shared.version.Version;
 import com.google.devtools.mobileharness.shared.version.VersionUtil;
 import com.google.devtools.mobileharness.shared.version.checker.ServiceSideVersionChecker;
@@ -1070,9 +1071,12 @@ class RemoteDeviceManager implements LabInfoProvider {
           .setMaskedDeviceStatus(this, deviceData -> deviceData.statusFromLab)
           .setMaskedDeviceCondition(
               tempDimensions,
-              dimensionsOpt ->
-                  dimensionsOpt.map(dimensions -> {
-                    DeviceCondition.Builder conditionBuilder = DeviceCondition.newBuilder();
+              dimensionsOpt -> {
+                DeviceCondition.Builder conditionBuilder =
+                    DeviceCondition.newBuilder()
+                        .setLastUpdateFromLabTime(
+                            TimeUtils.toProtoTimestamp(updateFromLabLocalTimestamp));
+                dimensionsOpt.ifPresent(dimensions ->
                     dimensions
                         .dimensions()
                         .forEach((name, value) ->
@@ -1081,11 +1085,11 @@ class RemoteDeviceManager implements LabInfoProvider {
                                     .setDimension(
                                         DeviceDimension.newBuilder().setName(name).setValue(value))
                                     .setExpireTimestampMs(dimensions.expireTime().toEpochMilli())
-                                    .setRequired(true)));
-                    // TODO: b/585438621 - Populate DeviceCondition.has_device_error from
-                    // SignUpLabRequest.Device.flattened_exception_detail.
-                    return conditionBuilder.build();
-                  }))
+                                    .setRequired(true))));
+                // TODO: b/585438621 - Populate DeviceCondition.has_device_error from
+                // SignUpLabRequest.Device.flattened_exception_detail.
+                return Optional.of(conditionBuilder.build());
+              })
           .setMaskedDeviceFeature(
               this,
               deviceData ->

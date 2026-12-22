@@ -19,10 +19,12 @@ package com.google.devtools.mobileharness.fe.v6.service.host.handlers;
 import static com.google.common.truth.Truth.assertThat;
 
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCompositeDimension;
+import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCondition;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceDimension;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceFeature;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.DeviceSummary;
+import com.google.protobuf.Timestamp;
 import com.google.testing.junit.testparameterinjector.TestParameter;
 import com.google.testing.junit.testparameterinjector.TestParameterInjector;
 import org.junit.Test;
@@ -68,6 +70,7 @@ public final class AtsDeviceSummaryCustomizerTest {
     assertThat(deviceSummary.getBuildAlias()).isEmpty();
     assertThat(deviceSummary.getSdkVersion()).isEmpty();
     assertThat(deviceSummary.hasBatteryLevel()).isFalse();
+    assertThat(deviceSummary.hasLastCheckInTime()).isFalse();
   }
 
   @Test
@@ -96,6 +99,21 @@ public final class AtsDeviceSummaryCustomizerTest {
     customizer.customize(deviceInfo, deviceSummary);
 
     assertThat(deviceSummary.getBatteryLevel()).isEqualTo(batteryLevel);
+  }
+
+  @Test
+  public void customize_lastCheckInTime_isLastUpdateFromLab() {
+    Timestamp lastUpdateFromLab = Timestamp.newBuilder().setSeconds(1_700_000_000L).build();
+    DeviceInfo deviceInfo =
+        DeviceInfo.newBuilder()
+            .setDeviceCondition(
+                DeviceCondition.newBuilder().setLastUpdateFromLabTime(lastUpdateFromLab))
+            .build();
+    DeviceSummary.Builder deviceSummary = DeviceSummary.newBuilder().setId("device_id");
+
+    customizer.customize(deviceInfo, deviceSummary);
+
+    assertThat(deviceSummary.getLastCheckInTime()).isEqualTo(lastUpdateFromLab);
   }
 
   private static DeviceInfo deviceWithDimensions(DeviceCompositeDimension.Builder dimensions) {

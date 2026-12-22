@@ -172,4 +172,13 @@ message DeviceCondition {
   // Currently only populated by Master. ATS mode and local mode do not populate
   // it yet, so it is unset there.
   google.protobuf.Timestamp status_modify_time = 5;
+
+  // Optional. The timestamp when the server last received an update of the
+  // device (a sign-up or a heartbeat) from its lab, even if the update was
+  // rejected. It stops advancing once the lab stops reporting the device, so it
+  // shows when a MISSING device was last reported.
+  //
+  // Currently only populated by ATS mode. Master and local mode do not populate
+  // it, so it is unset there.
+  google.protobuf.Timestamp last_update_from_lab_time = 6;
 }

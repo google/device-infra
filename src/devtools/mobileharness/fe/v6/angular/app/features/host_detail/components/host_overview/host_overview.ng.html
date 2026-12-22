@@ -485,6 +485,21 @@
                 </td>
               </ng-container>
 
+              <!-- Last Check-in Column (ATS only) -->
+              <ng-container matColumnDef="lastCheckIn">
+                <th mat-header-cell *matHeaderCellDef>Last Check-in</th>
+                <td mat-cell *matCellDef="let element">
+                  @if (element.lastCheckInTime) {
+                    <span
+                      [matTooltip]="dateUtils.format(element.lastCheckInTime, {second: '2-digit'})"
+                      matTooltipPositionAtOrigin="true"
+                    >{{dateUtils.formatTimeAgo(element.lastCheckInTime)}}</span>
+                  } @else {
+                    —
+                  }
+                </td>
+              </ng-container>
+
               <!-- Label Column -->
               <ng-container matColumnDef="label">
                 <th mat-header-cell *matHeaderCellDef>Label</th>

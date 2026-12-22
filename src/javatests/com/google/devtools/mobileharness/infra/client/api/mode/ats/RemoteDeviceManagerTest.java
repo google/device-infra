@@ -99,7 +99,9 @@ import com.google.devtools.mobileharness.shared.version.proto.VersionProto.Versi
 import com.google.inject.Guice;
 import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
+import com.google.inject.util.Modules;
 import com.google.protobuf.FieldMask;
+import com.google.protobuf.Timestamp;
 import com.google.wireless.qa.mobileharness.shared.proto.query.DeviceQuery;
 import com.google.wireless.qa.mobileharness.shared.proto.query.DeviceQuery.Dimension;
 import com.google.wireless.qa.mobileharness.shared.util.NetUtil;
@@ -109,6 +111,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.util.Optional;
 import javax.inject.Inject;
 import org.junit.Before;
@@ -125,6 +128,8 @@ import org.mockito.junit.MockitoRule;
 public class RemoteDeviceManagerTest {
 
   @Rule public final MockitoRule mockito = MockitoJUnit.rule();
+
+  private static final Instant NOW = Instant.ofEpochSecond(1_700_000_000L);
 
   private static final SignUpLabRequest SIGN_UP_LAB_REQUEST =
       SignUpLabRequest.newBuilder()
@@ -268,7 +273,9 @@ public class RemoteDeviceManagerTest {
                                   .setName("temp_dimension")
                                   .setValue("temp_value"))
                           .setExpireTimestampMs(1000L)
-                          .setRequired(true)))
+                          .setRequired(true))
+                  .setLastUpdateFromLabTime(
+                      Timestamp.newBuilder().setSeconds(NOW.getEpochSecond())))
           .build();
 
   private static final LabView LAB_VIEW_WITH_OLC =
@@ -286,6 +293,11 @@ public class RemoteDeviceManagerTest {
   @Bind @Mock private NetUtil netUtil;
   @Bind @Mock private DeviceTempRequiredDimensionManager deviceTempRequiredDimensionManager;
   @Bind private MasterGrpcStubHelper masterGrpcStubHelper;
+
+  /** The time that {@link RemoteDeviceManager} reads from {@link #instantSource}. */
+  private Instant now = NOW;
+
+  @Bind private final InstantSource instantSource = () -> now;
 
   @Inject private RemoteDeviceManager remoteDeviceManager;
   @Inject private LabSyncGrpcStub labSyncGrpcStub;
@@ -306,8 +318,9 @@ public class RemoteDeviceManagerTest {
         new MasterGrpcStubHelper(ChannelFactory.createLocalChannel(grpcPort, directExecutor()));
 
     Guice.createInjector(
-            new CommonModule(ImmutableList.of(), ImmutableMap.of(), ImmutableMap.of()),
-            BoundFieldModule.of(this))
+            Modules.override(
+                    new CommonModule(ImmutableList.of(), ImmutableMap.of(), ImmutableMap.of()))
+                .with(BoundFieldModule.of(this)))
         .injectMembers(this);
 
     NettyServerBuilder.forPort(grpcPort)
@@ -327,6 +340,25 @@ public class RemoteDeviceManagerTest {
     assertThat(labInfo).isEqualTo(LAB_VIEW_WITH_OLC);
     verify(deviceTempRequiredDimensionManager)
         .getDimensions(new DeviceKey("fake_lab_host_name", "fake_uuid"));
+  }
+
+  @Test
+  public void getLabInfo_deviceConditionHasTimeOfLatestUpdateFromLab() throws Exception {
+    labSyncGrpcStub.signUpLab(SIGN_UP_LAB_REQUEST);
+    now = NOW.plusSeconds(10L);
+    labSyncGrpcStub.heartbeatLab(
+        HEARTBEAT_LAB_REQUEST.toBuilder().setLabHostName("fake_lab_host_name").build());
+
+    LabView labInfo = remoteDeviceManager.getLabInfos(Filter.getDefaultInstance());
+
+    assertThat(
+            labInfo
+                .getLabData(0)
+                .getDeviceList()
+                .getDeviceInfo(0)
+                .getDeviceCondition()
+                .getLastUpdateFromLabTime())
+        .isEqualTo(Timestamp.newBuilder().setSeconds(NOW.getEpochSecond() + 10L).build());
   }
 
   @Test
