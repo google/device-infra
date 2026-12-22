@@ -49,6 +49,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import org.junit.Before;
 import org.junit.Rule;
@@ -63,6 +64,8 @@ import org.mockito.junit.MockitoRule;
 /** Unit tests for {@link AndroidEmulatorVideoDecorator} */
 @RunWith(JUnit4.class)
 public class AndroidEmulatorVideoDecoratorTest {
+  private static final Duration STOP_RECORDING_TIMEOUT = Duration.ofSeconds(60);
+
   @Rule public final MockitoRule mocks = MockitoJUnit.rule();
   @Rule public final TemporaryFolder tmpFolder = new TemporaryFolder();
 
@@ -199,7 +202,8 @@ public class AndroidEmulatorVideoDecoratorTest {
     verify(adb)
         .run(
             eq("emulator-5554"),
-            eq(new String[] {"emu", "screenrecord", "stop", expectedStopPath}));
+            eq(new String[] {"emu", "screenrecord", "stop", expectedStopPath}),
+            eq(STOP_RECORDING_TIMEOUT));
 
     String expectedStartPath1 =
         Path.of(genFileDir.getAbsolutePath()).resolve("video-1.webm").toString();
@@ -264,7 +268,8 @@ public class AndroidEmulatorVideoDecoratorTest {
     verify(adb)
         .run(
             eq("emulator-5554"),
-            eq(new String[] {"emu", "screenrecord", "stop", expectedStopPath}));
+            eq(new String[] {"emu", "screenrecord", "stop", expectedStopPath}),
+            eq(STOP_RECORDING_TIMEOUT));
     verify(properties)
         .add(PropertyName.Test.ANDROID_EMULATOR_VIDEO_DECORATOR_VIDEO_STOP_EPOCH_MS, "1");
   }
