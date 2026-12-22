@@ -213,6 +213,58 @@ public class AndroidRoboTestJobValidatorTest {
         .containsExactly("Cannot specify both robo_script and inline_robo_script.");
   }
 
+  @Test
+  public void validate_inlineCrawlGuidance_hasNoErrorMessages() throws Exception {
+    JobInfo jobInfo = setUpJobInfo();
+    AndroidRoboTestSpec spec =
+        AndroidRoboTestSpec.newBuilder()
+            .setCrawlerApk("crawlerPath")
+            .setAppPackageId("com.some.app")
+            .setControllerEndpoint(ControllerEndpoint.AUTOPUSH)
+            .setCrawlTimeoutSecs(60)
+            .setInlineCrawlGuidance(ByteString.copyFromUtf8("guidance"))
+            .build();
+    jobInfo.scopedSpecs().add("AndroidRoboTestSpec", spec);
+
+    assertThat(validator.validate(jobInfo)).isEmpty();
+  }
+
+  @Test
+  public void validate_bothFileAndInlineCrawlGuidance_hasErrorMessages() throws Exception {
+    JobInfo jobInfo = setUpJobInfo();
+    AndroidRoboTestSpec spec =
+        AndroidRoboTestSpec.newBuilder()
+            .setCrawlerApk("crawlerPath")
+            .setAppPackageId("com.some.app")
+            .setControllerEndpoint(ControllerEndpoint.AUTOPUSH)
+            .setCrawlTimeoutSecs(60)
+            .setCrawlGuidanceProto("/path/to/crawl_guidance.pb")
+            .setInlineCrawlGuidance(ByteString.copyFromUtf8("guidance"))
+            .build();
+    jobInfo.scopedSpecs().add("AndroidRoboTestSpec", spec);
+
+    assertThat(validator.validate(jobInfo))
+        .containsExactly("Cannot specify both crawl_guidance_proto and inline_crawl_guidance.");
+  }
+
+  @Test
+  public void validate_crawlGuidanceFileWithEmptyInlineGuidance_hasNoErrorMessages()
+      throws Exception {
+    JobInfo jobInfo = setUpJobInfo();
+    AndroidRoboTestSpec spec =
+        AndroidRoboTestSpec.newBuilder()
+            .setCrawlerApk("crawlerPath")
+            .setAppPackageId("com.some.app")
+            .setControllerEndpoint(ControllerEndpoint.AUTOPUSH)
+            .setCrawlTimeoutSecs(60)
+            .setCrawlGuidanceProto("/path/to/crawl_guidance.pb")
+            .setInlineCrawlGuidance(ByteString.EMPTY)
+            .build();
+    jobInfo.scopedSpecs().add("AndroidRoboTestSpec", spec);
+
+    assertThat(validator.validate(jobInfo)).isEmpty();
+  }
+
   private JobInfo setUpJobInfo() {
     return JobInfo.newBuilder()
         .setLocator(new JobLocator("job_id", "job_name"))
