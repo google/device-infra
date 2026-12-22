@@ -504,6 +504,7 @@ public abstract class AndroidDeviceDelegate {
     // Advanced device settings. This decorator is only full tested on AndroidRealDevice. Some
     // settings may not be supported for emulators.
     device.addSupportedDecorator("AndroidDeviceSettingsDecorator");
+    device.addSupportedDecorator("AndroidDisplayDensityDecorator");
     device.addSupportedDecorator("AndroidDisplayDeviceInfoDecorator");
     device.addSupportedDecorator("AndroidDumpSysDecorator");
     device.addSupportedDecorator("AndroidFilePullerDecorator");
