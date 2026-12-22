@@ -110,7 +110,8 @@ enum DeviceConfigSection {
 
 // Permissions for the host.
 message HostPermissions {
-  // Users/groups who can edit this host config.
+  // Users/groups who can edit this host config. Backed by
+  // `LabConfig.default_device_config.owner`.
   repeated string host_admins = 1;
 
   reserved 2;
