@@ -45,6 +45,11 @@ import java.util.regex.PatternSyntaxException;
  */
 public final class GkiArtifactResolver {
 
+  /** Returns whether {@code sourceFile} has a {@code .zip} filename suffix (case-insensitive). */
+  public static boolean isZipFile(File sourceFile) {
+    return sourceFile.getName().toLowerCase(Locale.ROOT).endsWith(".zip");
+  }
+
   private final LocalFileUtil localFileUtil;
   private final Map<Path, Path> extractedZipDirs = new HashMap<>();
 
@@ -79,7 +84,14 @@ public final class GkiArtifactResolver {
                     requestedFileName, sourceFile.getPath())));
   }
 
-  private Optional<File> findRequestedFile(
+  /**
+   * Resolves a requested artifact file from a plain file, directory, or zip archive, returning
+   * empty when absent instead of throwing {@link AndroidErrorId#ANDROID_GKI_ARTIFACT_NOT_FOUND}.
+   *
+   * <p>Follows the same extraction-caching, exact-then-regex lookup, and path/symlink validation
+   * contracts as {@link #getRequestedFile}.
+   */
+  public Optional<File> findRequestedFile(
       Path tmpFileDir, String requestedFileName, File sourceFile)
       throws MobileHarnessException, InterruptedException {
     boolean isZip = isZipFile(sourceFile);
@@ -148,7 +160,8 @@ public final class GkiArtifactResolver {
         || requestedFileName.trim().isEmpty()
         || requestedFileName.startsWith("/")
         || requestedFileName.startsWith("\\")
-        || PathValidator.hasDotSegment(requestedFileName)) {
+        || PathValidator.hasDotSegment(requestedFileName)
+        || PathValidator.hasParentDirSegment(requestedFileName)) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_GKI_ARTIFACT_INVALID_NAME, errorMessage);
     }
@@ -186,10 +199,6 @@ public final class GkiArtifactResolver {
               candidate, baseDir, sourceFile.getPath()),
           e);
     }
-  }
-
-  private static boolean isZipFile(File sourceFile) {
-    return sourceFile.getName().toLowerCase(Locale.ROOT).endsWith(".zip");
   }
 
   private Path extractZipToCachedDir(Path tmpFileDir, File sourceFile)
