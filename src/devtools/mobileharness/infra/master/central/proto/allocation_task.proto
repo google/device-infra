@@ -100,6 +100,17 @@ enum AllocationWorkflowStatus {
   PENDING_DISPATCH = 10;
 }
 
+// Backend that serves an Omnilab allocation.
+enum OmnilabScheduleBackend {
+  OMNILAB_SCHEDULE_BACKEND_UNSPECIFIED = 0;
+
+  // The Omnilab Scheduler, called directly.
+  OMNILAB_SCHEDULE_BACKEND_SCHEDULER = 1;
+
+  // Device API LeaseService.
+  OMNILAB_SCHEDULE_BACKEND_DEVICE_API = 2;
+}
+
 // Contains all intermediate data generated during the allocation workflow.
 message AllocationWorkflowContext {
   // Information related to the Omnilab Scheduler allocation step.
@@ -115,6 +126,10 @@ message AllocationWorkflowContext {
     // successful allocation.
     repeated .mobileharness.api.model.DeviceLocator allocated_device_locator =
         3;
+
+    // The backend that serves this allocation. Unset values from older records
+    // mean the Omnilab Scheduler.
+    OmnilabScheduleBackend schedule_backend = 4;
   }
 
   // Information related to the Scheduke allocation step.
