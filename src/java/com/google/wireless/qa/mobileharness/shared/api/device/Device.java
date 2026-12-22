@@ -421,6 +421,20 @@ public interface Device {
   void preRunTest(TestInfo testInfo) throws MobileHarnessException, InterruptedException;
 
   /**
+   * Returns a test-scoped {@link Device} handle for drivers, decorators, and test-execution
+   * utilities to use after {@link #preRunTest(TestInfo)} has run, or empty to use {@code this}.
+   *
+   * <p>Placeholder executor devices (such as {@code AndroidDesktopExecutorDevice}) that bind to a
+   * different physical DUT per test can return an isolated {@link Device} whose {@link
+   * #getDeviceId()} matches {@link #info()}{@code .deviceId().controlId()} for the active DUT and
+   * whose {@link DeviceInfo} is discarded when the test ends, leaving the lab-managed placeholder
+   * {@link DeviceInfo} untouched.
+   */
+  default Optional<Device> getTestExecutionDevice() {
+    return Optional.empty();
+  }
+
+  /**
    * Operations after a test and before resetting/reloading the driver. If any {@link
    * MobileHarnessException} is thrown out, will cause the device to reboot.
    *

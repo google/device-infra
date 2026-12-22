@@ -232,11 +232,14 @@ public class LocalTestFlow {
                   + "is true.");
     }
 
-    Driver driver = createDriver(devices, testInfo, allocation, driverWrapper, decoratorExtender);
+    ImmutableList<Device> executionDevices = resolveExecutionDevices(devices);
 
-    logDimensionsOfDevices(testInfo, devices);
+    Driver driver =
+        createDriver(executionDevices, testInfo, allocation, driverWrapper, decoratorExtender);
 
-    updateTestPropertyWithDeviceDimensions(testInfo, devices);
+    logDimensionsOfDevices(testInfo, executionDevices);
+
+    updateTestPropertyWithDeviceDimensions(testInfo, executionDevices);
 
     testInfo.properties().add(PropertyName.Test.LAB_TEST_GEN_FILE_DIR, testInfo.getGenFileDir());
 
@@ -257,7 +260,7 @@ public class LocalTestFlow {
       driver.run(testInfo);
     }
 
-    updateTestPropertyWithDeviceDimensions(testInfo, devices);
+    updateTestPropertyWithDeviceDimensions(testInfo, resolveExecutionDevices(devices));
   }
 
   /** Device clean up after actually running a test. */
@@ -319,7 +322,8 @@ public class LocalTestFlow {
       @Nullable List<DeviceFeature> deviceFeatures,
       @Nullable Throwable testError) {
     ImmutableMap<String, Device> devicesById =
-        devices.stream().collect(toImmutableMap(Device::getDeviceId, identity()));
+        resolveExecutionDevices(devices).stream()
+            .collect(toImmutableMap(Device::getDeviceId, identity()));
     if (eventType == TestStartingEvent.class) {
       return new LocalTestStartingEvent(
           testInfo, devicesById, allocation, checkNotNull(deviceInfos).get(0));
@@ -646,5 +650,13 @@ public class LocalTestFlow {
       }
     }
     return dimensionValuesByKey;
+  }
+
+  static Device resolveExecutionDevice(Device device) {
+    return device.getTestExecutionDevice().orElse(device);
+  }
+
+  private static ImmutableList<Device> resolveExecutionDevices(List<Device> devices) {
+    return devices.stream().map(LocalTestFlow::resolveExecutionDevice).collect(toImmutableList());
   }
 }
