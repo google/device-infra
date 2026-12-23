@@ -274,7 +274,8 @@ public class CommandExecutor {
    */
   @CheckReturnValue
   public CommandProcess start(Command command) throws CommandStartException {
-    CommandRecord commandRecord = CommandRecorder.getInstance().addCommand(command.getCommand());
+    CommandRecord commandRecord =
+        CommandRecorder.getInstance().addCommand(command.getRedactedCommand());
 
     // Checks potential bugs of the command.
     bugChecker.checkCommand(command);
@@ -478,6 +479,7 @@ public class CommandExecutor {
       Command command, OutputSink stdoutSink, OutputSink stderrSink) {
     return com.google.devtools.mobileharness.shared.util.command.backend.Command.command(
             command.getExecutable(), command.getArguments().toArray(new String[0]))
+        .withSensitiveArgumentIndices(command.getSensitiveArgumentIndices())
         .withSuccessCondition(result -> command.getSuccessExitCodes().contains(result.exitCode()))
         .withEnvironment(SYSTEM_ENVIRONMENT)
         .withEnvironmentUpdated(getBaseEnvironment())

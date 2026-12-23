@@ -36,6 +36,7 @@ import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -46,6 +47,7 @@ import java.util.function.Predicate;
  * <p>The newly created command has the following defaults:
  *
  * <ul>
+ *   <li>{@code sensitiveArgumentIndices}: empty
  *   <li>{@code environment}: {@link #SYSTEM_ENVIRONMENT}
  *   <li>{@code workingDirectory}: absent, meaning use the Java process's working directory
  *   <li>{@code stdinSource}: {@link InputSource#fromProcess}
@@ -69,6 +71,9 @@ public abstract class Command {
   /** The default command executor: runs commands on the native OS. */
   public static final CommandExecutor NATIVE_EXECUTOR = NativeProcess.EXECUTOR;
 
+  /** Placeholder substituted for sensitive arguments in {@link #toString()}. */
+  public static final String REDACTED_ARGUMENT = "<redacted>";
+
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   Command() {}
@@ -78,6 +83,7 @@ public abstract class Command {
     return new AutoValue_Command(
         executable,
         ImmutableList.copyOf(args),
+        ImmutableSet.of(),
         SYSTEM_ENVIRONMENT,
         Optional.empty(),
         InputSource.fromProcess(),
@@ -112,6 +118,12 @@ public abstract class Command {
   /** Returns the list of arguments to the executable. */
   public abstract ImmutableList<String> arguments();
 
+  /**
+   * Returns 0-based indices into {@link #arguments()} whose values are replaced with {@code
+   * "<redacted>"} in {@link #toString()}.
+   */
+  public abstract ImmutableSet<Integer> sensitiveArgumentIndices();
+
   /** Returns the map of environment variables under which the executable will run. */
   public abstract ImmutableMap<String, String> environment();
 
@@ -140,17 +152,27 @@ public abstract class Command {
   public abstract CommandExecutor executor();
 
   /**
-   * Returns the executable and arguments joined by spaces.
+   * Returns the executable and arguments joined by spaces, replacing any arguments at {@link
+   * #sensitiveArgumentIndices()} with {@code "<redacted>"}.
    *
    * <p>Omits {@link #environment()} and other configuration so sensitive environment variables are
    * not exposed in logs or exceptions.
    */
   @Override
   public final String toString() {
-    if (arguments().isEmpty()) {
+    ImmutableList<String> args = arguments();
+    if (args.isEmpty()) {
       return executable();
     }
-    return executable() + " " + String.join(" ", arguments());
+    ImmutableSet<Integer> sensitiveIndices = sensitiveArgumentIndices();
+    if (sensitiveIndices.isEmpty()) {
+      return executable() + " " + String.join(" ", args);
+    }
+    StringBuilder builder = new StringBuilder(executable());
+    for (int i = 0; i < args.size(); i++) {
+      builder.append(' ').append(sensitiveIndices.contains(i) ? REDACTED_ARGUMENT : args.get(i));
+    }
+    return builder.toString();
   }
 
   //
@@ -173,6 +195,7 @@ public abstract class Command {
     return new AutoValue_Command(
         executable,
         arguments(),
+        sensitiveArgumentIndices(),
         environment(),
         workingDirectory(),
         stdinSource(),
@@ -184,12 +207,13 @@ public abstract class Command {
 
   /**
    * Returns a command that behaves equivalently to this command, but with the specified arguments
-   * in place of the current arguments.
+   * in place of the current arguments. Clears {@link #sensitiveArgumentIndices()}.
    */
   public final Command withArguments(List<String> arguments) {
     return new AutoValue_Command(
         executable(),
         ImmutableList.copyOf(arguments),
+        ImmutableSet.of(),
         environment(),
         workingDirectory(),
         stdinSource(),
@@ -201,7 +225,7 @@ public abstract class Command {
 
   /**
    * Returns a command that behaves equivalently to this command, but with the specified arguments
-   * in place of the current arguments.
+   * in place of the current arguments. Clears {@link #sensitiveArgumentIndices()}.
    */
   public final Command withArguments(String first, String... rest) {
     return withArguments(Lists.asList(first, rest));
@@ -209,19 +233,61 @@ public abstract class Command {
 
   /**
    * Returns a command that behaves equivalently to this command, but with the specified arguments
-   * appended to the current arguments.
+   * appended to the current arguments. Preserves {@link #sensitiveArgumentIndices()}.
    */
   public final Command withArgumentsAppended(List<String> arguments) {
-    return withArguments(
-        ImmutableList.<String>builder().addAll(arguments()).addAll(arguments).build());
+    return new AutoValue_Command(
+        executable(),
+        ImmutableList.<String>builder().addAll(arguments()).addAll(arguments).build(),
+        sensitiveArgumentIndices(),
+        environment(),
+        workingDirectory(),
+        stdinSource(),
+        stdoutSink(),
+        stderrSink(),
+        successCondition(),
+        executor());
   }
 
   /**
    * Returns a command that behaves equivalently to this command, but with the specified arguments
-   * appended to the current arguments.
+   * appended to the current arguments. Preserves {@link #sensitiveArgumentIndices()}.
    */
   public final Command withArgumentsAppended(String first, String... rest) {
     return withArgumentsAppended(Lists.asList(first, rest));
+  }
+
+  /**
+   * Returns a command that behaves equivalently to this command, with the specified 0-based indices
+   * into {@link #arguments()} in place of the current {@link #sensitiveArgumentIndices()} so those
+   * arguments are redacted in {@link #toString()}.
+   *
+   * @throws IllegalArgumentException if any index is outside {@code [0, arguments().size())}
+   */
+  public final Command withSensitiveArgumentIndices(Set<Integer> sensitiveArgumentIndices) {
+    ImmutableSet<Integer> indices = ImmutableSet.copyOf(sensitiveArgumentIndices);
+    int argCount = arguments().size();
+    for (int index : indices) {
+      checkArgument(
+          index >= 0 && index < argCount,
+          "Sensitive argument index %s out of bounds for %s arguments",
+          index,
+          argCount);
+    }
+    if (indices.equals(sensitiveArgumentIndices())) {
+      return this;
+    }
+    return new AutoValue_Command(
+        executable(),
+        arguments(),
+        indices,
+        environment(),
+        workingDirectory(),
+        stdinSource(),
+        stdoutSink(),
+        stderrSink(),
+        successCondition(),
+        executor());
   }
 
   /**
@@ -232,6 +298,7 @@ public abstract class Command {
     return new AutoValue_Command(
         executable(),
         arguments(),
+        sensitiveArgumentIndices(),
         ImmutableMap.copyOf(environment),
         workingDirectory(),
         stdinSource(),
@@ -296,6 +363,7 @@ public abstract class Command {
     return new AutoValue_Command(
         executable(),
         arguments(),
+        sensitiveArgumentIndices(),
         environment(),
         directory,
         stdinSource(),
@@ -353,6 +421,7 @@ public abstract class Command {
     return new AutoValue_Command(
         executable(),
         arguments(),
+        sensitiveArgumentIndices(),
         environment(),
         workingDirectory(),
         stdinSource,
@@ -410,6 +479,7 @@ public abstract class Command {
     return new AutoValue_Command(
         executable(),
         arguments(),
+        sensitiveArgumentIndices(),
         environment(),
         workingDirectory(),
         stdinSource(),
@@ -467,6 +537,7 @@ public abstract class Command {
     return new AutoValue_Command(
         executable(),
         arguments(),
+        sensitiveArgumentIndices(),
         environment(),
         workingDirectory(),
         stdinSource(),
@@ -561,6 +632,7 @@ public abstract class Command {
     return new AutoValue_Command(
         executable(),
         arguments(),
+        sensitiveArgumentIndices(),
         environment(),
         workingDirectory(),
         stdinSource(),
@@ -578,6 +650,7 @@ public abstract class Command {
     return new AutoValue_Command(
         executable(),
         arguments(),
+        sensitiveArgumentIndices(),
         environment(),
         workingDirectory(),
         stdinSource(),
