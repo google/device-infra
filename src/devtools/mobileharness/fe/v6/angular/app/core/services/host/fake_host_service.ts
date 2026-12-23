@@ -5,10 +5,16 @@ import {delay, switchMap, tap} from 'rxjs/operators';
 import {getAppData} from '../../models/app_data';
 import {HealthState, UiState} from '../../models/device_overview';
 import {
+  BatchPreflightLabServerReleaseRequest,
+  BatchPreflightLabServerReleaseResponse,
+  BatchReleaseLabServersRequest,
+  BatchReleaseLabServersResponse,
   DecommissionHostResponse,
+  DeployableVersion,
   GetHostDebugInfoResponse,
   GetPopularFlagsResponse,
   HostHeaderInfo,
+  HostReleasePreflightItem,
   LifecycleActionType,
   ListTroubleshootScriptsResponse,
   PreflightLabServerLifecycleResponse,
@@ -131,6 +137,163 @@ function fakeHealthBreakdown(
         },
       ];
     }),
+  };
+}
+
+const FAKE_BATCH_RELEASE_MAX_HOSTS = 200;
+const FAKE_BATCH_RELEASE_NAME = 'mobileharness_lab_server';
+const FAKE_BATCH_RELEASE_CONFIGS: readonly DeployableVersion[] = [
+  {
+    name: `[RELEASE] 4.395.0 ${FAKE_BATCH_RELEASE_NAME}`,
+    version: '4.395.0',
+    status: 'LATEST',
+    buildTime: '',
+    releaseName: FAKE_BATCH_RELEASE_NAME,
+  },
+  {
+    name: `[RELEASE] 4.394.0 ${FAKE_BATCH_RELEASE_NAME}`,
+    version: '4.394.0',
+    status: 'VERSION_STATUS_UNSPECIFIED',
+    buildTime: '',
+    releaseName: FAKE_BATCH_RELEASE_NAME,
+  },
+  {
+    name: `[RELEASE] 4.393.0 ${FAKE_BATCH_RELEASE_NAME}`,
+    version: '4.393.0',
+    status: 'VERSION_STATUS_UNSPECIFIED',
+    buildTime: '',
+    releaseName: FAKE_BATCH_RELEASE_NAME,
+  },
+  {
+    name: `[INTEGRATION] 9.99.9 ${FAKE_BATCH_RELEASE_NAME}`,
+    version: '9.99.9',
+    status: 'VERSION_STATUS_UNSPECIFIED',
+    buildTime: '',
+    releaseName: FAKE_BATCH_RELEASE_NAME,
+  },
+];
+
+function normalizeFakeHostNames(rawHostNames: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of rawHostNames) {
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    normalized.push(trimmed);
+  }
+  return normalized;
+}
+
+function buildFakeBatchPreflightItem(
+  hostName: string,
+  index: number,
+): HostReleasePreflightItem {
+  const lower = hostName.toLowerCase();
+  if (lower.includes('denied')) {
+    return {
+      hostName,
+      labType: '',
+      currentVersion: '',
+      labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_UNSPECIFIED',
+      eligibilityStatus:
+        'HOST_RELEASE_ELIGIBILITY_STATUS_INELIGIBLE_PERMISSION_DENIED',
+      ineligibilityReason: 'Missing lab config permission on this host.',
+    };
+  }
+  if (lower.includes('core')) {
+    return {
+      hostName,
+      labType: 'Core',
+      currentVersion: '4.394.0',
+      labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_RUNNING',
+      eligibilityStatus: 'HOST_RELEASE_ELIGIBILITY_STATUS_INELIGIBLE_CORE_LAB',
+      ineligibilityReason:
+        'Core Lab hosts are managed centrally and cannot be released manually.',
+    };
+  }
+  if (lower.includes('fusion')) {
+    return {
+      hostName,
+      labType: 'Fusion',
+      currentVersion: '2.14.0',
+      labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_RUNNING',
+      eligibilityStatus:
+        'HOST_RELEASE_ELIGIBILITY_STATUS_INELIGIBLE_FUSION_LAB',
+      ineligibilityReason:
+        'Fusion Lab hosts do not run MobileHarness Lab Server.',
+    };
+  }
+  if (lower.includes('glinux') || lower.includes('unsupported')) {
+    return {
+      hostName,
+      labType: 'Satellite',
+      currentVersion: '4.394.0',
+      labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_RUNNING',
+      eligibilityStatus:
+        'HOST_RELEASE_ELIGIBILITY_STATUS_INELIGIBLE_UNSUPPORTED_HOST_TYPE',
+      ineligibilityReason:
+        'Host platform or lab type is not supported by MobileHarness Lab Server release templates.',
+    };
+  }
+  if (lower.includes('daemon')) {
+    return {
+      hostName,
+      labType: 'Satellite',
+      currentVersion: '4.394.0',
+      labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_STOPPED',
+      eligibilityStatus:
+        'HOST_RELEASE_ELIGIBILITY_STATUS_INELIGIBLE_DAEMON_NOT_RUNNING',
+      ineligibilityReason: 'Daemon Server is not running on this host.',
+    };
+  }
+  if (lower.includes('draining')) {
+    return {
+      hostName,
+      labType: 'Satellite',
+      currentVersion: '4.394.0',
+      labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_DRAINING',
+      eligibilityStatus:
+        'HOST_RELEASE_ELIGIBILITY_STATUS_INELIGIBLE_ROLLOUT_IN_PROGRESS',
+      ineligibilityReason:
+        'Lab Server rollout or transition is already in progress (Draining).',
+    };
+  }
+  if (lower.includes('missing')) {
+    return {
+      hostName,
+      labType: '',
+      currentVersion: '',
+      labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_UNSPECIFIED',
+      eligibilityStatus: 'HOST_RELEASE_ELIGIBILITY_STATUS_INELIGIBLE_NOT_FOUND',
+      ineligibilityReason: 'Host was not found in LabInfo or HostInfo.',
+    };
+  }
+  if (lower.includes('error')) {
+    return {
+      hostName,
+      labType: 'Satellite',
+      currentVersion: '4.395.0',
+      labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_ERROR',
+      eligibilityStatus: 'HOST_RELEASE_ELIGIBILITY_STATUS_ELIGIBLE',
+    };
+  }
+  if (lower.includes('stopped')) {
+    return {
+      hostName,
+      labType: 'Satellite',
+      currentVersion: '4.395.0',
+      labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_STOPPED',
+      eligibilityStatus: 'HOST_RELEASE_ELIGIBILITY_STATUS_ELIGIBLE',
+    };
+  }
+  const versions = ['4.393.0', '4.394.0', '4.395.0'];
+  return {
+    hostName,
+    labType: index % 3 === 2 ? 'SLaaS' : 'Satellite',
+    currentVersion: versions[index % versions.length],
+    labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_RUNNING',
+    eligibilityStatus: 'HOST_RELEASE_ELIGIBILITY_STATUS_ELIGIBLE',
   };
 }
 
@@ -478,6 +641,49 @@ TX errors 0 dropped 0 overruns 0 carrier 0 collisions 0`,
     return of(preflightLabServerReleaseResponse).pipe(delay(1000));
   }
 
+  override batchPreflightLabServerRelease(
+    req: BatchPreflightLabServerReleaseRequest,
+  ): Observable<BatchPreflightLabServerReleaseResponse> {
+    if (req.universe && req.universe !== 'google_1p') {
+      return of({
+        enabled: false,
+        releaseConfigs: [],
+        hosts: [],
+      }).pipe(delay(300));
+    }
+    const hostNames = normalizeFakeHostNames(req.hostNames);
+    if (hostNames.length > FAKE_BATCH_RELEASE_MAX_HOSTS) {
+      return timer(300).pipe(
+        switchMap(() =>
+          throwError(
+            () =>
+              new Error(
+                `Batch Lab Server release supports at most ${FAKE_BATCH_RELEASE_MAX_HOSTS} hosts per request (received ${hostNames.length}).`,
+              ),
+          ),
+        ),
+      );
+    }
+    if (hostNames.length === 0) {
+      return of({
+        enabled: true,
+        releaseConfigs: [],
+        hosts: [],
+      }).pipe(delay(300));
+    }
+    const hosts = hostNames.map(buildFakeBatchPreflightItem);
+    const allDenied = hosts.every(
+      (host) =>
+        host.eligibilityStatus ===
+        'HOST_RELEASE_ELIGIBILITY_STATUS_INELIGIBLE_PERMISSION_DENIED',
+    );
+    return of({
+      enabled: true,
+      releaseConfigs: allDenied ? [] : [...FAKE_BATCH_RELEASE_CONFIGS],
+      hosts,
+    }).pipe(delay(300));
+  }
+
   private preflightStopCallCount = 0;
   private preflightStartCallCount = 0;
   private preflightRestartCallCount = 0;
@@ -643,6 +849,56 @@ TX errors 0 dropped 0 overruns 0 carrier 0 collisions 0`,
       trackingUrl:
         'https://rollouts.corp.example.com/rollouts/prodchange-rollout/abc%2F123%2Frrui',
     }).pipe(delay(8000)); // Simulating realistic delay for Legislator rollout creation (~8s)
+  }
+
+  override batchReleaseLabServers(
+    req: BatchReleaseLabServersRequest,
+  ): Observable<BatchReleaseLabServersResponse> {
+    if (req.universe && req.universe !== 'google_1p') {
+      return timer(300).pipe(
+        switchMap(() =>
+          throwError(
+            () =>
+              new Error(
+                'Batch Lab Server release is only supported in the Google Internal 1P universe.',
+              ),
+          ),
+        ),
+      );
+    }
+    const hostNames = normalizeFakeHostNames(req.hostNames);
+    if (hostNames.length === 0) {
+      return timer(300).pipe(
+        switchMap(() =>
+          throwError(
+            () => new Error('At least one target host name is required.'),
+          ),
+        ),
+      );
+    }
+    if (hostNames.length > FAKE_BATCH_RELEASE_MAX_HOSTS) {
+      return timer(300).pipe(
+        switchMap(() =>
+          throwError(
+            () =>
+              new Error(
+                `Batch Lab Server release supports at most ${FAKE_BATCH_RELEASE_MAX_HOSTS} hosts per request (received ${hostNames.length}).`,
+              ),
+          ),
+        ),
+      );
+    }
+    if (!req.version.trim()) {
+      return timer(300).pipe(
+        switchMap(() =>
+          throwError(() => new Error('Target Lab Server version is required.')),
+        ),
+      );
+    }
+    return of({
+      trackingUrl:
+        'https://rollouts.corp.example.com/rollouts/prodchange-rollout/batch%2F123%2Frrui',
+    }).pipe(delay(500));
   }
 
   override startLabServer(

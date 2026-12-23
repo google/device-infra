@@ -396,6 +396,25 @@
       </mat-menu>
     }
 
+    @if (isBatchReleaseAvailable()) {
+      <span
+        class="rt-batch-release-trigger-wrapper"
+        [matTooltip]="batchReleaseOverCapTooltip"
+        [matTooltipDisabled]="!isBatchReleaseOverCap()"
+      >
+        <button
+          type="button"
+          class="rt-btn-text rt-btn-batch-release"
+          [disabled]="isBatchReleaseOverCap()"
+          [title]="isBatchReleaseOverCap() ? '' : 'Release a Lab Server version to selected hosts'"
+          (click)="openBatchReleaseDialog()"
+        >
+          <mat-icon class="material-symbols-outlined">rocket_launch</mat-icon>
+          Release lab server
+        </button>
+      </span>
+    }
+
     <span
       class="rt-export-trigger-wrapper"
       [matTooltip]="exportDisabledTooltip()"
@@ -508,3 +527,12 @@
     </div>
   </ng-template>
 </mat-card>
+
+@if (batchReleaseDialogData(); as dialogData) {
+  @defer (on immediate) {
+    <app-batch-release-dialog-host
+      [data]="dialogData"
+      (closed)="onBatchReleaseDialogClosed($event)"
+    />
+  }
+}

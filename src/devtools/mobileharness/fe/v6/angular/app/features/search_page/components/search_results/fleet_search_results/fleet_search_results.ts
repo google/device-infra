@@ -9,6 +9,7 @@ import {
   computed,
   DestroyRef,
   inject,
+  signal,
 } from '@angular/core';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {MatCardModule} from '@angular/material/card';
@@ -32,6 +33,13 @@ import {useCopyToClipboard} from '../../../../../shared/composables/copy';
 import {KeyDescriptionTooltipDirective} from '../../../../../shared/directives/key_description_tooltip/key_description_tooltip';
 import {TooltipIfTruncatedDirective} from '../../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
 import {SnackBarService} from '../../../../../shared/services/snackbar_service';
+import {BatchReleaseDialogHost} from '../../../../batch_release/batch_release_dialog_host';
+import {
+  BatchReleaseDialogData,
+  BatchReleaseDialogResult,
+  extractUniqueHostNames,
+  MAX_BATCH_RELEASE_HOSTS,
+} from '../../../../batch_release/batch_release_utils';
 import {useBulkConfigActions} from '../../../../bulk_config/bulk_config_actions';
 import {extractDeviceTarget} from '../../../../bulk_config/utils/bulk_config_utils';
 import {DeviceConfigTemplateFlow} from '../../../../device_config_template/device_config_template_flow';
@@ -88,6 +96,7 @@ import {FleetGroupCardComponent} from '../fleet_group_card/fleet_group_card';
     MatTooltipModule,
     KeyDescriptionTooltipDirective,
     TooltipIfTruncatedDirective,
+    BatchReleaseDialogHost,
     DensityDropdownComponent,
     FleetGroupCardComponent,
     SearchPaginationComponent,
@@ -134,6 +143,32 @@ export class FleetSearchResultsComponent {
       this.store.entity() === 'devices' &&
       this.featureEnablementService.isDeviceConfigTemplateEnabled(),
   );
+
+  /** Whether the batch Lab Server release action is shown for selected hosts. */
+  readonly isBatchReleaseAvailable = computed<boolean>(
+    () =>
+      this.store.entity() === 'hosts' &&
+      this.store.fleet() === 'internal' &&
+      this.featureEnablementService.isBatchReleaseLabServerEnabled(),
+  );
+
+  private readonly selectedBatchReleaseHostCount = computed<number>(() =>
+    this.isBatchReleaseAvailable()
+      ? extractUniqueHostNames(this.store.selectedItems().values()).length
+      : 0,
+  );
+
+  /** Whether the selected unique host count exceeds the batch release limit. */
+  readonly isBatchReleaseOverCap = computed<boolean>(
+    () => this.selectedBatchReleaseHostCount() > MAX_BATCH_RELEASE_HOSTS,
+  );
+
+  /** Tooltip shown when the selected host count exceeds the batch release limit. */
+  readonly batchReleaseOverCapTooltip = `Batch release is limited to ${MAX_BATCH_RELEASE_HOSTS} selected hosts`;
+
+  /** Active dialog data while the deferred batch release dialog is open. */
+  protected readonly batchReleaseDialogData =
+    signal<BatchReleaseDialogData | null>(null);
 
   readonly DimensionList = DimensionList;
   readonly utilizationBusyTooltip =
@@ -236,6 +271,32 @@ export class FleetSearchResultsComponent {
     this.deviceConfigTemplateFlow.open(() => {
       if (!this.destroyRef.destroyed) this.store.executeSearch();
     });
+  }
+
+  /** Opens the batch Lab Server release dialog for the selected 1P hosts. */
+  openBatchReleaseDialog(): void {
+    if (!this.isBatchReleaseAvailable() || this.batchReleaseDialogData()) {
+      return;
+    }
+    const hostNames = extractUniqueHostNames(
+      this.store.selectedItems().values(),
+    );
+    if (hostNames.length === 0 || hostNames.length > MAX_BATCH_RELEASE_HOSTS) {
+      return;
+    }
+
+    this.batchReleaseDialogData.set({hostNames});
+  }
+
+  /** Clears the deferred batch release dialog host and refreshes on launch. */
+  protected onBatchReleaseDialogClosed(
+    result?: BatchReleaseDialogResult,
+  ): void {
+    this.batchReleaseDialogData.set(null);
+    if (result?.started) {
+      this.store.clearSelection();
+      this.store.executeSearch();
+    }
   }
 
   /** Opens the column selector dialog to configure visible table columns. */

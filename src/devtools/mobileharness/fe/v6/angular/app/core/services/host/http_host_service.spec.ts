@@ -7,6 +7,8 @@ import {TestBed} from '@angular/core/testing';
 
 import {APP_DATA, AppData} from '../../models/app_data';
 import {
+  BatchPreflightLabServerReleaseResponse,
+  BatchReleaseLabServersResponse,
   DecommissionHostResponse,
   DeployableVersion,
   GetHostDebugInfoResponse,
@@ -290,5 +292,146 @@ describe('HttpHostService', () => {
       'http://testdomain.com/v6/hosts/test-host/checkRemoteControlEligibility',
     );
     emptyReq.flush({});
+  });
+
+  it('posts batchPreflightLabServerRelease and preserves populated fields', () => {
+    const expected: BatchPreflightLabServerReleaseResponse = {
+      enabled: true,
+      releaseConfigs: [
+        {
+          name: '[RELEASE] 4.395.0 mobileharness_lab_server',
+          version: '4.395.0',
+          status: 'LATEST',
+          buildTime: '2026-12-20T00:00:00Z',
+          releaseName: 'mobileharness_lab_server',
+        },
+      ],
+      hosts: [
+        {
+          hostName: 'host-1.example.com',
+          labType: 'Satellite',
+          currentVersion: '4.394.0',
+          labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_RUNNING',
+          eligibilityStatus: 'HOST_RELEASE_ELIGIBILITY_STATUS_ELIGIBLE',
+        },
+        {
+          hostName: 'host-2.example.com',
+          labType: 'Core',
+          currentVersion: '4.394.0',
+          labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_RUNNING',
+          eligibilityStatus:
+            'HOST_RELEASE_ELIGIBILITY_STATUS_INELIGIBLE_CORE_LAB',
+          ineligibilityReason: 'Core Lab hosts are managed centrally.',
+        },
+      ],
+    };
+    let actual: BatchPreflightLabServerReleaseResponse | undefined;
+
+    service
+      .batchPreflightLabServerRelease({
+        hostNames: ['host-1.example.com', 'host-2.example.com'],
+      })
+      .subscribe((res) => {
+        actual = res;
+      });
+    const req = httpMock.expectOne(
+      'http://testdomain.com/v6/hosts:batchPreflightLabServerRelease',
+    );
+    req.flush(expected);
+
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({
+      hostNames: ['host-1.example.com', 'host-2.example.com'],
+    });
+    expect(actual).toEqual(expected);
+  });
+
+  it('normalizes omitted proto3 JSON defaults in batchPreflightLabServerRelease', () => {
+    let emptyActual: BatchPreflightLabServerReleaseResponse | undefined;
+    let partialActual: BatchPreflightLabServerReleaseResponse | undefined;
+
+    service
+      .batchPreflightLabServerRelease({hostNames: ['host-1.example.com']})
+      .subscribe((res) => {
+        emptyActual = res;
+      });
+    httpMock
+      .expectOne(
+        'http://testdomain.com/v6/hosts:batchPreflightLabServerRelease',
+      )
+      .flush({});
+
+    service
+      .batchPreflightLabServerRelease({hostNames: ['host-1.example.com']})
+      .subscribe((res) => {
+        partialActual = res;
+      });
+    httpMock
+      .expectOne(
+        'http://testdomain.com/v6/hosts:batchPreflightLabServerRelease',
+      )
+      .flush({
+        enabled: true,
+        releaseConfigs: [{version: '4.394.0', status: ''}],
+        hosts: [{hostName: 'host-1.example.com'}],
+      });
+
+    expect(emptyActual).toEqual({
+      enabled: false,
+      releaseConfigs: [],
+      hosts: [],
+    });
+    expect(partialActual).toEqual({
+      enabled: true,
+      releaseConfigs: [
+        {
+          name: '',
+          version: '4.394.0',
+          status: 'VERSION_STATUS_UNSPECIFIED',
+          buildTime: '',
+        },
+      ],
+      hosts: [
+        {
+          hostName: 'host-1.example.com',
+          labType: '',
+          currentVersion: '',
+          labServerReleaseState: 'LAB_SERVER_RELEASE_STATE_UNSPECIFIED',
+          eligibilityStatus: 'HOST_RELEASE_ELIGIBILITY_STATUS_UNSPECIFIED',
+        },
+      ],
+    });
+  });
+
+  it('posts batchReleaseLabServers and defaults an omitted trackingUrl', () => {
+    const request = {
+      hostNames: ['host-1.example.com', 'host-2.example.com'],
+      version: '4.395.0',
+      releaseName: 'mobileharness_lab_server',
+    };
+    let populated: BatchReleaseLabServersResponse | undefined;
+    let empty: BatchReleaseLabServersResponse | undefined;
+
+    service.batchReleaseLabServers(request).subscribe((res) => {
+      populated = res;
+    });
+    const req = httpMock.expectOne(
+      'http://testdomain.com/v6/hosts:batchReleaseLabServers',
+    );
+    req.flush({trackingUrl: 'https://rollouts.example.com/op-1'});
+
+    service.batchReleaseLabServers(request).subscribe((res) => {
+      empty = res;
+    });
+    httpMock
+      .expectOne('http://testdomain.com/v6/hosts:batchReleaseLabServers')
+      .flush({});
+
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual(request);
+    expect(populated).toEqual({
+      trackingUrl: 'https://rollouts.example.com/op-1',
+    });
+    expect(empty).toEqual({trackingUrl: ''});
   });
 });

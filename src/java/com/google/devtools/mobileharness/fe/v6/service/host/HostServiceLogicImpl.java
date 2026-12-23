@@ -21,6 +21,8 @@ import static com.google.common.util.concurrent.Futures.immediateFuture;
 
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
+import com.google.devtools.mobileharness.fe.v6.service.host.handlers.BatchPreflightLabServerReleaseHandler;
+import com.google.devtools.mobileharness.fe.v6.service.host.handlers.BatchReleaseLabServersHandler;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.CheckRemoteControlEligibilityHandler;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.DecommissionHostHandler;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.DecommissionMissingDevicesHandler;
@@ -87,9 +89,6 @@ import javax.inject.Singleton;
 @Singleton
 public final class HostServiceLogicImpl implements HostServiceLogic {
 
-  private static final String BATCH_RELEASE_UNIMPLEMENTED_MESSAGE =
-      "Batch Lab Server release is not implemented yet";
-
   private final GetHostOverviewHandler getHostOverviewHandler;
   private final GetHostDeviceSummariesHandler getHostDeviceSummariesHandler;
   private final CheckRemoteControlEligibilityHandler checkRemoteControlEligibilityHandler;
@@ -99,7 +98,9 @@ public final class HostServiceLogicImpl implements HostServiceLogic {
   private final DecommissionMissingDevicesHandler decommissionMissingDevicesHandler;
   private final PreflightLabServerLifecycleHandler preflightLabServerLifecycleHandler;
   private final PreflightLabServerReleaseHandler preflightLabServerReleaseHandler;
+  private final BatchPreflightLabServerReleaseHandler batchPreflightLabServerReleaseHandler;
   private final ReleaseLabServerHandler releaseLabServerHandler;
+  private final BatchReleaseLabServersHandler batchReleaseLabServersHandler;
   private final StartLabServerHandler startLabServerHandler;
   private final RestartLabServerHandler restartLabServerHandler;
   private final StopLabServerHandler stopLabServerHandler;
@@ -119,7 +120,9 @@ public final class HostServiceLogicImpl implements HostServiceLogic {
       DecommissionMissingDevicesHandler decommissionMissingDevicesHandler,
       PreflightLabServerLifecycleHandler preflightLabServerLifecycleHandler,
       PreflightLabServerReleaseHandler preflightLabServerReleaseHandler,
+      BatchPreflightLabServerReleaseHandler batchPreflightLabServerReleaseHandler,
       ReleaseLabServerHandler releaseLabServerHandler,
+      BatchReleaseLabServersHandler batchReleaseLabServersHandler,
       StartLabServerHandler startLabServerHandler,
       RestartLabServerHandler restartLabServerHandler,
       StopLabServerHandler stopLabServerHandler,
@@ -136,7 +139,9 @@ public final class HostServiceLogicImpl implements HostServiceLogic {
     this.decommissionMissingDevicesHandler = decommissionMissingDevicesHandler;
     this.preflightLabServerLifecycleHandler = preflightLabServerLifecycleHandler;
     this.preflightLabServerReleaseHandler = preflightLabServerReleaseHandler;
+    this.batchPreflightLabServerReleaseHandler = batchPreflightLabServerReleaseHandler;
     this.releaseLabServerHandler = releaseLabServerHandler;
+    this.batchReleaseLabServersHandler = batchReleaseLabServersHandler;
     this.startLabServerHandler = startLabServerHandler;
     this.restartLabServerHandler = restartLabServerHandler;
     this.stopLabServerHandler = stopLabServerHandler;
@@ -362,14 +367,27 @@ public final class HostServiceLogicImpl implements HostServiceLogic {
   @Override
   public ListenableFuture<BatchPreflightLabServerReleaseResponse> batchPreflightLabServerRelease(
       BatchPreflightLabServerReleaseRequest request, Optional<String> username) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented(BATCH_RELEASE_UNIMPLEMENTED_MESSAGE));
+    UniverseScope universe;
+    try {
+      universe = universeFactory.create(request.getUniverse());
+    } catch (IllegalArgumentException e) {
+      return immediateFailedFuture(
+          FeServiceException.invalidArgument("Invalid universe: " + request.getUniverse()));
+    }
+    return batchPreflightLabServerReleaseHandler.batchPreflightLabServerRelease(
+        request, universe, username);
   }
 
   @Override
   public ListenableFuture<BatchReleaseLabServersResponse> batchReleaseLabServers(
       BatchReleaseLabServersRequest request, Optional<String> username) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented(BATCH_RELEASE_UNIMPLEMENTED_MESSAGE));
+    UniverseScope universe;
+    try {
+      universe = universeFactory.create(request.getUniverse());
+    } catch (IllegalArgumentException e) {
+      return immediateFailedFuture(
+          FeServiceException.invalidArgument("Invalid universe: " + request.getUniverse()));
+    }
+    return batchReleaseLabServersHandler.batchReleaseLabServers(request, universe, username);
   }
 }
