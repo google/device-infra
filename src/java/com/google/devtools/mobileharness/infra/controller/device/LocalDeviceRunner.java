@@ -72,6 +72,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.GuardedBy;
 
@@ -194,13 +195,20 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
   private final ExternalDeviceManager externalDeviceManager;
   private final ContainerDeviceCache containerDeviceCache;
 
+  /** Whether the lab is draining, in which case requests to prepare the device are dropped. */
+  private final BooleanSupplier labDraining;
+
   /**
    * Creates a new device runner.
    *
    * @param deviceId The ID of the device
    * @param type device type, which should be a sub-class of {@code BaseDevice}
-   * @param stat statistic module for collecting device statistic, null to disable stat collection
    * @param globalInternalBus eventBus to receive device events
+   * @param stat statistic module for collecting device statistic
+   * @param externalDeviceManager the external device manager that the runner reserves the device
+   *     from
+   * @param labDraining whether the lab is draining. The runner calls it each time it has a pending
+   *     prepare request, from its own thread, so it must be cheap, thread-safe and non-blocking
    * @throws com.google.devtools.mobileharness.api.model.error.MobileHarnessException if fails to
    *     create the runner
    */
@@ -209,7 +217,8 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
       Class<? extends Device> type,
       EventBus globalInternalBus,
       DeviceStat stat,
-      ExternalDeviceManager externalDeviceManager)
+      ExternalDeviceManager externalDeviceManager,
+      BooleanSupplier labDraining)
       throws MobileHarnessException {
     apiConfig = ApiConfig.getInstance();
 
@@ -228,6 +237,7 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
     this.deviceRebootUtil = new DeviceRebootUtil();
     this.externalDeviceManager = externalDeviceManager;
     this.containerDeviceCache = ContainerDeviceCache.getInstance();
+    this.labDraining = labDraining;
   }
 
   /** Creates a new device runner. For test only. */
@@ -243,7 +253,8 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
       ExternalDeviceManager externalDeviceManager,
       ContainerDeviceCache containerDeviceCache,
       Duration waitInterval,
-      EventBus globalInternalBus) {
+      EventBus globalInternalBus,
+      BooleanSupplier labDraining) {
     checkArgument(waitInterval.toMillis() > 0, "waitInterval must be at least 1ms");
     this.device = device;
     DeviceIdUtil.addDeviceIdAndClassNameToDimension(deviceId, this.device);
@@ -262,6 +273,7 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
     this.deviceRebootUtil = new DeviceRebootUtil();
     this.externalDeviceManager = externalDeviceManager;
     this.containerDeviceCache = containerDeviceCache;
+    this.labDraining = labDraining;
   }
 
   @Override
@@ -785,7 +797,12 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
         checking.set(false);
       }
     } else {
-      logger.atInfo().log("The device is doing checkDevice, skip preAllocationCheck");
+      // Usually a periodical checkDevice(). A prepare on request also holds the flag, but the
+      // isReady() check above rejects allocations during it, so it can only be the short window
+      // after the prepare has finished and before the flag is released. The allocation still takes
+      // effect.
+      logger.atInfo().log(
+          "The device is being checked or prepared on request, skip preAllocationCheck");
     }
   }
 
@@ -797,13 +814,17 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
    * runner thread checks the request in its next loop iteration and prepares the device once the
    * device is idle, i.e., it is ready, has no test, is not remotely allocated and is not being
    * pre-allocation checked. Until then the request stays pending. The request is lost if the runner
-   * stops first.
+   * stops first, and it is dropped if the lab is draining.
    *
    * <p>The request is cleared when a prepare starts. So any number of requests made before a
    * prepare starts are served by that one prepare, which may also be a prepare after a test. A
    * request made while a prepare is running leads to one more prepare.
    *
    * <p>This method can be called from any thread and doesn't block.
+   *
+   * <p>It doesn't check the device type. Callers should use {@code
+   * LocalDeviceManager#requestPrepareDevices}, which skips devices that must not be prepared on
+   * request, such as a {@code FailedDevice}.
    */
   public void requestPrepare() {
     prepareRequested = true;
@@ -1137,11 +1158,17 @@ public class LocalDeviceRunner implements TestExecutor, Runnable {
    * allocation that arrives at the same time either gets the device first, in which case this
    * method returns false, or fails because the device is not ready.
    *
-   * <p>Returns false and keeps the pending request for a later iteration if the device is not
-   * ready, has a test, is allocated, or is being pre-allocation checked.
+   * <p>Drops the pending request if the lab is draining. Otherwise returns false and keeps it for a
+   * later iteration if the device is not ready, has a test, is allocated, or is being
+   * pre-allocation checked.
    */
   private boolean tryAcquireForPrepareRequest() {
     if (!prepareRequested) {
+      return false;
+    }
+    if (labDraining.getAsBoolean()) {
+      prepareRequested = false;
+      logger.atInfo().log("Dropped the prepare request because the lab is draining");
       return false;
     }
     synchronized (stateLock) {
