@@ -20,6 +20,7 @@ import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -321,66 +322,35 @@ public class AndroidSystemSettingUtilTest {
   }
 
   @Test
-  public void getAirplaneMode_success() throws Exception {
+  public void getAirplaneMode_on() throws Exception {
     when(adbUtil.settings(
             any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
         .thenReturn("1");
-    when(adbUtil.broadcast(
-            UtilArgs.builder().setSerial(DEVICE_ID).build(),
-            IntentArgs.builder()
-                .setAction(AndroidSystemSettingUtil.ADB_SHELL_BROADCAST_AIRPLANE_MODE)
-                .setExtrasBoolean(ImmutableMap.of("state", true))
-                .build(),
-            /* checkCmdOutput= */ false,
-            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
-        .thenReturn(AndroidAdbUtil.OUTPUT_BROADCAST_SUCCESS);
 
     assertThat(settingUtil.getAirplaneMode(DEVICE_ID)).isTrue();
+    verify(adbUtil, never()).broadcast(any(), any(), anyBoolean(), any());
   }
 
   @Test
-  public void getAirplaneMode_successWithBroadcastPermissionDenial() throws Exception {
+  public void getAirplaneMode_off() throws Exception {
     when(adbUtil.settings(
             any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
-        .thenReturn("1");
-    String errorMessage =
-        "java.lang.SecurityException: Permission Denial: not allowed"
-            + " to send broadcast android.intent.action.AIRPLANE_MODE from pid=5146, uid=2000";
-    MobileHarnessException permissionDenial =
-        new MobileHarnessException(AndroidErrorId.ANDROID_ADB_UTIL_BROADCAST_ERROR, errorMessage);
-    when(adbUtil.broadcast(
-            UtilArgs.builder().setSerial(DEVICE_ID).build(),
-            IntentArgs.builder()
-                .setAction(AndroidSystemSettingUtil.ADB_SHELL_BROADCAST_AIRPLANE_MODE)
-                .setExtrasBoolean(ImmutableMap.of("state", true))
-                .build(),
-            /* checkCmdOutput= */ false,
-            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
-        .thenThrow(permissionDenial);
+        .thenReturn("0");
 
-    assertThat(settingUtil.getAirplaneMode(DEVICE_ID)).isTrue();
+    assertThat(settingUtil.getAirplaneMode(DEVICE_ID)).isFalse();
+    verify(adbUtil, never()).broadcast(any(), any(), anyBoolean(), any());
   }
 
   @Test
-  public void getAirplaneMode_failure() throws Exception {
+  public void getAirplaneMode_invalidOutput_throws() throws Exception {
     when(adbUtil.settings(
             any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
-        .thenReturn("1");
-    String errorMessage = "Empty";
-    when(adbUtil.broadcast(
-            UtilArgs.builder().setSerial(DEVICE_ID).build(),
-            IntentArgs.builder()
-                .setAction(AndroidSystemSettingUtil.ADB_SHELL_BROADCAST_AIRPLANE_MODE)
-                .setExtrasBoolean(ImmutableMap.of("state", true))
-                .build(),
-            /* checkCmdOutput= */ false,
-            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
-        .thenReturn(errorMessage);
+        .thenReturn("null");
 
     assertThat(
             assertThrows(MobileHarnessException.class, () -> settingUtil.getAirplaneMode(DEVICE_ID))
                 .getErrorId())
-        .isEqualTo(AndroidErrorId.ANDROID_SYSTEM_SETTING_BROADCAST_AIRPLANE_MODE_ERROR);
+        .isEqualTo(AndroidErrorId.ANDROID_SYSTEM_SETTING_PARSE_AIRPLANE_MODE_ERROR);
   }
 
   @Test
