@@ -27,6 +27,7 @@ import {Environment} from '../../../../core/services/environment';
 import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
 import {ActionButton} from '../../../../shared/components/action_button/action_button';
 import {ComingSoonService} from '../../../../shared/services/coming_soon_service';
+import {SnackBarService} from '../../../../shared/services/snackbar_service';
 import {HostAdvancedOpsDialog} from '../host_advanced_ops_dialog/host_advanced_ops_dialog';
 import {HostConfig} from '../host_config/host_config';
 import {HostEmpty} from '../host_config/host_empty/host_empty';
@@ -34,6 +35,11 @@ import {HostSettings} from '../host_config/host_settings/host_settings';
 import {HostWizard} from '../host_config/host_wizard/host_wizard';
 import {HostDebugDialog} from '../host_debug_dialog/host_debug_dialog';
 import {HostDecommissionDialog} from '../host_decommission_dialog/host_decommission_dialog';
+import {HostWifiDialog} from '../host_wifi_dialog/host_wifi_dialog';
+import {
+  HostWifiDialogData,
+  HostWifiDialogResult,
+} from '../host_wifi_dialog/host_wifi_dialog_utils';
 
 /**
  * Component for the action bar in the host detail page header.
@@ -57,6 +63,7 @@ export class HostActionBar implements OnInit {
   private readonly environment = inject(Environment);
   private readonly featureEnablementService = inject(FeatureEnablementService);
   private readonly comingSoonService = inject(ComingSoonService);
+  private readonly snackBar = inject(SnackBarService);
   private readonly appData = inject(APP_DATA);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -157,6 +164,10 @@ export class HostActionBar implements OnInit {
     if (!this.featureEnablementService.isHostConfigEnabled()) {
       return;
     }
+    if (this.featureEnablementService.isHostWifiConfigEnabled()) {
+      this.configureWifi();
+      return;
+    }
     const dialogRef = this.dialog.open(HostConfig, {
       data: {hostName: this.hostName()},
       autoFocus: false,
@@ -179,6 +190,29 @@ export class HostActionBar implements OnInit {
       );
     });
   };
+
+  /**
+   * Opens the Configure Wi-Fi dialog of the host, which is what an ATS host
+   * has to configure, and tells once the Wi-Fi is saved or removed.
+   */
+  private configureWifi(): void {
+    const hostName = this.hostName();
+    this.dialog
+      .open<HostWifiDialog, HostWifiDialogData, HostWifiDialogResult>(
+        HostWifiDialog,
+        {data: {hostName}, autoFocus: false},
+      )
+      .afterClosed()
+      .subscribe((result) => {
+        if (result?.kind === 'saved') {
+          this.snackBar.showSuccess(
+            `Saved Wi-Fi (${result.ssid}) for ${hostName}.`,
+          );
+        } else if (result?.kind === 'removed') {
+          this.snackBar.showSuccess(`Removed Wi-Fi from ${hostName}.`);
+        }
+      });
+  }
 
   private resetConfiguration(hostName: string) {
     this.dialog

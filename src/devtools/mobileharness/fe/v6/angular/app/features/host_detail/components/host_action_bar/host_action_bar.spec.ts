@@ -15,6 +15,7 @@ import {
 import {Environment} from '../../../../core/services/environment';
 import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
 import {ComingSoonService} from '../../../../shared/services/coming_soon_service';
+import {SnackBarService} from '../../../../shared/services/snackbar_service';
 import {HostAdvancedOpsDialog} from '../host_advanced_ops_dialog/host_advanced_ops_dialog';
 import {HostConfig} from '../host_config/host_config';
 import {HostEmpty} from '../host_config/host_empty/host_empty';
@@ -22,6 +23,7 @@ import {HostSettings} from '../host_config/host_settings/host_settings';
 import {HostWizard} from '../host_config/host_wizard/host_wizard';
 import {HostDebugDialog} from '../host_debug_dialog/host_debug_dialog';
 import {HostDecommissionDialog} from '../host_decommission_dialog/host_decommission_dialog';
+import {HostWifiDialog} from '../host_wifi_dialog/host_wifi_dialog';
 import {HostActionBar} from './host_action_bar';
 
 @Component({
@@ -99,9 +101,10 @@ describe('HostActionBar', () => {
     mockEnvironment.isGoogleInternal.and.returnValue(true);
     featureEnablementService = jasmine.createSpyObj(
       'FeatureEnablementService',
-      ['isHostConfigEnabled'],
+      ['isHostConfigEnabled', 'isHostWifiConfigEnabled'],
     );
     featureEnablementService.isHostConfigEnabled.and.returnValue(true);
+    featureEnablementService.isHostWifiConfigEnabled.and.returnValue(false);
 
     await TestBed.configureTestingModule({
       imports: [HostActionBar, MatTooltipModule, NoopAnimationsModule],
@@ -329,6 +332,55 @@ describe('HostActionBar', () => {
       visible: true,
       tooltip: 'Advanced operations tooltip',
       isReady: true,
+    });
+  });
+
+  describe('when the host Wi-Fi configuration is enabled (ATS)', () => {
+    let snackBar: SnackBarService;
+
+    /** Makes the Configure Wi-Fi dialog close with the given result. */
+    function closeWifiDialogWith(result: unknown): void {
+      const dialogRef = jasmine.createSpyObj('MatDialogRef', ['afterClosed']);
+      dialogRef.afterClosed.and.returnValue(of(result));
+      dialog.open.and.returnValue(dialogRef);
+    }
+
+    beforeEach(() => {
+      featureEnablementService.isHostWifiConfigEnabled.and.returnValue(true);
+      snackBar = TestBed.inject(SnackBarService);
+      spyOn(snackBar, 'showSuccess');
+    });
+
+    it('opens the Configure Wi-Fi dialog of the host instead of the host configuration', () => {
+      closeWifiDialogWith(undefined);
+
+      component.onConfiguration();
+
+      expect(dialog.open).toHaveBeenCalledOnceWith(
+        HostWifiDialog,
+        jasmine.objectContaining({data: {hostName: 'test-host'}}),
+      );
+      expect(snackBar.showSuccess).not.toHaveBeenCalled();
+    });
+
+    it('tells that the Wi-Fi was saved', () => {
+      closeWifiDialogWith({kind: 'saved', ssid: 'lab-a'});
+
+      component.onConfiguration();
+
+      expect(snackBar.showSuccess).toHaveBeenCalledOnceWith(
+        'Saved Wi-Fi (lab-a) for test-host.',
+      );
+    });
+
+    it('tells that the Wi-Fi was removed', () => {
+      closeWifiDialogWith({kind: 'removed'});
+
+      component.onConfiguration();
+
+      expect(snackBar.showSuccess).toHaveBeenCalledOnceWith(
+        'Removed Wi-Fi from test-host.',
+      );
     });
   });
 

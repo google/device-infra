@@ -848,3 +848,53 @@ export declare interface UpdateDeviceDimensionConfigResponse {
   dimensions?: ConfiguredDimension[];
 }
 
+/**
+ * A Wi-Fi network configured on other hosts, offered for one-click reuse.
+ * Aligns with config_service.proto CandidateHostWifi.
+ */
+export declare interface CandidateHostWifi {
+  /** Network credentials (ssid, psk, scan_ssid). */
+  wifi: DeviceWifi;
+  /** Number of hosts, other than the hosts being configured, that use it. */
+  usedOnOtherHostsCount?: number;
+}
+
+/**
+ * Request for GetHostWifiConfig.
+ * Aligns with config_service.proto GetHostWifiConfigRequest.
+ */
+export declare interface GetHostWifiConfigRequest {
+  hostName: string;
+}
+
+/**
+ * Response for GetHostWifiConfig. A host that is not found or whose
+ * configuration cannot be loaded fails the request.
+ * Aligns with config_service.proto GetHostWifiConfigResponse.
+ */
+export declare interface GetHostWifiConfigResponse {
+  hostName?: string;
+  /** Configured Wi-Fi of the host (empty ssid when not set). */
+  currentWifi?: DeviceWifi;
+  /** Networks configured on other hosts, most used first. */
+  candidateWifis?: CandidateHostWifi[];
+}
+
+/**
+ * Request for UpdateHostWifiConfig.
+ * Aligns with config_service.proto UpdateHostWifiConfigRequest.
+ */
+export declare interface UpdateHostWifiConfigRequest {
+  hostName: string;
+  target: TargetDeviceWifi;
+}
+
+/**
+ * Response for UpdateHostWifiConfig.
+ * Aligns with config_service.proto UpdateHostWifiConfigResponse.
+ */
+export declare interface UpdateHostWifiConfigResponse {
+  /** Saved Wi-Fi of the host (empty ssid after clearing). */
+  currentWifi?: DeviceWifi;
+}
+

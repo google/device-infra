@@ -29,6 +29,8 @@ import {
   GetDeviceDimensionConfigResponse,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
+  GetHostWifiConfigRequest,
+  GetHostWifiConfigResponse,
   GetRecommendedWifiResponse,
   GetWifiSuggestionsRequest,
   GetWifiSuggestionsResponse,
@@ -39,6 +41,8 @@ import {
   UpdateDeviceConfigTemplateResponse,
   UpdateDeviceDimensionConfigRequest,
   UpdateDeviceDimensionConfigResponse,
+  UpdateHostWifiConfigRequest,
+  UpdateHostWifiConfigResponse,
 } from '../../models/device_config_models';
 import {
   CheckHostConfigPermissionResult,
@@ -145,6 +149,23 @@ export class HttpConfigService extends ConfigService {
   ): Observable<BatchUpdateDeviceWifiConfigsResponse> {
     return this.http.post<BatchUpdateDeviceWifiConfigsResponse>(
       `${this.apiUrl}/devices:batchUpdateWifiConfigs`,
+      request,
+    );
+  }
+
+  override getHostWifiConfig(
+    request: GetHostWifiConfigRequest,
+  ): Observable<GetHostWifiConfigResponse> {
+    return this.http.get<GetHostWifiConfigResponse>(
+      `${this.apiUrl}/hosts/${encodeURIComponent(request.hostName)}/config/wifi`,
+    );
+  }
+
+  override updateHostWifiConfig(
+    request: UpdateHostWifiConfigRequest,
+  ): Observable<UpdateHostWifiConfigResponse> {
+    return this.http.post<UpdateHostWifiConfigResponse>(
+      `${this.apiUrl}/hosts/${encodeURIComponent(request.hostName)}/config/wifi:update`,
       request,
     );
   }

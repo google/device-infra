@@ -1,0 +1,71 @@
+<app-dialog
+  dialogTitle="Configure Wi-Fi"
+  width="560px"
+  maxWidth="92vw"
+  maxHeight="88vh"
+  [disableClose]="isSaving()"
+  [interceptClose]="true"
+  (closeRequested)="close()"
+>
+  <div subtitle class="hwd-subtitle">
+    Devices connected to <strong>{{ data.hostName }}</strong> join this Wi-Fi network
+    automatically.
+  </div>
+
+  <div class="adt-body" [class.adt-saving]="isSaving()" [attr.inert]="isSaving() ? '' : null">
+    @if (hostWifi.isLoading() || hostWifi.error()) {
+      <app-config-load-status [error]="hostWifi.error()">
+        Couldn't load host Wi-Fi.
+      </app-config-load-status>
+    } @else {
+      @if (failure(); as failure) {
+        <app-config-error-banner>
+          <span headline>Couldn't {{ failure.isRemoval ? 'remove' : 'save' }} host Wi-Fi</span>
+          {{ failure.message }}
+        </app-config-error-banner>
+      }
+      @if (!savedWifi().ssid && !wifi().ssid.trim()) {
+        <div class="hwd-notice">
+          <mat-icon class="material-symbols-outlined">wifi_off</mat-icon>
+          <span>
+            No Wi-Fi network is set on this host. Connected devices stay on their current network.
+          </span>
+        </div>
+      }
+      <app-wifi-form
+        [(wifi)]="wifi"
+        [suggestions]="suggestions()"
+        variant="dialog"
+        (submitted)="save()"
+      />
+    }
+  </div>
+
+  <ng-template #actionsTemplate>
+    @if (hostWifi.isLoading() || hostWifi.error()) {
+      <button mat-button type="button" (click)="close()">Close</button>
+    } @else {
+      @if (savedWifi().ssid) {
+        <button
+          mat-button
+          type="button"
+          class="adt-btn-danger adt-btn-start"
+          [disabled]="isSaving()"
+          (click)="remove()"
+        >
+          @if (pendingAction() === 'remove') {
+            <mat-spinner class="adt-btn-spinner" diameter="16" />
+          }
+          Remove Wi-Fi
+        </button>
+      }
+      <button mat-button type="button" [disabled]="isSaving()" (click)="close()">Cancel</button>
+      <button mat-flat-button type="button" [disabled]="!canSave()" (click)="save()">
+        @if (pendingAction() === 'save') {
+          <mat-spinner class="adt-btn-spinner" diameter="16" />
+        }
+        Save
+      </button>
+    }
+  </ng-template>
+</app-dialog>

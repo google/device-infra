@@ -25,6 +25,8 @@ import {
   GetDeviceDimensionConfigResponse,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
+  GetHostWifiConfigRequest,
+  GetHostWifiConfigResponse,
   GetWifiSuggestionsRequest,
   GetWifiSuggestionsResponse,
   RecommendedWifi,
@@ -34,6 +36,8 @@ import {
   UpdateDeviceConfigTemplateResponse,
   UpdateDeviceDimensionConfigRequest,
   UpdateDeviceDimensionConfigResponse,
+  UpdateHostWifiConfigRequest,
+  UpdateHostWifiConfigResponse,
 } from '../../models/device_config_models';
 import {
   CheckHostConfigPermissionResult,
@@ -123,6 +127,19 @@ export abstract class ConfigService {
   abstract batchUpdateDeviceWifiConfigs(
     request: BatchUpdateDeviceWifiConfigsRequest,
   ): Observable<BatchUpdateDeviceWifiConfigsResponse>;
+
+  /**
+   * Retrieves the configured Wi-Fi of a host and the networks configured on
+   * other hosts. ATS only.
+   */
+  abstract getHostWifiConfig(
+    request: GetHostWifiConfigRequest,
+  ): Observable<GetHostWifiConfigResponse>;
+
+  /** Sets or removes the Wi-Fi of a host. ATS only. */
+  abstract updateHostWifiConfig(
+    request: UpdateHostWifiConfigRequest,
+  ): Observable<UpdateHostWifiConfigResponse>;
 
   /**
    * Retrieves batch configuration availability, curated dimension shortcuts,

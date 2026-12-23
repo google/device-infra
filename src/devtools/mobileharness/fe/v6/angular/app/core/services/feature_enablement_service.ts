@@ -75,6 +75,20 @@ export class FeatureEnablementService {
   }
 
   /**
+   * Whether the Configuration button of the host detail page opens the
+   * Configure Wi-Fi dialog of the host instead of the host configuration
+   * dialog. Host-level Wi-Fi is an ATS feature, so never in the
+   * Google-internal build; in the OSS build it needs `force_ready=config`,
+   * like the Configuration button itself.
+   */
+  isHostWifiConfigEnabled(): boolean {
+    return (
+      !this.environment.isGoogleInternal() &&
+      this.isForceReady(ForceReadyFeature.CONFIG)
+    );
+  }
+
+  /**
    * Whether the Configuration button of the host detail page is enabled:
    * always in the Google-internal build, where the backend decides; with
    * `force_ready=config` in the OSS build.

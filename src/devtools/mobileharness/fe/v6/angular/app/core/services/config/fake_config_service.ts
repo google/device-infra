@@ -13,6 +13,7 @@ import {
   BatchUpdateDeviceWifiConfigsRequest,
   BatchUpdateDeviceWifiConfigsResponse,
   CandidateDimensionValue,
+  CandidateHostWifi,
   CandidateWifi,
   CheckDeviceConfigPermissionResult,
   ConfigDimensionKey,
@@ -40,6 +41,8 @@ import {
   GetDeviceDimensionConfigResponse,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
+  GetHostWifiConfigRequest,
+  GetHostWifiConfigResponse,
   GetWifiSuggestionsRequest,
   GetWifiSuggestionsResponse,
   RecommendedWifi,
@@ -57,6 +60,8 @@ import {
   UpdateDeviceDimensionConfigRequest,
   UpdateDeviceDimensionConfigResponse,
   UpdateError,
+  UpdateHostWifiConfigRequest,
+  UpdateHostWifiConfigResponse,
   WifiConfig,
 } from '../../models/device_config_models';
 import {
@@ -142,6 +147,13 @@ function getInvalidUserErrorMessage(hostName: string, paths: string[]): string {
   }
 
   return `Failed to update config of host ${hostName}, please make sure the provided user IDs in ${sections} are correct, or try again later.`;
+}
+
+/** Identifies a host Wi-Fi network; empty when no Wi-Fi is set. */
+function hostWifiKey(wifi: DeviceWifi | undefined): string {
+  return wifi?.ssid
+    ? JSON.stringify([wifi.ssid, wifi.psk ?? '', Boolean(wifi.scanSsid)])
+    : '';
 }
 
 /**
@@ -799,6 +811,87 @@ export class FakeConfigService extends ConfigService {
       }
     }
     return of({errors}).pipe(delay(800));
+  }
+
+  /** Host-level Wi-Fi by host name, kept in memory for the mock session. */
+  private readonly mockHostWifi = new Map<string, DeviceWifi>();
+
+  /**
+   * Networks of the mock session on hosts other than the given ones, with
+   * how many of them use each, most used first.
+   */
+  private getOtherHostWifis(hostNames: readonly string[]): CandidateHostWifi[] {
+    const excluded = new Set(hostNames);
+    const others = new Map<string, CandidateHostWifi>();
+    for (const [hostName, wifi] of this.mockHostWifi) {
+      if (excluded.has(hostName)) continue;
+      const key = hostWifiKey(wifi);
+      const entry = others.get(key) ?? {wifi, usedOnOtherHostsCount: 0};
+      entry.usedOnOtherHostsCount = (entry.usedOnOtherHostsCount ?? 0) + 1;
+      others.set(key, entry);
+    }
+    return Array.from(others.values()).sort(
+      (a, b) => (b.usedOnOtherHostsCount ?? 0) - (a.usedOnOtherHostsCount ?? 0),
+    );
+  }
+
+  override getHostWifiConfig(
+    request: GetHostWifiConfigRequest,
+  ): Observable<GetHostWifiConfigResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    return of({
+      hostName: request.hostName,
+      currentWifi: this.mockHostWifi.get(request.hostName) ?? {
+        ssid: '',
+        psk: '',
+        scanSsid: false,
+      },
+      candidateWifis: this.getOtherHostWifis([request.hostName]),
+    }).pipe(delay(300));
+  }
+
+  /** Mirrors the ATS BFF: only clearWifi removes a network. */
+  private parseHostWifiTarget(target: TargetDeviceWifi): DeviceWifi | Error {
+    if (target?.clearWifi && !target.wifi) {
+      return {ssid: '', psk: '', scanSsid: false};
+    }
+    if (!target?.wifi || target.clearWifi) {
+      return new Error(
+        'Target Wi-Fi must be set (clearWifi, or wifi with a non-blank ssid).',
+      );
+    }
+    const ssid = target.wifi.ssid?.trim();
+    if (!ssid) {
+      return new Error(
+        'Target Wi-Fi ssid must not be blank; use clearWifi to clear.',
+      );
+    }
+    return {...target.wifi, ssid};
+  }
+
+  private storeHostWifi(hostName: string, wifi: DeviceWifi): void {
+    if (wifi.ssid) {
+      this.mockHostWifi.set(hostName, {...wifi});
+    } else {
+      this.mockHostWifi.delete(hostName);
+    }
+  }
+
+  override updateHostWifiConfig(
+    request: UpdateHostWifiConfigRequest,
+  ): Observable<UpdateHostWifiConfigResponse> {
+    const wifi = this.parseHostWifiTarget(request.target);
+    if (wifi instanceof Error) return throwError(() => wifi);
+    // To try the failure: an SSID with "rpc-error" fails the request.
+    if (wifi.ssid.includes('rpc-error')) {
+      return timer(500).pipe(
+        switchMap(() =>
+          throwError(() => new Error('Config server unavailable')),
+        ),
+      );
+    }
+    this.storeHostWifi(request.hostName, wifi);
+    return of({currentWifi: wifi}).pipe(delay(500));
   }
 
   override batchUpdateDeviceWifiConfigs(

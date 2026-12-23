@@ -210,6 +210,41 @@ describe('HttpConfigService', () => {
     req.flush(mockHostConfigResult);
   });
 
+  describe('single-host Wi-Fi', () => {
+    const hostName = 'lab/host#1';
+    const url = 'http://testdomain.com/v6/hosts/lab%2Fhost%231/config/wifi';
+    const wifi = {ssid: 'lab', psk: 'secret', scanSsid: true};
+
+    it('gets the current network and candidates for an encoded host', () => {
+      const response = {
+        hostName,
+        currentWifi: {ssid: 'old'},
+        candidateWifis: [{wifi, usedOnOtherHostsCount: 3}],
+      };
+      service.getHostWifiConfig({hostName}).subscribe((res) => {
+        expect(res).toEqual(response);
+      });
+
+      const req = httpMock.expectOne({method: 'GET', url});
+      expect(req.request.body).toBeNull();
+      req.flush(response);
+    });
+
+    it('posts set and clear targets with the original host name', () => {
+      for (const target of [{wifi}, {clearWifi: {}}]) {
+        const request = {hostName, target};
+        const response = {currentWifi: target.wifi ?? {ssid: ''}};
+        service.updateHostWifiConfig(request).subscribe((res) => {
+          expect(res).toEqual(response);
+        });
+
+        const req = httpMock.expectOne({method: 'POST', url: `${url}:update`});
+        expect(req.request.body).toEqual(request);
+        req.flush(response);
+      }
+    });
+  });
+
   it('should retrieve wifi suggestions via GET', () => {
     const mockSuggestions: GetWifiSuggestionsResponse = {
       candidateWifis: [
