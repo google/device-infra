@@ -1,0 +1,82 @@
+import {ComponentFixture, TestBed} from '@angular/core/testing';
+
+import {ConfigSelectedTargetsComponent} from './selected_targets';
+
+describe('ConfigSelectedTargetsComponent', () => {
+  let fixture: ComponentFixture<ConfigSelectedTargetsComponent>;
+
+  function query(selector: string): HTMLElement {
+    const root: HTMLElement = fixture.nativeElement;
+    return root.querySelector<HTMLElement>(selector)!;
+  }
+
+  function getText(selector: string): string {
+    return (query(selector).textContent ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  function render(ids: string[], noun?: 'device' | 'host'): void {
+    fixture = TestBed.createComponent(ConfigSelectedTargetsComponent);
+    fixture.componentRef.setInput('ids', ids);
+    if (noun) {
+      fixture.componentRef.setInput('noun', noun);
+    }
+    fixture.detectChanges();
+  }
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [ConfigSelectedTargetsComponent],
+    }).compileComponents();
+  });
+
+  it('tells how many devices are selected and keeps their IDs closed', () => {
+    render(['d1', 'd2']);
+
+    expect(getText('.cst-row')).toMatch(/^For/);
+    expect(getText('.cst-toggle span')).toBe('2 selected devices');
+    expect(query('.cst-toggle').getAttribute('aria-expanded')).toBe('false');
+    expect(query('.cst-drawer').hidden).toBeTrue();
+    expect(query('.cst-drawer').getAttribute('aria-label')).toBe(
+      'Selected devices',
+    );
+  });
+
+  it('lists both devices when two hosts report the same device ID', () => {
+    render(['d1', 'd1']);
+    query('.cst-toggle').click();
+    fixture.detectChanges();
+    expect(query('.cst-drawer').querySelectorAll('.cst-chip').length).toBe(2);
+  });
+
+  it('words one selected host', () => {
+    render(['host-a'], 'host');
+
+    expect(getText('.cst-toggle span')).toBe('1 selected host');
+    expect(query('.cst-drawer').getAttribute('aria-label')).toBe(
+      'Selected hosts',
+    );
+  });
+
+  it('lists the IDs when the count is clicked, and hides them again', () => {
+    render(['host-a', 'host-b'], 'host');
+    const toggle = query('.cst-toggle');
+    const drawer = query('.cst-drawer');
+
+    toggle.click();
+    fixture.detectChanges();
+
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.getAttribute('aria-controls')).toBe(drawer.id);
+    expect(drawer.hidden).toBeFalse();
+    expect(
+      Array.from(drawer.querySelectorAll('.cst-chip'), (chip) =>
+        chip.textContent?.trim(),
+      ),
+    ).toEqual(['host-a', 'host-b']);
+
+    toggle.click();
+    fixture.detectChanges();
+
+    expect(drawer.hidden).toBeTrue();
+  });
+});

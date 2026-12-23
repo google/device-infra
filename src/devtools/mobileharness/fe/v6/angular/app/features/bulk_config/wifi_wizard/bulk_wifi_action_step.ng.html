@@ -1,0 +1,90 @@
+@let remove = actionMode() === 'remove';
+@let shared = sharedGroup();
+
+<!-- What all the selected hosts currently have, when it is the same for all of them. -->
+<ng-template #currentSummary>
+  @if (shared) {
+    @let count = shared.targets.length;
+    @if (!shared.isUnset) {
+      @if (count > 1) {
+        All {{ count }} selected hosts currently use {{ shared.wifi.ssid }}.
+      } @else {
+        Currently using {{ shared.wifi.ssid }}.
+      }
+    } @else if (count === 1) {
+      No Wi-Fi is currently set on the selected host.
+    } @else {
+      No Wi-Fi is currently set on any of the {{ count }} selected hosts.
+    }
+  }
+</ng-template>
+
+<div class="bw-action-step">
+  <section class="bw-section">
+    <mat-radio-group
+      class="bw-action-radios"
+      color="primary"
+      aria-label="Wi-Fi action"
+      [ngModel]="actionMode()"
+      (ngModelChange)="actionMode.set($event)"
+    >
+      <mat-radio-button value="set">Set Wi-Fi network</mat-radio-button>
+      <span [matTooltip]="shared?.isUnset ? 'No Wi-Fi is set on any selected host' : ''">
+        <mat-radio-button value="remove" [disabled]="!canRemove()">
+          Remove Wi-Fi
+        </mat-radio-button>
+      </span>
+    </mat-radio-group>
+
+    @if (remove) {
+      <p class="bw-remove-note">Clear the configured Wi-Fi network from selected hosts.</p>
+      @if (shared) {
+        <p class="bw-hint"><ng-container [ngTemplateOutlet]="currentSummary" /></p>
+      }
+    } @else {
+      <app-wifi-form
+        [(wifi)]="wifi"
+        [suggestions]="suggestions()"
+        [suggestionsStatus]="currentStatus().isLoading() ? 'Loading networks…' : ''"
+        variant="inline"
+        (submitted)="proceed.emit()"
+      />
+
+      <app-bulk-panel-status
+        loadingText="Checking current Wi-Fi on selected hosts…"
+        [task]="currentStatus()"
+      />
+      @if (shared) {
+        <p class="bw-hint">
+          <ng-container [ngTemplateOutlet]="currentSummary" />
+          @if (allMatchTarget()) {
+            {{ suggestions().length > 0 ? 'Edit fields or select another network.' : 'Edit fields to update.' }}
+          }
+        </p>
+      }
+    }
+  </section>
+
+  @if (currentGroups().length > 1) {
+    <section class="bw-section">
+      <h3 class="bw-label">Current networks on selected hosts</h3>
+      <p class="bw-hint">Hosts are grouped by their current Wi-Fi settings.</p>
+      <app-config-current-groups-table
+        noun="host"
+        valueHeader="Current Wi-Fi"
+        unsetText="No Wi-Fi"
+        [groups]="currentWifiRows()"
+        [isReadOnly]="remove"
+        (used)="useWifi($event.wifi)"
+      >
+        <ng-template #valueCell let-group>
+          <mat-icon class="bw-cur-wifi-icon material-symbols-outlined">wifi</mat-icon>
+          <span class="bw-cur-text">
+            <span class="bw-cur-ssid">{{ group.wifi.ssid }}</span>
+            <span class="bw-cur-sub">{{ group.securityText }}</span>
+          </span>
+        </ng-template>
+      </app-config-current-groups-table>
+    </section>
+  }
+</div>

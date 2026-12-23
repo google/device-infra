@@ -40,6 +40,7 @@ describe('FeatureEnablementService', () => {
   function featuresOf(service: FeatureEnablementService) {
     return {
       bulkWifi: service.isBulkWifiConfigEnabled(),
+      bulkHostWifi: service.isBulkHostWifiConfigEnabled(),
       bulkDimension: service.isBulkDimensionConfigEnabled(),
       host: service.isHostConfigEnabled(),
       device: service.isDeviceConfigEnabled(),
@@ -57,16 +58,19 @@ describe('FeatureEnablementService', () => {
     deviceConfigTemplate: false,
     deviceDimensions: false,
     hostWifi: false,
+    bulkHostWifi: false,
   };
 
+  // Bulk Wi-Fi stays off: in ATS, Wi-Fi is configured per host.
   const OSS_ALL_ENABLED = {
-    bulkWifi: true,
+    bulkWifi: false,
     bulkDimension: true,
     host: true,
     device: true,
     deviceConfigTemplate: true,
     deviceDimensions: true,
     hostWifi: true,
+    bulkHostWifi: true,
   };
 
   const ALL_DISABLED = {
@@ -77,6 +81,7 @@ describe('FeatureEnablementService', () => {
     deviceConfigTemplate: false,
     deviceDimensions: false,
     hostWifi: false,
+    bulkHostWifi: false,
   };
 
   describe('in the Google-internal build', () => {
@@ -154,7 +159,9 @@ describe('FeatureEnablementService', () => {
     it('should treat empty, 0 and false (case-insensitive) as inactive', () => {
       for (const value of ['', '0', 'false', 'FALSE', 'False']) {
         expect(
-          createService({'force_all_ready': value}).isBulkWifiConfigEnabled(),
+          createService({
+            'force_all_ready': value,
+          }).isBulkDimensionConfigEnabled(),
         ).toBeFalse();
       }
     });

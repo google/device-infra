@@ -898,3 +898,87 @@ export declare interface UpdateHostWifiConfigResponse {
   currentWifi?: DeviceWifi;
 }
 
+/**
+ * Hosts that share the same configured Wi-Fi.
+ * Aligns with config_service.proto HostWifiGroup.
+ */
+export declare interface HostWifiGroup {
+  /** Configured Wi-Fi of the hosts (empty ssid when not set). */
+  currentWifi?: DeviceWifi;
+  hostNames?: string[];
+}
+
+/**
+ * Hosts that a Wi-Fi change affects in the same way, with what it changes.
+ * The values are labels to show: a network name, "Password", "New password"
+ * or "Hidden". No password is included.
+ * Aligns with config_service.proto HostWifiChangeGroup.
+ */
+export declare interface HostWifiChangeGroup {
+  /** What the hosts keep. */
+  keptValues?: string[];
+  /** What the change removes from the hosts. */
+  removedValues?: string[];
+  /** What the change adds to the hosts. */
+  addedValues?: string[];
+  hostNames?: string[];
+}
+
+/**
+ * Request for BatchGetHostWifiConfigs.
+ * Aligns with config_service.proto BatchGetHostWifiConfigsRequest.
+ */
+export declare interface BatchGetHostWifiConfigsRequest {
+  hostNames: string[];
+}
+
+/**
+ * Response for BatchGetHostWifiConfigs.
+ * Aligns with config_service.proto BatchGetHostWifiConfigsResponse.
+ */
+export declare interface BatchGetHostWifiConfigsResponse {
+  /** Selected hosts grouped by configured Wi-Fi, largest group first. */
+  groups?: HostWifiGroup[];
+  /** Networks configured on hosts outside the selection, most used first. */
+  candidateWifis?: CandidateHostWifi[];
+}
+
+/**
+ * Request for PreviewBatchHostWifiConfigUpdate.
+ * Aligns with config_service.proto PreviewBatchHostWifiConfigUpdateRequest.
+ */
+export declare interface PreviewBatchHostWifiConfigUpdateRequest {
+  hostNames: string[];
+  target: TargetDeviceWifi;
+}
+
+/**
+ * Response for PreviewBatchHostWifiConfigUpdate.
+ * Aligns with config_service.proto PreviewBatchHostWifiConfigUpdateResponse.
+ */
+export declare interface PreviewBatchHostWifiConfigUpdateResponse {
+  /** Hosts whose Wi-Fi would change, grouped by what changes. */
+  groups?: HostWifiChangeGroup[];
+  /** Number of selected hosts whose Wi-Fi already matches the target. */
+  alreadyMatchesCount?: number;
+}
+
+/**
+ * Request for BatchUpdateHostWifiConfigs.
+ * Aligns with config_service.proto BatchUpdateHostWifiConfigsRequest.
+ */
+export declare interface BatchUpdateHostWifiConfigsRequest {
+  hostNames: string[];
+  target: TargetDeviceWifi;
+}
+
+/**
+ * Response for BatchUpdateHostWifiConfigs.
+ * Aligns with config_service.proto BatchUpdateHostWifiConfigsResponse.
+ */
+export declare interface BatchUpdateHostWifiConfigsResponse {
+  /** Hosts updated successfully. */
+  updatedHostNames?: string[];
+  /** Errors keyed by host name. Empty when every selected host succeeded. */
+  errors?: Record<string, UpdateError>;
+}

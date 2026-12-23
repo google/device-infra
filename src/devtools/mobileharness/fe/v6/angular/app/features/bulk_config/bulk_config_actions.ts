@@ -21,8 +21,10 @@ import {
   BulkConfigDialogData,
   BulkConfigDialogResult,
   BulkDimensionConfigState,
+  BulkWifiWizardDialogData,
 } from './models/bulk_config_models';
 import {BulkConfigWifiDialog} from './wifi_dialog/bulk_config_wifi_dialog';
+import {BulkWifiWizardDialog} from './wifi_wizard/bulk_wifi_wizard_dialog';
 
 /**
  * Composable encapsulating bulk device configuration menu state, reactive
@@ -49,6 +51,14 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
       Boolean(configService) &&
       featureEnablementService.isBulkDimensionConfigEnabled() &&
       options.isOwnFleetDevices(),
+  );
+
+  /** Whether the bulk host Wi-Fi configuration action (ATS only) is available. */
+  const isHostWifiConfigAvailable = computed(
+    () =>
+      Boolean(configService) &&
+      featureEnablementService.isBulkHostWifiConfigEnabled() &&
+      Boolean(options.isOwnFleetHosts?.()),
   );
 
   /**
@@ -163,8 +173,34 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
     );
   };
 
+  /** Opens the bulk host Wi-Fi configuration dialog for the currently selected hosts. */
+  const openHostWifiDialog = (): void => {
+    if (!isHostWifiConfigAvailable()) return;
+    const hostNames = options.getSelectedHostNames?.() ?? [];
+    if (hostNames.length === 0) return;
+
+    dialog
+      .open<
+        BulkWifiWizardDialog,
+        BulkWifiWizardDialogData,
+        BulkConfigDialogResult
+      >(BulkWifiWizardDialog, {
+        autoFocus: false,
+        data: {hostNames},
+      })
+      .afterClosed()
+      .pipe(takeUntilDestroyed(destroyRef))
+      .subscribe((res?: BulkConfigDialogResult) => {
+        if (res?.updated) {
+          options.onUpdated();
+        }
+      });
+  };
+
   return {
     dimensionConfig,
+    isHostWifiConfigAvailable,
+    openHostWifiDialog,
     isWifiConfigAvailable,
     isDimensionConfigAvailable,
     retryDimensions,

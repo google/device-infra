@@ -1,4 +1,5 @@
 import {TestBed} from '@angular/core/testing';
+import {firstValueFrom} from 'rxjs';
 import {
   ConfigSection,
   DeviceConfig,
@@ -560,6 +561,170 @@ describe('FakeConfigService', () => {
             done();
           });
       });
+  });
+
+  describe('host Wi-Fi of the mock session', () => {
+    const setWifi = async (
+      hostName: string,
+      wifi: {
+        ssid: string;
+        psk?: string;
+        scanSsid?: boolean;
+      },
+    ) => {
+      await firstValueFrom(
+        service.updateHostWifiConfig({hostName, target: {wifi}}),
+      );
+    };
+
+    it('orders groups by size then by selection order', async () => {
+      await setWifi('host-z', {ssid: 'z'});
+      await setWifi('host-a', {ssid: 'a'});
+      const {groups} = await firstValueFrom(
+        service.batchGetHostWifiConfigs({
+          hostNames: ['host-z', 'host-a', 'host-b', 'host-c'],
+        }),
+      );
+      expect(groups?.map((group) => group.hostNames)).toEqual([
+        ['host-b', 'host-c'],
+        ['host-z'],
+        ['host-a'],
+      ]);
+    });
+
+    it('rejects invalid targets instead of removing a network', async () => {
+      const hostName = 'host-a';
+      const wifi = {ssid: 'lab-a', psk: ' pw ', scanSsid: true};
+      const saved = await firstValueFrom(
+        service.updateHostWifiConfig({
+          hostName,
+          target: {wifi: {...wifi, ssid: ' lab-a '}},
+        }),
+      );
+      expect(saved.currentWifi).toEqual(wifi);
+      for (const target of [{}, {wifi: {ssid: '  '}}, {wifi, clearWifi: {}}]) {
+        const batch = {hostNames: [hostName], target};
+        await expectAsync(
+          firstValueFrom(service.updateHostWifiConfig({hostName, target})),
+        ).toBeRejectedWithError(/Target Wi-Fi/);
+        await expectAsync(
+          firstValueFrom(service.previewBatchHostWifiConfigUpdate(batch)),
+        ).toBeRejectedWithError(/Target Wi-Fi/);
+        await expectAsync(
+          firstValueFrom(service.batchUpdateHostWifiConfigs(batch)),
+        ).toBeRejectedWithError(/Target Wi-Fi/);
+      }
+      const read = await firstValueFrom(service.getHostWifiConfig({hostName}));
+      expect(read.currentWifi).toEqual(wifi);
+    });
+
+    it('previews what changes per group, without passwords', async () => {
+      await setWifi('host-a', {ssid: 'lab-a', psk: 'old', scanSsid: true});
+      await setWifi('host-b', {ssid: 'lab-b'});
+      await setWifi('host-c', {ssid: 'lab-b', psk: 'pw'});
+      await setWifi('host-d', {ssid: 'lab-a', psk: 'new'});
+
+      const preview = await firstValueFrom(
+        service.previewBatchHostWifiConfigUpdate({
+          hostNames: ['host-a', 'host-b', 'host-c', 'host-d', 'host-e'],
+          target: {wifi: {ssid: 'lab-a', psk: 'new'}},
+        }),
+      );
+
+      // host-b and host-c differ only by a password, which is not shown.
+      expect(preview.groups).toEqual([
+        {
+          keptValues: [],
+          removedValues: ['lab-b'],
+          addedValues: ['lab-a'],
+          hostNames: ['host-b', 'host-c'],
+        },
+        {
+          keptValues: ['lab-a'],
+          removedValues: ['Hidden'],
+          addedValues: ['New password'],
+          hostNames: ['host-a'],
+        },
+        {
+          keptValues: [],
+          removedValues: [],
+          addedValues: ['lab-a'],
+          hostNames: ['host-e'],
+        },
+      ]);
+      expect(preview.alreadyMatchesCount).toBe(1);
+      expect(JSON.stringify(preview)).not.toContain('old');
+    });
+
+    it('previews a removal', async () => {
+      await setWifi('host-a', {ssid: 'lab-a', psk: 'pw'});
+
+      const preview = await firstValueFrom(
+        service.previewBatchHostWifiConfigUpdate({
+          hostNames: ['host-a', 'host-b'],
+          target: {clearWifi: {}},
+        }),
+      );
+
+      expect(preview).toEqual({
+        groups: [
+          {
+            keptValues: [],
+            removedValues: ['lab-a'],
+            addedValues: [],
+            hostNames: ['host-a'],
+          },
+        ],
+        alreadyMatchesCount: 1,
+      });
+    });
+
+    it('fails to read and to preview when the fake failure rate says so', async () => {
+      localStorage.setItem(FAKE_FAILURE_RATE_STORAGE_KEY, '100');
+      const hostNames = ['host-a'];
+
+      const read = firstValueFrom(service.batchGetHostWifiConfigs({hostNames}));
+      const preview = firstValueFrom(
+        service.previewBatchHostWifiConfigUpdate({
+          hostNames,
+          target: {clearWifi: {}},
+        }),
+      );
+
+      await expectAsync(read).toBeRejectedWithError(
+        'Simulated failure of the fake backend.',
+      );
+      await expectAsync(preview).toBeRejectedWithError(
+        'Simulated failure of the fake backend.',
+      );
+      localStorage.removeItem(FAKE_FAILURE_RATE_STORAGE_KEY);
+    });
+
+    it('trims the name of the network that a batch sets, as the backend does', async () => {
+      const target = {wifi: {ssid: ' lab-a ', psk: '', scanSsid: false}};
+
+      await firstValueFrom(
+        service.batchUpdateHostWifiConfigs({hostNames: ['host-a'], target}),
+      );
+      const preview = await firstValueFrom(
+        service.previewBatchHostWifiConfigUpdate({
+          hostNames: ['host-a', 'host-b'],
+          target,
+        }),
+      );
+
+      expect(preview).toEqual({
+        groups: [
+          {
+            keptValues: [],
+            removedValues: [],
+            addedValues: ['lab-a'],
+            hostNames: ['host-b'],
+          },
+        ],
+        alreadyMatchesCount: 1,
+      });
+    });
   });
 
   describe('device config template of the config lab', () => {

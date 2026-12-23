@@ -8,10 +8,14 @@ import {
   BatchGetDeviceDimensionConfigsResponse,
   BatchGetDeviceWifiConfigsRequest,
   BatchGetDeviceWifiConfigsResponse,
+  BatchGetHostWifiConfigsRequest,
+  BatchGetHostWifiConfigsResponse,
   BatchUpdateDeviceDimensionConfigsRequest,
   BatchUpdateDeviceDimensionConfigsResponse,
   BatchUpdateDeviceWifiConfigsRequest,
   BatchUpdateDeviceWifiConfigsResponse,
+  BatchUpdateHostWifiConfigsRequest,
+  BatchUpdateHostWifiConfigsResponse,
   CandidateDimensionValue,
   CandidateHostWifi,
   CandidateWifi,
@@ -45,6 +49,10 @@ import {
   GetHostWifiConfigResponse,
   GetWifiSuggestionsRequest,
   GetWifiSuggestionsResponse,
+  HostWifiChangeGroup,
+  HostWifiGroup,
+  PreviewBatchHostWifiConfigUpdateRequest,
+  PreviewBatchHostWifiConfigUpdateResponse,
   RecommendedWifi,
   TargetDeviceWifi,
   TargetDimensionValues,
@@ -154,6 +162,42 @@ function hostWifiKey(wifi: DeviceWifi | undefined): string {
   return wifi?.ssid
     ? JSON.stringify([wifi.ssid, wifi.psk ?? '', Boolean(wifi.scanSsid)])
     : '';
+}
+
+/**
+ * Tells what changes on hosts whose Wi-Fi is `current` when they get `target`
+ * (no network name: their Wi-Fi is removed), the way the backend labels it.
+ * The password is never shown: a change of it is "Password" or "New password".
+ */
+function describeHostWifiChange(
+  current: DeviceWifi,
+  target: DeviceWifi,
+): Required<Omit<HostWifiChangeGroup, 'hostNames'>> {
+  if (current.ssid !== target.ssid) {
+    return {
+      keptValues: [],
+      removedValues: current.ssid ? [current.ssid] : [],
+      addedValues: [
+        ...(target.ssid ? [target.ssid] : []),
+        ...(!current.ssid && target.scanSsid ? ['Hidden'] : []),
+      ],
+    };
+  }
+  const removedValues: string[] = [];
+  const addedValues: string[] = [];
+  const currentPsk = current.psk ?? '';
+  const targetPsk = target.psk ?? '';
+  if (currentPsk !== targetPsk) {
+    if (!targetPsk) {
+      removedValues.push('Password');
+    } else {
+      addedValues.push(currentPsk ? 'New password' : 'Password');
+    }
+  }
+  if (Boolean(current.scanSsid) !== Boolean(target.scanSsid)) {
+    (target.scanSsid ? addedValues : removedValues).push('Hidden');
+  }
+  return {keptValues: [current.ssid], removedValues, addedValues};
 }
 
 /**
@@ -816,6 +860,21 @@ export class FakeConfigService extends ConfigService {
   /** Host-level Wi-Fi by host name, kept in memory for the mock session. */
   private readonly mockHostWifi = new Map<string, DeviceWifi>();
 
+  /** Largest groups first; retain selection order for ties. */
+  private groupHostsByWifi(hostNames: readonly string[]): HostWifiGroup[] {
+    const groups = new Map<string, HostWifiGroup & {hostNames: string[]}>();
+    for (const hostName of hostNames) {
+      const currentWifi = this.mockHostWifi.get(hostName) ?? {ssid: ''};
+      const key = hostWifiKey(currentWifi);
+      const group = groups.get(key) ?? {currentWifi, hostNames: []};
+      group.hostNames.push(hostName);
+      groups.set(key, group);
+    }
+    return Array.from(groups.values()).sort(
+      (a, b) => b.hostNames.length - a.hostNames.length,
+    );
+  }
+
   /**
    * Networks of the mock session on hosts other than the given ones, with
    * how many of them use each, most used first.
@@ -892,6 +951,85 @@ export class FakeConfigService extends ConfigService {
     }
     this.storeHostWifi(request.hostName, wifi);
     return of({currentWifi: wifi}).pipe(delay(500));
+  }
+
+  override batchGetHostWifiConfigs(
+    request: BatchGetHostWifiConfigsRequest,
+  ): Observable<BatchGetHostWifiConfigsResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    return of({
+      groups: this.groupHostsByWifi(request.hostNames),
+      candidateWifis: this.getOtherHostWifis(request.hostNames),
+    }).pipe(delay(300));
+  }
+
+  override previewBatchHostWifiConfigUpdate(
+    request: PreviewBatchHostWifiConfigUpdateRequest,
+  ): Observable<PreviewBatchHostWifiConfigUpdateResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const target = this.parseHostWifiTarget(request.target);
+    if (target instanceof Error) return throwError(() => target);
+    const targetKey = hostWifiKey(target);
+    // Hosts with the same visible change share a group, as on the backend.
+    const groups = new Map<
+      string,
+      HostWifiChangeGroup & {hostNames: string[]}
+    >();
+    for (const hostName of request.hostNames) {
+      const currentWifi = this.mockHostWifi.get(hostName) ?? {ssid: ''};
+      if (hostWifiKey(currentWifi) === targetKey) continue;
+      const change = describeHostWifiChange(currentWifi, target);
+      const key = JSON.stringify(change);
+      const group = groups.get(key) ?? {...change, hostNames: []};
+      group.hostNames.push(hostName);
+      groups.set(key, group);
+    }
+    const changing = Array.from(groups.values()).sort(
+      (a, b) => b.hostNames.length - a.hostNames.length,
+    );
+    const changingCount = changing.reduce(
+      (sum, group) => sum + group.hostNames.length,
+      0,
+    );
+    return of({
+      groups: changing,
+      alreadyMatchesCount: request.hostNames.length - changingCount,
+    }).pipe(delay(300));
+  }
+
+  override batchUpdateHostWifiConfigs(
+    request: BatchUpdateHostWifiConfigsRequest,
+  ): Observable<BatchUpdateHostWifiConfigsResponse> {
+    // To try the failures: an SSID with "rpc-error" fails the request, one
+    // with "partial-error" fails the first host.
+    const target = this.parseHostWifiTarget(request.target);
+    if (target instanceof Error) return throwError(() => target);
+    const ssid = target.ssid;
+    if (ssid.includes('rpc-error')) {
+      return timer(500).pipe(
+        switchMap(() =>
+          throwError(() => new Error('Config server unavailable')),
+        ),
+      );
+    }
+    const failedHostName = ssid.includes('partial-error')
+      ? request.hostNames[0]
+      : undefined;
+    const updatedHostNames = request.hostNames.filter(
+      (hostName) => hostName !== failedHostName,
+    );
+    for (const hostName of updatedHostNames) {
+      this.storeHostWifi(hostName, target);
+    }
+    const errors: Record<string, UpdateError> = failedHostName
+      ? {
+          [failedHostName]: {
+            code: 'UNKNOWN',
+            message: 'Host config could not be written',
+          },
+        }
+      : {};
+    return of({updatedHostNames, errors}).pipe(delay(500));
   }
 
   override batchUpdateDeviceWifiConfigs(

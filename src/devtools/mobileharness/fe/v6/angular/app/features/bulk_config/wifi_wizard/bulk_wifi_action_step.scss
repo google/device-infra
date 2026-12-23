@@ -1,0 +1,104 @@
+@use '@angular/material' as mat;
+@use '../../../shared/styles/gm3';
+
+:host {
+  display: block;
+}
+
+// GM3 colors and type of the radio buttons (the selector outweighs M2's
+// `.mat-mdc-radio-button.mat-primary` / `.mat-accent`).
+mat-radio-button.mat-mdc-radio-button.mat-primary {
+  @include mat.radio-overrides(
+    (
+      selected-icon-color: gm3.$primary,
+      selected-hover-icon-color: gm3.$primary,
+      selected-focus-icon-color: gm3.$primary,
+      selected-pressed-icon-color: gm3.$primary,
+      checked-ripple-color: gm3.$primary,
+      unselected-icon-color: gm3.$on-surface-variant,
+      unselected-hover-icon-color: gm3.$on-surface,
+      unselected-focus-icon-color: gm3.$on-surface,
+      label-text-color: gm3.$on-surface,
+      label-text-size: 0.875rem,
+      label-text-weight: 500,
+      label-text-line-height: 1.25rem,
+      label-text-tracking: 0.1px,
+      state-layer-size: 36px,
+    )
+  );
+}
+
+.bw-action-step {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.bw-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+// The circle of the first radio button lines up with the fields: its 36px
+// target reaches 8px beyond the circle.
+.bw-action-radios {
+  margin-left: -8px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.bw-label {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: gm3.$on-surface;
+}
+
+.bw-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: gm3.$on-surface-variant;
+}
+
+.bw-remove-note {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: gm3.$on-surface-variant;
+}
+
+// --- A network in the current networks table ---
+.bw-cur-wifi-icon {
+  flex: none;
+  font-size: 20px;
+  width: 20px;
+  height: 20px;
+  line-height: 20px;
+  color: gm3.$on-surface-variant;
+}
+
+.bw-cur-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bw-cur-ssid {
+  font-weight: 500;
+  color: gm3.$on-surface;
+  overflow-wrap: anywhere;
+}
+
+.bw-cur-sub {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: gm3.$on-surface-variant;
+}

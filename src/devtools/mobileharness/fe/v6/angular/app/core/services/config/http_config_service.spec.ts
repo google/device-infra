@@ -245,6 +245,71 @@ describe('HttpConfigService', () => {
     });
   });
 
+  describe('bulk host Wi-Fi', () => {
+    const hostNames = ['host-1', 'host-2'];
+    const wifi = {ssid: 'lab', psk: 'secret', scanSsid: true};
+
+    it('posts selected hosts and returns groups and candidates', () => {
+      const response = {
+        groups: [{hostNames, currentWifi: {ssid: 'old'}}],
+        candidateWifis: [{wifi, usedOnOtherHostsCount: 4}],
+      };
+      service.batchGetHostWifiConfigs({hostNames}).subscribe((res) => {
+        expect(res).toEqual(response);
+      });
+
+      const req = httpMock.expectOne({
+        method: 'POST',
+        url: 'http://testdomain.com/v6/hosts:batchGetWifiConfigs',
+      });
+      expect(req.request.body).toEqual({hostNames});
+      req.flush(response);
+    });
+
+    it('posts the target and returns preview labels and match count', () => {
+      const request = {hostNames, target: {wifi}};
+      const response = {
+        groups: [
+          {
+            hostNames: ['host-1'],
+            keptValues: ['lab'],
+            removedValues: [],
+            addedValues: ['New password', 'Hidden'],
+          },
+        ],
+        alreadyMatchesCount: 1,
+      };
+      service.previewBatchHostWifiConfigUpdate(request).subscribe((res) => {
+        expect(res).toEqual(response);
+      });
+
+      const req = httpMock.expectOne({
+        method: 'POST',
+        url: 'http://testdomain.com/v6/hosts:previewBatchWifiConfigUpdate',
+      });
+      expect(req.request.body).toEqual(request);
+      req.flush(response);
+    });
+
+    it('posts a clear target and returns successes and per-host errors', () => {
+      const request = {hostNames, target: {clearWifi: {}}};
+      const response = {
+        updatedHostNames: ['host-1'],
+        errors: {'host-2': {code: 'PERMISSION_DENIED' as const}},
+      };
+      service.batchUpdateHostWifiConfigs(request).subscribe((res) => {
+        expect(res).toEqual(response);
+      });
+
+      const req = httpMock.expectOne({
+        method: 'POST',
+        url: 'http://testdomain.com/v6/hosts:batchUpdateWifiConfigs',
+      });
+      expect(req.request.body).toEqual(request);
+      req.flush(response);
+    });
+  });
+
   it('should retrieve wifi suggestions via GET', () => {
     const mockSuggestions: GetWifiSuggestionsResponse = {
       candidateWifis: [

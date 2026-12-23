@@ -7,10 +7,14 @@ import {
   BatchGetDeviceDimensionConfigsResponse,
   BatchGetDeviceWifiConfigsRequest,
   BatchGetDeviceWifiConfigsResponse,
+  BatchGetHostWifiConfigsRequest,
+  BatchGetHostWifiConfigsResponse,
   BatchUpdateDeviceDimensionConfigsRequest,
   BatchUpdateDeviceDimensionConfigsResponse,
   BatchUpdateDeviceWifiConfigsRequest,
   BatchUpdateDeviceWifiConfigsResponse,
+  BatchUpdateHostWifiConfigsRequest,
+  BatchUpdateHostWifiConfigsResponse,
   CheckDeviceConfigPermissionResult,
   DeviceConfig,
   GetBatchConfigDimensionKeySuggestionsRequest,
@@ -29,6 +33,8 @@ import {
   GetHostWifiConfigResponse,
   GetWifiSuggestionsRequest,
   GetWifiSuggestionsResponse,
+  PreviewBatchHostWifiConfigUpdateRequest,
+  PreviewBatchHostWifiConfigUpdateResponse,
   RecommendedWifi,
   UpdateDeviceConfigRequest,
   UpdateDeviceConfigResult,
@@ -140,6 +146,31 @@ export abstract class ConfigService {
   abstract updateHostWifiConfig(
     request: UpdateHostWifiConfigRequest,
   ): Observable<UpdateHostWifiConfigResponse>;
+
+  /**
+   * Retrieves the configured Wi-Fi of the selected hosts grouped by network,
+   * and the networks configured on hosts outside the selection. ATS only.
+   */
+  abstract batchGetHostWifiConfigs(
+    request: BatchGetHostWifiConfigsRequest,
+  ): Observable<BatchGetHostWifiConfigsResponse>;
+
+  /**
+   * Previews setting or clearing Wi-Fi on the selected hosts: the hosts that
+   * would change, grouped by what changes, and how many already match. ATS
+   * only.
+   */
+  abstract previewBatchHostWifiConfigUpdate(
+    request: PreviewBatchHostWifiConfigUpdateRequest,
+  ): Observable<PreviewBatchHostWifiConfigUpdateResponse>;
+
+  /**
+   * Sets or clears Wi-Fi on the selected hosts. ATS only.
+   * @return An Observable emitting the updated hosts and per-host errors.
+   */
+  abstract batchUpdateHostWifiConfigs(
+    request: BatchUpdateHostWifiConfigsRequest,
+  ): Observable<BatchUpdateHostWifiConfigsResponse>;
 
   /**
    * Retrieves batch configuration availability, curated dimension shortcuts,

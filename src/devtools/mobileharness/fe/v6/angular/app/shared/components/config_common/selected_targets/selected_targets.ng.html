@@ -1,0 +1,26 @@
+@let isHost = noun() === 'host';
+@let isOpen = this.isOpen();
+<div class="cst-row">
+  <span>{{ prefix() }}</span>
+  <button
+    type="button"
+    class="cst-toggle"
+    [attr.aria-controls]="listId"
+    [attr.aria-expanded]="isOpen"
+    (click)="this.isOpen.set(!isOpen)"
+  >
+    <span>{{ ids().length | plural: (isHost ? 'selected host' : 'selected device') }}</span>
+    <mat-icon class="material-symbols-outlined">expand_more</mat-icon>
+  </button>
+</div>
+<div
+  class="cst-drawer"
+  role="list"
+  [id]="listId"
+  [attr.aria-label]="isHost ? 'Selected hosts' : 'Selected devices'"
+  [hidden]="!isOpen"
+>
+  @for (id of ids(); track $index) {
+    <span class="cst-chip" role="listitem" [title]="id">{{ id }}</span>
+  }
+</div>

@@ -11,10 +11,14 @@ import {
   BatchGetDeviceDimensionConfigsResponse,
   BatchGetDeviceWifiConfigsRequest,
   BatchGetDeviceWifiConfigsResponse,
+  BatchGetHostWifiConfigsRequest,
+  BatchGetHostWifiConfigsResponse,
   BatchUpdateDeviceDimensionConfigsRequest,
   BatchUpdateDeviceDimensionConfigsResponse,
   BatchUpdateDeviceWifiConfigsRequest,
   BatchUpdateDeviceWifiConfigsResponse,
+  BatchUpdateHostWifiConfigsRequest,
+  BatchUpdateHostWifiConfigsResponse,
   CheckDeviceConfigPermissionResult,
   DeviceConfig,
   GetBatchConfigDimensionKeySuggestionsRequest,
@@ -34,6 +38,8 @@ import {
   GetRecommendedWifiResponse,
   GetWifiSuggestionsRequest,
   GetWifiSuggestionsResponse,
+  PreviewBatchHostWifiConfigUpdateRequest,
+  PreviewBatchHostWifiConfigUpdateResponse,
   RecommendedWifi,
   UpdateDeviceConfigRequest,
   UpdateDeviceConfigResult,
@@ -166,6 +172,33 @@ export class HttpConfigService extends ConfigService {
   ): Observable<UpdateHostWifiConfigResponse> {
     return this.http.post<UpdateHostWifiConfigResponse>(
       `${this.apiUrl}/hosts/${encodeURIComponent(request.hostName)}/config/wifi:update`,
+      request,
+    );
+  }
+
+  override batchGetHostWifiConfigs(
+    request: BatchGetHostWifiConfigsRequest,
+  ): Observable<BatchGetHostWifiConfigsResponse> {
+    return this.http.post<BatchGetHostWifiConfigsResponse>(
+      `${this.apiUrl}/hosts:batchGetWifiConfigs`,
+      request,
+    );
+  }
+
+  override previewBatchHostWifiConfigUpdate(
+    request: PreviewBatchHostWifiConfigUpdateRequest,
+  ): Observable<PreviewBatchHostWifiConfigUpdateResponse> {
+    return this.http.post<PreviewBatchHostWifiConfigUpdateResponse>(
+      `${this.apiUrl}/hosts:previewBatchWifiConfigUpdate`,
+      request,
+    );
+  }
+
+  override batchUpdateHostWifiConfigs(
+    request: BatchUpdateHostWifiConfigsRequest,
+  ): Observable<BatchUpdateHostWifiConfigsResponse> {
+    return this.http.post<BatchUpdateHostWifiConfigsResponse>(
+      `${this.apiUrl}/hosts:batchUpdateWifiConfigs`,
       request,
     );
   }

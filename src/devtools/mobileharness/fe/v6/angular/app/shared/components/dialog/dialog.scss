@@ -3,7 +3,7 @@
 .config-modal-container {
   padding: var(--dialog-container-padding, 1rem);
   justify-content: center;
-  align-items: center;
+  align-items: var(--dialog-container-align, center);
   display: flex;
   inset: 0px;
   position: var(--dialog-container-position, fixed);

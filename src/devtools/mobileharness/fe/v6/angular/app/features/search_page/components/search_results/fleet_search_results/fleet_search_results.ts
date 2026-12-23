@@ -103,6 +103,13 @@ export class FleetSearchResultsComponent {
   readonly bulkConfig = useBulkConfigActions({
     isOwnFleetDevices: () =>
       this.store.entity() === 'devices' && this.store.fleet() === 'internal',
+    isOwnFleetHosts: () =>
+      this.store.entity() === 'hosts' && this.store.fleet() === 'internal',
+    getSelectedHostNames: () =>
+      Array.from(
+        this.store.selectedItems().values(),
+        (row) => row.id ?? '',
+      ).filter(Boolean),
     hasSelection: () => this.store.selectedItems().size > 0,
     getSelectedTargets: () =>
       Array.from(this.store.selectedItems().values(), extractDeviceTarget),

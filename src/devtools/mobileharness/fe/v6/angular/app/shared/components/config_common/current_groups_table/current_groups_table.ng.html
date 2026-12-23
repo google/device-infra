@@ -1,0 +1,110 @@
+@let noun = this.noun();
+<div class="cgt-table-wrap">
+  <table
+    mat-table
+    multiTemplateDataRows
+    class="cgt-table"
+    [attr.aria-label]="valueHeader() + ' on selected ' + noun + 's'"
+    [dataSource]="rows()"
+    [trackBy]="trackGroup"
+  >
+    <ng-container matColumnDef="targets">
+      <th mat-header-cell *matHeaderCellDef scope="col" class="cgt-col-targets">
+        {{ noun === 'host' ? 'Hosts' : 'Devices' }}
+      </th>
+      <td mat-cell *matCellDef="let row" class="cgt-c1">
+        @let targets = row.group.targets;
+        @if (targets.length === 1) {
+          <div class="cgt-target" [title]="targets[0].id">{{ targets[0].id }}</div>
+          @if (targets[0].hostName; as hostName) {
+            <div class="cgt-sub" [title]="hostName">{{ hostName }}</div>
+          }
+        } @else {
+          <button
+            type="button"
+            class="cgt-more"
+            [attr.aria-expanded]="row.isExpanded"
+            (click)="toggle(row.group)"
+          >
+            <span>{{ targets.length | plural: noun }}</span>
+            <mat-icon class="material-symbols-outlined">expand_more</mat-icon>
+          </button>
+          @if (row.group.hostCount; as hostCount) {
+            <div class="cgt-sub">on {{ hostCount | plural: 'host' }}</div>
+          }
+        }
+      </td>
+    </ng-container>
+
+    <ng-container matColumnDef="value">
+      <th mat-header-cell *matHeaderCellDef scope="col">{{ valueHeader() }}</th>
+      <td mat-cell *matCellDef="let row" class="cgt-c2">
+        @let group = row.group;
+        @if (group.isUnset) {
+          <span class="cgt-static">{{ unsetText() }}</span>
+        } @else if (isReadOnly()) {
+          <span class="cgt-static">
+            <span class="cgt-value">
+              <ng-container
+                [ngTemplateOutlet]="valueCell()"
+                [ngTemplateOutletContext]="{$implicit: group}"
+              />
+            </span>
+          </span>
+        } @else {
+          <button
+            type="button"
+            class="cgt-pick"
+            [attr.aria-label]="'Use ' + group.label"
+            [attr.aria-pressed]="group.isActive"
+            (click)="used.emit(group)"
+          >
+            <span class="cgt-value">
+              <ng-container
+                [ngTemplateOutlet]="valueCell()"
+                [ngTemplateOutletContext]="{$implicit: group}"
+              />
+            </span>
+            @if (group.isActive) {
+              <mat-icon class="cgt-check material-symbols-outlined">check</mat-icon>
+            } @else {
+              <span class="cgt-use">Use</span>
+            }
+          </button>
+        }
+      </td>
+    </ng-container>
+
+    <!-- The devices or hosts of an opened group, in a row of their own under the group. -->
+    <ng-container matColumnDef="groupTargets">
+      <td mat-cell *matCellDef="let row" [attr.colspan]="columns.length">
+        @if (row.isExpanded) {
+          <div class="cgt-targets">
+            @for (target of row.group.targets; track $index) {
+              <div class="cgt-target-item">
+                <span class="cgt-target" [title]="target.id">{{ target.id }}</span>
+                @if (target.hostName; as hostName) {
+                  <span class="cgt-target-host" [title]="hostName">{{ hostName }}</span>
+                }
+              </div>
+            }
+          </div>
+        }
+      </td>
+    </ng-container>
+
+    <tr mat-header-row *matHeaderRowDef="columns"></tr>
+    <tr
+      mat-row
+      *matRowDef="let row; columns: columns"
+      class="cgt-row"
+      [class.is-selected]="row.group.isActive && !isReadOnly()"
+    ></tr>
+    <tr
+      mat-row
+      *matRowDef="let row; columns: groupTargetsColumns"
+      class="cgt-detail-row"
+      [hidden]="!row.isExpanded"
+    ></tr>
+  </table>
+</div>

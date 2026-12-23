@@ -1,0 +1,226 @@
+@use '@angular/material' as mat;
+@use '../../../styles/gm3';
+
+:host {
+  display: block;
+}
+
+.cgt-table-wrap {
+  border: 1px solid gm3.$outline-variant;
+  border-radius: 12px;
+  overflow: hidden;
+  background: gm3.$surface;
+}
+
+.cgt-table {
+  // The look of the table is set below; Material adds no height, rule or
+  // text style of its own.
+  @include mat.table-overrides(
+    (
+      background-color: transparent,
+      header-container-height: 44px,
+      header-headline-color: gm3.$on-surface,
+      header-headline-size: 0.875rem,
+      header-headline-weight: 500,
+      header-headline-line-height: 1.25rem,
+      header-headline-tracking: 0.25px,
+      row-item-container-height: auto,
+      row-item-label-text-color: gm3.$on-surface,
+      row-item-label-text-size: 0.875rem,
+      row-item-label-text-line-height: 1.25rem,
+      row-item-label-text-tracking: 0.25px,
+      row-item-outline-width: 0,
+    )
+  );
+
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.875rem;
+  color: gm3.$on-surface;
+
+  thead tr {
+    background: gm3.$surface-container-low;
+  }
+
+  th {
+    height: 44px;
+    padding: 0 16px;
+    font-weight: 500;
+    text-align: start;
+  }
+}
+
+.cgt-col-targets {
+  // 260px of content between the 16px paddings of the cell.
+  width: 292px;
+}
+
+.cgt-row {
+  border-top: 1px solid gm3.$outline-variant;
+
+  &:has(.cgt-pick:hover) {
+    background: rgba(gm3.$on-surface, 0.04);
+  }
+
+  &.is-selected,
+  &.is-selected:has(.cgt-pick:hover) {
+    background: rgba(gm3.$primary-container, 0.45);
+  }
+}
+
+.cgt-c1 {
+  padding: 8px 16px;
+  vertical-align: middle;
+}
+
+.cgt-c2 {
+  padding: 0;
+  vertical-align: middle;
+}
+
+.cgt-target {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cgt-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  margin-left: -10px;
+  padding: 0 8px 0 10px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: gm3.$primary;
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(gm3.$primary, 0.08);
+  }
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+  }
+
+  mat-icon {
+    font-size: 18px;
+    width: 18px;
+    height: 18px;
+    line-height: 18px;
+    transition: transform 200ms ease;
+  }
+
+  &[aria-expanded='true'] mat-icon {
+    transform: rotate(180deg);
+  }
+}
+
+.cgt-static,
+.cgt-pick {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+}
+
+.cgt-static {
+  color: gm3.$on-surface-variant;
+}
+
+.cgt-pick {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+    outline-offset: -2px;
+  }
+}
+
+.cgt-use {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 14px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: gm3.$primary;
+}
+
+.cgt-check {
+  flex: none;
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+  line-height: 18px;
+  color: gm3.$primary;
+}
+
+.cgt-detail-row {
+  border-top: 1px solid gm3.$outline-variant;
+  background: gm3.$surface-container-low;
+
+  td {
+    padding: 0;
+  }
+}
+
+.cgt-targets {
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.cgt-target-item {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 4px 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  & + & {
+    border-top: 1px solid gm3.$surface-container;
+  }
+}
+
+// Host of a device, or the number of hosts of a group, under the first line.
+.cgt-sub {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: gm3.$on-surface-variant;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cgt-target-host {
+  margin-left: auto;
+  padding-left: 16px;
+  color: gm3.$on-surface-variant;
+}
+
+// What the caller shows of the values of a group.
+.cgt-value {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}

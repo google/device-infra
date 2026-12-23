@@ -303,6 +303,12 @@
       <mat-icon class="material-symbols-outlined">gpp_bad</mat-icon>
       Quarantine
     </button>
+    @if (bulkConfig.isHostWifiConfigAvailable()) {
+      <button class="rt-btn-text" (click)="bulkConfig.openHostWifiDialog()">
+        <mat-icon class="material-symbols-outlined">wifi</mat-icon>
+        Configure Wi-Fi
+      </button>
+    }
     @let dimConfig = bulkConfig.dimensionConfig();
     @if (dimConfig.enabled && bulkConfig.isWifiConfigAvailable()) {
       <button
