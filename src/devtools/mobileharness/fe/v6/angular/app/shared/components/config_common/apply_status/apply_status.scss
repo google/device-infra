@@ -1,0 +1,66 @@
+@use '@angular/material' as mat;
+@use '../../../styles/config_dialog_theme';
+
+// Applying a change, and what happened once it is applied.
+:host {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 280px;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+  text-align: center;
+}
+
+.cas-spinner {
+  @include mat.progress-spinner-overrides(
+    (
+      active-indicator-color: config_dialog_theme.$primary,
+    )
+  );
+
+  margin: 8px 8px 16px;
+}
+
+.cas-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 8px;
+  border-radius: 28px;
+  background: config_dialog_theme.$neutral-container;
+  color: config_dialog_theme.$on-surface-variant;
+
+  &.cas-ok {
+    background: config_dialog_theme.$success-container;
+    color: config_dialog_theme.$on-success-container;
+  }
+
+  mat-icon {
+    width: 32px;
+    height: 32px;
+    font-size: 32px;
+  }
+}
+
+.cas-headline {
+  font:
+    400 24px/32px Roboto,
+    sans-serif;
+}
+
+.cas-support {
+  color: config_dialog_theme.$on-surface-variant;
+
+  // No supporting line.
+  &:empty {
+    display: none;
+  }
+}

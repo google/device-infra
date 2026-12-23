@@ -9,7 +9,72 @@ $on-surface-variant: #444746;
 $outline: #747775;
 $outline-variant: #e0e3e7;
 $primary: #0b57d0;
+$on-primary: #fff;
+$primary-container: #d3e3fd;
+$surface: #fff;
+$surface-container-low: #f8fafd;
 $error: #b3261e;
+// Containers of a status and the text on them.
+$error-container: #fce8e6;
+$on-error-container: #8c1d18;
+$success-container: #c4eed0;
+$on-success-container: #0f5223;
+$caution-container: #fef7e0;
+$on-caution-container: #5f4b00;
+$caution-icon: #b06000;
+$neutral-container: #e9eef6;
+
+// A Material table in a frame: 48px header on a tinted background, rows
+// divided by rules. Include it in the element that holds the table and set
+// the corner radius there.
+@mixin table {
+  border: 1px solid $outline-variant;
+  overflow: hidden;
+
+  table {
+    @include mat.table-overrides(
+      (
+        background-color: transparent,
+        header-container-height: 48px,
+        header-headline-color: $on-surface,
+        header-headline-size: 14px,
+        header-headline-weight: 500,
+        header-headline-tracking: 0.1px,
+        row-item-container-height: 44px,
+        row-item-label-text-color: $on-surface,
+        row-item-label-text-size: 14px,
+        row-item-label-text-tracking: 0.25px,
+        row-item-outline-color: $outline-variant,
+      )
+    );
+
+    table-layout: fixed;
+  }
+
+  th {
+    background: $surface-container-low;
+  }
+
+  td {
+    padding-top: 12px;
+    padding-bottom: 12px;
+    overflow-wrap: anywhere;
+  }
+}
+
+// A line in place of the content of a dialog, e.g. while the content loads.
+@mixin status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  margin: 0;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: $on-surface-variant;
+}
 
 // Text of the content of a dialog that does not set its own.
 @mixin body-text {
@@ -56,16 +121,7 @@ $error: #b3261e;
   }
 
   .adt-status {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 240px;
-    margin: 0;
-    font:
-      400 14px/20px Roboto,
-      sans-serif;
-    letter-spacing: 0.25px;
-    color: $on-surface-variant;
+    @include status;
   }
 
   // GM3 text and filled buttons.
@@ -130,30 +186,5 @@ $error: #b3261e;
   // The body is dimmed and locked while the dialog is saving.
   .adt-saving {
     opacity: 0.38;
-  }
-
-  // What failed, above the content it concerns.
-  .adt-error-banner {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    margin-bottom: 16px;
-    padding: 12px 16px;
-    border-radius: 12px;
-    background: #fce8e6;
-    color: #8c1d18;
-    font:
-      400 14px/20px Roboto,
-      sans-serif;
-    letter-spacing: 0.25px;
-  }
-
-  .adt-error-title {
-    font-weight: 500;
-    letter-spacing: 0.1px;
-  }
-
-  .adt-error-detail {
-    margin-top: 2px;
   }
 }

@@ -9,19 +9,16 @@
   (closeRequested)="close()"
 >
   <div class="adt-body" [class.adt-saving]="isSaving()" [attr.inert]="isSaving() ? '' : null">
-    @if (deviceDimensions.isLoading()) {
-      <p class="adt-status">Loading&hellip;</p>
-    } @else if (deviceDimensions.error()) {
-      <p class="adt-status" role="alert">Couldn't load the dimensions. {{ loadError() }}</p>
+    @if (deviceDimensions.isLoading() || deviceDimensions.error()) {
+      <app-config-load-status [error]="deviceDimensions.error()">
+        Couldn't load the dimensions.
+      </app-config-load-status>
     } @else {
       @if (saveError()) {
-        <div class="adt-error-banner" role="alert">
-          <mat-icon class="material-symbols-outlined">error</mat-icon>
-          <div>
-            <div class="adt-error-title">Couldn't save the dimensions. Try again.</div>
-            <div class="adt-error-detail">{{ saveError() }}</div>
-          </div>
-        </div>
+        <app-config-error-banner>
+          <span headline>Couldn't save the dimensions. Try again.</span>
+          {{ saveError() }}
+        </app-config-error-banner>
       }
       <app-dimension-form
         [dimensions]="dimensions()"

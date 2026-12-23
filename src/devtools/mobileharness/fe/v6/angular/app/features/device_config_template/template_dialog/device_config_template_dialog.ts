@@ -32,6 +32,8 @@ import {CONFIG_SERVICE} from '../../../core/services/config/config_service';
 import {DimensionFormComponent} from '../../../shared/components/config_common/dimension_form/dimension_form';
 import {DIMENSION_SECTIONS} from '../../../shared/components/config_common/dimension_form/dimension_form_utils';
 import {DimensionSectionHeadComponent} from '../../../shared/components/config_common/dimension_form/dimension_section_head';
+import {ConfigErrorBannerComponent} from '../../../shared/components/config_common/error_banner/error_banner';
+import {ConfigLoadStatusComponent} from '../../../shared/components/config_common/load_status/load_status';
 import {ConfirmDialog} from '../../../shared/components/confirm_dialog/confirm_dialog';
 import {Dialog} from '../../../shared/components/dialog/dialog';
 import {useUnsavedChangesGuard} from '../../../shared/composables/unsaved_changes_guard';
@@ -50,6 +52,8 @@ import {
   styleUrl: './device_config_template_dialog.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    ConfigErrorBannerComponent,
+    ConfigLoadStatusComponent,
     Dialog,
     DimensionFormComponent,
     DimensionSectionHeadComponent,
@@ -74,12 +78,6 @@ export class DeviceConfigTemplateDialog {
   readonly template = rxResource({
     stream: () => this.configService.getDeviceConfigTemplate(),
   });
-  readonly loadError = computed(() =>
-    getErrorMessage(
-      this.template.error(),
-      'Failed to load device config template.',
-    ),
-  );
   private readonly response = computed(() =>
     this.template.hasValue() ? this.template.value() : undefined,
   );

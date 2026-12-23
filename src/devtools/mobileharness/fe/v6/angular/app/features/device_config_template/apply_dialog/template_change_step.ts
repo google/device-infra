@@ -9,17 +9,12 @@ import {
   computed,
   input,
   model,
-  signal,
 } from '@angular/core';
-import {MatButtonModule} from '@angular/material/button';
-import {MatCheckboxModule} from '@angular/material/checkbox';
-import {MatIconModule} from '@angular/material/icon';
 
-import {
-  DeviceTarget,
-  DimensionList,
-} from '../../../core/models/device_config_models';
+import {DimensionList} from '../../../core/models/device_config_models';
 import {DiffChipsComponent} from '../../../shared/components/config_common/diff_chips/diff_chips';
+import {DimensionTargetSummaryComponent} from '../../../shared/components/config_common/dimension_target_summary/dimension_target_summary';
+import {SelectableGroupsTableComponent} from '../../../shared/components/config_common/selectable_groups_table/selectable_groups_table';
 import {PluralPipe} from '../../../shared/pipes/plural_pipe';
 import {ApplyStep, getDeviceKey} from './device_config_template_apply_utils';
 
@@ -34,20 +29,16 @@ import {ApplyStep, getDeviceKey} from './device_config_template_apply_utils';
   styleUrl: './template_change_step.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    MatButtonModule,
-    MatCheckboxModule,
-    MatIconModule,
     DiffChipsComponent,
+    DimensionTargetSummaryComponent,
     PluralPipe,
+    SelectableGroupsTableComponent,
   ],
 })
 export class TemplateChangeStepComponent {
   readonly step = input.required<ApplyStep>();
-  /** IDs of the devices selected to get the change. */
+  /** Keys of the devices selected to get the change. */
   readonly selectedDeviceKeys = model.required<ReadonlySet<string>>();
-
-  /** The groups whose devices are listed, by their index. */
-  readonly expandedGroups = signal<ReadonlySet<number>>(new Set());
 
   /** The differing devices of the dimension, as the backend returns them. */
   readonly drift = computed(() => this.step().drift);
@@ -56,57 +47,18 @@ export class TemplateChangeStepComponent {
     () => this.drift().dimensionList === DimensionList.DIMENSION_LIST_REQUIRED,
   );
 
-  /** The groups of devices that differ, as the backend returns them. */
-  readonly groups = computed(() => this.drift().groups ?? []);
-
-  /** Per group, how many of its devices are selected. */
-  readonly selectedCounts = computed(() => {
-    const selected = this.selectedDeviceKeys();
-    return this.groups().map(
-      (group) =>
-        (group.devices ?? []).filter((device) =>
-          selected.has(getDeviceKey(device)),
-        ).length,
-    );
-  });
-
-  private readonly devices = computed(() =>
-    this.groups().flatMap((group) => group.devices ?? []),
+  /**
+   * The groups of devices that differ, as the backend returns them, with
+   * their devices as the selectable entries of the table.
+   */
+  readonly groups = computed(() =>
+    (this.drift().groups ?? []).map((group) => ({
+      ...group,
+      targets: (group.devices ?? []).map((device) => ({
+        key: getDeviceKey(device),
+        id: device.deviceId,
+        hostName: device.hostName,
+      })),
+    })),
   );
-  readonly selectedCount = computed(() => this.selectedDeviceKeys().size);
-  readonly isAllSelected = computed(
-    () => this.selectedCount() === this.devices().length,
-  );
-
-  isSelected(device: DeviceTarget): boolean {
-    return this.selectedDeviceKeys().has(getDeviceKey(device));
-  }
-
-  toggleAll(isSelected: boolean): void {
-    this.select(this.devices(), isSelected);
-  }
-
-  /** Selects or deselects the given devices. */
-  select(devices: readonly DeviceTarget[], isSelected: boolean): void {
-    const selected = new Set(this.selectedDeviceKeys());
-    for (const device of devices) {
-      if (isSelected) {
-        selected.add(getDeviceKey(device));
-      } else {
-        selected.delete(getDeviceKey(device));
-      }
-    }
-    this.selectedDeviceKeys.set(selected);
-  }
-
-  /** Shows or hides the devices of a group. */
-  toggleExpanded(groupIndex: number): void {
-    this.expandedGroups.update((expanded) => {
-      const next = new Set(expanded);
-      if (!next.delete(groupIndex)) {
-        next.add(groupIndex);
-      }
-      return next;
-    });
-  }
 }

@@ -121,7 +121,7 @@ describe('DeviceConfigTemplateApplyDialog', () => {
    * the others are for one group each.
    */
   function toggle(checkboxIndex: number): void {
-    queryInputs('.tcs-row .tcs-check input')[checkboxIndex].click();
+    queryInputs('.sgt-row .sgt-check input')[checkboxIndex].click();
     detectChanges();
   }
 
@@ -130,10 +130,12 @@ describe('DeviceConfigTemplateApplyDialog', () => {
     return queryAll('mat-step-header').map((step) =>
       Array.from(
         step.querySelectorAll(
-          '.mat-step-icon-content, .ata-step-name, .ata-step-sub',
+          '.mat-step-icon-content, .csb-step-name, .csb-step-sub',
         ),
         (part) => part.textContent?.trim() ?? '',
-      ).join(' '),
+      )
+        .filter(Boolean)
+        .join(' '),
     );
   }
 
@@ -328,6 +330,26 @@ describe('DeviceConfigTemplateApplyDialog', () => {
       expect(dialogRef.disableClose).toBeTrue();
     });
 
+    it('stays open on Escape once a device is selected, and closes on Cancel', () => {
+      toggle(1);
+
+      root.dispatchEvent(
+        new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}),
+      );
+      expect(dialogRef.close).not.toHaveBeenCalled();
+
+      click('Cancel');
+      expect(dialogRef.close).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes on Escape while no device is selected', () => {
+      root.dispatchEvent(
+        new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}),
+      );
+
+      expect(dialogRef.close).toHaveBeenCalledTimes(1);
+    });
+
     it('shows what happened to the change once it is applied', () => {
       toggle(1);
       click('Apply to 2 devices');
@@ -340,8 +362,7 @@ describe('DeviceConfigTemplateApplyDialog', () => {
       expect(getText()).toContain('2 devices updated');
       expect(getText()).toContain('1 device was excluded.');
       expect(getText()).not.toContain('Template changes applied');
-      expect(queryAll('.ata-failures').length).toBe(0);
-      expect(dialogRef.disableClose).toBeFalse();
+      expect(queryAll('app-apply-failures-table').length).toBe(0);
 
       click('Done');
       expect(dialogRef.close).toHaveBeenCalledTimes(1);
@@ -380,10 +401,14 @@ describe('DeviceConfigTemplateApplyDialog', () => {
       expect(getText()).toContain('1 device could not be updated');
       expect(getText()).toContain('Applied to 1 device.');
       expect(
-        queryAll('.ata-failures th').map((cell) => cell.textContent?.trim()),
+        queryAll('app-apply-failures-table th').map((cell) =>
+          cell.textContent?.trim(),
+        ),
       ).toEqual(['Device ID', 'Reason']);
       expect(
-        queryAll('.ata-failures td').map((cell) => cell.textContent?.trim()),
+        queryAll('app-apply-failures-table td').map((cell) =>
+          cell.textContent?.trim(),
+        ),
       ).toEqual(['d2', 'Device not found']);
     });
 
@@ -396,7 +421,9 @@ describe('DeviceConfigTemplateApplyDialog', () => {
       expect(getText()).toContain('2 devices could not be updated');
       expect(getText()).toContain('Applied to 0 devices.');
       expect(
-        queryAll('.ata-failures td').map((cell) => cell.textContent?.trim()),
+        queryAll('app-apply-failures-table td').map((cell) =>
+          cell.textContent?.trim(),
+        ),
       ).toEqual(['d1', 'Request failed (503)', 'd2', 'Request failed (503)']);
     });
   });
@@ -420,7 +447,7 @@ describe('DeviceConfigTemplateApplyDialog', () => {
     it('shows the value as it is, with no device selected', () => {
       expect(getText()).toContain('Template value pool');
       expect(
-        queryAll('.tcs-change mat-chip').map((chip) =>
+        queryAll('app-dimension-target-summary mat-chip').map((chip) =>
           chip.textContent?.trim(),
         ),
       ).toEqual(['shared']);
@@ -432,6 +459,46 @@ describe('DeviceConfigTemplateApplyDialog', () => {
 
       expect(dialogRef.close).toHaveBeenCalledOnceWith('back');
     });
+  });
+
+  it('omits the follow-up hint for a skipped removal', async () => {
+    mockConfigService.getDeviceConfigTemplateDrift.and.returnValue(
+      of({
+        drifts: [
+          DRIFTS['recovery'],
+          {
+            name: 'label',
+            dimensionList: SUPPORTED,
+            groups: [
+              {
+                removedValues: ['lab_a'],
+                devices: [{deviceId: 'd3', hostName: 'h1'}],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    mockConfigService.applyDeviceConfigTemplate.and.returnValue(
+      of({
+        results: [
+          {
+            name: 'recovery',
+            dimensionList: SUPPORTED,
+            updatedDeviceIds: ['d1', 'd2'],
+          },
+        ],
+      }),
+    );
+    await open([RECOVERY, {...LABEL, differingDeviceCount: 1}]);
+    toggle(1);
+    click('Next');
+    click('Next');
+    click('Apply to 2 devices');
+
+    expect(getText()).toContain('Template changes applied');
+    expect(getText()).toContain('label Not applied');
+    expect(getText()).not.toContain('To apply a change later');
   });
 
   describe('several changes', () => {

@@ -1,0 +1,264 @@
+@use '@angular/material' as mat;
+@use '../../../styles/config_dialog_theme';
+
+// Steps under the dialog title. The current step is filled; a step already
+// reached shows a check and opens again on click.
+.csb-stepper {
+  @include mat.stepper-overrides(
+    (
+      container-color: transparent,
+      header-height: 48px,
+      line-color: config_dialog_theme.$outline-variant,
+      header-hover-state-layer-shape: 20px,
+      header-focus-state-layer-shape: 20px,
+      header-icon-background-color: transparent,
+      header-icon-foreground-color: config_dialog_theme.$on-surface-variant,
+      header-selected-state-icon-background-color: config_dialog_theme.$primary,
+      header-selected-state-icon-foreground-color:
+        config_dialog_theme.$on-primary,
+      header-edit-state-icon-background-color:
+        config_dialog_theme.$primary-container,
+      header-edit-state-icon-foreground-color: config_dialog_theme.$primary,
+      header-label-text-color: config_dialog_theme.$on-surface-variant,
+      header-label-text-size: 14px,
+      header-label-text-weight: 500,
+      // Also the label colour of a step that the user has seen and left.
+      header-selected-state-label-text-color: config_dialog_theme.$on-surface,
+      header-selected-state-label-text-size: 14px,
+      header-selected-state-label-text-weight: 500,
+    )
+  );
+
+  flex: none;
+  display: flex;
+
+  // Fades the steps hidden before the shown ones.
+  &::before {
+    content: '';
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    flex: none;
+    width: 24px;
+    margin-right: -24px;
+    background: linear-gradient(
+      to right,
+      config_dialog_theme.$surface 15%,
+      rgba(config_dialog_theme.$surface, 0)
+    );
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+  }
+}
+
+// The steps stay on one row that scrolls sideways and keeps the current step
+// in the centre. While not all steps fit, the browser adds scroll buttons,
+// and the hidden steps fade out next to the position among the steps.
+//
+// The scroll buttons, the position and the fades rely on `::scroll-button`,
+// scroll-state container queries and anchor positioning, which Chrome
+// supports. A browser without them shows the row without them; the row still
+// scrolls and keeps the current step in view.
+:host {
+  flex: none;
+  display: flex;
+  align-items: center;
+  position: relative;
+  margin-bottom: 20px;
+  padding: 0 24px 6px;
+  border-bottom: 1px solid config_dialog_theme.$outline-variant;
+}
+
+.csb-steps {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+  scroll-snap-type: x proximity;
+  container-type: scroll-state;
+
+  // Hidden unless the steps overflow, see the container queries below.
+  &::scroll-button(*) {
+    display: none;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border: none;
+    border-radius: 16px;
+    background: transparent;
+    color: config_dialog_theme.$on-surface-variant;
+    font:
+      20px/32px 'Material Symbols Outlined',
+      sans-serif;
+    cursor: pointer;
+  }
+
+  &::scroll-button(inline-start) {
+    content: 'chevron_left' / 'Scroll steps left';
+    order: -1;
+    margin-right: 4px;
+  }
+
+  // Sits in the gap that the position among the steps leaves before its
+  // divider, so that it comes right after the steps.
+  &::scroll-button(inline-end) {
+    content: 'chevron_right' / 'Scroll steps right';
+    position: absolute;
+    position-anchor: --csb-steps-count;
+    top: anchor(top);
+    bottom: anchor(bottom);
+    left: calc(anchor(left) + 4px);
+    z-index: 2;
+    margin-block: auto;
+  }
+
+  &::scroll-button(*):hover {
+    background: rgba(config_dialog_theme.$on-surface, 0.08);
+  }
+
+  &::scroll-button(*):disabled {
+    background: transparent;
+    opacity: 0.38;
+    cursor: default;
+  }
+}
+
+.csb-steps-count {
+  display: none;
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  flex: none;
+  align-self: stretch;
+  align-items: center;
+  // Room for the scroll button after the steps.
+  padding-left: 40px;
+  background: config_dialog_theme.$surface;
+  anchor-name: --csb-steps-count;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+
+  // Fades the steps hidden after the shown ones.
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 100%;
+    bottom: 0;
+    width: 24px;
+    background: linear-gradient(
+      to left,
+      config_dialog_theme.$surface 15%,
+      rgba(config_dialog_theme.$surface, 0)
+    );
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+  }
+}
+
+.csb-steps-count-text {
+  padding-left: 12px;
+  border-left: 1px solid config_dialog_theme.$outline-variant;
+}
+
+@container scroll-state(scrollable: inline) {
+  .csb-steps::scroll-button(*) {
+    display: block;
+  }
+
+  .csb-steps-count {
+    display: flex;
+  }
+}
+
+@container scroll-state(scrollable: left) {
+  .csb-stepper::before {
+    opacity: 1;
+  }
+}
+
+@container scroll-state(scrollable: right) {
+  .csb-steps-count::before {
+    opacity: 1;
+  }
+}
+
+.csb-step-name {
+  display: block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: 0.1px;
+}
+
+.csb-step-sub {
+  display: block;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+
+  // A step without a second line.
+  &:empty {
+    display: none;
+  }
+}
+
+// The inside of the stepper is rendered by Material, so these rules reach
+// into it. They rely on these classes of the Material stepper and need a look
+// when it is upgraded: `mat-step-header`, `mat-horizontal-stepper-header`,
+// `mat-stepper-horizontal-line`, `mat-step-icon`, `mat-step-icon-selected`,
+// `mat-step-icon-state-edit` and `mat-horizontal-content-container`. Colours,
+// sizes and weights are set through the tokens above instead.
+.csb-stepper ::ng-deep {
+  // Keeps the current step in the centre of the scrolling row.
+  .mat-step-header[aria-selected='true'] {
+    scroll-snap-align: center;
+  }
+
+  .mat-horizontal-stepper-header {
+    flex: none;
+    padding: 0 12px 0 4px;
+  }
+
+  .mat-stepper-horizontal-line {
+    flex: 1 0 16px;
+    min-width: 16px;
+    max-width: 72px;
+    margin: 0 8px;
+  }
+
+  // Steps not reached yet have an outlined number.
+  .mat-step-icon {
+    box-shadow: inset 0 0 0 1px config_dialog_theme.$outline;
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .mat-step-icon-selected,
+  .mat-step-icon-state-edit {
+    box-shadow: none;
+  }
+
+  .mat-step-icon .mat-icon {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+  }
+
+  // The steps have no content of their own.
+  .mat-horizontal-content-container {
+    display: none;
+  }
+}

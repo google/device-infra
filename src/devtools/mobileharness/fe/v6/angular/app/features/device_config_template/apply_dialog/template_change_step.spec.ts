@@ -62,7 +62,7 @@ describe('TemplateChangeStepComponent', () => {
 
   /** Returns the checkboxes: all devices first, then one per group. */
   function getCheckboxes(): HTMLInputElement[] {
-    return queryInputs('.tcs-row .tcs-check input');
+    return queryInputs('.sgt-row .sgt-check input');
   }
 
   function getSelection(): string[] {
@@ -99,7 +99,7 @@ describe('TemplateChangeStepComponent', () => {
     render();
 
     expect(getText()).toContain('Template change recovery');
-    expect(getChips(queryAll('.tcs-change')[0])).toEqual([
+    expect(getChips(queryAll('app-dimension-target-summary')[0])).toEqual([
       '\u2212wipe',
       '+test_harness',
     ]);
@@ -125,7 +125,11 @@ describe('TemplateChangeStepComponent', () => {
 
   it('warns that removing a Required dimension opens the devices to more tests', () => {
     render({
-      ...STEP,
+      change: {
+        name: 'pool',
+        dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+        removedValues: ['shared'],
+      },
       drift: {
         ...STEP.drift,
         name: 'pool',
@@ -142,7 +146,7 @@ describe('TemplateChangeStepComponent', () => {
   it('lists the devices by their current values with what the change does to them', () => {
     render();
 
-    const rows = queryAll('.tcs-row').slice(1);
+    const rows = queryAll('.sgt-row').slice(1);
     expect(rows[0].textContent).toContain('2 devices');
     expect(rows[0].textContent).toContain('on 2 hosts');
     expect(getChips(rows[0])).toEqual(['\u2212wipe', '+test_harness']);
@@ -194,18 +198,18 @@ describe('TemplateChangeStepComponent', () => {
 
   it('lists the devices of a group to select them one by one', () => {
     render();
-    expect(queryAll('.tcs-group-device').length).toBe(0);
+    expect(queryAll('.sgt-group-target').length).toBe(0);
 
-    queryAll('.tcs-expand')[0].click();
+    queryAll('.sgt-expand')[0].click();
     fixture.detectChanges();
 
     expect(
-      queryAll('.tcs-group-device > span').map((part) =>
+      queryAll('.sgt-group-target > span').map((part) =>
         part.textContent?.trim(),
       ),
     ).toEqual(['d1', 'h1', 'd2', 'h2']);
 
-    queryInputs('.tcs-group-device .tcs-check input')[0].click();
+    queryInputs('.sgt-group-target .sgt-check input')[0].click();
     fixture.detectChanges();
 
     expect(getSelection()).toEqual(['d2']);
@@ -231,17 +235,17 @@ describe('TemplateChangeStepComponent', () => {
       },
       [],
     );
-    queryAll('.tcs-expand')[0].click();
+    queryAll('.sgt-expand')[0].click();
     fixture.detectChanges();
 
-    queryInputs('.tcs-group-device .tcs-check input')[1].click();
+    queryInputs('.sgt-group-target .sgt-check input')[1].click();
     fixture.detectChanges();
 
     expect([...fixture.componentInstance.selectedDeviceKeys()]).toEqual([
       getDeviceKey({deviceId: 'd1', hostName: 'h2'}),
     ]);
     expect(
-      queryInputs('.tcs-group-device .tcs-check input').map(
+      queryInputs('.sgt-group-target .sgt-check input').map(
         (input) => input.checked,
       ),
     ).toEqual([false, true]);

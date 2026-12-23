@@ -1,0 +1,63 @@
+@use '../../../styles/config_dialog_theme';
+
+$row-border: 1px solid config_dialog_theme.$outline-variant;
+
+:host {
+  display: block;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+}
+
+// The key, its values before and after, and under them the caution for a
+// Required dimension.
+.dts-summary {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  column-gap: 16px;
+  align-items: start;
+  padding: 12px 0;
+  border-top: $row-border;
+  border-bottom: $row-border;
+}
+
+.dts-key {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  overflow-wrap: anywhere;
+}
+
+.dts-key-type {
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.dts-caution {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: config_dialog_theme.$caution-container;
+  color: config_dialog_theme.$on-caution-container;
+
+  mat-icon {
+    flex: none;
+    width: 18px;
+    height: 20px;
+    font-size: 18px;
+    line-height: 20px;
+    color: config_dialog_theme.$caution-icon;
+  }
+}

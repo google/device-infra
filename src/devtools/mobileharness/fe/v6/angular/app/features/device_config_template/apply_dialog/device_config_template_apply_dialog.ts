@@ -4,7 +4,6 @@
  * existing devices get the change, and applies the changes to them.
  */
 
-import {KeyValuePipe} from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -15,12 +14,9 @@ import {
   signal,
 } from '@angular/core';
 import {rxResource, takeUntilDestroyed} from '@angular/core/rxjs-interop';
-import {FormControl, Validators} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {MAT_DIALOG_DATA, MatDialogRef} from '@angular/material/dialog';
 import {MatIconModule} from '@angular/material/icon';
-import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
-import {MatStepperModule} from '@angular/material/stepper';
 import {MatTableModule} from '@angular/material/table';
 import {of} from 'rxjs';
 import {catchError, map} from 'rxjs/operators';
@@ -32,8 +28,15 @@ import {
   TemplateDimensionTarget,
 } from '../../../core/models/device_config_models';
 import {CONFIG_SERVICE} from '../../../core/services/config/config_service';
+import {ApplyFailuresTableComponent} from '../../../shared/components/config_common/apply_failures_table/apply_failures_table';
+import {ApplyFailure} from '../../../shared/components/config_common/apply_failures_table/apply_failures_table_models';
+import {ApplyStatusComponent} from '../../../shared/components/config_common/apply_status/apply_status';
 import {DiffChipsComponent} from '../../../shared/components/config_common/diff_chips/diff_chips';
+import {ConfigErrorBannerComponent} from '../../../shared/components/config_common/error_banner/error_banner';
+import {ConfigLoadStatusComponent} from '../../../shared/components/config_common/load_status/load_status';
+import {ConfigStepBarComponent} from '../../../shared/components/config_common/step_bar/step_bar';
 import {Dialog} from '../../../shared/components/dialog/dialog';
+import {useAccidentalCloseGuard} from '../../../shared/composables/unsaved_changes_guard';
 import {PluralPipe} from '../../../shared/pipes/plural_pipe';
 import {getErrorMessage} from '../../../shared/utils/error_utils';
 import {
@@ -60,16 +63,18 @@ import {TemplateChangeStepComponent} from './template_change_step';
   styleUrl: './device_config_template_apply_dialog.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    ConfigErrorBannerComponent,
+    ConfigLoadStatusComponent,
+    ApplyFailuresTableComponent,
+    ApplyStatusComponent,
+    ConfigStepBarComponent,
     Dialog,
+    DiffChipsComponent,
     MatButtonModule,
     MatIconModule,
-    MatProgressSpinnerModule,
-    MatStepperModule,
-    KeyValuePipe,
     MatTableModule,
     PluralPipe,
     TemplateChangeStepComponent,
-    DiffChipsComponent,
   ],
 })
 export class DeviceConfigTemplateApplyDialog {
@@ -97,7 +102,7 @@ export class DeviceConfigTemplateApplyDialog {
    * The existing devices that differ from the template values of each
    * dimension to apply, loaded in one request.
    */
-  private readonly drifts = rxResource({
+  readonly drifts = rxResource({
     stream: () => {
       const dimensions: TemplateDimensionTarget[] =
         this.data.kind === 'saved'
@@ -112,9 +117,6 @@ export class DeviceConfigTemplateApplyDialog {
         : of<GetDeviceConfigTemplateDriftResponse>({});
     },
   });
-  readonly loadError = computed(() =>
-    getErrorMessage(this.drifts.error(), 'Request failed.'),
-  );
 
   private readonly isApplying = signal(false);
   /** The result of each applied dimension, once the changes are applied. */
@@ -160,20 +162,16 @@ export class DeviceConfigTemplateApplyDialog {
   );
   /** The shown step; after the last step comes the review of all steps. */
   readonly stepIndex = signal(0);
-  /** The last step the user has seen. */
-  readonly lastSeenStepIndex = signal(0);
   /**
-   * Per step, whether the user moved on from it with Next. The stepper opens
-   * a step from its header only when every step before it is confirmed, so
-   * a step that Next has not led to yet cannot be opened. These are form
-   * controls because the stepper checks them at the moment the shown step
-   * changes, before the inputs of its steps are updated.
+   * The furthest step, or the review, that the user has reached. A step can
+   * be opened from the steps once Next has led to it.
    */
-  readonly stepControls = computed(() =>
-    this.steps().map(
-      () => new FormControl(false, {validators: Validators.requiredTrue}),
-    ),
-  );
+  readonly reachedStepIndex = signal(0);
+  /** The labels of the steps: the dimensions, then the review. */
+  readonly stepLabels = computed(() => [
+    ...this.steps().map(({drift}) => drift.name),
+    'Review',
+  ]);
 
   /** Whether the steps are followed by a review of all of them. */
   readonly hasReview = computed(() => this.steps().length > 1);
@@ -192,44 +190,60 @@ export class DeviceConfigTemplateApplyDialog {
     () => new Set(this.selections().flatMap((keys) => [...keys])).size,
   );
 
+  constructor() {
+    // Escape and the backdrop leave the dialog open while the changes are
+    // applied, and while devices are selected or a later step is shown.
+    useAccidentalCloseGuard(this.dialogRef, {
+      hasInput: () => {
+        const state = this.state();
+        return (
+          state === 'applying' ||
+          (state === 'selecting' &&
+            (this.deviceCount() > 0 || this.stepIndex() > 0))
+        );
+      },
+      close: () => {
+        this.close();
+      },
+    });
+  }
+
   /**
-   * Per step, the result of applying it; undefined for a step the user
-   * selected no device for, which was not sent.
+   * Per step, how many devices applying it updated and how many it could not
+   * update; undefined for a step the user selected no device for, which was
+   * not sent.
    */
-  readonly stepResults = computed(() => {
+  readonly stepOutcomes = computed(() => {
     const results = this.results() ?? [];
-    return this.steps().map(({drift}) =>
-      results.find((result) => isSameDimension(result, drift)),
-    );
+    return this.steps().map(({drift}) => {
+      const result = results.find((result) => isSameDimension(result, drift));
+      return (
+        result && {
+          updated: result.updatedDeviceIds?.length ?? 0,
+          failed: Object.keys(result.errors ?? {}).length,
+        }
+      );
+    });
   });
 
-  /** Number of devices updated, over all applied dimensions. */
-  readonly updatedCount = computed(() =>
-    (this.results() ?? []).reduce(
-      (count, result) => count + (result.updatedDeviceIds?.length ?? 0),
-      0,
+  /** Only dimensions still in the template can be applied from its overview. */
+  readonly canApplyLater = computed(() =>
+    this.steps().some(
+      ({drift}, index) =>
+        !this.stepOutcomes()[index] && (drift.templateValues?.length ?? 0) > 0,
     ),
   );
 
   /** The devices that could not be updated, as rows of a table. */
-  readonly failures = computed(() =>
+  readonly failures = computed<ApplyFailure[]>(() =>
     (this.results() ?? []).flatMap(({name, errors = {}}) =>
       Object.entries(errors).map(([deviceId, error]) => ({
-        deviceId,
+        id: deviceId,
         dimensionName: name,
         reason: error.message || 'Unknown error',
       })),
     ),
   );
-
-  /**
-   * What else is to know once the only change is applied: how many devices
-   * already matched and how many the user left out.
-   */
-  readonly singleApplyNote = computed(() => {
-    const [step] = this.steps();
-    return step ? getSingleApplyNote(step, this.selections()[0].size) : '';
-  });
 
   /** Columns of the review of all steps. */
   readonly reviewColumns: readonly string[] = [
@@ -239,12 +253,14 @@ export class DeviceConfigTemplateApplyDialog {
     'edit',
   ];
 
-  /** The failures name the dimension only when several were applied. */
-  readonly failureColumns = computed(() =>
-    this.hasReview()
-      ? ['deviceId', 'dimensionName', 'reason']
-      : ['deviceId', 'reason'],
-  );
+  /**
+   * What else is to know once the only change is applied: how many devices
+   * already matched and how many the user left out.
+   */
+  readonly singleApplyNote = computed(() => {
+    const [step] = this.steps();
+    return step ? getSingleApplyNote(step, this.selections()[0].size) : '';
+  });
 
   /** Sets the devices selected in the shown step. */
   setSelection(deviceKeys: ReadonlySet<string>): void {
@@ -259,14 +275,11 @@ export class DeviceConfigTemplateApplyDialog {
   /** Shows the step, or the review when given the index after the last step. */
   goToStep(stepIndex: number): void {
     this.stepIndex.set(stepIndex);
-    this.lastSeenStepIndex.update((lastSeen) =>
-      Math.max(lastSeen, Math.min(stepIndex, this.steps().length - 1)),
-    );
+    this.reachedStepIndex.update((reached) => Math.max(reached, stepIndex));
   }
 
-  /** Confirms the shown step and shows the next one, or the review. */
+  /** Shows the next step, or the review. */
   goToNextStep(): void {
-    this.stepControls()[this.stepIndex()]?.setValue(true);
     this.goToStep(this.stepIndex() + 1);
   }
 
@@ -292,7 +305,6 @@ export class DeviceConfigTemplateApplyDialog {
     if (!applies.length) return;
 
     this.isApplying.set(true);
-    this.dialogRef.disableClose = true;
     this.configService
       .applyDeviceConfigTemplate({applies})
       .pipe(
@@ -304,11 +316,11 @@ export class DeviceConfigTemplateApplyDialog {
       )
       .subscribe((results) => {
         this.results.set(results);
-        this.dialogRef.disableClose = false;
       });
   }
 
   close(): void {
+    if (this.state() === 'applying') return;
     this.dialogRef.close();
   }
 

@@ -11,21 +11,16 @@
   (closeRequested)="close()"
 >
   <div class="adt-body" [class.adt-saving]="isSaving()" [attr.inert]="isSaving() ? '' : null">
-    @if (template.isLoading()) {
-      <p class="adt-status">Loading&hellip;</p>
-    } @else if (template.error()) {
-      <p class="adt-status" role="alert">Couldn't load the template. {{ loadError() }}</p>
+    @if (template.isLoading() || template.error()) {
+      <app-config-load-status [error]="template.error()">
+        Couldn't load the template.
+      </app-config-load-status>
     } @else {
       @if (saveError()) {
-        <div class="adt-error-banner" role="alert">
-          <mat-icon class="material-symbols-outlined">error</mat-icon>
-          <div>
-            <div class="adt-error-title">
-              Couldn't {{ isEditing() ? 'save' : 'clear' }} the template. Try again.
-            </div>
-            <div class="adt-error-detail">{{ saveError() }}</div>
-          </div>
-        </div>
+        <app-config-error-banner>
+          <span headline>Couldn't {{ isEditing() ? 'save' : 'clear' }} the template. Try again.</span>
+          {{ saveError() }}
+        </app-config-error-banner>
       }
       @if (!isEditing()) {
         <div class="adt-overview">

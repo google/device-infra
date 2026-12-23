@@ -1,0 +1,5 @@
+@use '../../../styles/config_dialog_theme';
+
+:host {
+  @include config_dialog_theme.status;
+}

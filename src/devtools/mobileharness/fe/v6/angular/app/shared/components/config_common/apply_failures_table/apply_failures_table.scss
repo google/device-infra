@@ -1,0 +1,27 @@
+@use '../../../styles/config_dialog_theme';
+
+// Devices or hosts that could not be updated.
+:host {
+  @include config_dialog_theme.table;
+
+  display: block;
+  margin-top: 16px;
+  border-radius: 16px;
+}
+
+// The device or host takes a third of the table; the reason gets the rest.
+.mat-column-id {
+  width: 34%;
+
+  :host(.aft-with-dimension) & {
+    width: 30%;
+  }
+}
+
+.mat-column-dimensionName {
+  width: 25%;
+}
+
+.aft-error {
+  color: config_dialog_theme.$error;
+}

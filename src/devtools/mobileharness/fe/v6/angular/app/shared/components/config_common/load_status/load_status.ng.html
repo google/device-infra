@@ -1,0 +1,5 @@
+@if (hasFailed()) {
+  <ng-content /> {{ errorMessage() }}
+} @else {
+  <ng-content select="[loading]">Loading&hellip;</ng-content>
+}

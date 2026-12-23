@@ -1,0 +1,156 @@
+@use '@angular/material' as mat;
+@use '../../../styles/common';
+@use '../../../styles/config_dialog_theme';
+
+:host {
+  @include config_dialog_theme.table;
+
+  display: block;
+  border-radius: 12px;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+
+  // Cells start at the top, next to the chips of a change.
+  td {
+    vertical-align: top;
+  }
+}
+
+// Checkbox, devices or hosts, changes to their current values.
+.sgt-check-cell {
+  width: 52px;
+  padding-right: 0;
+  padding-left: 0;
+  text-align: center;
+}
+
+// GM3 checkbox in the primary colour, in a 40px target.
+.sgt-check {
+  @include mat.checkbox-overrides(
+    (
+      state-layer-size: 40px,
+      selected-icon-color: config_dialog_theme.$primary,
+      selected-hover-icon-color: config_dialog_theme.$primary,
+      selected-focus-icon-color: config_dialog_theme.$primary,
+      selected-pressed-icon-color: config_dialog_theme.$primary,
+      selected-checkmark-color: config_dialog_theme.$on-primary,
+      selected-hover-state-layer-color: config_dialog_theme.$primary,
+      selected-focus-state-layer-color: config_dialog_theme.$primary,
+      selected-pressed-state-layer-color: config_dialog_theme.$primary,
+      unselected-icon-color: config_dialog_theme.$on-surface-variant,
+      unselected-hover-icon-color: config_dialog_theme.$on-surface,
+      unselected-focus-icon-color: config_dialog_theme.$on-surface,
+    )
+  );
+
+  // Centres the 18px box on the first text line of the row.
+  margin: -4px 0;
+
+  .sgt-head-row & {
+    margin: 0;
+  }
+}
+
+.sgt-targets-cell {
+  width: 220px;
+  padding-right: 20px;
+  padding-left: 0;
+}
+
+.sgt-changes-cell {
+  padding-left: 0;
+}
+
+// The rule under the last group belongs to the frame, unless the group is
+// opened.
+.sgt-row:nth-last-child(2):has(+ [hidden]) td {
+  border-bottom: none;
+}
+
+.sgt-target-id {
+  padding-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.sgt-sub {
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// "97 devices": GM3 text button, dense, that opens the devices of the group.
+.sgt-expand {
+  @include mat.button-overrides(
+    (
+      text-container-height: 32px,
+      text-container-shape: 16px,
+      text-horizontal-padding: 12px,
+      text-with-icon-horizontal-padding: 12px,
+      text-label-text-color: config_dialog_theme.$primary,
+      text-label-text-size: 14px,
+      text-label-text-weight: 500,
+      text-label-text-tracking: 0.1px,
+      text-state-layer-color: config_dialog_theme.$primary,
+      text-icon-spacing: 2px,
+    )
+  );
+
+  margin-left: -12px;
+}
+
+// The row of an opened group that lists its devices or hosts.
+.sgt-group-targets-row[hidden] {
+  display: none;
+}
+
+// Overrides the paddings of a cell of the table.
+td.sgt-group-targets-cell {
+  padding: 0;
+}
+
+// The devices or hosts of a group, listed under its row from the second
+// column on: checkbox, ID, host. The ID column fits the longest ID, up to
+// about half of the row.
+.sgt-group-targets {
+  display: grid;
+  grid-template-columns: auto fit-content(55%) minmax(0, 1fr);
+  column-gap: 16px;
+  max-height: 288px;
+  overflow: auto;
+  background: config_dialog_theme.$surface-container-low;
+
+  @include common.shared-scrollbar-style();
+}
+
+.sgt-group-target {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  min-height: 40px;
+  padding-left: 52px;
+  cursor: pointer;
+
+  & + & {
+    border-top: 1px solid config_dialog_theme.$neutral-container;
+  }
+
+  // Leaves only the 18px box of the checkbox in the layout, so that the box
+  // starts where the second column starts.
+  .sgt-check {
+    margin: 0 -11px;
+  }
+}
+
+.sgt-group-target-id {
+  min-width: 160px;
+  overflow-wrap: anywhere;
+}

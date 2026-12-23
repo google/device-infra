@@ -21,6 +21,8 @@ import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 
 import {CONFIG_SERVICE} from '../../../../../core/services/config/config_service';
 import {DimensionFormComponent} from '../../../../../shared/components/config_common/dimension_form/dimension_form';
+import {ConfigErrorBannerComponent} from '../../../../../shared/components/config_common/error_banner/error_banner';
+import {ConfigLoadStatusComponent} from '../../../../../shared/components/config_common/load_status/load_status';
 import {Dialog} from '../../../../../shared/components/dialog/dialog';
 import {useUnsavedChangesGuard} from '../../../../../shared/composables/unsaved_changes_guard';
 import {getErrorMessage} from '../../../../../shared/utils/error_utils';
@@ -38,6 +40,8 @@ import {
   styleUrl: './device_dimensions_dialog.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    ConfigErrorBannerComponent,
+    ConfigLoadStatusComponent,
     Dialog,
     DimensionFormComponent,
     MatButtonModule,
@@ -64,9 +68,6 @@ export class DeviceDimensionsDialog {
         hostName: this.data.hostName,
       }),
   });
-  readonly loadError = computed(() =>
-    getErrorMessage(this.deviceDimensions.error(), 'Request failed.'),
-  );
   private readonly response = computed(() =>
     this.deviceDimensions.hasValue()
       ? this.deviceDimensions.value()
