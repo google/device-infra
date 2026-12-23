@@ -21,6 +21,7 @@ import static com.google.common.util.concurrent.Futures.immediateFuture;
 
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
+import com.google.devtools.mobileharness.fe.v6.service.host.handlers.BatchPreflightLabServerReleaseHandler;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.CheckRemoteControlEligibilityHandler;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.DecommissionHostHandler;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.DecommissionMissingDevicesHandler;
@@ -99,6 +100,7 @@ public final class HostServiceLogicImpl implements HostServiceLogic {
   private final DecommissionMissingDevicesHandler decommissionMissingDevicesHandler;
   private final PreflightLabServerLifecycleHandler preflightLabServerLifecycleHandler;
   private final PreflightLabServerReleaseHandler preflightLabServerReleaseHandler;
+  private final BatchPreflightLabServerReleaseHandler batchPreflightLabServerReleaseHandler;
   private final ReleaseLabServerHandler releaseLabServerHandler;
   private final StartLabServerHandler startLabServerHandler;
   private final RestartLabServerHandler restartLabServerHandler;
@@ -119,6 +121,7 @@ public final class HostServiceLogicImpl implements HostServiceLogic {
       DecommissionMissingDevicesHandler decommissionMissingDevicesHandler,
       PreflightLabServerLifecycleHandler preflightLabServerLifecycleHandler,
       PreflightLabServerReleaseHandler preflightLabServerReleaseHandler,
+      BatchPreflightLabServerReleaseHandler batchPreflightLabServerReleaseHandler,
       ReleaseLabServerHandler releaseLabServerHandler,
       StartLabServerHandler startLabServerHandler,
       RestartLabServerHandler restartLabServerHandler,
@@ -136,6 +139,7 @@ public final class HostServiceLogicImpl implements HostServiceLogic {
     this.decommissionMissingDevicesHandler = decommissionMissingDevicesHandler;
     this.preflightLabServerLifecycleHandler = preflightLabServerLifecycleHandler;
     this.preflightLabServerReleaseHandler = preflightLabServerReleaseHandler;
+    this.batchPreflightLabServerReleaseHandler = batchPreflightLabServerReleaseHandler;
     this.releaseLabServerHandler = releaseLabServerHandler;
     this.startLabServerHandler = startLabServerHandler;
     this.restartLabServerHandler = restartLabServerHandler;
@@ -362,8 +366,15 @@ public final class HostServiceLogicImpl implements HostServiceLogic {
   @Override
   public ListenableFuture<BatchPreflightLabServerReleaseResponse> batchPreflightLabServerRelease(
       BatchPreflightLabServerReleaseRequest request, Optional<String> username) {
-    return immediateFailedFuture(
-        FeServiceException.unimplemented(BATCH_RELEASE_UNIMPLEMENTED_MESSAGE));
+    UniverseScope universe;
+    try {
+      universe = universeFactory.create(request.getUniverse());
+    } catch (IllegalArgumentException e) {
+      return immediateFailedFuture(
+          FeServiceException.invalidArgument("Invalid universe: " + request.getUniverse()));
+    }
+    return batchPreflightLabServerReleaseHandler.batchPreflightLabServerRelease(
+        request, universe, username);
   }
 
   @Override
