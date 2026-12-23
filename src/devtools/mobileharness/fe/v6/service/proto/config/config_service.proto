@@ -1363,7 +1363,9 @@ message BatchGetHostWifiConfigsRequest {
 
 // Response for BatchGetHostWifiConfigs.
 message BatchGetHostWifiConfigsResponse {
-  // Selected hosts grouped by configured Wi-Fi, largest group first.
+  // Selected hosts grouped by configured Wi-Fi. Groups with a configured Wi-Fi
+  // come first (largest group first), and the group without Wi-Fi (empty ssid)
+  // comes last.
   repeated HostWifiGroup groups = 1;
 
   // Networks configured on hosts outside the selection, ranked by

@@ -210,30 +210,64 @@ public final class AtsHostWifiHandlerTest {
   @Test
   public void batchGetHostWifiConfigs_groupsSelectedHostsAndListsNetworksOutsideSelection()
       throws Exception {
-    fleet.setFleetQueryResponse(labViewResponse("host-1", "host-2", "host-3", "host-4", "host-5"));
+    fleet.setFleetQueryResponse(
+        labViewResponse("host-1", "host-2", "host-3", "host-4", "host-5", "host-6", "host-7"));
     fleet.setLabConfig("host-1", labConfigWithWifi("host-1", LAB_A));
     fleet.setLabConfig("host-2", LabConfig.newBuilder().setHostName("host-2").build());
     fleet.setLabConfig("host-3", labConfigWithWifi("host-3", LAB_A));
     fleet.setLabConfig("host-4", labConfigWithWifi("host-4", LAB_B));
     // Non-selected failing host is skipped from suggestions without failing the selected read.
     fleet.failLabConfig("host-5");
+    fleet.setLabConfig("host-6", LabConfig.newBuilder().setHostName("host-6").build());
+    fleet.setLabConfig("host-7", LabConfig.newBuilder().setHostName("host-7").build());
 
     BatchGetHostWifiConfigsResponse response =
         handler
             .batchGetHostWifiConfigs(
                 BatchGetHostWifiConfigsRequest.newBuilder()
                     .addHostNames("host-2")
+                    .addHostNames("host-6")
+                    .addHostNames("host-7")
                     .addHostNames("host-1")
                     .addHostNames("host-3")
                     .addHostNames("host-1")
                     .build())
             .get();
 
+    // Even when the no-Wi-Fi group is the largest (3 hosts vs 2), configured Wi-Fi comes first.
     assertThat(response.getGroupsList())
         .containsExactly(
-            group(LAB_A, "host-1", "host-3"), group(DeviceWifi.getDefaultInstance(), "host-2"))
+            group(LAB_A, "host-1", "host-3"),
+            group(DeviceWifi.getDefaultInstance(), "host-2", "host-6", "host-7"))
         .inOrder();
     assertThat(response.getCandidateWifisList()).containsExactly(candidate(LAB_B, 1));
+
+    // Equal-sized configured groups tie-break by SSID, PSK, and scan_ssid, with no-Wi-Fi last.
+    DeviceWifi labAHidden = LAB_A.toBuilder().setScanSsid(true).build();
+    DeviceWifi labAPsk2 = LAB_A.toBuilder().setPsk("p2").build();
+    fleet.setFleetQueryResponse(labViewResponse("host-1", "host-2", "host-4", "host-8", "host-9"));
+    fleet.setLabConfig("host-8", labConfigWithWifi("host-8", labAHidden));
+    fleet.setLabConfig("host-9", labConfigWithWifi("host-9", labAPsk2));
+
+    BatchGetHostWifiConfigsResponse tieBreak =
+        handler
+            .batchGetHostWifiConfigs(
+                BatchGetHostWifiConfigsRequest.newBuilder()
+                    .addHostNames("host-2")
+                    .addHostNames("host-4")
+                    .addHostNames("host-9")
+                    .addHostNames("host-8")
+                    .addHostNames("host-1")
+                    .build())
+            .get();
+    assertThat(tieBreak.getGroupsList())
+        .containsExactly(
+            group(LAB_A, "host-1"),
+            group(labAHidden, "host-8"),
+            group(labAPsk2, "host-9"),
+            group(LAB_B, "host-4"),
+            group(DeviceWifi.getDefaultInstance(), "host-2"))
+        .inOrder();
   }
 
   @Test

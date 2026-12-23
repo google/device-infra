@@ -23,6 +23,7 @@ import static com.google.common.primitives.Booleans.falseFirst;
 import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
+import static java.util.Comparator.comparing;
 import static java.util.Comparator.comparingInt;
 import static java.util.function.Function.identity;
 import static java.util.stream.Collectors.counting;
@@ -93,13 +94,26 @@ public final class AtsHostWifiHandler {
   private static final String REASON_HOST_NOT_FOUND = "Host not found";
   private static final String REASON_HOST_CONFIG_LOAD_FAILED = "Failed to load host configuration";
 
+  /** Canonical ordering of Wi-Fi networks by SSID, PSK, and SSID scanning. */
+  private static final Comparator<DeviceWifi> DEVICE_WIFI_ORDER =
+      comparing(DeviceWifi::getSsid)
+          .thenComparing(DeviceWifi::getPsk)
+          .thenComparing(DeviceWifi::getScanSsid, falseFirst());
+
+  /**
+   * Configured Wi-Fi groups first (largest group first, then by network), and the group without
+   * Wi-Fi (empty SSID) last.
+   */
+  private static final Comparator<HostWifiGroup> WIFI_GROUP_ORDER =
+      comparing((HostWifiGroup group) -> group.getCurrentWifi().getSsid().isEmpty(), falseFirst())
+          .thenComparing(comparingInt(HostWifiGroup::getHostNamesCount).reversed())
+          .thenComparing(HostWifiGroup::getCurrentWifi, DEVICE_WIFI_ORDER);
+
   /** Networks used on more other hosts first, then by SSID, PSK, and SSID scanning. */
   private static final Comparator<CandidateHostWifi> CANDIDATE_ORDER =
       comparingInt(CandidateHostWifi::getUsedOnOtherHostsCount)
           .reversed()
-          .thenComparing(candidate -> candidate.getWifi().getSsid())
-          .thenComparing(candidate -> candidate.getWifi().getPsk())
-          .thenComparing(candidate -> candidate.getWifi().getScanSsid(), falseFirst());
+          .thenComparing(CandidateHostWifi::getWifi, DEVICE_WIFI_ORDER);
 
   private final LabInfoProvider labInfoProvider;
   private final ConfigurationProvider configurationProvider;
@@ -522,7 +536,10 @@ public final class AtsHostWifiHandler {
     return builder.build();
   }
 
-  /** Groups hosts by their current Wi-Fi, largest group first. */
+  /**
+   * Groups hosts by their current Wi-Fi, with configured networks first (largest group first) and
+   * the group without Wi-Fi last.
+   */
   private static ImmutableList<HostWifiGroup> groupByCurrentWifi(List<LoadedHost> hosts) {
     Map<DeviceWifi, ImmutableList<String>> hostsByWifi =
         hosts.stream()
@@ -537,7 +554,7 @@ public final class AtsHostWifiHandler {
                 .setCurrentWifi(entry.getKey())
                 .addAllHostNames(entry.getValue())
                 .build())
-        .sorted(comparingInt(HostWifiGroup::getHostNamesCount).reversed())
+        .sorted(WIFI_GROUP_ORDER)
         .collect(toImmutableList());
   }
 
