@@ -2,6 +2,10 @@ import {InjectionToken} from '@angular/core';
 import {Observable} from 'rxjs';
 
 import {
+  BatchPreflightLabServerReleaseRequest,
+  BatchPreflightLabServerReleaseResponse,
+  BatchReleaseLabServersRequest,
+  BatchReleaseLabServersResponse,
   DecommissionHostResponse,
   GetHostDebugInfoResponse,
   GetPopularFlagsResponse,
@@ -83,6 +87,14 @@ export abstract class HostService {
   ): Observable<PreflightLabServerReleaseResponse>;
 
   /**
+   * Checks batch Lab Server release eligibility and deployable versions for the
+   * requested hosts.
+   */
+  abstract batchPreflightLabServerRelease(
+    req: BatchPreflightLabServerReleaseRequest,
+  ): Observable<BatchPreflightLabServerReleaseResponse>;
+
+  /**
    * Preflight check for lifecycle actions (Start/Restart/Stop).
    * Validates permission, action availability, and version before proceeding.
    */
@@ -139,6 +151,13 @@ export abstract class HostService {
     hostName: string,
     req: ReleaseLabServerRequest,
   ): Observable<ReleaseLabServerResponse>;
+
+  /**
+   * Starts a single multi-host Lab Server rollout for the requested hosts.
+   */
+  abstract batchReleaseLabServers(
+    req: BatchReleaseLabServersRequest,
+  ): Observable<BatchReleaseLabServersResponse>;
 
   /**
    * Starts the lab server process on the host with same release version and
