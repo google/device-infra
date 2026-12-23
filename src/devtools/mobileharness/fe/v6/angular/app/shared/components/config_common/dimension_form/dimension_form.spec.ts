@@ -125,9 +125,13 @@ describe('DimensionFormComponent', () => {
     mockConfigService.getDimensionValueSuggestions.and.returnValue(
       of({
         candidateValues: [
-          {values: ['wipe', 'test_harness'], deviceCount: 90},
-          {values: [], deviceCount: 7},
-          {values: ['none'], deviceCount: 1},
+          {
+            values: ['wipe', 'test_harness'],
+            deviceCount: 90,
+            usedOnOtherDevicesCount: 90,
+          },
+          {values: [], deviceCount: 7, usedOnOtherDevicesCount: 7},
+          {values: ['none'], deviceCount: 1, usedOnOtherDevicesCount: 1},
         ],
       }),
     );
@@ -141,6 +145,11 @@ describe('DimensionFormComponent', () => {
     }).compileComponents();
 
     fixture = TestBed.createComponent(DimensionFormComponent);
+    fixture.componentRef.setInput('labels', {
+      emptySupported: 'No supported dimensions in template.',
+      emptyRequired: 'No required dimensions in template.',
+      keyInUse: 'in the template',
+    });
     fixture.componentRef.setInput('curatedDimensions', [
       {
         dimensionName: 'recovery',
@@ -535,10 +544,28 @@ describe('DimensionFormComponent', () => {
       ).toHaveBeenCalledOnceWith({
         dimensionName: 'recovery',
         dimensionList: SUPPORTED,
+        targetDeviceId: undefined,
       });
       expect(getOptionTexts(openPicker(getValueInput()))).toEqual([
         ['wipe, test_harness', 'Used on 90 devices'],
         ['none', 'Used on 1 device'],
+      ]);
+    });
+
+    it('offers the value sets that other devices use for the dimensions of a device', async () => {
+      fixture.componentRef.setInput('targetDeviceId', 'device-1');
+      await addRecovery();
+
+      expect(
+        mockConfigService.getDimensionValueSuggestions,
+      ).toHaveBeenCalledOnceWith({
+        dimensionName: 'recovery',
+        dimensionList: SUPPORTED,
+        targetDeviceId: 'device-1',
+      });
+      expect(getOptionTexts(openPicker(getValueInput()))).toEqual([
+        ['wipe, test_harness', 'Used on 90 other devices'],
+        ['none', 'Used on 1 other device'],
       ]);
     });
 

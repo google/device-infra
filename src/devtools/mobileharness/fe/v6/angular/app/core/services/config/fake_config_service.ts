@@ -18,6 +18,7 @@ import {
   ConfigDimensionKey,
   ConfigSection,
   ConfigurableDimension,
+  ConfiguredDimension,
   DeviceConfig,
   DeviceConfigChangeStatus,
   DeviceConfigUiStatus,
@@ -35,6 +36,8 @@ import {
   GetDeviceConfigTemplateDriftRequest,
   GetDeviceConfigTemplateDriftResponse,
   GetDeviceConfigTemplateResponse,
+  GetDeviceDimensionConfigRequest,
+  GetDeviceDimensionConfigResponse,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
   GetWifiSuggestionsRequest,
@@ -51,6 +54,8 @@ import {
   UpdateDeviceConfigResult,
   UpdateDeviceConfigTemplateRequest,
   UpdateDeviceConfigTemplateResponse,
+  UpdateDeviceDimensionConfigRequest,
+  UpdateDeviceDimensionConfigResponse,
   UpdateError,
   WifiConfig,
 } from '../../models/device_config_models';
@@ -62,6 +67,7 @@ import {
   UpdateHostConfigResult,
 } from '../../models/host_config_models';
 import {normalizeHostConfig} from '../../utils/host_config_utils';
+import {Environment} from '../environment';
 import {
   MOCK_DEVICE_SCENARIOS,
   MOCK_HOST_SCENARIOS,
@@ -154,6 +160,8 @@ export class FakeConfigService extends ConfigService {
    * applies to; see device_config_lab_devices.ts.
    */
   private readonly labDeviceScenarios: MockDeviceScenario[];
+  /** Whether the fake serves an ATS controller instead of the 1P fleet. */
+  private readonly isAts = !new Environment().isGoogleInternal();
   private mockTemplateDimensions: TemplateDimension[] = deepCopy([
     ...DEVICE_CONFIG_LAB_TEMPLATE,
   ]);
@@ -568,6 +576,13 @@ export class FakeConfigService extends ConfigService {
   override getDimensionValueSuggestions(
     request: GetDimensionValueSuggestionsRequest,
   ): Observable<GetDimensionValueSuggestionsResponse> {
+    // ATS dialogs get the value sets that the devices of the fake controller
+    // use: the device config template and the dimensions of a device.
+    if (request.targetDeviceId || this.isAts) {
+      return of({
+        candidateValues: this.getLabValueSuggestions(request),
+      }).pipe(delay(200));
+    }
     let candidateValues: CandidateDimensionValue[] = [];
     if (request.dimensionName === 'recovery') {
       candidateValues = [
@@ -595,7 +610,13 @@ export class FakeConfigService extends ConfigService {
       {values: ['partial-error'], deviceCount: 0},
     );
 
-    return of({candidateValues}).pipe(delay(200));
+    // The fake does not count the target device in any value-set.
+    return of({
+      candidateValues: candidateValues.map((candidate) => ({
+        ...candidate,
+        usedOnOtherDevicesCount: candidate.deviceCount,
+      })),
+    }).pipe(delay(200));
   }
 
   override batchGetDeviceDimensionConfigs(
@@ -1139,53 +1160,9 @@ export class FakeConfigService extends ConfigService {
     );
     return of<GetDeviceConfigTemplateResponse>({
       deviceConfigTemplate: {dimensions},
-      curatedDimensions: [
-        {
-          dimensionName: 'recovery',
-          dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
-          description:
-            'Recovery action between tests, such as wipe or test_harness',
-        },
-        {
-          dimensionName: 'skip_suw_app',
-          dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
-          description:
-            'Setup wizard packages disabled on the device during preparation',
-        },
-        {
-          dimensionName: 'pool',
-          dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
-          description: 'Restricts the device to jobs that request this pool',
-        },
-        {
-          dimensionName: 'persist_test_harness',
-          dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
-          description:
-            'Only accepts jobs that keep persistent test harness mode off (value must be false)',
-        },
-      ],
+      curatedDimensions: this.getCuratedDimensions(),
       candidateKeys: this.collectCandidateDimensionKeys(),
-      blockedDimensionNames: [
-        'model',
-        'sdk_version',
-        'battery_level',
-        'device_form',
-        'cpu_architecture',
-        'hardware',
-        'wifi',
-        'sim_state',
-        'oem_unlock',
-        'host_name',
-        'status',
-        'run_target',
-        'uuid',
-        'id',
-        'ip',
-        'port',
-        'driver',
-        'type',
-        'subdevice_dimensions',
-      ],
+      blockedDimensionNames: this.getBlockedDimensionNames(),
       deviceCount: this.labDeviceScenarios.length,
     }).pipe(delay(200));
   }
@@ -1369,6 +1346,183 @@ export class FakeConfigService extends ConfigService {
         throwError(() => new Error('Simulated failure of the fake backend.')),
       ),
     );
+  }
+
+  // ===== Single Device Dimensions Methods (ATS only) =====
+
+  override getDeviceDimensionConfig(
+    request: GetDeviceDimensionConfigRequest,
+  ): Observable<GetDeviceDimensionConfigResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const scenario = this.findDeviceScenario(request);
+    if (!scenario) {
+      return timer(200).pipe(
+        switchMap(() =>
+          throwError(() => new Error(`Device ${request.deviceId} not found.`)),
+        ),
+      );
+    }
+    return of<GetDeviceDimensionConfigResponse>({
+      deviceId: scenario.id,
+      hostName: scenario.overview?.host?.name,
+      dimensions: this.getConfiguredDimensions(scenario),
+      curatedDimensions: this.getCuratedDimensions(),
+      candidateKeys: this.collectCandidateDimensionKeys(),
+      blockedDimensionNames: this.getBlockedDimensionNames(),
+    }).pipe(delay(200));
+  }
+
+  override updateDeviceDimensionConfig(
+    request: UpdateDeviceDimensionConfigRequest,
+  ): Observable<UpdateDeviceDimensionConfigResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const scenario = this.findDeviceScenario(request);
+    if (!scenario) {
+      return timer(200).pipe(
+        switchMap(() =>
+          throwError(() => new Error(`Device ${request.deviceId} not found.`)),
+        ),
+      );
+    }
+    const updateError = scenario.configUpdateError;
+    if (updateError) {
+      return timer(400).pipe(
+        switchMap(() => throwError(() => new Error(updateError.message))),
+      );
+    }
+    const toPairs = (dimensionList: DimensionList) =>
+      request.dimensions
+        .filter((dimension) => dimension.dimensionList === dimensionList)
+        .flatMap(({name, values}) => values.map((value) => ({name, value})));
+    scenario.config = {
+      ...(scenario.config ?? {}),
+      dimensions: {
+        supported: toPairs(DimensionList.DIMENSION_LIST_SUPPORTED),
+        required: toPairs(DimensionList.DIMENSION_LIST_REQUIRED),
+      },
+    } as DeviceConfig;
+    return of<UpdateDeviceDimensionConfigResponse>({
+      dimensions: this.getConfiguredDimensions(scenario),
+    }).pipe(delay(400));
+  }
+
+  /**
+   * Returns the value-sets that the devices of the config lab other than the
+   * target device use for a dimension, most used first.
+   */
+  private getLabValueSuggestions({
+    dimensionName,
+    dimensionList,
+    targetDeviceId,
+  }: GetDimensionValueSuggestionsRequest): CandidateDimensionValue[] {
+    const candidates = new Map<string, CandidateDimensionValue>();
+    for (const scenario of this.labDeviceScenarios) {
+      const values = this.getScenarioDimensionValues(
+        scenario,
+        dimensionName,
+        dimensionList,
+      );
+      if (values.length === 0) continue;
+      const key = [...values].sort().join('\u0000');
+      const candidate = candidates.get(key) ?? {
+        values,
+        deviceCount: 0,
+        usedOnOtherDevicesCount: 0,
+      };
+      candidates.set(key, {
+        ...candidate,
+        deviceCount: candidate.deviceCount + 1,
+        usedOnOtherDevicesCount:
+          (candidate.usedOnOtherDevicesCount ?? 0) +
+          (scenario.id === targetDeviceId ? 0 : 1),
+      });
+    }
+    return [...candidates.values()]
+      .filter((candidate) => candidate.usedOnOtherDevicesCount)
+      .sort(
+        (first, second) =>
+          (second.usedOnOtherDevicesCount ?? 0) -
+          (first.usedOnOtherDevicesCount ?? 0),
+      );
+  }
+
+  /** Returns the configured dimensions of a device, grouped by key. */
+  private getConfiguredDimensions(
+    scenario: MockDeviceScenario,
+  ): ConfiguredDimension[] {
+    const lists: Array<
+      [DimensionList, ReadonlyArray<{name: string; value: string}>]
+    > = [
+      [
+        DimensionList.DIMENSION_LIST_SUPPORTED,
+        scenario.config?.dimensions?.supported ?? [],
+      ],
+      [
+        DimensionList.DIMENSION_LIST_REQUIRED,
+        scenario.config?.dimensions?.required ?? [],
+      ],
+    ];
+    return lists.flatMap(([dimensionList, pairs]) =>
+      Array.from(new Set(pairs.map((pair) => pair.name)), (name) => ({
+        name,
+        dimensionList,
+        values: pairs
+          .filter((pair) => pair.name === name)
+          .map((pair) => pair.value),
+      })),
+    );
+  }
+
+  private getCuratedDimensions(): ConfigurableDimension[] {
+    return [
+      {
+        dimensionName: 'recovery',
+        dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+        description:
+          'Recovery action between tests, such as wipe or test_harness',
+      },
+      {
+        dimensionName: 'skip_suw_app',
+        dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+        description:
+          'Setup wizard packages disabled on the device during preparation',
+      },
+      {
+        dimensionName: 'pool',
+        dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+        description: 'Restricts the device to jobs that request this pool',
+      },
+      {
+        dimensionName: 'persist_test_harness',
+        dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+        description:
+          'Only accepts jobs that keep persistent test harness mode off (value must be false)',
+      },
+    ];
+  }
+
+  private getBlockedDimensionNames(): string[] {
+    return [
+      'model',
+      'sdk_version',
+      'battery_level',
+      'device_form',
+      'cpu_architecture',
+      'hardware',
+      'wifi',
+      'sim_state',
+      'oem_unlock',
+      'host_name',
+      'status',
+      'run_target',
+      'uuid',
+      'id',
+      'ip',
+      'port',
+      'driver',
+      'type',
+      'subdevice_dimensions',
+    ];
   }
 
   private getScenarioDimensionValues(

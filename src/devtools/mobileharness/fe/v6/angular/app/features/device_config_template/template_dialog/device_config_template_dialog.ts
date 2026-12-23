@@ -21,11 +21,11 @@ import {MatButtonModule} from '@angular/material/button';
 import {MatDialog, MatDialogRef} from '@angular/material/dialog';
 import {MatIconModule} from '@angular/material/icon';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
-import {Observable, of} from 'rxjs';
 import {filter} from 'rxjs/operators';
 
 import {
   ConfiguredDimension,
+  DimensionList,
   TemplateDimension,
 } from '../../../core/models/device_config_models';
 import {CONFIG_SERVICE} from '../../../core/services/config/config_service';
@@ -34,9 +34,13 @@ import {DIMENSION_SECTIONS} from '../../../shared/components/config_common/dimen
 import {DimensionSectionHeadComponent} from '../../../shared/components/config_common/dimension_form/dimension_section_head';
 import {ConfirmDialog} from '../../../shared/components/confirm_dialog/confirm_dialog';
 import {Dialog} from '../../../shared/components/dialog/dialog';
+import {useUnsavedChangesGuard} from '../../../shared/composables/unsaved_changes_guard';
 import {PluralPipe} from '../../../shared/pipes/plural_pipe';
 import {getErrorMessage} from '../../../shared/utils/error_utils';
-import {DeviceConfigTemplateDialogResult} from './device_config_template_dialog_utils';
+import {
+  DeviceConfigTemplateDialogResult,
+  TEMPLATE_DIMENSION_LABELS,
+} from './device_config_template_dialog_utils';
 
 /** Dialog editing the controller-wide ATS device config template. */
 @Component({
@@ -103,6 +107,10 @@ export class DeviceConfigTemplateDialog {
   readonly overviewSections = computed(() =>
     DIMENSION_SECTIONS.map((section) => ({
       ...section,
+      emptyLabel:
+        section.dimensionList === DimensionList.DIMENSION_LIST_REQUIRED
+          ? TEMPLATE_DIMENSION_LABELS.emptyRequired
+          : TEMPLATE_DIMENSION_LABELS.emptySupported,
       dimensions: this.dimensions().filter(
         (dimension) => dimension.dimensionList === section.dimensionList,
       ),
@@ -116,25 +124,14 @@ export class DeviceConfigTemplateDialog {
     () => !this.isSaving() && (this.form()?.canSave() ?? false),
   );
 
-  constructor() {
-    // The dialog decides itself when it closes, to keep unsaved edits.
-    this.dialogRef.disableClose = true;
-    this.dialogRef
-      .backdropClick()
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => {
-        this.close();
-      });
-    this.dialogRef
-      .keydownEvents()
-      .pipe(
-        filter((event) => event.key === 'Escape'),
-        takeUntilDestroyed(this.destroyRef),
-      )
-      .subscribe(() => {
-        this.close();
-      });
-  }
+  /** Asks before unsaved edits are dropped, also on Escape and backdrop. */
+  private readonly guard = useUnsavedChangesGuard(this.dialogRef, {
+    isDirty: () => this.form()?.isDirty() ?? false,
+    isLocked: () => this.isSaving(),
+    message: 'Your edits to the device config template are not saved.',
+  });
+
+  readonly labels = TEMPLATE_DIMENSION_LABELS;
 
   /** Saves the edited template. */
   save(): void {
@@ -192,7 +189,7 @@ export class DeviceConfigTemplateDialog {
    * or out of the dialog when no template is saved.
    */
   cancelEdit(): void {
-    this.confirmDiscard().subscribe(() => {
+    this.guard.confirmDiscard().subscribe(() => {
       if (this.hasSavedTemplate()) {
         this.saveError.set('');
         this.isEditing.set(false);
@@ -204,10 +201,7 @@ export class DeviceConfigTemplateDialog {
 
   /** Closes the dialog, unless it is saving or the user keeps their edits. */
   close(): void {
-    if (this.isSaving()) return;
-    this.confirmDiscard().subscribe(() => {
-      this.dialogRef.close();
-    });
+    this.guard.close();
   }
 
   /**
@@ -230,25 +224,5 @@ export class DeviceConfigTemplateDialog {
           this.isSaving.set(false);
         },
       });
-  }
-
-  /**
-   * Emits once the edits can be dropped: at once when there are none,
-   * otherwise when the user confirms to discard them.
-   */
-  private confirmDiscard(): Observable<unknown> {
-    if (!this.form()?.isDirty()) return of(undefined);
-    return this.dialog
-      .open(ConfirmDialog, {
-        data: {
-          title: 'Discard changes?',
-          content: 'Your edits to the device config template are not saved.',
-          type: 'warning',
-          primaryButtonLabel: 'Discard',
-          secondaryButtonLabel: 'Keep editing',
-        },
-      })
-      .afterClosed()
-      .pipe(filter((result) => result === 'primary'));
   }
 }

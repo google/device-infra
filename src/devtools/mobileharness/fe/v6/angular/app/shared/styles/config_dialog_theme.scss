@@ -127,6 +127,11 @@ $error: #b3261e;
     vertical-align: middle;
   }
 
+  // The body is dimmed and locked while the dialog is saving.
+  .adt-saving {
+    opacity: 0.38;
+  }
+
   // What failed, above the content it concerns.
   .adt-error-banner {
     display: flex;

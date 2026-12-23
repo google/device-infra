@@ -150,6 +150,25 @@ describe('DeviceDetailPage Component', () => {
     fixture = TestBed.createComponent(DeviceDetailPage);
   });
 
+  it('reloads the device overview without showing a snackbar', fakeAsync(() => {
+    const snackBar = TestBed.inject(SnackBarService);
+    fixture.detectChanges();
+    tick(1000);
+    deviceServiceSpy.getDeviceOverview.calls.reset();
+
+    fixture.componentInstance.reloadDevice();
+    tick(1000);
+
+    expect(deviceServiceSpy.getDeviceOverview).toHaveBeenCalledOnceWith({
+      id: 'device-1',
+      forceRefresh: true,
+      hostName: 'host-1.example.com',
+    });
+    expect(snackBar.showInProgress).not.toHaveBeenCalled();
+    expect(snackBar.showSuccess).not.toHaveBeenCalled();
+    expect(snackBar.showError).not.toHaveBeenCalled();
+  }));
+
   it('does not call getDeviceOverview a second time when an unrelated query parameter changes', fakeAsync(() => {
     fixture.detectChanges();
     expect(deviceServiceSpy.getDeviceOverview).toHaveBeenCalledOnceWith({

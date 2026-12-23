@@ -44,6 +44,7 @@ describe('FeatureEnablementService', () => {
       host: service.isHostConfigEnabled(),
       device: service.isDeviceConfigEnabled(),
       deviceConfigTemplate: service.isDeviceConfigTemplateEnabled(),
+      deviceDimensions: service.isDeviceDimensionsConfigEnabled(),
     };
   }
 
@@ -53,6 +54,7 @@ describe('FeatureEnablementService', () => {
     host: true,
     device: true,
     deviceConfigTemplate: false,
+    deviceDimensions: false,
   };
 
   const OSS_ALL_ENABLED = {
@@ -61,6 +63,7 @@ describe('FeatureEnablementService', () => {
     host: true,
     device: true,
     deviceConfigTemplate: true,
+    deviceDimensions: true,
   };
 
   const ALL_DISABLED = {
@@ -69,6 +72,7 @@ describe('FeatureEnablementService', () => {
     host: false,
     device: false,
     deviceConfigTemplate: false,
+    deviceDimensions: false,
   };
 
   describe('in the Google-internal build', () => {

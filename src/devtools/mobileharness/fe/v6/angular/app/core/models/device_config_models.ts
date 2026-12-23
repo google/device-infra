@@ -429,6 +429,11 @@ export declare interface GetBatchConfigDimensionKeySuggestionsResponse {
 export declare interface CandidateDimensionValue {
   values: string[];
   deviceCount: number;
+  /**
+   * Number of devices other than the request's targetDeviceId configured with
+   * this exact value-set (equal to deviceCount when targetDeviceId is unset).
+   */
+  usedOnOtherDevicesCount?: number;
 }
 
 /**
@@ -438,6 +443,11 @@ export declare interface CandidateDimensionValue {
 export declare interface GetDimensionValueSuggestionsRequest {
   dimensionName: string;
   dimensionList: DimensionList;
+  /**
+   * Optional device being configured in a single-device dialog. When set,
+   * candidates leave this device out.
+   */
+  targetDeviceId?: string;
 }
 
 /**
@@ -781,5 +791,60 @@ export declare interface TemplateDimensionApplyResult {
 export declare interface ApplyDeviceConfigTemplateResponse {
   /** One result per requested dimension, in request order. */
   results?: TemplateDimensionApplyResult[];
+}
+
+/**
+ * Request for GetDeviceDimensionConfig.
+ * Aligns with config_service.proto GetDeviceDimensionConfigRequest.
+ */
+export declare interface GetDeviceDimensionConfigRequest {
+  /** Device identifier (serial or control ID). */
+  deviceId: string;
+  /** Optional host name to disambiguate non-unique device IDs. */
+  hostName?: string;
+}
+
+/**
+ * Response for GetDeviceDimensionConfig.
+ * Aligns with config_service.proto GetDeviceDimensionConfigResponse.
+ */
+export declare interface GetDeviceDimensionConfigResponse {
+  /** Device identifier. */
+  deviceId?: string;
+  /** Host name of the lab server managing the device. */
+  hostName?: string;
+  /** Configured supported and required dimensions. */
+  dimensions?: ConfiguredDimension[];
+  /** Curated dimension keys offered first when adding a dimension. */
+  curatedDimensions?: ConfigurableDimension[];
+  /** Existing dimension keys on the controller for key autocomplete. */
+  candidateKeys?: ConfigDimensionKey[];
+  /** Dimension names that operators cannot configure manually. */
+  blockedDimensionNames?: string[];
+}
+
+/**
+ * Request for UpdateDeviceDimensionConfig.
+ * Aligns with config_service.proto UpdateDeviceDimensionConfigRequest.
+ */
+export declare interface UpdateDeviceDimensionConfigRequest {
+  /** Device identifier (serial or control ID). */
+  deviceId: string;
+  /** Optional host name to disambiguate non-unique device IDs. */
+  hostName?: string;
+  /**
+   * Full desired configured supported and required dimensions. Keys omitted
+   * here are removed.
+   */
+  dimensions: ConfiguredDimension[];
+}
+
+/**
+ * Response for UpdateDeviceDimensionConfig.
+ * Aligns with config_service.proto UpdateDeviceDimensionConfigResponse.
+ */
+export declare interface UpdateDeviceDimensionConfigResponse {
+  /** Saved configured supported and required dimensions. */
+  dimensions?: ConfiguredDimension[];
 }
 

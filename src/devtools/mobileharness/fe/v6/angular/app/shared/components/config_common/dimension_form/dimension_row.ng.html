@@ -107,7 +107,11 @@
             <span class="dfm-option-text">{{ option.values.join(', ') }}</span>
           </span>
           <span class="dfm-option-note dfm-option-count">
-            Used on {{ option.deviceCount | plural: 'device' }}
+            @if (targetDeviceId()) {
+              Used on {{ option.usedOnOtherDevicesCount ?? 0 | plural: 'other device' }}
+            } @else {
+              Used on {{ option.deviceCount ?? 0 | plural: 'device' }}
+            }
           </span>
         </mat-option>
       }

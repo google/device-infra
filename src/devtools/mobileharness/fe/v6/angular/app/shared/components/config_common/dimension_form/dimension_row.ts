@@ -57,6 +57,8 @@ export class DimensionRowComponent {
   readonly keyOptions = input<readonly DimensionKeyOption[]>([]);
   /** Keys that cannot be picked, each with the reason shown to the user. */
   readonly unavailableKeys = input<ReadonlyMap<string, string>>(new Map());
+  /** The device that the dimension belongs to, if any. */
+  readonly targetDeviceId = input<string>();
   /** The dimension key; empty until a key is picked. */
   readonly name = model('');
   readonly values = model<readonly string[]>([]);
@@ -138,6 +140,7 @@ export class DimensionRowComponent {
         .getDimensionValueSuggestions({
           dimensionName,
           dimensionList: this.dimensionList(),
+          targetDeviceId: this.targetDeviceId(),
         })
         .pipe(
           map((response) => response.candidateValues ?? []),

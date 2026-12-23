@@ -113,6 +113,19 @@ export class FeatureEnablementService {
   }
 
   /**
+   * Whether the device Configuration action edits only the dimensions of the
+   * device, in the Device configuration dialog, instead of the whole device
+   * configuration: ATS (OSS) build only, gated behind `force_ready=config`
+   * (or `force_all_ready`) like the device Configuration action itself.
+   */
+  isDeviceDimensionsConfigEnabled(): boolean {
+    return (
+      !this.environment.isGoogleInternal() &&
+      this.isForceReady(ForceReadyFeature.CONFIG)
+    );
+  }
+
+  /**
    * Whether `force_ready` lists the given feature, or the `force_all_ready`
    * global switch is on.
    */

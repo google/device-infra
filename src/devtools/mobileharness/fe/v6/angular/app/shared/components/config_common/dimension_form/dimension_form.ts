@@ -1,7 +1,6 @@
 /**
- * @fileoverview Dimension editor of the ATS device config template dialog.
- * Shows the Supported and Required dimension sections and lets the operator
- * add, edit and remove their dimensions.
+ * @fileoverview Dimension editor. Shows the Supported and Required dimension
+ * sections and lets the operator add, edit and remove their dimensions.
  */
 
 import {
@@ -21,6 +20,7 @@ import {
 } from '../../../../core/models/device_config_models';
 import {
   DIMENSION_SECTIONS,
+  DimensionFormLabels,
   DimensionFormRow,
   hasSameDimensions,
   toDimensionKeyOptions,
@@ -43,6 +43,8 @@ import {DimensionSectionHeadComponent} from './dimension_section_head';
 export class DimensionFormComponent {
   /** Dimensions that are already saved. */
   readonly dimensions = input<readonly ConfiguredDimension[]>([]);
+  /** Wording that depends on what the dimensions belong to. */
+  readonly labels = input.required<DimensionFormLabels>();
   /** Recommended keys, which the key picker offers. */
   readonly curatedDimensions = input<readonly ConfigurableDimension[]>([]);
   /** Keys that devices of the controller use, which the key picker offers. */
@@ -53,6 +55,11 @@ export class DimensionFormComponent {
   );
   /** Keys that are detected automatically and cannot be configured. */
   readonly blockedDimensionNames = input<readonly string[]>([]);
+  /**
+   * The device that the dimensions belong to, if any. Suggested values then
+   * tell how many other devices use them.
+   */
+  readonly targetDeviceId = input<string>();
 
   /** The edited dimensions; they start as the saved dimensions. */
   private readonly rows = linkedSignal<readonly DimensionFormRow[]>(() =>
@@ -72,6 +79,7 @@ export class DimensionFormComponent {
    * the backend would accept it: a key is edited in one place.
    */
   readonly unavailableKeys = computed(() => {
+    const {keyInUse} = this.labels();
     const reasons = new Map<string, string>();
     for (const name of this.blockedDimensionNames()) {
       reasons.set(
@@ -85,7 +93,7 @@ export class DimensionFormComponent {
           name,
           isRemoved
             ? `${name} is marked for removal. Click Undo to restore it.`
-            : `${name} is already in the template.`,
+            : `${name} is already ${keyInUse}.`,
         );
       }
     }
@@ -95,8 +103,13 @@ export class DimensionFormComponent {
   /** The dimension sections with their dimensions. */
   readonly sections = computed(() => {
     const rows = this.rows();
+    const {emptySupported, emptyRequired} = this.labels();
     return DIMENSION_SECTIONS.map((section) => ({
       ...section,
+      emptyLabel:
+        section.dimensionList === DimensionList.DIMENSION_LIST_REQUIRED
+          ? emptyRequired
+          : emptySupported,
       rows: rows.filter((row) => row.dimensionList === section.dimensionList),
     }));
   });

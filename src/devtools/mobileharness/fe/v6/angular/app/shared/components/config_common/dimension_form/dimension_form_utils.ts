@@ -1,6 +1,5 @@
 /**
- * @fileoverview Models, section metadata and copy for the ATS dimension
- * editor.
+ * @fileoverview Models, section metadata and copy for the dimension editor.
  */
 
 import {
@@ -19,7 +18,6 @@ export const DIMENSION_SECTIONS = [
     dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
     title: 'Supported Dimensions',
     addLabel: 'Supported Dimension',
-    emptyLabel: 'No supported dimensions in template.',
     helpText:
       'Additional dimensions that describe the device, such as label:some_label. ' +
       'A test can request these, along with automatically detected dimensions like ' +
@@ -29,13 +27,28 @@ export const DIMENSION_SECTIONS = [
     dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
     title: 'Required Dimensions',
     addLabel: 'Required Dimension',
-    emptyLabel: 'No required dimensions in template.',
     helpText:
       'Dimensions a test must explicitly request with a matching value to use the ' +
       'device, such as pool:some_pool. This prevents general tests from using a ' +
       'specialized device.',
   },
 ] as const;
+
+/**
+ * Wording of the dimension editor that depends on what the dimensions belong
+ * to, e.g. a template or a device.
+ */
+export interface DimensionFormLabels {
+  /** Shown in the Supported section while it has no dimensions. */
+  readonly emptySupported: string;
+  /** Shown in the Required section while it has no dimensions. */
+  readonly emptyRequired: string;
+  /**
+   * Where a key that is in use already is; completes "<key> is already ..."
+   * (e.g. "in the template").
+   */
+  readonly keyInUse: string;
+}
 
 /** A dimension in the dimension editor. */
 export interface DimensionFormRow {

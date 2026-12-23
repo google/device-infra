@@ -395,6 +395,24 @@ describe('HttpConfigService', () => {
     req.flush(mockResponse);
   });
 
+  it('passes the target device of getDimensionValueSuggestions', () => {
+    service
+      .getDimensionValueSuggestions({
+        dimensionName: 'recovery',
+        dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+        targetDeviceId: 'dev-1',
+      })
+      .subscribe();
+
+    const req = httpMock.expectOne(
+      'http://testdomain.com/v6/configs/dimensions:valueSuggestions' +
+        '?dimension_name=recovery&dimension_list=DIMENSION_LIST_SUPPORTED' +
+        '&target_device_id=dev-1',
+    );
+    expect(req.request.method).toBe('GET');
+    req.flush({});
+  });
+
   it('should call batchGetDeviceDimensionConfigs via POST', () => {
     const mockResponse: BatchGetDeviceDimensionConfigsResponse = {
       entries: [
@@ -584,6 +602,80 @@ describe('HttpConfigService', () => {
     );
     expect(req.request.method).toBe('POST');
     expect(req.request.body).toEqual(mockRequest);
+    req.flush(mockResponse);
+  });
+
+  it('gets the dimensions of a device via GET', () => {
+    const mockResponse = {
+      deviceId: 'dev-1',
+      hostName: 'host-1',
+      dimensions: [
+        {
+          name: 'pool',
+          dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+          values: ['shared'],
+        },
+      ],
+    };
+
+    service
+      .getDeviceDimensionConfig({deviceId: 'dev-1', hostName: 'host-1'})
+      .subscribe((res) => {
+        expect(res).toEqual(mockResponse);
+      });
+
+    const req = httpMock.expectOne(
+      'http://testdomain.com/v6/devices/dev-1/config/dimensions?host_name=host-1',
+    );
+    expect(req.request.method).toBe('GET');
+    req.flush(mockResponse);
+  });
+
+  it('encodes the device ID in the URLs of the device dimensions', () => {
+    service.getDeviceDimensionConfig({deviceId: 'host/a:dev#1'}).subscribe();
+    service
+      .updateDeviceDimensionConfig({deviceId: 'host/a:dev#1', dimensions: []})
+      .subscribe();
+
+    httpMock
+      .expectOne(
+        'http://testdomain.com/v6/devices/host%2Fa%3Adev%231/config/dimensions',
+      )
+      .flush({});
+    httpMock
+      .expectOne(
+        'http://testdomain.com/v6/devices/host%2Fa%3Adev%231/config/dimensions:update',
+      )
+      .flush({});
+  });
+
+  it('updates the dimensions of a device via POST', () => {
+    const mockRequest = {
+      deviceId: 'dev-1',
+      hostName: 'host-1',
+      dimensions: [
+        {
+          name: 'pool',
+          dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+          values: ['shared'],
+        },
+      ],
+    };
+    const mockResponse = {dimensions: mockRequest.dimensions};
+
+    service.updateDeviceDimensionConfig(mockRequest).subscribe((res) => {
+      expect(res).toEqual(mockResponse);
+    });
+
+    const req = httpMock.expectOne(
+      'http://testdomain.com/v6/devices/dev-1/config/dimensions:update',
+    );
+    expect(req.request.method).toBe('POST');
+    // The device ID is in the URL only.
+    expect(req.request.body).toEqual({
+      hostName: 'host-1',
+      dimensions: mockRequest.dimensions,
+    });
     req.flush(mockResponse);
   });
 });

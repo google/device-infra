@@ -14,6 +14,7 @@ import {
   UpdateHostConfigRequest,
   UpdateHostConfigResult,
 } from '../../models/host_config_models';
+import {Environment} from '../environment';
 import {FAKE_FAILURE_RATE_STORAGE_KEY} from '../mock_data/fake_failure_rate';
 import {CONFIG_SERVICE} from './config_service';
 import {FakeConfigService} from './fake_config_service';
@@ -27,6 +28,9 @@ interface FakeUpdateHostConfigResult extends UpdateHostConfigResult {
   hostConfig?: HostConfig;
   uiStatus?: HostConfigUiStatus;
 }
+
+/** A mock device that has Supported dimensions in its configuration. */
+const DEVICE_WITH_DIMENSIONS = 'LNX-STABLE-A4B1C2';
 
 describe('FakeConfigService', () => {
   let service: FakeConfigService;
@@ -505,7 +509,10 @@ describe('FakeConfigService', () => {
   });
 
   it('should retrieve dimension value suggestions', (done) => {
-    service
+    // The fake of the Google-internal fleet; the ATS one is covered below.
+    spyOn(Environment.prototype, 'isGoogleInternal').and.returnValue(true);
+
+    new FakeConfigService()
       .getDimensionValueSuggestions({
         dimensionName: 'recovery',
         dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
@@ -719,6 +726,124 @@ describe('FakeConfigService', () => {
           done();
         },
       });
+    });
+  });
+
+  it('returns the configured dimensions of a device grouped by key', (done) => {
+    service
+      .getDeviceDimensionConfig({deviceId: DEVICE_WITH_DIMENSIONS})
+      .subscribe((res) => {
+        expect(res.deviceId).toBe(DEVICE_WITH_DIMENSIONS);
+        expect(res.dimensions).toEqual([
+          {
+            name: 'cpu-arch',
+            dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+            values: ['x86_64'],
+          },
+          {
+            name: 'container-support',
+            dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+            values: ['docker'],
+          },
+        ]);
+        expect(res.curatedDimensions?.length).toBeGreaterThan(0);
+        expect(res.blockedDimensionNames).toContain('model');
+        done();
+      });
+  });
+
+  it('replaces the configured dimensions of a device', (done) => {
+    const dimensions = [
+      {
+        name: 'pool',
+        dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+        values: ['shared', 'lab-a'],
+      },
+    ];
+    const deviceId = DEVICE_WITH_DIMENSIONS;
+    service.getDeviceDimensionConfig({deviceId}).subscribe((before) => {
+      service
+        .updateDeviceDimensionConfig({deviceId, dimensions})
+        .subscribe((updateRes) => {
+          expect(updateRes.dimensions).toEqual(dimensions);
+          service.getDeviceDimensionConfig({deviceId}).subscribe((after) => {
+            expect(after.dimensions).toEqual(dimensions);
+            // The mock devices are shared by all tests.
+            service
+              .updateDeviceDimensionConfig({
+                deviceId,
+                dimensions: before.dimensions ?? [],
+              })
+              .subscribe(() => {
+                done();
+              });
+          });
+        });
+    });
+  });
+
+  it('fails to update a device whose updates fail', (done) => {
+    service
+      .updateDeviceDimensionConfig({deviceId: 'CFG-LAB-11', dimensions: []})
+      .subscribe({
+        error: (err: Error) => {
+          expect(err.message).toBe(
+            'Failed to write the device config (simulated).',
+          );
+          done();
+        },
+      });
+  });
+
+  it('suggests the value sets that other devices of the config lab use', (done) => {
+    service
+      .getDimensionValueSuggestions({
+        dimensionName: 'recovery',
+        dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+        targetDeviceId: 'CFG-LAB-06',
+      })
+      .subscribe((res) => {
+        // CFG-LAB-06 alone has [none, wipe], which is not suggested.
+        expect(res.candidateValues).toEqual([
+          {
+            values: ['wipe', 'test_harness'],
+            deviceCount: 4,
+            usedOnOtherDevicesCount: 4,
+          },
+          {values: ['wipe'], deviceCount: 4, usedOnOtherDevicesCount: 4},
+          {values: ['none'], deviceCount: 1, usedOnOtherDevicesCount: 1},
+        ]);
+        done();
+      });
+  });
+
+  it('suggests the value sets that the devices of the config lab use on ATS', (done) => {
+    spyOn(Environment.prototype, 'isGoogleInternal').and.returnValue(false);
+
+    new FakeConfigService()
+      .getDimensionValueSuggestions({
+        dimensionName: 'recovery',
+        dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+      })
+      .subscribe((res) => {
+        expect(
+          res.candidateValues?.map((candidate) => candidate.values),
+        ).toContain(['wipe', 'test_harness']);
+        expect(
+          res.candidateValues?.some((candidate) =>
+            candidate.values.includes('rpc-error'),
+          ),
+        ).toBeFalse();
+        done();
+      });
+  });
+
+  it('fails to load the dimensions of an unknown device', (done) => {
+    service.getDeviceDimensionConfig({deviceId: 'no-such-device'}).subscribe({
+      error: (err: Error) => {
+        expect(err.message).toContain('no-such-device');
+        done();
+      },
     });
   });
 });

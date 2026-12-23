@@ -21,6 +21,8 @@ import {
   GetDeviceConfigTemplateDriftRequest,
   GetDeviceConfigTemplateDriftResponse,
   GetDeviceConfigTemplateResponse,
+  GetDeviceDimensionConfigRequest,
+  GetDeviceDimensionConfigResponse,
   GetDimensionValueSuggestionsRequest,
   GetDimensionValueSuggestionsResponse,
   GetWifiSuggestionsRequest,
@@ -30,6 +32,8 @@ import {
   UpdateDeviceConfigResult,
   UpdateDeviceConfigTemplateRequest,
   UpdateDeviceConfigTemplateResponse,
+  UpdateDeviceDimensionConfigRequest,
+  UpdateDeviceDimensionConfigResponse,
 } from '../../models/device_config_models';
 import {
   CheckHostConfigPermissionResult,
@@ -198,6 +202,23 @@ export abstract class ConfigService {
   abstract applyDeviceConfigTemplate(
     request: ApplyDeviceConfigTemplateRequest,
   ): Observable<ApplyDeviceConfigTemplateResponse>;
+
+  // ===== Single Device Dimensions Methods (ATS only) =====
+
+  /**
+   * Retrieves the configured dimensions of a device along with curated keys,
+   * existing controller candidate keys, and blocked dimension names.
+   */
+  abstract getDeviceDimensionConfig(
+    request: GetDeviceDimensionConfigRequest,
+  ): Observable<GetDeviceDimensionConfigResponse>;
+
+  /**
+   * Replaces the configured supported and required dimensions of a device.
+   */
+  abstract updateDeviceDimensionConfig(
+    request: UpdateDeviceDimensionConfigRequest,
+  ): Observable<UpdateDeviceDimensionConfigResponse>;
 
   // ===== Host Config Methods =====
 
