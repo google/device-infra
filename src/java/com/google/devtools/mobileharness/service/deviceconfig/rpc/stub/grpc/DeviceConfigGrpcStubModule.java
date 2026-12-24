@@ -18,7 +18,6 @@ package com.google.devtools.mobileharness.service.deviceconfig.rpc.stub.grpc;
 
 import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 
-import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceGrpc;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceGrpc.DeviceConfigServiceBlockingStub;
@@ -29,14 +28,20 @@ import com.google.devtools.mobileharness.shared.util.comm.stub.ChannelFactory;
 import com.google.devtools.mobileharness.shared.util.comm.stub.GrpcAddressUtil;
 import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.inject.AbstractModule;
-import com.google.inject.Singleton;
+import com.google.inject.BindingAnnotation;
+import com.google.inject.Provides;
 import io.grpc.Channel;
-import io.grpc.ClientInterceptor;
-import io.grpc.ClientInterceptors;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import javax.inject.Singleton;
 
-/** The Guice module to provide the GRPC stubs used for calling device config service APIs. */
+/** The Guice module to provide the gRPC stubs used for calling device config service APIs. */
 public final class DeviceConfigGrpcStubModule extends AbstractModule {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
+
+  @BindingAnnotation
+  @Retention(RetentionPolicy.RUNTIME)
+  private @interface DeviceConfigChannel {}
 
   private final String configDnsName;
 
@@ -48,30 +53,29 @@ public final class DeviceConfigGrpcStubModule extends AbstractModule {
 
   @Override
   protected void configure() {
-    bind(DeviceConfigServiceBlockingStub.class)
-        .toInstance(
-            DeviceConfigServiceGrpc.newBlockingStub(
-                ClientInterceptors.intercept(getChannel(), getInterceptors())));
-
-    bind(DeviceConfigServiceFutureStub.class)
-        .toInstance(
-            DeviceConfigServiceGrpc.newFutureStub(
-                ClientInterceptors.intercept(getChannel(), getInterceptors())));
-
     bind(DeviceConfigStub.class)
         .annotatedWith(Annotation.DeviceConfigGrpcStub.class)
         .to(DeviceConfigGrpcStub.class)
         .in(Singleton.class);
   }
 
-  /** Gets the {@link Channel} of GRPC by the DNS name of the flag. */
-  private Channel getChannel() {
-    return ChannelFactory.createChannel(
-        GrpcAddressUtil.getGrpcTarget(configDnsName), directExecutor());
+  @Provides
+  @Singleton
+  DeviceConfigServiceBlockingStub provideBlockingStub(@DeviceConfigChannel Channel channel) {
+    return DeviceConfigServiceGrpc.newBlockingStub(channel);
   }
 
-  /** Gets a list of {@link ClientInterceptor}s used before requests are dispatched to channels. */
-  private ImmutableList<ClientInterceptor> getInterceptors() {
-    return ImmutableList.of();
+  @Provides
+  @Singleton
+  DeviceConfigServiceFutureStub provideFutureStub(@DeviceConfigChannel Channel channel) {
+    return DeviceConfigServiceGrpc.newFutureStub(channel);
+  }
+
+  @Provides
+  @Singleton
+  @DeviceConfigChannel
+  Channel provideChannel() {
+    return ChannelFactory.createChannel(
+        GrpcAddressUtil.getGrpcTarget(configDnsName), directExecutor());
   }
 }
