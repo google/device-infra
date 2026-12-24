@@ -994,7 +994,9 @@ public final class AtsConsoleSessionPluginTest {
 
     MobileHarnessException expectedException =
         new MobileHarnessException(BasicErrorId.USER_PLUGIN_ERROR, "Result processing failed");
-    doThrow(expectedException).when(runCommandHandler).handleResultProcessing(any(), any());
+    doThrow(expectedException)
+        .when(runCommandHandler)
+        .handleResultProcessing(any(), any(), anyBoolean());
 
     assertThrows(
         MobileHarnessException.class,
@@ -1040,5 +1042,36 @@ public final class AtsConsoleSessionPluginTest {
     verify(deviceReserver)
         .addTempAllocationKeyToDevice(
             deviceLocator, "session_id", SessionRequestHandlerUtil.DEFAULT_TRADEFED_JOB_TIMEOUT);
+  }
+
+  @Test
+  public void onSessionEnded_passesSessionCancelledStateToRunCommandHandler() throws Exception {
+    RunCommand runCommand = RunCommand.getDefaultInstance();
+    when(sessionInfo.getSessionPluginExecutionConfig())
+        .thenReturn(
+            SessionPluginExecutionConfig.newBuilder()
+                .setConfig(
+                    Any.pack(AtsSessionPluginConfig.newBuilder().setRunCommand(runCommand).build()))
+                .build());
+    atsConsoleSessionPlugin.onSessionStarting(new SessionStartingEvent(sessionInfo));
+
+    atsConsoleSessionPlugin.onSessionEnded(new SessionEndedEvent(sessionInfo, null));
+    verify(runCommandHandler)
+        .handleResultProcessing(eq(runCommand), any(), /* sessionCancelled= */ eq(false));
+
+    AtsSessionPluginNotification cancellation =
+        AtsSessionPluginNotification.newBuilder()
+            .setSessionCancellation(
+                AtsSessionCancellation.newBuilder().setReason("Cancelled.").build())
+            .build();
+    atsConsoleSessionPlugin.onSessionNotification(
+        new SessionNotificationEvent(
+            sessionInfo,
+            SessionNotification.newBuilder().setNotification(Any.pack(cancellation)).build(),
+            TextFormat.printer()));
+
+    atsConsoleSessionPlugin.onSessionEnded(new SessionEndedEvent(sessionInfo, null));
+    verify(runCommandHandler)
+        .handleResultProcessing(eq(runCommand), any(), /* sessionCancelled= */ eq(true));
   }
 }

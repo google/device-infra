@@ -36,6 +36,10 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.job.out.Result.ResultTypeWithCause;
 import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata.PlannedModule;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Attribute;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
@@ -72,12 +76,16 @@ import com.google.protobuf.TextFormat;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.TestInfo;
 import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
@@ -133,7 +141,7 @@ public class SessionResultHandlerUtil {
   private static final ImmutableSet<String> EXCLUDED_TF_GEN_RESULT_DIRS =
       ImmutableSet.of("module_reports");
 
-  private static final ImmutableSet<TestResult> COMPLETED_RESULTS =
+  public static final ImmutableSet<TestResult> COMPLETED_RESULTS =
       ImmutableSet.of(TestResult.PASS, TestResult.FAIL, TestResult.SKIP);
 
   // Ensure only one thread is processing the results at a time.
@@ -148,6 +156,7 @@ public class SessionResultHandlerUtil {
   private final SessionInfo sessionInfo;
   private final ScreenshotsMetadataUtil screenshotsMetadataUtil;
   private final SuiteResultReporter suiteResultReporter;
+  private final IncrementalResultConverter incrementalResultConverter;
 
   @Inject
   SessionResultHandlerUtil(
@@ -159,7 +168,8 @@ public class SessionResultHandlerUtil {
       PreviousResultLoader previousResultLoader,
       SessionInfo sessionInfo,
       ScreenshotsMetadataUtil screenshotsMetadataUtil,
-      SuiteResultReporter suiteResultReporter) {
+      SuiteResultReporter suiteResultReporter,
+      IncrementalResultConverter incrementalResultConverter) {
     this.localFileUtil = localFileUtil;
     this.compatibilityReportMerger = compatibilityReportMerger;
     this.reportCreator = reportCreator;
@@ -169,6 +179,7 @@ public class SessionResultHandlerUtil {
     this.sessionInfo = sessionInfo;
     this.screenshotsMetadataUtil = screenshotsMetadataUtil;
     this.suiteResultReporter = suiteResultReporter;
+    this.incrementalResultConverter = incrementalResultConverter;
   }
 
   /**
@@ -222,6 +233,7 @@ public class SessionResultHandlerUtil {
       Path nonTradefedTestLogsDir = logDir.resolve("non-tradefed_logs");
       Path serverSessionLogsDir = logDir.resolve("olc_server_session_logs");
       Path tmpTradefedTestResultsDir = null;
+      Optional<Result> finalResult = Optional.empty();
       try {
         // Prepares the log directory. To avoid creating empty result directory, the result
         // directory will be prepared when needed.
@@ -231,16 +243,18 @@ public class SessionResultHandlerUtil {
         if (sessionRequestInfo == null) {
           return Optional.empty();
         }
-        return processResultHelper(
-            sessionRequestInfo,
-            jobs,
-            tradefedTests,
-            nonTradefedTests,
-            resultDir,
-            logDir,
-            nonTradefedTestLogsDir,
-            tmpTradefedTestResultsDir,
-            nonTradefedTestResultsDir);
+        finalResult =
+            processResultHelper(
+                sessionRequestInfo,
+                jobs,
+                tradefedTests,
+                nonTradefedTests,
+                resultDir,
+                logDir,
+                nonTradefedTestLogsDir,
+                tmpTradefedTestResultsDir,
+                nonTradefedTestResultsDir);
+        return finalResult;
       } finally {
         // Copies OLC server session logs.
         MobileHarnessCallable<Void> prepareOlcServerSessionLogsDir =
@@ -261,10 +275,18 @@ public class SessionResultHandlerUtil {
               }
               return null;
             };
+        boolean skipLatestLinkUpdate =
+            sessionRequestInfo != null
+                && sessionRequestInfo.hasIncrementalResultStoreDir()
+                && finalResult.isEmpty()
+                && !localFileUtil.isFileExist(
+                    resultDir.resolve(SessionHandlerHelper.TEST_RESULT_XML_FILE_NAME));
         // Create the latest result link and the latest log link.
         MobileHarnessCallable<Void> createLatestResultLink =
             () -> {
-              if (latestResultLink != null && localFileUtil.isDirExist(resultDir)) {
+              if (latestResultLink != null
+                  && localFileUtil.isDirExist(resultDir)
+                  && !skipLatestLinkUpdate) {
                 localFileUtil.removeFileOrDir(latestResultLink);
                 localFileUtil.linkFileOrDir(resultDir.toString(), latestResultLink.toString());
               }
@@ -314,6 +336,14 @@ public class SessionResultHandlerUtil {
     List<Path> extraFilesOrDirsToZip = new ArrayList<>();
     addExtraFilesToResultDir(extraFilesOrDirsToZip, sessionAllJobs);
 
+    boolean hasIncrementalStore = sessionRequestInfo.hasIncrementalResultStoreDir();
+    Path incrementalStoreDir =
+        hasIncrementalStore ? Path.of(sessionRequestInfo.getIncrementalResultStoreDir()) : null;
+    Optional<IncrementalSessionMetadata> sessionMetadata =
+        hasIncrementalStore
+            ? IncrementalSessionMetadataUtil.readFromStoreDirIfPresent(incrementalStoreDir)
+            : Optional.empty();
+
     // Copies tradefed test relevant log and result files to dedicated locations
     for (Entry<JobInfo, Optional<TestInfo>> testEntry : tradefedTests.entrySet()) {
       if (testEntry.getValue().isEmpty()) {
@@ -351,7 +381,9 @@ public class SessionResultHandlerUtil {
       if (bundle.isPresent()) {
         tradefedResultBundlesBuilder.add(bundle.get());
       } else if (!isRunRetry
-          && !SessionHandlerHelper.isNoopTestPlan(sessionRequestInfo.getTestPlan())) {
+          && !SessionHandlerHelper.isNoopTestPlan(sessionRequestInfo.getTestPlan())
+          && (!hasIncrementalStore
+              || shouldIncludeUnexecutedModulesForIncrementalJob(incrementalStoreDir, test))) {
         // If Tradefed finished without creating result files, insert assigned modules as unexecuted
         // (done=false) so that subsequent retries can include them. Skip on retries (unretried
         // modules are already inherited from the baseline report) and on NOOP plans (which do not
@@ -447,15 +479,21 @@ public class SessionResultHandlerUtil {
     }
     ImmutableList<Module> skippedNonTradefedModules = skippedNonTradefedModulesBuilder.build();
 
+    boolean skipDeviceInfo = sessionRequestInfo.getSkipDeviceInfo();
     Optional<Result> mergedTradefedReport = Optional.empty();
-    if (!tradefedResultBundles.isEmpty()) {
+    if (hasIncrementalStore) {
+      // Tradefed runs with --skip-device-info true on retry, so invocation.pb has no build
+      // fingerprint; allow conversion on retry and let RetryReportMerger retain baseline build
+      // info.
+      mergedTradefedReport =
+          incrementalResultConverter.convert(incrementalStoreDir, skipDeviceInfo || isRunRetry);
+    }
+    if (mergedTradefedReport.isEmpty() && !tradefedResultBundles.isEmpty()) {
       ParseResult parseResult =
-          compatibilityReportMerger.mergeResultBundles(
-              tradefedResultBundles, sessionRequestInfo.getSkipDeviceInfo());
+          compatibilityReportMerger.mergeResultBundles(tradefedResultBundles, skipDeviceInfo);
       mergedTradefedReport = parseResult.report();
     }
 
-    boolean skipDeviceInfo = sessionRequestInfo.getSkipDeviceInfo();
     Optional<Result> mergedNonTradefedReport = Optional.empty();
     if (!moblyReportInfos.isEmpty()) {
       mergedNonTradefedReport =
@@ -482,13 +520,22 @@ public class SessionResultHandlerUtil {
             unexecutedTradefedModules.size());
       }
     }
+    if (!isRunRetry && sessionMetadata.isPresent()) {
+      maybeAddUnexecutedNonTfModules(reportList, sessionMetadata.get(), skipDeviceInfo);
+    }
 
     Optional<Result> mergedReport =
         compatibilityReportMerger.mergeReports(
             reportList, /* validateReports= */ true, skipDeviceInfo);
 
-    boolean testReportHasNonTfModule = curSessionHasNonTfJob || previousSessionHasNonTfModule;
-    boolean testReportHasTfModule = curSessionHasTfJob || previousSessionHasTfModule;
+    boolean testReportHasNonTfModule =
+        curSessionHasNonTfJob
+            || previousSessionHasNonTfModule
+            || sessionMetadata.map(IncrementalSessionMetadata::getHasNonTfModule).orElse(false);
+    boolean testReportHasTfModule =
+        curSessionHasTfJob
+            || previousSessionHasTfModule
+            || sessionMetadata.map(IncrementalSessionMetadata::getHasTfModule).orElse(false);
     testReportProperties
         .put(
             SuiteCommon.TEST_REPORT_PROPERTY_HAS_NON_TF_MODULE,
@@ -637,6 +684,9 @@ public class SessionResultHandlerUtil {
         finalReport = mergedReport.orElse(null);
       }
       if (finalReport != null) {
+        if (sessionMetadata.isPresent()) {
+          finalReport = applySessionMetadataCommandLineArgs(finalReport, sessionMetadata.get());
+        }
         // For console, before creating the report and zipping result folder, copy previous session
         // result files into final result folder.
         if (isConsoleRetry(sessionRequestInfo)) {
@@ -1368,6 +1418,83 @@ public class SessionResultHandlerUtil {
         || Objects.equals(xtsJobName, XtsConstants.TEARDOWN_JOB_NAME);
   }
 
+  private static boolean shouldIncludeUnexecutedModulesForIncrementalJob(
+      Path storeDir, TestInfo test) {
+    if (test.resultWithCause().get().type() == TestResult.PASS) {
+      return false;
+    }
+    String tfJobName = IncrementalSessionMetadataUtil.tfJobStoreName(test.jobInfo());
+    return !Files.isRegularFile(
+        storeDir.resolve(tfJobName).resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME),
+        LinkOption.NOFOLLOW_LINKS);
+  }
+
+  private static void maybeAddUnexecutedNonTfModules(
+      List<Result> reportList, IncrementalSessionMetadata metadata, boolean skipDeviceInfo) {
+    if (metadata.getExpectedNonTfModulesList().isEmpty()) {
+      return;
+    }
+    if (!skipDeviceInfo
+        && reportList.stream().noneMatch(SessionResultHandlerUtil::reportHasBuildInfo)) {
+      return;
+    }
+    Set<ModuleKey> existingModules = new HashSet<>();
+    for (Result report : reportList) {
+      for (Module module : report.getModuleInfoList()) {
+        existingModules.add(new ModuleKey(module.getAbi(), module.getName()));
+      }
+    }
+    ImmutableList.Builder<Module> unexecutedModulesBuilder = ImmutableList.builder();
+    for (PlannedModule plannedModule : metadata.getExpectedNonTfModulesList()) {
+      ModuleKey key = new ModuleKey(plannedModule.getAbi(), plannedModule.getName());
+      if (!existingModules.add(key)) {
+        continue;
+      }
+      Module.Builder moduleBuilder =
+          Module.newBuilder()
+              .setName(plannedModule.getName())
+              .setDone(false)
+              .setIsNonTfModule(true)
+              .setPassed(0)
+              .setTotalTests(0);
+      if (!plannedModule.getAbi().isEmpty()) {
+        moduleBuilder.setAbi(plannedModule.getAbi());
+      }
+      unexecutedModulesBuilder.add(moduleBuilder.build());
+    }
+    ImmutableList<Module> unexecutedModules = unexecutedModulesBuilder.build();
+    if (!unexecutedModules.isEmpty()) {
+      reportList.add(
+          Result.newBuilder()
+              .setSummary(CompatibilityReportUtil.buildSummaryFromModules(unexecutedModules))
+              .addAllModuleInfo(unexecutedModules)
+              .build());
+    }
+  }
+
+  private static boolean reportHasBuildInfo(Result report) {
+    return report.hasBuild()
+        && (!report.getBuild().getBuildFingerprint().isEmpty()
+            || !report.getBuild().getBuildFingerprintUnaltered().isEmpty());
+  }
+
+  private static Result applySessionMetadataCommandLineArgs(
+      Result report, IncrementalSessionMetadata metadata) {
+    Result.Builder builder = report.toBuilder();
+    List<Attribute> attributes =
+        builder.getAttributeList().stream()
+            .filter(attribute -> !attribute.getKey().equals(XmlConstants.COMMAND_LINE_ARGS))
+            .collect(toCollection(ArrayList::new));
+    if (!metadata.getCommandLineArgs().isEmpty()) {
+      attributes.add(
+          Attribute.newBuilder()
+              .setKey(XmlConstants.COMMAND_LINE_ARGS)
+              .setValue(metadata.getCommandLineArgs())
+              .build());
+    }
+    return builder.clearAttribute().addAllAttribute(attributes).build();
+  }
+
   /** Copy the previous attempts' result files to current session's result directory */
   public void copyRetryFiles(String oldDir, String newDir)
       throws MobileHarnessException, InterruptedException {
@@ -1628,4 +1755,7 @@ public class SessionResultHandlerUtil {
 
     return resultBuilder.build();
   }
+
+  /** Key identifying a module by ABI and name for deduplication. */
+  private record ModuleKey(String abi, String name) {}
 }

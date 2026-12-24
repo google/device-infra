@@ -1180,4 +1180,35 @@ public final class CompatibilityReportMergerTest {
                         .build())
                 .build());
   }
+
+  @Test
+  public void mergeReports_preservesIsNonTfModule() throws Exception {
+    Result report1 =
+        Result.newBuilder()
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName("MoblyWithAbi")
+                    .setAbi("arm64-v8a")
+                    .setIsNonTfModule(true)
+                    .setDone(false))
+            .build();
+    Result report2 =
+        Result.newBuilder()
+            .addModuleInfo(
+                Module.newBuilder().setName("MoblyWithAbi").setAbi("arm64-v8a").setDone(true))
+            .build();
+
+    Optional<Result> merged =
+        reportMerger.mergeReports(
+            ImmutableList.of(report1, report2),
+            /* validateReports= */ false,
+            /* skipDeviceInfo= */ true);
+
+    assertThat(merged).isPresent();
+    assertThat(merged.get().getModuleInfoList()).hasSize(1);
+    Module mergedWithAbi = merged.get().getModuleInfo(0);
+    assertThat(mergedWithAbi.getName()).isEqualTo("MoblyWithAbi");
+    assertThat(mergedWithAbi.getAbi()).isEqualTo("arm64-v8a");
+    assertThat(mergedWithAbi.getIsNonTfModule()).isTrue();
+  }
 }
