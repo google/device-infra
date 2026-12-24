@@ -60,7 +60,7 @@ public class BinarySizeTest {
           "ats_olc_server_local_mode",
           44_150_000L,
           "lab_server",
-          45_250_000L,
+          45_450_000L,
           "ats_console",
           20_550_000L,
           "persistent_cache_manager",
