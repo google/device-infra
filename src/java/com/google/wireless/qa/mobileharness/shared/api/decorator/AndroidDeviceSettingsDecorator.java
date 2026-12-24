@@ -182,6 +182,9 @@ public class AndroidDeviceSettingsDecorator extends LifecycleDecorator
   /** ADB shell command output when package doesn't exist. */
   private static final String UNKNOWN_PACKAGE_ERR_MSG = "Unknown package";
 
+  /** ADB shell command output when the NFC service is unavailable (e.g., non-NFC devices). */
+  private static final String NFC_SERVICE_NOT_FOUND_ERR_MSG = "Can't find service: nfc";
+
   /** ADB shell command output when stop service failed. */
   private static final Pattern UNABLE_TO_STOP_SERVICE_MSG_PATTERN =
       Pattern.compile("Unable to stop service (?<service>\\S+)\\s+See dmesg for error reason");
@@ -444,7 +447,7 @@ public class AndroidDeviceSettingsDecorator extends LifecycleDecorator
    *   settings put system screen_brightness_mode 0
    *   settings put system screen_off_timeout 30000
    *   // commands afters settings.
-   *   svc nfc disable
+   *   svc nfc disable (or cmd nfc disable-nfc '[persist]' on API 35+)
    *   am start -a
    *   com.google.android.gsf.action.SET_USE_LOCATION_FOR_SERVICES --ez disable true
    * </code>
@@ -498,7 +501,15 @@ public class AndroidDeviceSettingsDecorator extends LifecycleDecorator
 
     // enable_nfc
     if (spec.hasEnableNfc()) {
-      commandsAfterSettings.svc.add("nfc", spec.getEnableNfc() ? "enable" : "disable");
+      if (getDeviceSdkVersion() >= AndroidVersion.ANDROID_15.getStartSdkVersion()) {
+        if (spec.getEnableNfc()) {
+          commandsAfterSettings.add("cmd", "nfc", "enable-nfc");
+        } else {
+          commandsAfterSettings.add("cmd", "nfc", "disable-nfc", "'[persist]'");
+        }
+      } else {
+        commandsAfterSettings.svc.add("nfc", spec.getEnableNfc() ? "enable" : "disable");
+      }
     }
 
     // enable_screen_ambient_mode
@@ -1303,7 +1314,8 @@ public class AndroidDeviceSettingsDecorator extends LifecycleDecorator
         String exceptionMessage = e.getMessage();
         Matcher matcher = UNABLE_TO_STOP_SERVICE_MSG_PATTERN.matcher(exceptionMessage);
         if (exceptionMessage.contains(UNKNOWN_PACKAGE_ERR_MSG)
-            || exceptionMessage.contains(NO_FILE_ERR_MSG)) {
+            || exceptionMessage.contains(NO_FILE_ERR_MSG)
+            || exceptionMessage.contains(NFC_SERVICE_NOT_FOUND_ERR_MSG)) {
           testInfo
               .log()
               .atInfo()
