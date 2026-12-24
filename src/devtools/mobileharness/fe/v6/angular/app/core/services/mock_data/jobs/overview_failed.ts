@@ -59,6 +59,8 @@ export const SCENARIO_JOB_FAILED: MockJobScenario = {
           devices: {
             device: [{id: '43021FDAQ000UM'}],
           },
+          rootCause:
+            'ANDROID_INSTRUMENTATION_INSTALL_APK_ERROR: Failed to install on internal storage',
         },
       ],
     },

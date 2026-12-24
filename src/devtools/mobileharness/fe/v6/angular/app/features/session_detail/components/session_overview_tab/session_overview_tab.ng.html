@@ -63,6 +63,7 @@
       @if (childJobsFilter.showingLabel(); as showingLabel) {
         <span operations class="overview-table-showing-count">{{ showingLabel }}</span>
       }
+      <app-overview-table-columns-menu operations [columns]="childJobsColumns" />
       <div class="info-card-content zero-padding">
         <app-overview-table-filter-bar
           #childJobsFilterBar
@@ -143,8 +144,8 @@
               </td>
             </ng-container>
 
-            <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></tr>
-            <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
+            <tr mat-header-row *matHeaderRowDef="childJobsColumns.displayedColumns(); sticky: true"></tr>
+            <tr mat-row *matRowDef="let row; columns: childJobsColumns.displayedColumns()"></tr>
           </table>
           @if (childJobsFilter.isActive() && childJobsFilter.filteredItems().length === 0) {
             <app-overview-table-empty-state

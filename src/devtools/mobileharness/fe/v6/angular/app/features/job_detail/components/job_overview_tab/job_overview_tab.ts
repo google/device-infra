@@ -36,6 +36,11 @@ import {
   NavItem,
 } from '../../../../shared/components/master_detail_layout/master_detail_layout';
 import {NavLink} from '../../../../shared/components/nav_link/nav_link';
+import {
+  createOverviewTableColumns,
+  OverviewTableColumn,
+} from '../../../../shared/components/overview_table_filter/overview_table_columns';
+import {OverviewTableColumnsMenu} from '../../../../shared/components/overview_table_filter/overview_table_columns_menu';
 import {OverviewTableEmptyState} from '../../../../shared/components/overview_table_filter/overview_table_empty_state';
 import {createOverviewTableFilter} from '../../../../shared/components/overview_table_filter/overview_table_filter';
 import {OverviewTableFilterBar} from '../../../../shared/components/overview_table_filter/overview_table_filter_bar';
@@ -52,7 +57,25 @@ import {
   formatExecutionStartTime,
   STANDARD_TIMESTAMP_KEYS,
 } from '../../../../shared/composables/timestamp_info';
+import {TooltipIfTruncatedDirective} from '../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
 import {dateUtils} from '../../../../shared/utils/date_utils';
+
+/** localStorage key of the Child Tests columns that the user picked. */
+const CHILD_TESTS_COLUMNS_STORAGE_KEY =
+  'mh_fe_v6_detail_columns_job_child_tests';
+
+/** Columns of the Child Tests table, in table order. */
+const CHILD_TEST_COLUMNS: readonly OverviewTableColumn[] = [
+  {id: 'id', label: 'Test ID', locked: true},
+  {id: 'name', label: 'Test Name'},
+  {id: 'status', label: 'Status'},
+  {id: 'result', label: 'Result'},
+  {id: 'rootCause', label: 'Root Cause', hiddenByDefault: true},
+  {id: 'startTime', label: 'Start Time'},
+  {id: 'duration', label: 'Duration'},
+  {id: 'host', label: 'Host'},
+  {id: 'device', label: 'Device(s)'},
+];
 
 /** Component for rendering the job overview tab content. */
 @Component({
@@ -73,9 +96,11 @@ import {dateUtils} from '../../../../shared/utils/date_utils';
     MasterDetailLayout,
     AccordionItem,
     NavLink,
+    OverviewTableColumnsMenu,
     OverviewTableEmptyState,
     OverviewTableFilterBar,
     TimestampDisplay,
+    TooltipIfTruncatedDirective,
   ],
   templateUrl: './job_overview_tab.ng.html',
   styleUrl: './job_overview_tab.scss',
@@ -84,16 +109,15 @@ import {dateUtils} from '../../../../shared/utils/date_utils';
 export class JobOverviewTab {
   readonly job = input.required<JobOverviewData>();
 
-  readonly displayedColumns = [
-    'id',
-    'name',
-    'status',
-    'result',
-    'startTime',
-    'duration',
-    'host',
-    'device',
-  ];
+  /**
+   * The Child Tests columns that show, picked in the Columns menu. The choice
+   * is saved in localStorage while it differs from the default, which hides
+   * Root Cause.
+   */
+  readonly childTestsColumns = createOverviewTableColumns(
+    CHILD_TEST_COLUMNS,
+    CHILD_TESTS_COLUMNS_STORAGE_KEY,
+  );
 
   private readonly testIdCopy = useCopiedIds('Test ID copied to clipboard!');
   readonly copiedTestIds = this.testIdCopy.copiedIds;
@@ -127,20 +151,12 @@ export class JobOverviewTab {
   });
 
   /**
-   * Text quick filter (ID, name, status, result, host, devices) over the
-   * sorted Child Tests, so filtered rows keep the chosen sort order. Resets for
-   * each job.
+   * Text quick filter over the sorted Child Tests, so filtered rows keep the
+   * chosen sort order. It matches only the shown columns among ID, name,
+   * status, result, root cause, host, and devices, and resets for each job.
    */
   readonly childTestsFilter = createOverviewTableFilter(this.sortedTests, {
-    getSearchText: (test) =>
-      [
-        test.id,
-        test.name,
-        this.getTestStatusBadge(test).text,
-        this.getTestResultBadge(test)?.text ?? '',
-        test.host?.name ?? '',
-        ...this.getTestDevicesList(test),
-      ].join(' '),
+    getSearchText: (test) => this.getChildTestSearchText(test),
     itemNoun: 'tests',
     resetKey: this.jobId,
   });
@@ -261,6 +277,20 @@ export class JobOverviewTab {
         this.childTestsMaximized.set(false);
       }
     });
+
+    // Hiding the sorted column in the Columns menu puts the Child Tests back in
+    // the server's order and clears the header arrow; hiding any other column
+    // keeps the sort.
+    effect(() => {
+      const column = this.sortColumn();
+      if (
+        column &&
+        !this.childTestsColumns.displayedColumns().includes(column)
+      ) {
+        this.sortColumn.set('');
+        this.sortDirection.set('');
+      }
+    });
   }
 
   private getTestDurationSec(test: TestSummary): number | null {
@@ -342,6 +372,13 @@ export class JobOverviewTab {
           dir,
         );
         break;
+      case 'rootCause':
+        cmp = this.compareNullableStrings(
+          a.rootCause || null,
+          b.rootCause || null,
+          dir,
+        );
+        break;
       default:
         break;
     }
@@ -390,5 +427,36 @@ export class JobOverviewTab {
 
   getTestStartTime(test: TestSummary): string {
     return formatExecutionStartTime(test.startTime);
+  }
+
+  /**
+   * Returns the text that the quick filter matches for a child test: what its
+   * shown ID, name, status, result, root cause, host, and devices cells say.
+   * Times and durations are not matched.
+   */
+  private getChildTestSearchText(test: TestSummary): string {
+    return this.childTestsColumns
+      .displayedColumns()
+      .map((column) => {
+        switch (column) {
+          case 'id':
+            return test.id;
+          case 'name':
+            return test.name;
+          case 'status':
+            return this.getTestStatusBadge(test).text;
+          case 'result':
+            return this.getTestResultBadge(test)?.text ?? '';
+          case 'rootCause':
+            return test.rootCause ?? '';
+          case 'host':
+            return test.host?.name ?? '';
+          case 'device':
+            return this.getTestDevicesList(test).join(' ');
+          default:
+            return '';
+        }
+      })
+      .join(' ');
   }
 }

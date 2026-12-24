@@ -1,10 +1,13 @@
 import {OverlayContainer} from '@angular/cdk/overlay';
+import {HarnessLoader} from '@angular/cdk/testing';
+import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
 } from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {MatMenuHarness} from '@angular/material/menu/testing';
 import {By} from '@angular/platform-browser';
 import {provideNoopAnimations} from '@angular/platform-browser/animations';
 import {provideRouter} from '@angular/router';
@@ -21,6 +24,10 @@ import {ClipboardService} from '../../../../shared/services/clipboard_service';
 import {SnackBarService} from '../../../../shared/services/snackbar_service';
 import {dateUtils} from '../../../../shared/utils/date_utils';
 import {SessionOverviewTab} from './session_overview_tab';
+
+/** localStorage key of the Child Jobs columns that the user picked. */
+const CHILD_JOBS_COLUMNS_STORAGE_KEY =
+  'mh_fe_v6_detail_columns_session_child_jobs';
 
 @Component({
   imports: [SessionOverviewTab],
@@ -80,6 +87,7 @@ describe('SessionOverviewTab Component', () => {
   let mockSnackBar: jasmine.SpyObj<SnackBarService>;
 
   beforeEach(async () => {
+    window.localStorage.removeItem(CHILD_JOBS_COLUMNS_STORAGE_KEY);
     mockClipboard = jasmine.createSpyObj<ClipboardService>('ClipboardService', [
       'copyToClipboard',
     ]);
@@ -105,6 +113,10 @@ describe('SessionOverviewTab Component', () => {
     component = fixture.debugElement.query(
       By.directive(SessionOverviewTab),
     ).componentInstance;
+  });
+
+  afterEach(() => {
+    window.localStorage.removeItem(CHILD_JOBS_COLUMNS_STORAGE_KEY);
   });
 
   it('should be created and list overview nav items', () => {
@@ -223,7 +235,8 @@ describe('SessionOverviewTab Component', () => {
     function childJobRowIds(): string[] {
       return Array.from(
         childJobsCard().querySelectorAll('tbody .job-id-link'),
-      ).map((link) => link.textContent!.trim());
+        (link) => link.textContent!.trim(),
+      );
     }
 
     it('filters by text, including status and result, and shows the count in the card header', () => {
@@ -325,6 +338,144 @@ describe('SessionOverviewTab Component', () => {
 
       expect(component.childJobsMaximized()).toBeFalse();
       expect(childJobsCard().classList).not.toContain('is-maximized');
+    });
+  });
+
+  describe('Child Jobs columns', () => {
+    // Listed in the server's order.
+    const sessionWithJobs: SessionDetail = {
+      ...mockSession,
+      jobs: [
+        {
+          id: 'job_10',
+          name: 'Flash build',
+          status: JobStatus.JOB_STATUS_DONE,
+          result: JobResult.JOB_RESULT_PASS,
+          startTime: '2026-06-08T03:02:00Z',
+          endTime: '2026-06-08T03:10:00Z',
+        },
+        {
+          id: 'job_2',
+          name: 'Camera suite',
+          status: JobStatus.JOB_STATUS_RUNNING,
+          result: JobResult.JOB_RESULT_UNSPECIFIED,
+          startTime: '2026-06-08T03:00:00Z',
+        },
+        {
+          id: 'job_3',
+          name: 'Audio suite',
+          status: JobStatus.JOB_STATUS_DONE,
+          result: JobResult.JOB_RESULT_FAIL,
+          startTime: '2026-06-08T03:01:00Z',
+          endTime: '2026-06-08T03:05:00Z',
+        },
+      ],
+    };
+    let loader: HarnessLoader;
+
+    function childJobsCard(): HTMLElement {
+      return fixture.nativeElement.querySelector(
+        '#session-jobs',
+      ) as HTMLElement;
+    }
+
+    function headerLabels(): string[] {
+      return Array.from(childJobsCard().querySelectorAll('thead th'), (th) =>
+        th.textContent!.trim(),
+      );
+    }
+
+    function childJobRowIds(): string[] {
+      return Array.from(
+        childJobsCard().querySelectorAll('tbody .job-id-link'),
+        (link) => link.textContent!.trim(),
+      );
+    }
+
+    function columnRows(): Element[] {
+      return Array.from(
+        TestBed.inject(OverlayContainer)
+          .getContainerElement()
+          .querySelectorAll('[role="menuitemcheckbox"]'),
+      );
+    }
+
+    async function openColumnsMenu(): Promise<MatMenuHarness> {
+      const menu = await loader.getHarness(
+        MatMenuHarness.with({selector: '#session-jobs .columns-button'}),
+      );
+      await menu.open();
+      return menu;
+    }
+
+    beforeEach(() => {
+      loader = TestbedHarnessEnvironment.loader(fixture);
+      fixture.componentInstance.session = sessionWithJobs;
+      fixture.debugElement.injector.get(ChangeDetectorRef).markForCheck();
+      fixture.detectChanges();
+    });
+
+    it('lists the Child Jobs columns in the Columns menu, all shown, with Job ID locked and no Root Cause', async () => {
+      const menu = await openColumnsMenu();
+      const rows = columnRows();
+
+      expect(
+        rows.map((row) =>
+          row.querySelector('.column-option-label')!.textContent!.trim(),
+        ),
+      ).toEqual([
+        'Job ID',
+        'Job Name',
+        'Status',
+        'Result',
+        'Start Time',
+        'End Time',
+      ]);
+      expect(
+        rows.every((row) => row.getAttribute('aria-checked') === 'true'),
+      ).toBeTrue();
+      expect(await (await menu.getItems())[0].isDisabled()).toBeTrue();
+      expect(
+        await (await menu.getItems({text: /Reset to default/}))[0].isDisabled(),
+      ).toBeTrue();
+    });
+
+    it('hides a column from the menu, takes its text out of the quick filter, and saves the choice until Reset', async () => {
+      component.childJobsFilter.searchText.set('running');
+      fixture.detectChanges();
+
+      expect(childJobRowIds()).toEqual(['job_2']);
+
+      const menu = await openColumnsMenu();
+      await (await menu.getItems({text: /Status/}))[0].click();
+
+      expect(headerLabels()).toEqual([
+        'Job ID',
+        'Job Name',
+        'Result',
+        'Start Time',
+        'End Time',
+      ]);
+      expect(childJobsCard().querySelector('.mat-column-status')).toBeNull();
+      expect(childJobRowIds()).toEqual([]);
+      expect(
+        childJobsCard()
+          .querySelector('.overview-table-showing-count')
+          ?.textContent?.trim(),
+      ).toBe('Showing 0 of 3 jobs');
+      expect(
+        JSON.parse(
+          window.localStorage.getItem(CHILD_JOBS_COLUMNS_STORAGE_KEY)!,
+        ),
+      ).toEqual(['id', 'name', 'result', 'startTime', 'endTime']);
+
+      await (await menu.getItems({text: /Reset to default/}))[0].click();
+
+      expect(headerLabels()).toContain('Status');
+      expect(childJobRowIds()).toEqual(['job_2']);
+      expect(
+        window.localStorage.getItem(CHILD_JOBS_COLUMNS_STORAGE_KEY),
+      ).toBeNull();
     });
   });
 });

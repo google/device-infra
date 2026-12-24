@@ -1,0 +1,56 @@
+<!-- The card header collapses on click, so a click on Columns stops here. -->
+<button
+  type="button"
+  mat-icon-button
+  class="columns-button"
+  aria-label="Columns"
+  matTooltip="Columns"
+  [matMenuTriggerFor]="columnsMenu"
+  (click)="$event.stopPropagation()"
+>
+  <mat-icon class="material-symbols-outlined" aria-hidden="true">view_column</mat-icon>
+</button>
+
+<mat-menu
+  #columnsMenu="matMenu"
+  class="overview-table-columns-menu"
+  xPosition="before"
+  aria-label="Columns"
+>
+  @for (column of columns().columns; track column.id) {
+    @let shown = columns().isShown(column.id);
+    <button
+      type="button"
+      mat-menu-item
+      role="menuitemcheckbox"
+      class="column-option"
+      [class.is-locked]="column.locked"
+      [attr.aria-checked]="shown"
+      [disabled]="column.locked"
+      (click)="toggleColumn($event, column)"
+    >
+      <span class="column-option-content">
+        <mat-pseudo-checkbox
+          class="column-option-checkbox"
+          [state]="shown ? 'checked' : 'unchecked'"
+          [disabled]="!!column.locked"
+        />
+        <span class="column-option-label">{{ column.label }}</span>
+        @if (column.locked) {
+          <mat-icon class="column-option-lock material-symbols-outlined" aria-hidden="true">lock</mat-icon>
+        }
+      </span>
+    </button>
+  }
+  <mat-divider />
+  <button
+    type="button"
+    mat-menu-item
+    class="reset-option"
+    [disabled]="columns().isDefault()"
+    (click)="resetColumns($event)"
+  >
+    <mat-icon class="material-symbols-outlined" aria-hidden="true">restart_alt</mat-icon>
+    <span>Reset to default</span>
+  </button>
+</mat-menu>

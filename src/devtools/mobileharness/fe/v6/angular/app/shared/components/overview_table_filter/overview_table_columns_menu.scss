@@ -1,0 +1,149 @@
+@use '../../styles/gm3';
+@use '../../styles/typography';
+@use '@angular/material' as mat;
+
+:host {
+  display: inline-flex;
+}
+
+// GM3 40px icon button, styled like the card's Maximize button next to it.
+// Negative vertical margin keeps the card header at its resting height.
+.columns-button {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  margin: -8px 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  mat-icon {
+    font-size: 22px;
+    width: 22px;
+    height: 22px;
+    line-height: 22px;
+    opacity: 1;
+    color: gm3.$on-surface-variant;
+  }
+
+  &:hover mat-icon {
+    color: gm3.$on-surface;
+  }
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+    outline-offset: 2px;
+  }
+
+  @include mat.icon-button-overrides(
+    (
+      icon-color: gm3.$on-surface-variant,
+      state-layer-color: gm3.$on-surface-variant,
+      hover-state-layer-opacity: 0.08,
+      state-layer-size: 40px,
+    )
+  );
+}
+
+// The menu panel renders in the overlay container, outside this component.
+::ng-deep .mat-mdc-menu-panel.overview-table-columns-menu {
+  @include mat.menu-overrides(
+    (
+      container-shape: 8px,
+      container-color: gm3.$surface-container,
+      container-elevation-shadow: (
+        0 1px 2px rgba(0, 0, 0, 0.3),
+        0 2px 6px 2px rgba(0, 0, 0, 0.15),
+      ),
+      divider-color: gm3.$outline-variant,
+      divider-top-spacing: 8px,
+      divider-bottom-spacing: 8px,
+      item-icon-color: gm3.$on-surface-variant,
+      item-icon-size: 24px,
+      item-spacing: 12px,
+      item-leading-spacing: 12px,
+      item-trailing-spacing: 16px,
+      item-with-icon-leading-spacing: 12px,
+      item-with-icon-trailing-spacing: 16px,
+      item-label-text-color: gm3.$on-surface,
+      item-label-text-font: typography.$labconsole-font,
+      item-label-text-size: 0.875rem,
+      item-label-text-line-height: 1.25rem,
+      item-label-text-tracking: normal,
+      item-label-text-weight: 400,
+      item-hover-state-layer-color: rgba(gm3.$on-surface, 0.08),
+      item-focus-state-layer-color: rgba(gm3.$on-surface, 0.12),
+    )
+  );
+  @include mat.pseudo-checkbox-overrides(
+    (
+      full-selected-icon-color: gm3.$primary,
+      full-selected-checkmark-color: gm3.$on-primary,
+      full-unselected-icon-color: gm3.$on-surface-variant,
+      full-disabled-selected-icon-color: rgba(gm3.$on-surface, 0.38),
+      full-disabled-selected-checkmark-color: gm3.$surface,
+      full-disabled-unselected-icon-color: rgba(gm3.$on-surface, 0.38),
+    )
+  );
+
+  min-width: 220px;
+  max-width: min(280px, calc(100vw - 16px));
+}
+
+.column-option-content {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+// An 18px checkbox in a 24px slot, so labels line up with Reset to default.
+.column-option-checkbox {
+  margin: 0 3px;
+}
+
+.column-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.column-option .column-option-lock {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  font-size: 18px;
+  line-height: 18px;
+  color: gm3.$on-surface-variant;
+}
+
+// The locked ID column always shows: it reads as checked and fixed rather
+// than as a dimmed action, and has no hover highlight.
+.column-option.is-locked {
+  opacity: 1;
+  cursor: default;
+
+  &:hover:not(.cdk-keyboard-focused):not(.cdk-program-focused) {
+    background-color: transparent;
+  }
+
+  .column-option-label {
+    color: gm3.$on-surface-variant;
+  }
+}
+
+.reset-option {
+  mat-icon {
+    font-size: 20px;
+    line-height: 24px;
+    text-align: center;
+  }
+
+  &:disabled:hover,
+  &[aria-disabled='true']:hover:not(.cdk-keyboard-focused):not(.cdk-program-focused) {
+    background-color: transparent;
+  }
+}

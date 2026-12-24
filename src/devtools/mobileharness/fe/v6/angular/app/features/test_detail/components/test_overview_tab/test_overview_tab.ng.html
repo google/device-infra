@@ -63,6 +63,7 @@
       @if (subTestsFilter.showingLabel(); as showingLabel) {
         <span operations class="overview-table-showing-count">{{ showingLabel }}</span>
       }
+      <app-overview-table-columns-menu operations [columns]="subTestsColumns" />
       <div class="info-card-content zero-padding">
         <app-overview-table-filter-bar
           #subTestsFilterBar
@@ -117,6 +118,18 @@
                     <mat-icon>{{ badge.icon }}</mat-icon>
                     <span>{{ badge.text }}</span>
                   </span>
+                } @else {
+                  <span class="empty-fallback-text">N/A</span>
+                }
+              </td>
+            </ng-container>
+
+            <!-- Root Cause Column (hidden by default) -->
+            <ng-container matColumnDef="rootCause">
+              <th mat-header-cell *matHeaderCellDef>Root Cause</th>
+              <td mat-cell *matCellDef="let subTest">
+                @if (subTest.rootCause) {
+                  <div class="root-cause-text" [matTooltip]="subTest.rootCause" tooltipIfTruncated>{{ subTest.rootCause }}</div>
                 } @else {
                   <span class="empty-fallback-text">N/A</span>
                 }
@@ -179,8 +192,8 @@
               </td>
             </ng-container>
 
-            <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></tr>
-            <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
+            <tr mat-header-row *matHeaderRowDef="subTestsColumns.displayedColumns(); sticky: true"></tr>
+            <tr mat-row *matRowDef="let row; columns: subTestsColumns.displayedColumns()"></tr>
           </table>
           @if (subTestsFilter.isActive() && subTestsFilter.filteredItems().length === 0) {
             <app-overview-table-empty-state

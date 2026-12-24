@@ -1,10 +1,14 @@
 import {OverlayContainer} from '@angular/cdk/overlay';
+import {HarnessLoader} from '@angular/cdk/testing';
+import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
 } from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {MatMenuHarness} from '@angular/material/menu/testing';
+import {MatTooltip} from '@angular/material/tooltip';
 import {By} from '@angular/platform-browser';
 import {provideNoopAnimations} from '@angular/platform-browser/animations';
 import {provideRouter} from '@angular/router';
@@ -20,9 +24,13 @@ import {AccordionItem} from '../../../../shared/components/accordion_item/accord
 import {IS_ASSISTANT_ENABLED} from '../../../../shared/components/diagnose_in_assistant/diagnose_in_assistant';
 import {NavLink} from '../../../../shared/components/nav_link/nav_link';
 import {getTestSummaryResultBadge} from '../../../../shared/composables/status_badge';
+import {TooltipIfTruncatedDirective} from '../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
 import {ClipboardService} from '../../../../shared/services/clipboard_service';
 import {dateUtils} from '../../../../shared/utils/date_utils';
 import {TestOverviewTab} from './test_overview_tab';
+
+/** localStorage key of the Sub-tests columns that the user picked. */
+const SUB_TESTS_COLUMNS_STORAGE_KEY = 'mh_fe_v6_detail_columns_test_sub_tests';
 
 @Component({
   imports: [TestOverviewTab],
@@ -75,6 +83,7 @@ describe('TestOverviewTab Component', () => {
   let component: TestOverviewTab;
 
   beforeEach(async () => {
+    window.localStorage.removeItem(SUB_TESTS_COLUMNS_STORAGE_KEY);
     await TestBed.configureTestingModule({
       imports: [TestHostComponent],
       providers: [
@@ -90,6 +99,10 @@ describe('TestOverviewTab Component', () => {
     component = fixture.debugElement.query(
       By.directive(TestOverviewTab),
     ).componentInstance;
+  });
+
+  afterEach(() => {
+    window.localStorage.removeItem(SUB_TESTS_COLUMNS_STORAGE_KEY);
   });
 
   it('should be created', () => {
@@ -697,7 +710,8 @@ describe('TestOverviewTab Component', () => {
     function subTestRowIds(): string[] {
       return Array.from(
         subTestsCard().querySelectorAll('tbody .test-id-link'),
-      ).map((link) => link.textContent!.trim());
+        (link) => link.textContent!.trim(),
+      );
     }
 
     beforeEach(() => {
@@ -842,6 +856,195 @@ describe('TestOverviewTab Component', () => {
 
       expect(component.subTestsMaximized()).toBeFalse();
       expect(subTestsCard().classList).not.toContain('is-maximized');
+    });
+  });
+
+  describe('Sub-tests columns', () => {
+    const LONG_ROOT_CAUSE =
+      'TEST_FAILURE: expected the camera preview to start within 5 seconds, but no frame arrived before the timeout on pixel-dev-9';
+    const INFRA_ROOT_CAUSE = 'INFRA_ERROR: Device disconnected during test';
+    // Listed in the server's order.
+    const testWithRootCauses: TestOverviewData = {
+      ...mockTest,
+      subTestsInfo: {
+        rootTestId: 'test_123',
+        subTests: {
+          test: [
+            {
+              id: 'sub_01',
+              name: 'CameraVideoTest',
+              status: TestStatus.TEST_STATUS_DONE,
+              result: TestResult.TEST_RESULT_FAIL,
+              host: {name: 'lab-host-7.example.com', ip: '10.0.0.7'},
+              rootCause: LONG_ROOT_CAUSE,
+            },
+            {
+              id: 'sub_02',
+              name: 'CameraCaptureTest',
+              status: TestStatus.TEST_STATUS_DONE,
+              result: TestResult.TEST_RESULT_PASS,
+              host: {name: 'lab-host-9.example.com', ip: '10.0.0.9'},
+            },
+            {
+              id: 'sub_03',
+              name: 'AudioPlaybackTest',
+              status: TestStatus.TEST_STATUS_DONE,
+              result: TestResult.TEST_RESULT_ERROR,
+              host: {name: 'lab-host-8.example.com', ip: '10.0.0.8'},
+              rootCause: INFRA_ROOT_CAUSE,
+            },
+          ],
+        },
+      },
+    };
+    let loader: HarnessLoader;
+
+    function subTestsCard(): HTMLElement {
+      return fixture.nativeElement.querySelector(
+        '#test-sub-tests',
+      ) as HTMLElement;
+    }
+
+    function headerLabels(): string[] {
+      return Array.from(subTestsCard().querySelectorAll('thead th'), (th) =>
+        th.textContent!.trim(),
+      );
+    }
+
+    function subTestRowIds(): string[] {
+      return Array.from(
+        subTestsCard().querySelectorAll('tbody .test-id-link'),
+        (link) => link.textContent!.trim(),
+      );
+    }
+
+    function setColumnShown(id: string, shown: boolean) {
+      component.subTestsColumns.setShown(id, shown);
+      fixture.detectChanges();
+    }
+
+    beforeEach(() => {
+      loader = TestbedHarnessEnvironment.loader(fixture);
+      fixture.componentInstance.test = testWithRootCauses;
+      fixture.debugElement.injector.get(ChangeDetectorRef).markForCheck();
+      fixture.detectChanges();
+    });
+
+    it('lists the Sub-tests columns in the Columns menu, with Root Cause unchecked after Result', async () => {
+      const menu = await loader.getHarness(
+        MatMenuHarness.with({selector: '#test-sub-tests .columns-button'}),
+      );
+      await menu.open();
+      const rows = Array.from(
+        TestBed.inject(OverlayContainer)
+          .getContainerElement()
+          .querySelectorAll('[role="menuitemcheckbox"]'),
+      );
+
+      expect(
+        rows.map((row) =>
+          row.querySelector('.column-option-label')!.textContent!.trim(),
+        ),
+      ).toEqual([
+        'Test ID',
+        'Test Name',
+        'Result',
+        'Root Cause',
+        'Start Time',
+        'Duration',
+        'Host',
+        'Device(s)',
+      ]);
+      expect(rows.map((row) => row.getAttribute('aria-checked'))).toEqual([
+        'true',
+        'true',
+        'true',
+        'false',
+        'true',
+        'true',
+        'true',
+        'true',
+      ]);
+      expect(await (await menu.getItems())[0].isDisabled()).toBeTrue();
+    });
+
+    it('shows Root Cause right after Result on one line, with the full text in a tooltip and N/A when empty', () => {
+      expect(headerLabels()).not.toContain('Root Cause');
+
+      setColumnShown('rootCause', true);
+
+      expect(headerLabels()).toEqual([
+        'Test ID',
+        'Test Name',
+        'Result',
+        'Root Cause',
+        'Start Time',
+        'Duration',
+        'Host',
+        'Device(s)',
+      ]);
+      expect(
+        Array.from(
+          subTestsCard().querySelectorAll('tbody td.mat-column-rootCause'),
+          (cell) => cell.textContent!.trim(),
+        ),
+      ).toEqual([LONG_ROOT_CAUSE, 'N/A', INFRA_ROOT_CAUSE]);
+      const rootCauseText = fixture.debugElement.query(
+        By.css('#test-sub-tests .root-cause-text'),
+      );
+      expect(rootCauseText.injector.get(MatTooltip).message).toBe(
+        LONG_ROOT_CAUSE,
+      );
+      expect(
+        rootCauseText.injector.get(TooltipIfTruncatedDirective, null),
+      ).not.toBeNull();
+      expect(getComputedStyle(rootCauseText.nativeElement).textOverflow).toBe(
+        'ellipsis',
+      );
+      expect(
+        JSON.parse(window.localStorage.getItem(SUB_TESTS_COLUMNS_STORAGE_KEY)!),
+      ).toContain('rootCause');
+    });
+
+    it('removes the header and cells of a hidden column', () => {
+      setColumnShown('host', false);
+
+      expect(headerLabels()).not.toContain('Host');
+      expect(subTestsCard().querySelector('.mat-column-host')).toBeNull();
+      expect(subTestRowIds()).toEqual(['sub_01', 'sub_02', 'sub_03']);
+    });
+
+    it('matches a phrase that only a Root Cause holds only while Root Cause shows', () => {
+      component.subTestsFilter.searchText.set('camera preview');
+      fixture.detectChanges();
+
+      expect(subTestRowIds()).toEqual([]);
+      expect(
+        subTestsCard().querySelector('app-overview-table-empty-state')
+          ?.textContent,
+      ).toContain('No sub-tests match your filters.');
+
+      setColumnShown('rootCause', true);
+
+      expect(subTestRowIds()).toEqual(['sub_01']);
+      expect(
+        subTestsCard()
+          .querySelector('.overview-table-showing-count')
+          ?.textContent?.trim(),
+      ).toBe('Showing 1 of 3 sub-tests');
+
+      setColumnShown('rootCause', false);
+
+      expect(subTestRowIds()).toEqual([]);
+
+      component.subTestsFilter.searchText.set('lab-host-9');
+      fixture.detectChanges();
+
+      expect(subTestRowIds()).toEqual(['sub_02']);
+
+      setColumnShown('host', false);
+
+      expect(subTestRowIds()).toEqual([]);
     });
   });
 });

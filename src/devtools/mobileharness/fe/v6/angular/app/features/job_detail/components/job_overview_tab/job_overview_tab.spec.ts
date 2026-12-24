@@ -1,10 +1,15 @@
 import {OverlayContainer} from '@angular/cdk/overlay';
+import {HarnessLoader} from '@angular/cdk/testing';
+import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
 } from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {MatMenuHarness} from '@angular/material/menu/testing';
+import {MatSortHeaderHarness} from '@angular/material/sort/testing';
+import {MatTooltip} from '@angular/material/tooltip';
 import {By} from '@angular/platform-browser';
 import {provideNoopAnimations} from '@angular/platform-browser/animations';
 import {provideRouter} from '@angular/router';
@@ -17,7 +22,12 @@ import {
   TestStatus,
 } from '../../../../core/models/job_overview';
 import {IS_ASSISTANT_ENABLED} from '../../../../shared/components/diagnose_in_assistant/diagnose_in_assistant';
+import {TooltipIfTruncatedDirective} from '../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
 import {JobOverviewTab} from './job_overview_tab';
+
+/** localStorage key of the Child Tests columns that the user picked. */
+const CHILD_TESTS_COLUMNS_STORAGE_KEY =
+  'mh_fe_v6_detail_columns_job_child_tests';
 
 @Component({
   imports: [JobOverviewTab],
@@ -117,6 +127,7 @@ describe('JobOverviewTab Component', () => {
   let component: JobOverviewTab;
 
   beforeEach(async () => {
+    window.localStorage.removeItem(CHILD_TESTS_COLUMNS_STORAGE_KEY);
     await TestBed.configureTestingModule({
       imports: [TestHostComponent],
       providers: [
@@ -132,6 +143,10 @@ describe('JobOverviewTab Component', () => {
     component = fixture.debugElement.query(
       By.directive(JobOverviewTab),
     ).componentInstance;
+  });
+
+  afterEach(() => {
+    window.localStorage.removeItem(CHILD_TESTS_COLUMNS_STORAGE_KEY);
   });
 
   it('should be created', () => {
@@ -460,7 +475,8 @@ describe('JobOverviewTab Component', () => {
     function childTestRowIds(): string[] {
       return Array.from(
         childTestsCard().querySelectorAll('tbody .test-id-link'),
-      ).map((link) => link.textContent!.trim());
+        (link) => link.textContent!.trim(),
+      );
     }
 
     it('filters by text, including status and result, and shows the count in the card header', () => {
@@ -600,6 +616,278 @@ describe('JobOverviewTab Component', () => {
 
       expect(component.childTestsMaximized()).toBeFalse();
       expect(childTestsCard().classList).not.toContain('is-maximized');
+    });
+  });
+
+  describe('Child Tests columns', () => {
+    const LONG_ROOT_CAUSE =
+      'INFRA_ERROR: Device dev_02 disconnected during the test; adb reported it offline after 3 retries while installing the test APK';
+    const INSTALL_ROOT_CAUSE =
+      'ANDROID_INSTRUMENTATION_INSTALL_APK_ERROR: Failed to install on internal storage';
+    // Listed in the server's order.
+    const jobWithRootCauses: JobOverviewData = {
+      ...mockJob,
+      tests: {
+        test: [
+          ...mockJob.tests!.test!.slice(0, 2),
+          {...mockJob.tests!.test![2], rootCause: LONG_ROOT_CAUSE},
+          {
+            id: 'test_104',
+            name: 'Test Delta',
+            status: TestStatus.TEST_STATUS_DONE,
+            result: TestResult.TEST_RESULT_ERROR,
+            startTime: '2026-06-08T03:00:10Z',
+            endTime: '2026-06-08T03:00:50Z',
+            host: {name: 'host-04.example.com', ip: '192.168.1.4'},
+            devices: {device: [{id: 'dev_04'}]},
+            rootCause: INSTALL_ROOT_CAUSE,
+          },
+        ],
+      },
+    };
+    const SERVER_ORDER = ['test_101', 'test_102', 'test_103', 'test_104'];
+    let loader: HarnessLoader;
+
+    function childTestsCard(): HTMLElement {
+      return fixture.nativeElement.querySelector('#job-tests') as HTMLElement;
+    }
+
+    function headerLabels(): string[] {
+      return Array.from(childTestsCard().querySelectorAll('thead th'), (th) =>
+        th.textContent!.trim(),
+      );
+    }
+
+    function childTestRowIds(): string[] {
+      return Array.from(
+        childTestsCard().querySelectorAll('tbody .test-id-link'),
+        (link) => link.textContent!.trim(),
+      );
+    }
+
+    function showingCount(): string | undefined {
+      return childTestsCard()
+        .querySelector('.overview-table-showing-count')
+        ?.textContent?.trim();
+    }
+
+    function setColumnShown(id: string, shown: boolean) {
+      component.childTestsColumns.setShown(id, shown);
+      fixture.detectChanges();
+    }
+
+    beforeEach(() => {
+      loader = TestbedHarnessEnvironment.loader(fixture);
+      fixture.componentInstance.job = jobWithRootCauses;
+      fixture.debugElement.injector.get(ChangeDetectorRef).markForCheck();
+      fixture.detectChanges();
+    });
+
+    it('puts the Columns button just left of Maximize in the card header', () => {
+      const columnsMenu = childTestsCard().querySelector(
+        '.header-right app-overview-table-columns-menu',
+      )!;
+
+      expect(columnsMenu.nextElementSibling!.getAttribute('aria-label')).toBe(
+        'Maximize table',
+      );
+    });
+
+    it('shows Root Cause right after Result once picked in the Columns menu, on one line with the full text in a tooltip', async () => {
+      expect(headerLabels()).toEqual([
+        'Test ID',
+        'Test Name',
+        'Status',
+        'Result',
+        'Start Time',
+        'Duration',
+        'Host',
+        'Device(s)',
+      ]);
+
+      const menu = await loader.getHarness(
+        MatMenuHarness.with({selector: '#job-tests .columns-button'}),
+      );
+      await menu.clickItem({text: /Root Cause/});
+
+      expect(await menu.isOpen()).toBeTrue();
+      expect(headerLabels()).toEqual([
+        'Test ID',
+        'Test Name',
+        'Status',
+        'Result',
+        'Root Cause',
+        'Start Time',
+        'Duration',
+        'Host',
+        'Device(s)',
+      ]);
+      expect(
+        Array.from(
+          childTestsCard().querySelectorAll('tbody td.mat-column-rootCause'),
+          (cell) => cell.textContent!.trim(),
+        ),
+      ).toEqual(['N/A', 'N/A', LONG_ROOT_CAUSE, INSTALL_ROOT_CAUSE]);
+      expect(
+        childTestsCard().querySelector(
+          'tbody td.mat-column-rootCause .empty-fallback-text',
+        ),
+      ).not.toBeNull();
+      const rootCauseText = fixture.debugElement.query(
+        By.css('#job-tests .root-cause-text'),
+      );
+      expect(rootCauseText.injector.get(MatTooltip).message).toBe(
+        LONG_ROOT_CAUSE,
+      );
+      expect(
+        rootCauseText.injector.get(TooltipIfTruncatedDirective, null),
+      ).not.toBeNull();
+      const rootCauseStyle = getComputedStyle(rootCauseText.nativeElement);
+      expect(rootCauseStyle.whiteSpace).toBe('nowrap');
+      expect(rootCauseStyle.textOverflow).toBe('ellipsis');
+      expect(
+        JSON.parse(
+          window.localStorage.getItem(CHILD_TESTS_COLUMNS_STORAGE_KEY)!,
+        ),
+      ).toEqual([
+        'id',
+        'name',
+        'status',
+        'result',
+        'rootCause',
+        'startTime',
+        'duration',
+        'host',
+        'device',
+      ]);
+    });
+
+    it('removes the header and cells of a hidden column', () => {
+      setColumnShown('host', false);
+
+      expect(headerLabels()).not.toContain('Host');
+      expect(childTestsCard().querySelector('.mat-column-host')).toBeNull();
+      expect(childTestRowIds()).toEqual(SERVER_ORDER);
+    });
+
+    it('sorts by Root Cause as text with empty causes last in both directions', () => {
+      setColumnShown('rootCause', true);
+
+      component.onSortChange({active: 'rootCause', direction: 'asc'});
+      fixture.detectChanges();
+      const ascending = childTestRowIds();
+      component.onSortChange({active: 'rootCause', direction: 'desc'});
+      fixture.detectChanges();
+      const descending = childTestRowIds();
+
+      expect(ascending).toEqual([
+        'test_104',
+        'test_103',
+        'test_101',
+        'test_102',
+      ]);
+      expect(descending).toEqual([
+        'test_103',
+        'test_104',
+        'test_101',
+        'test_102',
+      ]);
+    });
+
+    it('matches only the shown columns in the quick filter', () => {
+      component.childTestsFilter.searchText.set('disconnected');
+      fixture.detectChanges();
+
+      expect(childTestRowIds()).toEqual([]);
+      expect(showingCount()).toBe('Showing 0 of 4 tests');
+      expect(
+        childTestsCard().querySelector('app-overview-table-empty-state'),
+      ).not.toBeNull();
+
+      setColumnShown('rootCause', true);
+
+      expect(childTestRowIds()).toEqual(['test_103']);
+      expect(showingCount()).toBe('Showing 1 of 4 tests');
+      expect(
+        childTestsCard().querySelector('app-overview-table-empty-state'),
+      ).toBeNull();
+
+      setColumnShown('rootCause', false);
+
+      expect(childTestRowIds()).toEqual([]);
+
+      component.childTestsFilter.searchText.set('running');
+      fixture.detectChanges();
+
+      expect(childTestRowIds()).toEqual(['test_102']);
+
+      setColumnShown('status', false);
+
+      expect(childTestRowIds()).toEqual([]);
+      expect(showingCount()).toBe('Showing 0 of 4 tests');
+    });
+
+    it('resets the sort when the sorted column is hidden and keeps it when another column is hidden', async () => {
+      const hostHeader = await loader.getHarness(
+        MatSortHeaderHarness.with({label: 'Host'}),
+      );
+      await hostHeader.click();
+      await hostHeader.click();
+
+      expect(childTestRowIds()).toEqual([
+        'test_104',
+        'test_102',
+        'test_103',
+        'test_101',
+      ]);
+
+      setColumnShown('device', false);
+
+      expect(await hostHeader.getSortDirection()).toBe('desc');
+      expect(component.sortColumn()).toBe('host');
+      expect(childTestRowIds()).toEqual([
+        'test_104',
+        'test_102',
+        'test_103',
+        'test_101',
+      ]);
+
+      setColumnShown('host', false);
+
+      expect(component.sortColumn()).toBe('');
+      expect(component.sortDirection()).toBe('');
+      expect(childTestRowIds()).toEqual(SERVER_ORDER);
+      expect(
+        Array.from(childTestsCard().querySelectorAll('thead th'), (th) =>
+          th.getAttribute('aria-sort'),
+        ).every((ariaSort) => ariaSort === 'none'),
+      ).toBeTrue();
+
+      setColumnShown('host', true);
+
+      expect(
+        await (
+          await loader.getHarness(MatSortHeaderHarness.with({label: 'Host'}))
+        ).getSortDirection(),
+      ).toBe('');
+      expect(childTestRowIds()).toEqual(SERVER_ORDER);
+    });
+
+    it('keeps the filter text, the sort, and Maximize when columns change', () => {
+      component.childTestsFilter.searchText.set('done');
+      component.onSortChange({active: 'id', direction: 'desc'});
+      component.childTestsMaximized.set(true);
+      fixture.detectChanges();
+
+      setColumnShown('rootCause', true);
+      setColumnShown('duration', false);
+
+      expect(component.childTestsFilter.searchText()).toBe('done');
+      expect(component.sortColumn()).toBe('id');
+      expect(component.sortDirection()).toBe('desc');
+      expect(component.childTestsMaximized()).toBeTrue();
+      expect(childTestsCard().classList).toContain('is-maximized');
+      expect(childTestRowIds()).toEqual(['test_104', 'test_103', 'test_101']);
     });
   });
 });

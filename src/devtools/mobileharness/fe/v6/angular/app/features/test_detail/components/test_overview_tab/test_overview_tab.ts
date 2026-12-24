@@ -33,6 +33,11 @@ import {
   NavItem,
 } from '../../../../shared/components/master_detail_layout/master_detail_layout';
 import {NavLink} from '../../../../shared/components/nav_link/nav_link';
+import {
+  createOverviewTableColumns,
+  OverviewTableColumn,
+} from '../../../../shared/components/overview_table_filter/overview_table_columns';
+import {OverviewTableColumnsMenu} from '../../../../shared/components/overview_table_filter/overview_table_columns_menu';
 import {OverviewTableEmptyState} from '../../../../shared/components/overview_table_filter/overview_table_empty_state';
 import {createOverviewTableFilter} from '../../../../shared/components/overview_table_filter/overview_table_filter';
 import {OverviewTableFilterBar} from '../../../../shared/components/overview_table_filter/overview_table_filter_bar';
@@ -46,6 +51,22 @@ import {
   formatExecutionStartTime,
   STANDARD_TIMESTAMP_KEYS,
 } from '../../../../shared/composables/timestamp_info';
+import {TooltipIfTruncatedDirective} from '../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
+
+/** localStorage key of the Sub-tests columns that the user picked. */
+const SUB_TESTS_COLUMNS_STORAGE_KEY = 'mh_fe_v6_detail_columns_test_sub_tests';
+
+/** Columns of the Sub-tests table, in table order. */
+const SUB_TEST_COLUMNS: readonly OverviewTableColumn[] = [
+  {id: 'id', label: 'Test ID', locked: true},
+  {id: 'name', label: 'Test Name'},
+  {id: 'result', label: 'Result'},
+  {id: 'rootCause', label: 'Root Cause', hiddenByDefault: true},
+  {id: 'startTime', label: 'Start Time'},
+  {id: 'duration', label: 'Duration'},
+  {id: 'host', label: 'Host'},
+  {id: 'device', label: 'Device(s)'},
+];
 
 const NAV_ITEM_ERROR: NavItem = {id: 'overview-error', label: 'Error Details'};
 const NAV_ITEM_WARNING: NavItem = {
@@ -81,9 +102,11 @@ const NAV_ITEM_PROPERTIES: NavItem = {
     InfoCard,
     MasterDetailLayout,
     NavLink,
+    OverviewTableColumnsMenu,
     OverviewTableEmptyState,
     OverviewTableFilterBar,
     TimestampDisplay,
+    TooltipIfTruncatedDirective,
   ],
   templateUrl: './test_overview_tab.ng.html',
   styleUrl: './test_overview_tab.scss',
@@ -92,16 +115,6 @@ const NAV_ITEM_PROPERTIES: NavItem = {
 export class TestOverviewTab {
   /** The target test overview data passed from the parent component. */
   readonly test = input.required<TestOverviewData>();
-
-  readonly displayedColumns = [
-    'id',
-    'name',
-    'result',
-    'startTime',
-    'duration',
-    'host',
-    'device',
-  ];
 
   private readonly testIdCopy = useCopiedIds('Test ID copied to clipboard!');
   readonly copiedTestIds = this.testIdCopy.copiedIds;
@@ -139,16 +152,22 @@ export class TestOverviewTab {
     computation: () => false,
   });
 
-  /** Text quick filter over the Sub-tests, including the result; resets per test. */
+  /**
+   * The Sub-tests columns that show, picked in the Columns menu. The choice is
+   * saved in localStorage while it differs from the default, which hides Root
+   * Cause.
+   */
+  readonly subTestsColumns = createOverviewTableColumns(
+    SUB_TEST_COLUMNS,
+    SUB_TESTS_COLUMNS_STORAGE_KEY,
+  );
+
+  /**
+   * Text quick filter over the Sub-tests. It matches only the shown columns
+   * among ID, name, result, root cause, host, and devices, and resets per test.
+   */
   readonly subTestsFilter = createOverviewTableFilter(this.subTestsList, {
-    getSearchText: (subTest) =>
-      [
-        subTest.id,
-        subTest.name,
-        this.getTestResultBadge(subTest)?.text ?? '',
-        subTest.host?.name ?? '',
-        ...this.getTestDevicesList(subTest),
-      ].join(' '),
+    getSearchText: (subTest) => this.getSubTestSearchText(subTest),
     itemNoun: 'sub-tests',
     resetKey: this.testId,
   });
@@ -208,5 +227,34 @@ export class TestOverviewTab {
 
   getTestStartTime(subTest: TestSummary): string {
     return formatExecutionStartTime(subTest.startTime);
+  }
+
+  /**
+   * Returns the text that the quick filter matches for a sub-test: what its
+   * shown ID, name, result, root cause, host, and devices cells say. Times and
+   * durations are not matched.
+   */
+  private getSubTestSearchText(subTest: TestSummary): string {
+    return this.subTestsColumns
+      .displayedColumns()
+      .map((column) => {
+        switch (column) {
+          case 'id':
+            return subTest.id;
+          case 'name':
+            return subTest.name;
+          case 'result':
+            return this.getTestResultBadge(subTest)?.text ?? '';
+          case 'rootCause':
+            return subTest.rootCause ?? '';
+          case 'host':
+            return subTest.host?.name ?? '';
+          case 'device':
+            return this.getTestDevicesList(subTest).join(' ');
+          default:
+            return '';
+        }
+      })
+      .join(' ');
   }
 }

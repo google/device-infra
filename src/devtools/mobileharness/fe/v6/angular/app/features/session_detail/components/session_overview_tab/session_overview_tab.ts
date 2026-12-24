@@ -30,6 +30,11 @@ import {
   MasterDetailLayout,
   NavItem,
 } from '../../../../shared/components/master_detail_layout/master_detail_layout';
+import {
+  createOverviewTableColumns,
+  OverviewTableColumn,
+} from '../../../../shared/components/overview_table_filter/overview_table_columns';
+import {OverviewTableColumnsMenu} from '../../../../shared/components/overview_table_filter/overview_table_columns_menu';
 import {OverviewTableEmptyState} from '../../../../shared/components/overview_table_filter/overview_table_empty_state';
 import {createOverviewTableFilter} from '../../../../shared/components/overview_table_filter/overview_table_filter';
 import {OverviewTableFilterBar} from '../../../../shared/components/overview_table_filter/overview_table_filter_bar';
@@ -41,10 +46,24 @@ import {
   getJobStatusBadgeOnly,
 } from '../../../../shared/composables/status_badge';
 import {
-  STANDARD_TIMESTAMP_KEYS,
   createTimestampInfoMap,
   formatExecutionStartTime,
+  STANDARD_TIMESTAMP_KEYS,
 } from '../../../../shared/composables/timestamp_info';
+
+/** localStorage key of the Child Jobs columns that the user picked. */
+const CHILD_JOBS_COLUMNS_STORAGE_KEY =
+  'mh_fe_v6_detail_columns_session_child_jobs';
+
+/** Columns of the Child Jobs table, in table order. */
+const CHILD_JOB_COLUMNS: readonly OverviewTableColumn[] = [
+  {id: 'id', label: 'Job ID', locked: true},
+  {id: 'name', label: 'Job Name'},
+  {id: 'status', label: 'Status'},
+  {id: 'result', label: 'Result'},
+  {id: 'startTime', label: 'Start Time'},
+  {id: 'endTime', label: 'End Time'},
+];
 
 /** Component for rendering the session overview tab content. */
 @Component({
@@ -62,6 +81,7 @@ import {
     DiagnoseInAssistant,
     MasterDetailLayout,
     AccordionItem,
+    OverviewTableColumnsMenu,
     OverviewTableEmptyState,
     OverviewTableFilterBar,
     TimestampDisplay,
@@ -72,15 +92,6 @@ import {
 })
 export class SessionOverviewTab {
   readonly session = input.required<SessionDetail>();
-
-  readonly displayedColumns = [
-    'id',
-    'name',
-    'status',
-    'result',
-    'startTime',
-    'endTime',
-  ];
 
   private readonly jobIdCopy = useCopiedIds('Job ID copied to clipboard!');
   readonly copiedJobIds = this.jobIdCopy.copiedIds;
@@ -99,17 +110,23 @@ export class SessionOverviewTab {
     computation: () => false,
   });
 
-  /** Text quick filter over the Child Jobs, including status and result. */
+  /**
+   * The Child Jobs columns that show, picked in the Columns menu. The choice
+   * is saved in localStorage while it differs from the default (all columns).
+   */
+  readonly childJobsColumns = createOverviewTableColumns(
+    CHILD_JOB_COLUMNS,
+    CHILD_JOBS_COLUMNS_STORAGE_KEY,
+  );
+
+  /**
+   * Text quick filter over the Child Jobs. It matches only the shown columns
+   * among ID, name, status, and result.
+   */
   readonly childJobsFilter = createOverviewTableFilter(
     computed(() => this.session().jobs ?? []),
     {
-      getSearchText: (job) =>
-        [
-          job.id,
-          job.name,
-          this.getJobStatusBadge(job).text,
-          this.getJobResultBadge(job)?.text ?? '',
-        ].join(' '),
+      getSearchText: (job) => this.getChildJobSearchText(job),
       itemNoun: 'jobs',
       resetKey: this.sessionId,
     },
@@ -189,5 +206,29 @@ export class SessionOverviewTab {
 
   getJobEndTime(job: SessionJob): string {
     return formatExecutionStartTime(job.endTime);
+  }
+
+  /**
+   * Returns the text that the quick filter matches for a child job: what its
+   * shown ID, name, status, and result cells say. Times are not matched.
+   */
+  private getChildJobSearchText(job: SessionJob): string {
+    return this.childJobsColumns
+      .displayedColumns()
+      .map((column) => {
+        switch (column) {
+          case 'id':
+            return job.id;
+          case 'name':
+            return job.name;
+          case 'status':
+            return this.getJobStatusBadge(job).text;
+          case 'result':
+            return this.getJobResultBadge(job)?.text ?? '';
+          default:
+            return '';
+        }
+      })
+      .join(' ');
   }
 }

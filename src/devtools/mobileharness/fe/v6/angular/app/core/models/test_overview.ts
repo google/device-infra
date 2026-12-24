@@ -69,6 +69,12 @@ export declare interface TestSummary {
   endTime?: string;
   devices?: TestDevices;
   host?: HostInfo;
+  /**
+   * One-line summary of why the test ended the way it did (`ERROR_NAME:
+   * message`, at most 300 characters); absent when the test has no result
+   * cause.
+   */
+  rootCause?: string;
 }
 /** Wrapper for a list of test summaries. */
 export declare interface TestSummaries {

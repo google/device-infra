@@ -167,6 +167,14 @@
   }
 }
 
+// Root Cause shows one line; the full text is in the cell's tooltip.
+.root-cause-text {
+  max-width: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .copy-button {
   border: none;
   background: transparent;
