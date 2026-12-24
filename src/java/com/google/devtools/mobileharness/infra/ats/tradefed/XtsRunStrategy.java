@@ -342,7 +342,11 @@ public final class XtsRunStrategy implements TradefedRunStrategy {
     environmentToTradefedConsole.put("LD_LIBRARY_PATH", getConcatenatedLdLibraryPath(workDir));
     environmentToTradefedConsole.put("PATH", envPath);
     environmentToTradefedConsole.put("TF_WORK_DIR", workDir.toString());
-    if (device.hasDimension(Dimension.Name.DEVICE_CLASS_NAME, "AndroidJitEmulator")) {
+    // Only virtual devices launched by Tradefed need the host config. Those launched through Cloud
+    // Orchestration are regular adb devices to Tradefed, and the host config may reference classes
+    // which don't exist in the xTS package.
+    if (device.hasDimension(Dimension.Name.DEVICE_CLASS_NAME, "AndroidJitEmulator")
+        && Flags.noopJitEmulator.getNonNull()) {
       environmentToTradefedConsole.put(
           "TF_GLOBAL_CONFIG", AndroidJitEmulatorUtil.getHostConfigPath());
     }

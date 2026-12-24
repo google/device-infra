@@ -42,6 +42,8 @@ import com.google.devtools.mobileharness.shared.util.file.local.ResUtil;
 import com.google.devtools.mobileharness.shared.util.flags.core.SetFlags;
 import com.google.devtools.mobileharness.shared.util.path.PathUtil;
 import com.google.devtools.mobileharness.shared.util.system.SystemUtil;
+import com.google.wireless.qa.mobileharness.shared.api.device.Device;
+import com.google.wireless.qa.mobileharness.shared.constant.Dimension;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobLocator;
 import com.google.wireless.qa.mobileharness.shared.model.job.TestInfo;
@@ -81,6 +83,7 @@ public final class XtsRunStrategyTest {
   @Mock private SystemUtil systemUtil;
   @Mock private XtsCommandUtil xtsCommandUtil;
   @Mock private XtsChunkedTestCasesRestorer xtsChunkedTestCasesRestorer;
+  @Mock private Device device;
 
   private TestInfo testInfo;
   private XtsRunStrategy xtsRunStrategy;
@@ -246,6 +249,41 @@ public final class XtsRunStrategyTest {
 
     assertThat(exception.getErrorId())
         .isEqualTo(AndroidErrorId.XTS_RESTORE_CHUNKED_TEST_CASES_ERROR);
+  }
+
+  @Test
+  public void getEnvironment_cloudOrchestrationJitEmulator_doesNotSetTfGlobalConfig()
+      throws Exception {
+    flags.set("noop_jit_emulator", "false");
+    flags.set("tradefed_host_config", "/path/to/host-config.xml");
+    when(device.hasDimension(Dimension.Name.DEVICE_CLASS_NAME, "AndroidJitEmulator"))
+        .thenReturn(true);
+
+    ImmutableMap<String, String> environment =
+        xtsRunStrategy.getEnvironment(
+            Path.of("/path/to/work_dir"),
+            TradefedTestDriverSpec.getDefaultInstance(),
+            device,
+            "/path/to/env");
+
+    assertThat(environment).doesNotContainKey("TF_GLOBAL_CONFIG");
+  }
+
+  @Test
+  public void getEnvironment_tradefedManagedJitEmulator_setsTfGlobalConfig() throws Exception {
+    flags.set("noop_jit_emulator", "true");
+    flags.set("tradefed_host_config", "/path/to/host-config.xml");
+    when(device.hasDimension(Dimension.Name.DEVICE_CLASS_NAME, "AndroidJitEmulator"))
+        .thenReturn(true);
+
+    ImmutableMap<String, String> environment =
+        xtsRunStrategy.getEnvironment(
+            Path.of("/path/to/work_dir"),
+            TradefedTestDriverSpec.getDefaultInstance(),
+            device,
+            "/path/to/env");
+
+    assertThat(environment).containsEntry("TF_GLOBAL_CONFIG", "/path/to/host-config.xml");
   }
 
   @Test
