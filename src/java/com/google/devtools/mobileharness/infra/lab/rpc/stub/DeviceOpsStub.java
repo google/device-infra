@@ -23,6 +23,8 @@ import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDeb
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceLogRequest;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceLogResponse;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.RunTroubleshootScriptRequest;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.RunTroubleshootScriptResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.TakeScreenshotRequest;
@@ -98,4 +100,34 @@ public interface DeviceOpsStub extends NonThrowingAutoCloseable {
   /** Runs a troubleshoot script asynchronously. */
   ListenableFuture<RunTroubleshootScriptResponse> runTroubleshootScriptAsync(
       RunTroubleshootScriptRequest request);
+
+  /**
+   * Asks the lab to pull the latest config and prepare the given devices again. Returns after the
+   * lab looks up the devices: the response says whether each device is accepted, skipped or not
+   * found. The accepted devices are prepared in the background.
+   */
+  PrepareDevicesResponse prepareDevices(PrepareDevicesRequest request)
+      throws RpcExceptionWithErrorId;
+
+  /**
+   * Same as {@link #prepareDevices(PrepareDevicesRequest)}, impersonating the given user. A null
+   * {@code impersonationUser} means no impersonation: the call uses the stub's own identity.
+   * Implementations that can't impersonate throw {@link UnsupportedOperationException} for a
+   * non-null {@code impersonationUser}, instead of sending the request under their own identity.
+   */
+  PrepareDevicesResponse prepareDevices(
+      PrepareDevicesRequest request, @Nullable String impersonationUser)
+      throws RpcExceptionWithErrorId;
+
+  /** Asynchronous version of {@link #prepareDevices(PrepareDevicesRequest)}. */
+  ListenableFuture<PrepareDevicesResponse> prepareDevicesAsync(PrepareDevicesRequest request);
+
+  /**
+   * Same as {@link #prepareDevicesAsync(PrepareDevicesRequest)}, using the client RPC authority if
+   * {@code useClientRpcAuthority} is true. Implementations that don't support the client RPC
+   * authority throw {@link UnsupportedOperationException} when it is true, instead of sending the
+   * request under their own identity.
+   */
+  ListenableFuture<PrepareDevicesResponse> prepareDevicesAsync(
+      PrepareDevicesRequest request, boolean useClientRpcAuthority);
 }
