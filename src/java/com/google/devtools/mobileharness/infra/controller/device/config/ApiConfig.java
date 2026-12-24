@@ -17,6 +17,7 @@
 package com.google.devtools.mobileharness.infra.controller.device.config;
 
 import com.google.common.collect.ImmutableList;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.DetectorSpecs;
@@ -81,6 +82,27 @@ public interface ApiConfig {
   void setTenantDeviceConfig(String deviceControlId, DeviceConfig deviceConfig);
 
   Optional<DeviceConfig> getDeviceConfigToStore(String deviceControlId);
+
+  /**
+   * Returns whether a device without a remote config is eligible for a copy of the device config
+   * template. Returns {@code false} when the lab is in host mode, or for a device that would not
+   * get the lab default stored either, for example because it already has a local config, is
+   * controlled by a tenant config, or has a volatile UUID.
+   */
+  default boolean isEligibleForDeviceConfigTemplate(String deviceControlId) {
+    return false;
+  }
+
+  /**
+   * Returns the config to store for a new device, copied from {@code deviceConfigTemplate} instead
+   * of the lab default device config. Returns empty when the lab is in host mode, or for a device
+   * that would not get the lab default stored either, for example because it already has a local
+   * config or a volatile UUID.
+   */
+  default Optional<DeviceConfig> getNewDeviceConfigFromTemplate(
+      String deviceControlId, BasicDeviceConfig deviceConfigTemplate) {
+    return Optional.empty();
+  }
 
   LabConfig getLabConfigToStore();
 

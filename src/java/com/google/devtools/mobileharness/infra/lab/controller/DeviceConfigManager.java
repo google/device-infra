@@ -19,6 +19,8 @@ package com.google.devtools.mobileharness.infra.lab.controller;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static com.google.common.collect.ImmutableSet.toImmutableSet;
+import static java.util.Objects.requireNonNull;
+import static java.util.concurrent.TimeUnit.MINUTES;
 import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static java.util.function.Function.identity;
 import static java.util.stream.Collectors.joining;
@@ -28,6 +30,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceLocator;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceLocatorConfigPair;
@@ -93,6 +96,9 @@ public abstract class DeviceConfigManager implements Runnable {
    */
   private final ReentrantLock refreshLock = new ReentrantLock();
 
+  // Guarded by refreshLock in run() and refreshNow().
+  private boolean labConfigRefreshed;
+
   public DeviceConfigManager(
       LocalDeviceManager localDeviceManager,
       DeviceIdManager deviceIdManager,
@@ -133,31 +139,9 @@ public abstract class DeviceConfigManager implements Runnable {
           break;
         }
         try {
-          try {
-            refreshLabConfig();
-          } catch (MobileHarnessException e) {
-            logger.atSevere().withCause(e).log("Failed to refresh lab config.");
-          } catch (Throwable e) {
-            logger.atSevere().withCause(e).log("FATAL ERROR");
-          }
-
-          // An ApiConfig listener may have swallowed an interrupt during the lab config refresh
-          // (see throwIfInterrupted()). Stop instead of refreshing the device configs with the
-          // interrupt flag set, which would make the config storage calls fail.
+          refreshConfigsOnce();
           if (Thread.currentThread().isInterrupted()) {
-            logger.atInfo().log(
-                "Config polling loop interrupted while refreshing the lab config, stopping");
             break;
-          }
-
-          try {
-            refreshDeviceConfigs();
-          } catch (MobileHarnessException e) {
-            logger.atSevere().withCause(e).log("Failed to refresh device configs.");
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-          } catch (Throwable e) {
-            logger.atSevere().withCause(e).log("FATAL ERROR");
           }
         } finally {
           refreshLock.unlock();
@@ -215,17 +199,11 @@ public abstract class DeviceConfigManager implements Runnable {
     }
     try {
       refreshLabConfig();
+      labConfigRefreshed = true;
       throwIfInterrupted();
       refreshDeviceConfigs();
     } catch (MobileHarnessException e) {
-      // When interrupted, blocking gRPC calls cancel the call and restore the interrupt flag, and
-      // the config storage wraps the cancellation into a MobileHarnessException.
-      if (Thread.interrupted()) {
-        InterruptedException interrupted =
-            new InterruptedException("Interrupted while refreshing configs");
-        interrupted.initCause(e);
-        throw interrupted;
-      }
+      throwIfInterrupted(e);
       throw e;
     } finally {
       refreshLock.unlock();
@@ -247,8 +225,58 @@ public abstract class DeviceConfigManager implements Runnable {
     }
   }
 
+  /**
+   * Converts a {@link MobileHarnessException} into an {@link InterruptedException} if the current
+   * thread was interrupted (e.g., a blocking gRPC call cancelled due to interruption restores the
+   * interrupt flag and fails with a {@link MobileHarnessException}).
+   */
+  private static void throwIfInterrupted(MobileHarnessException cause) throws InterruptedException {
+    if (Thread.interrupted()) {
+      InterruptedException interrupted =
+          new InterruptedException("Interrupted while refreshing configs");
+      interrupted.initCause(cause);
+      throw interrupted;
+    }
+  }
+
+  @VisibleForTesting
+  void refreshConfigsOnce() {
+    try {
+      refreshLabConfig();
+      labConfigRefreshed = true;
+    } catch (MobileHarnessException e) {
+      logger.atSevere().withCause(e).log("Failed to refresh lab config.");
+    } catch (Throwable e) {
+      logger.atSevere().withCause(e).log("FATAL ERROR");
+    }
+
+    // An ApiConfig listener may have swallowed an interrupt during the lab config refresh
+    // (see throwIfInterrupted()). Stop instead of refreshing the device configs with the
+    // interrupt flag set, which would make the config storage calls fail.
+    if (Thread.currentThread().isInterrupted()) {
+      logger.atInfo().log(
+          "Config polling loop interrupted while refreshing the lab config, stopping");
+      return;
+    }
+
+    try {
+      refreshDeviceConfigs(/* allowTemplateCopy= */ labConfigRefreshed);
+    } catch (MobileHarnessException e) {
+      logger.atSevere().withCause(e).log("Failed to refresh device configs.");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (Throwable e) {
+      logger.atSevere().withCause(e).log("FATAL ERROR");
+    }
+  }
+
   @VisibleForTesting
   void refreshDeviceConfigs() throws MobileHarnessException, InterruptedException {
+    refreshDeviceConfigs(/* allowTemplateCopy= */ true);
+  }
+
+  private void refreshDeviceConfigs(boolean allowTemplateCopy)
+      throws MobileHarnessException, InterruptedException {
     logger.atFine().log("Start to load device configs from config service.");
     ImmutableSet<String> activeDeviceUuids = collectActiveDeviceUuids();
     ImmutableMap<String, String> deviceUuidToControlId =
@@ -261,7 +289,7 @@ public abstract class DeviceConfigManager implements Runnable {
       ImmutableMap<String, DeviceConfig> remoteConfigsByUuid =
           loadRemoteDeviceConfigs(deviceUuidToControlId.keySet());
 
-      // Map from control ID to remote device config to apply locally.
+      // Map from control ID to device config to apply locally.
       Map<String, DeviceConfig> configsToApplyLocally = new HashMap<>();
       // Map from UUID to control ID for active devices without a remote config.
       Map<String, String> missingActiveDevices = new LinkedHashMap<>();
@@ -276,8 +304,35 @@ public abstract class DeviceConfigManager implements Runnable {
         }
       }
 
+      boolean templateLoadFailed = false;
+      ImmutableMap<String, DeviceConfig> templateConfigs = ImmutableMap.of();
+      if (allowTemplateCopy) {
+        try {
+          templateConfigs = buildTemplateDeviceConfigs(missingActiveDevices);
+        } catch (MobileHarnessException e) {
+          throwIfInterrupted(e);
+          logger.atWarning().atMostEvery(10, MINUTES).withCause(e).log(
+              "Failed to load the device config template; new devices keep the lab default config"
+                  + " until a later refresh loads it.");
+          templateLoadFailed = true;
+        }
+      }
+      if (!templateConfigs.isEmpty()) {
+        templateConfigs.values().forEach(config -> missingActiveDevices.remove(config.getUuid()));
+        // TODO: b/513071031 - Support a create-only write option in UpdateDeviceConfigs so the
+        // template does not overwrite a config saved concurrently in Lab Console between
+        // GetDeviceConfigs and UpdateDeviceConfigs, or an existing row dropped as absent after a
+        // per-row JDBC read/parse error in JdbcStorageClient.getDeviceConfig().
+        configsToApplyLocally.putAll(storeTemplateDeviceConfigs(templateConfigs));
+      }
+
       applyLocalDeviceConfigs(configsToApplyLocally);
-      storeMissingDeviceConfigs(missingActiveDevices);
+      // Base-class invariant: skip storing fallback configs before lab config refreshes once or
+      // when template loading fails, so subclasses with active storeDeviceConfigs() do not persist
+      // lab defaults that block later template retries.
+      if (allowTemplateCopy && !templateLoadFailed) {
+        storeMissingDeviceConfigs(missingActiveDevices);
+      }
     } finally {
       for (String deviceControlId : deviceUuidToControlId.values()) {
         apiConfig.setDeviceConfigSynced(deviceControlId);
@@ -325,6 +380,26 @@ public abstract class DeviceConfigManager implements Runnable {
   protected abstract void onDeviceConfigUpdatedToLocal()
       throws MobileHarnessException, InterruptedException;
 
+  /**
+   * Loads the device config template ({@code GlobalConfig.device_config_template}) that a device
+   * without a config in the config storage gets a copy of. Returns empty when the storage has no
+   * template (an empty template counts as none). The default implementation returns empty.
+   */
+  protected Optional<BasicDeviceConfig> loadDeviceConfigTemplate() throws MobileHarnessException {
+    return Optional.empty();
+  }
+
+  /**
+   * Stores the configs that new devices copied from the device config template and returns a map
+   * from device UUID to error message for any devices whose configs failed to store. The default
+   * implementation calls {@link #storeDeviceConfigs} and returns an empty map.
+   */
+  protected ImmutableMap<String, String> storeDeviceConfigsFromTemplate(
+      List<DeviceLocatorConfigPair> deviceConfigs) throws MobileHarnessException {
+    storeDeviceConfigs(deviceConfigs);
+    return ImmutableMap.of();
+  }
+
   private ImmutableSet<String> collectActiveDeviceUuids() throws InterruptedException {
     ImmutableSet<String> activeDeviceUuids =
         localDeviceManager.getAllDeviceStatus(/* realtimeDispatch= */ false).keySet().stream()
@@ -360,6 +435,82 @@ public abstract class DeviceConfigManager implements Runnable {
     // Map from UUID to device config. If one device with UUID doesn't have config in device
     // config server, it will not be in this map.
     return deviceConfigs.stream().collect(toImmutableMap(DeviceConfig::getUuid, identity()));
+  }
+
+  private ImmutableMap<String, DeviceConfig> buildTemplateDeviceConfigs(
+      Map<String, String> missingActiveDevices) throws MobileHarnessException {
+    ImmutableMap<String, String> eligibleDevices =
+        missingActiveDevices.entrySet().stream()
+            .filter(entry -> apiConfig.isEligibleForDeviceConfigTemplate(entry.getValue()))
+            .collect(toImmutableMap(Map.Entry::getKey, Map.Entry::getValue));
+    if (eligibleDevices.isEmpty()) {
+      return ImmutableMap.of();
+    }
+    Optional<BasicDeviceConfig> deviceConfigTemplate = loadDeviceConfigTemplate();
+    if (deviceConfigTemplate.isEmpty()) {
+      return ImmutableMap.of();
+    }
+
+    // Map from control ID to the config of a new device copied from the device config template.
+    Map<String, DeviceConfig> deviceConfigsFromTemplate = new LinkedHashMap<>();
+    for (Map.Entry<String, String> device : eligibleDevices.entrySet()) {
+      String deviceUuid = device.getKey();
+      String deviceControlId = device.getValue();
+      apiConfig
+          .getNewDeviceConfigFromTemplate(deviceControlId, deviceConfigTemplate.get())
+          .ifPresent(config ->
+              deviceConfigsFromTemplate.put(
+                  deviceControlId, config.toBuilder().setUuid(deviceUuid).build()));
+    }
+    return ImmutableMap.copyOf(deviceConfigsFromTemplate);
+  }
+
+  /**
+   * Stores the configs that new devices copied from the device config template and returns the ones
+   * that were stored successfully. Failed stores are logged and retried in the next refresh.
+   */
+  private ImmutableMap<String, DeviceConfig> storeTemplateDeviceConfigs(
+      ImmutableMap<String, DeviceConfig> deviceConfigsFromTemplate) throws InterruptedException {
+    ImmutableMap<String, String> failedDeviceErrorsByUuid;
+    try {
+      failedDeviceErrorsByUuid =
+          storeDeviceConfigsFromTemplate(
+              deviceConfigsFromTemplate.values().stream()
+                  .map(DeviceConfigManager::toDeviceLocatorConfigPair)
+                  .collect(toImmutableList()));
+    } catch (MobileHarnessException e) {
+      throwIfInterrupted(e);
+      logger.atWarning().atMostEvery(10, MINUTES).withCause(e).log(
+          "Failed to store the configs of new devices %s copied from the device config template;"
+              + " will retry in the next refresh.",
+          deviceConfigsFromTemplate.keySet());
+      return ImmutableMap.of();
+    }
+
+    ImmutableMap<String, DeviceConfig> storedConfigs =
+        deviceConfigsFromTemplate.entrySet().stream()
+            .filter(entry -> !failedDeviceErrorsByUuid.containsKey(entry.getValue().getUuid()))
+            .collect(toImmutableMap(Map.Entry::getKey, Map.Entry::getValue));
+    ImmutableMap<String, String> failedDeviceErrors =
+        deviceConfigsFromTemplate.entrySet().stream()
+            .filter(entry -> failedDeviceErrorsByUuid.containsKey(entry.getValue().getUuid()))
+            .collect(
+                toImmutableMap(
+                    Map.Entry::getKey,
+                    entry ->
+                        requireNonNull(failedDeviceErrorsByUuid.get(entry.getValue().getUuid()))));
+    if (!failedDeviceErrors.isEmpty()) {
+      logger.atWarning().atMostEvery(10, MINUTES).log(
+          "Failed to store the configs of new devices copied from the device config template;"
+              + " will retry in the next refresh: %s",
+          failedDeviceErrors);
+    }
+    if (!storedConfigs.isEmpty()) {
+      logger.atInfo().log(
+          "Stored the configs of new devices %s copied from the device config template.",
+          storedConfigs.keySet());
+    }
+    return storedConfigs;
   }
 
   private void applyLocalDeviceConfigs(Map<String, DeviceConfig> configsToApplyLocally)
