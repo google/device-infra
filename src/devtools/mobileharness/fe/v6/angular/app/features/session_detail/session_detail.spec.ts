@@ -85,6 +85,18 @@ describe('SessionDetailPage Component', () => {
     fixture.detectChanges();
   });
 
+  it('links the Sessions breadcrumb to session search', async () => {
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    const sessionsLink = Array.from(page.querySelectorAll('header a')).find(
+      (link) => link.textContent?.trim() === 'Sessions',
+    );
+
+    expect(sessionsLink?.getAttribute('href')).toBe('/sessions');
+  });
+
   it('treats SESSION_STATUS_UNSPECIFIED as UNKNOWN and filters out SESSION_RESULT_UNSPECIFIED', fakeAsync(() => {
     fixture.detectChanges();
     tick();
