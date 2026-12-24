@@ -17,7 +17,9 @@
 package com.google.devtools.mobileharness.infra.ats.console.result.report;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.extensions.proto.ProtoTruth.assertThat;
 import static org.junit.Assert.assertThrows;
+import static org.mockito.Mockito.mock;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -33,23 +35,30 @@ import com.google.devtools.mobileharness.infra.ats.console.result.report.Compati
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportMerger.TradefedResultBundle;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.MoblyReportParser.MoblyReportInfo;
 import com.google.devtools.mobileharness.infra.ats.console.util.TestRunfilesUtil;
+import com.google.devtools.mobileharness.infra.ats.console.util.tradefed.TestRecordWriter;
 import com.google.devtools.mobileharness.infra.ats.tradefed.proto.MetricMeasurement.Measurements;
 import com.google.devtools.mobileharness.infra.ats.tradefed.proto.MetricMeasurement.Metric;
 import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.DebugInfo;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.DebugInfoContext;
 import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.TestRecord;
+import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.inject.CommonModule;
+import com.google.devtools.mobileharness.shared.util.system.SystemUtil;
 import com.google.inject.Guice;
 import com.google.protobuf.TextFormat;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import javax.inject.Inject;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
@@ -111,7 +120,10 @@ public final class CompatibilityReportMergerTest {
   private static final String DEVICE_BUILD_FINGERPRINT_2 =
       "google/panther/panther:UpsideDownCake/UP1A.220722.003/8859462:userdebug/dev-keys";
 
+  @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
+
   @Inject private CompatibilityReportMerger reportMerger;
+  @Inject private CompatibilityReportParser reportParser;
 
   @Before
   public void setUp() {
@@ -604,27 +616,135 @@ public final class CompatibilityReportMergerTest {
         ImmutableList.of(
             TradefedResultBundle.ModuleInfo.of("abi1", "module1"),
             TradefedResultBundle.ModuleInfo.of("abi2", "module2"));
+    DebugInfo debugInfo =
+        DebugInfo.newBuilder()
+            .setErrorMessage("Device 49301JEBF1BA1O not found")
+            .setDebugInfoContext(
+                DebugInfoContext.newBuilder()
+                    .setErrorName("DEVICE_UNAVAILABLE")
+                    .setErrorCode(520750L))
+            .build();
+    Reason expectedReason =
+        Reason.newBuilder()
+            .setMsg("Device 49301JEBF1BA1O not found")
+            .setErrorName("DEVICE_UNAVAILABLE")
+            .setErrorCode("520750")
+            .build();
 
     Result updatedResult =
-        CompatibilityReportMerger.insertUnexecutedModulesIntoResult(result, modules);
+        CompatibilityReportMerger.insertUnexecutedModulesIntoResult(result, modules, debugInfo);
 
     assertThat(updatedResult.getModuleInfoList())
         .containsExactly(
             Module.newBuilder()
                 .setName("module1")
                 .setAbi("abi1")
+                .setRuntimeMillis(0L)
                 .setDone(false)
                 .setPassed(0)
                 .setTotalTests(0)
+                .setReason(expectedReason)
                 .build(),
             Module.newBuilder()
                 .setName("module2")
                 .setAbi("abi2")
+                .setRuntimeMillis(0L)
                 .setDone(false)
                 .setPassed(0)
                 .setTotalTests(0)
+                .setReason(expectedReason)
                 .build())
         .inOrder();
+    assertThat(updatedResult.getSummary())
+        .isEqualTo(
+            Summary.newBuilder()
+                .setPassed(0)
+                .setFailed(0)
+                .setWarning(0)
+                .setModulesDone(0)
+                .setModulesTotal(2)
+                .build());
+  }
+
+  @Test
+  public void insertUnexecutedModulesIntoResult_emptyModules_returnsOriginalResult() {
+    Result result =
+        Result.newBuilder()
+            .addAttribute(Attribute.newBuilder().setKey("suite_plan").setValue("cts"))
+            .build();
+    DebugInfo debugInfo =
+        DebugInfo.newBuilder().setErrorMessage("DeviceNotAvailableException").build();
+
+    Result updatedResult =
+        CompatibilityReportMerger.insertUnexecutedModulesIntoResult(
+            result, ImmutableList.of(), debugInfo);
+
+    assertThat(updatedResult).isEqualTo(result);
+    assertThat(updatedResult.hasSummary()).isFalse();
+  }
+
+  @Test
+  public void insertUnexecutedModulesIntoResult_blankErrorMessage_fallsBackToFirstTraceLine() {
+    DebugInfo debugInfo =
+        DebugInfo.newBuilder()
+            .setErrorMessage("   ")
+            .setTrace("\n  com.android.tradefed.device.DeviceNotAvailableException\n\tat Foo.bar\n")
+            .build();
+
+    Result updatedResult =
+        CompatibilityReportMerger.insertUnexecutedModulesIntoResult(
+            Result.getDefaultInstance(),
+            ImmutableList.of(TradefedResultBundle.ModuleInfo.of("arm64-v8a", "Module1")),
+            debugInfo);
+
+    Reason reason = updatedResult.getModuleInfo(0).getReason();
+    assertThat(reason)
+        .isEqualTo(
+            Reason.newBuilder()
+                .setMsg("com.android.tradefed.device.DeviceNotAvailableException")
+                .build());
+    assertThat(reason.hasErrorName()).isFalse();
+    assertThat(reason.hasErrorCode()).isFalse();
+  }
+
+  @Test
+  public void insertUnexecutedModulesIntoResult_emptyDebugInfo_usesDefaultIncompleteReason() {
+    Result updatedResult =
+        CompatibilityReportMerger.insertUnexecutedModulesIntoResult(
+            Result.getDefaultInstance(),
+            ImmutableList.of(TradefedResultBundle.ModuleInfo.of("arm64-v8a", "Module1")),
+            DebugInfo.getDefaultInstance());
+
+    assertThat(updatedResult.getModuleInfo(0).getReason())
+        .isEqualTo(
+            Reason.newBuilder()
+                .setMsg(CompatibilityReportUtil.INCOMPLETE_MODULE_DEFAULT_REASON)
+                .build());
+  }
+
+  @Test
+  public void insertUnexecutedModulesIntoResult_escapesXmlAndTruncatesLongMessage() {
+    int maxLen = CompatibilityReportMerger.SYNTHESIZED_REASON_MAX_LENGTH;
+    // Place XML-special chars and an illegal XML 1.0 control char '\u0001' in the retained prefix,
+    // and align a UTF-16 surrogate pair across the truncation boundary [maxLen - 1, maxLen].
+    String prefix = "err <a & b> \u0001 ";
+    String rawMsg = prefix + "x".repeat(maxLen - 1 - prefix.length()) + "\uD83D\uDE00overflow";
+    DebugInfo debugInfo = DebugInfo.newBuilder().setErrorMessage(rawMsg).build();
+
+    Result updatedResult =
+        CompatibilityReportMerger.insertUnexecutedModulesIntoResult(
+            Result.getDefaultInstance(),
+            ImmutableList.of(TradefedResultBundle.ModuleInfo.of("arm64-v8a", "Module1")),
+            debugInfo);
+
+    String escapedMsg = updatedResult.getModuleInfo(0).getReason().getMsg();
+    assertThat(escapedMsg).startsWith("err &lt;a &amp; b&gt; \uFFFD ");
+    // '<' (+3), '&' (+4), '>' (+3) expand by 10 chars after truncating the split high surrogate.
+    assertThat(escapedMsg).hasLength(maxLen - 1 + 10);
+    assertThat(escapedMsg).endsWith("x");
+    assertThat(escapedMsg).doesNotContain("overflow");
+    assertThat(escapedMsg).doesNotContain("\uD83D");
+    assertThat(escapedMsg).doesNotContain("\u0001");
   }
 
   @Test
@@ -669,13 +789,34 @@ public final class CompatibilityReportMergerTest {
     assertThat(res).hasSize(1);
     assertThat(res.get(0).report()).isPresent();
     Result report = res.get(0).report().get();
-    assertThat(report.getModuleInfoList()).hasSize(2);
-    assertThat(report.getModuleInfo(0).getName()).isEqualTo("Module1");
-    assertThat(report.getModuleInfo(0).getAbi()).isEqualTo("arm64-v8a");
-    assertThat(report.getModuleInfo(0).getDone()).isFalse();
-    assertThat(report.getModuleInfo(1).getName()).isEqualTo("Module2");
-    assertThat(report.getModuleInfo(1).getAbi()).isEqualTo("armeabi-v7a");
-    assertThat(report.getModuleInfo(1).getDone()).isFalse();
+    Reason expectedReason =
+        Reason.newBuilder()
+            .setMsg(
+                "com.android.tradefed.error.HarnessRuntimeException[OPTION_CONFIGURATION_ERROR]")
+            .build();
+    assertThat(report.getModuleInfoList())
+        .containsExactly(
+            Module.newBuilder()
+                .setName("Module1")
+                .setAbi("arm64-v8a")
+                .setRuntimeMillis(0L)
+                .setDone(false)
+                .setPassed(0)
+                .setTotalTests(0)
+                .setReason(expectedReason)
+                .build(),
+            Module.newBuilder()
+                .setName("Module2")
+                .setAbi("armeabi-v7a")
+                .setRuntimeMillis(0L)
+                .setDone(false)
+                .setPassed(0)
+                .setTotalTests(0)
+                .setReason(expectedReason)
+                .build())
+        .inOrder();
+    assertThat(report.getSummary().getModulesDone()).isEqualTo(0);
+    assertThat(report.getSummary().getModulesTotal()).isEqualTo(2);
   }
 
   @Test
@@ -722,13 +863,35 @@ public final class CompatibilityReportMergerTest {
     assertThat(res).hasSize(1);
     assertThat(res.get(0).report()).isPresent();
     Result report = res.get(0).report().get();
-    assertThat(report.getModuleInfoList()).hasSize(2);
-    assertThat(report.getModuleInfo(0).getName()).isEqualTo("Module1");
-    assertThat(report.getModuleInfo(0).getAbi()).isEqualTo("arm64-v8a");
-    assertThat(report.getModuleInfo(0).getDone()).isFalse();
-    assertThat(report.getModuleInfo(1).getName()).isEqualTo("Module2");
-    assertThat(report.getModuleInfo(1).getAbi()).isEqualTo("armeabi-v7a");
-    assertThat(report.getModuleInfo(1).getDone()).isFalse();
+    Reason expectedReason =
+        Reason.newBuilder()
+            .setMsg(
+                "com.android.tradefed.device.DeviceUnresponsiveException: Device"
+                    + " 4B182JEBF04342 is online but unresponsive")
+            .build();
+    assertThat(report.getModuleInfoList())
+        .containsExactly(
+            Module.newBuilder()
+                .setName("Module1")
+                .setAbi("arm64-v8a")
+                .setRuntimeMillis(0L)
+                .setDone(false)
+                .setPassed(0)
+                .setTotalTests(0)
+                .setReason(expectedReason)
+                .build(),
+            Module.newBuilder()
+                .setName("Module2")
+                .setAbi("armeabi-v7a")
+                .setRuntimeMillis(0L)
+                .setDone(false)
+                .setPassed(0)
+                .setTotalTests(0)
+                .setReason(expectedReason)
+                .build())
+        .inOrder();
+    assertThat(report.getSummary().getModulesDone()).isEqualTo(0);
+    assertThat(report.getSummary().getModulesTotal()).isEqualTo(2);
   }
 
   @Test
@@ -779,12 +942,242 @@ public final class CompatibilityReportMergerTest {
     assertThat(res).hasSize(1);
     assertThat(res.get(0).report()).isPresent();
     Result report = res.get(0).report().get();
-    assertThat(report.getModuleInfoList()).hasSize(2);
-    assertThat(report.getModuleInfo(0).getName()).isEqualTo("Module1");
-    assertThat(report.getModuleInfo(0).getAbi()).isEqualTo("arm64-v8a");
-    assertThat(report.getModuleInfo(0).getDone()).isFalse();
-    assertThat(report.getModuleInfo(1).getName()).isEqualTo("Module2");
-    assertThat(report.getModuleInfo(1).getAbi()).isEqualTo("armeabi-v7a");
-    assertThat(report.getModuleInfo(1).getDone()).isFalse();
+    Reason expectedReason =
+        Reason.newBuilder()
+            .setMsg(
+                "com.android.tradefed.device.DeviceRuntimeException: 'adb -s"
+                    + " 4B182JEBF04342 shell pm list users' failed: 'adb: device"
+                    + " 4B182JEBF04342 not found'")
+            .build();
+    assertThat(report.getModuleInfoList())
+        .containsExactly(
+            Module.newBuilder()
+                .setName("Module1")
+                .setAbi("arm64-v8a")
+                .setRuntimeMillis(0L)
+                .setDone(false)
+                .setPassed(0)
+                .setTotalTests(0)
+                .setReason(expectedReason)
+                .build(),
+            Module.newBuilder()
+                .setName("Module2")
+                .setAbi("armeabi-v7a")
+                .setRuntimeMillis(0L)
+                .setDone(false)
+                .setPassed(0)
+                .setTotalTests(0)
+                .setReason(expectedReason)
+                .build())
+        .inOrder();
+    assertThat(report.getSummary().getModulesDone()).isEqualTo(0);
+    assertThat(report.getSummary().getModulesTotal()).isEqualTo(2);
+  }
+
+  @Test
+  public void mergeResultBundles_singleBundleFatalError_rendersReasonAndIncompleteModulesHtml()
+      throws Exception {
+    Path inputDir = temporaryFolder.newFolder("single_bundle_input").toPath();
+    Path xmlReportFile = inputDir.resolve("test_result.xml");
+    Files.writeString(
+        xmlReportFile,
+        "<?xml version='1.0' encoding='UTF-8' standalone='no' ?>\n"
+            + "<Result start=\"1678951330449\" end=\"1678951395733\" devices=\"test-device\">\n"
+            + "  <Build build_fingerprint=\""
+            + DEVICE_BUILD_FINGERPRINT
+            + "\" />\n"
+            + "  <Summary pass=\"0\" failed=\"0\" warning=\"0\" modules_done=\"0\""
+            + " modules_total=\"0\" />\n"
+            + "</Result>");
+
+    TestRecord testRecord =
+        TestRecord.newBuilder()
+            .setDebugInfo(
+                DebugInfo.newBuilder()
+                    .setErrorMessage(
+                        """
+                        DeviceNotAvailableException: adb "<err>" & \u0001 disconnected
+                        \tdetails
+                        """)
+                    .setDebugInfoContext(
+                        DebugInfoContext.newBuilder()
+                            .setErrorName("DEVICE_UNAVAILABLE")
+                            .setErrorCode(520750L)))
+            .build();
+    Path testRecordFile = inputDir.resolve("test_record.pb");
+    try (OutputStream outputStream = Files.newOutputStream(testRecordFile)) {
+      testRecord.writeDelimitedTo(outputStream);
+    }
+
+    // Single-bundle merge hits the reports.size() == 1 fast path in mergeReports().
+    ParseResult merged =
+        reportMerger.mergeResultBundles(
+            ImmutableList.of(
+                TradefedResultBundle.of(
+                    xmlReportFile,
+                    Optional.of(testRecordFile),
+                    ImmutableList.of(
+                        TradefedResultBundle.ModuleInfo.of(
+                            "arm64-v8a", "MctsMediaMiscTestCases")))),
+            /* skipDeviceInfo= */ false);
+
+    assertThat(merged.report()).isPresent();
+    Result mergedReport = merged.report().get();
+    assertThat(mergedReport.getSummary())
+        .isEqualTo(
+            Summary.newBuilder()
+                .setPassed(0)
+                .setFailed(0)
+                .setWarning(0)
+                .setModulesDone(0)
+                .setModulesTotal(1)
+                .build());
+
+    Path outputDir = temporaryFolder.newFolder("single_bundle_output").toPath();
+    CompatibilityReportCreator reportCreator =
+        new CompatibilityReportCreator(
+            new LocalFileUtil(), mock(TestRecordWriter.class), new SystemUtil(), Clock.systemUTC());
+    reportCreator.createReport(
+        mergedReport,
+        mergedReport,
+        outputDir,
+        /* testRecord= */ null,
+        /* includeHtmlInZip= */ false,
+        /* testPlan= */ "cts",
+        /* testReportProperties= */ ImmutableMap.of(),
+        /* extraFilesOrDirsToZip= */ ImmutableList.of());
+
+    Path generatedXml = outputDir.resolve(CompatibilityReportCreator.TEST_RESULT_FILE_NAME);
+    String xmlText = Files.readString(generatedXml);
+    assertThat(xmlText).contains("runtime=\"0\"");
+    assertThat(xmlText).contains("done=\"false\"");
+    assertThat(xmlText).contains("pass=\"0\"");
+    assertThat(xmlText).contains("total_tests=\"0\"");
+    assertThat(xmlText).contains("modules_done=\"0\"");
+    assertThat(xmlText).contains("modules_total=\"1\"");
+    assertThat(xmlText).contains("error_name=\"DEVICE_UNAVAILABLE\"");
+    assertThat(xmlText).contains("error_code=\"520750\"");
+
+    // Verify generated XML is well-formed XML 1.0 and round-trips cleanly.
+    Result reparsed = reportParser.parse(generatedXml, /* shallow= */ false).orElseThrow();
+    assertThat(reparsed.getSummary().getModulesDone()).isEqualTo(0);
+    assertThat(reparsed.getSummary().getModulesTotal()).isEqualTo(1);
+    Module reparsedModule = reparsed.getModuleInfo(0);
+    assertThat(reparsedModule.getRuntimeMillis()).isEqualTo(0L);
+    assertThat(reparsedModule.getDone()).isFalse();
+    assertThat(reparsedModule.getPassed()).isEqualTo(0);
+    assertThat(reparsedModule.getTotalTests()).isEqualTo(0);
+    assertThat(reparsedModule.getReason())
+        .isEqualTo(
+            Reason.newBuilder()
+                .setMsg(
+                    "DeviceNotAvailableException: adb \"&lt;err&gt;\" &amp; \uFFFD disconnected\n"
+                        + "\tdetails")
+                .setErrorName("DEVICE_UNAVAILABLE")
+                .setErrorCode("520750")
+                .build());
+
+    // Verify XSLT HTML reports render the reason and the Incomplete Modules table.
+    String htmlReport =
+        Files.readString(outputDir.resolve(CompatibilityReportCreator.HTML_REPORT_NAME));
+    assertThat(htmlReport).contains("DeviceNotAvailableException");
+    String failureHtmlReport =
+        Files.readString(outputDir.resolve(CompatibilityReportCreator.FAILURE_REPORT_NAME));
+    assertThat(failureHtmlReport).contains("Incomplete Modules");
+    assertThat(failureHtmlReport).contains("MctsMediaMiscTestCases");
+  }
+
+  @Test
+  public void mergeResultBundles_executedAndFatalErrorBundles_preservesReasonAndSummary()
+      throws Exception {
+    Path inputDir = temporaryFolder.newFolder("multi_bundle_input").toPath();
+    Path executedXml = inputDir.resolve("executed_test_result.xml");
+    Files.writeString(
+        executedXml,
+        "<?xml version='1.0' encoding='UTF-8' standalone='no' ?>\n"
+            + "<Result start=\"1678951330449\" end=\"1678951395733\">\n"
+            + "  <Build build_fingerprint=\""
+            + DEVICE_BUILD_FINGERPRINT
+            + "\" />\n"
+            + "  <Summary pass=\"2\" failed=\"0\" warning=\"0\" modules_done=\"1\""
+            + " modules_total=\"1\" />\n"
+            + "  <Module name=\"ExecutedModule\" abi=\"arm64-v8a\" runtime=\"1234\" done=\"true\""
+            + " pass=\"2\" total_tests=\"2\">\n"
+            + "    <TestCase name=\"android.cts.SampleTest\">\n"
+            + "      <Test result=\"pass\" name=\"testOne\" />\n"
+            + "      <Test result=\"pass\" name=\"testTwo\" />\n"
+            + "    </TestCase>\n"
+            + "  </Module>\n"
+            + "</Result>");
+
+    Path abortedXml = inputDir.resolve("aborted_test_result.xml");
+    Files.writeString(
+        abortedXml,
+        "<?xml version='1.0' encoding='UTF-8' standalone='no' ?>\n"
+            + "<Result start=\"1678951396000\" end=\"1678951399000\">\n"
+            + "  <Build build_fingerprint=\""
+            + DEVICE_BUILD_FINGERPRINT
+            + "\" />\n"
+            + "  <Summary pass=\"0\" failed=\"0\" warning=\"0\" modules_done=\"0\""
+            + " modules_total=\"0\" />\n"
+            + "</Result>");
+    TestRecord abortedRecord =
+        TestRecord.newBuilder()
+            .setDebugInfo(
+                DebugInfo.newBuilder()
+                    .setErrorMessage("Device 49301JEBF1BA1O not found")
+                    .setTrace("com.android.tradefed.device.DeviceNotAvailableException")
+                    .setDebugInfoContext(
+                        DebugInfoContext.newBuilder()
+                            .setErrorName("DEVICE_UNAVAILABLE")
+                            .setErrorCode(520750L)))
+            .build();
+    Path abortedRecordFile = inputDir.resolve("aborted_test_record.pb");
+    try (OutputStream outputStream = Files.newOutputStream(abortedRecordFile)) {
+      abortedRecord.writeDelimitedTo(outputStream);
+    }
+
+    ParseResult merged =
+        reportMerger.mergeResultBundles(
+            ImmutableList.of(
+                TradefedResultBundle.of(
+                    executedXml, /* testRecordFile= */ Optional.empty(), ImmutableList.of()),
+                TradefedResultBundle.of(
+                    abortedXml,
+                    Optional.of(abortedRecordFile),
+                    ImmutableList.of(
+                        TradefedResultBundle.ModuleInfo.of("arm64-v8a", "AbortedModule")))),
+            /* skipDeviceInfo= */ false);
+
+    assertThat(merged.report()).isPresent();
+    Result mergedReport = merged.report().get();
+    assertThat(mergedReport.getSummary())
+        .isEqualTo(
+            Summary.newBuilder()
+                .setPassed(2)
+                .setFailed(0)
+                .setWarning(0)
+                .setModulesDone(1)
+                .setModulesTotal(2)
+                .build());
+    assertThat(mergedReport.getModuleInfoCount()).isEqualTo(2);
+    assertThat(mergedReport.getModuleInfo(0).getName()).isEqualTo("ExecutedModule");
+    assertThat(mergedReport.getModuleInfo(0).getDone()).isTrue();
+    assertThat(mergedReport.getModuleInfo(1))
+        .isEqualTo(
+            Module.newBuilder()
+                .setName("AbortedModule")
+                .setAbi("arm64-v8a")
+                .setRuntimeMillis(0L)
+                .setDone(false)
+                .setPassed(0)
+                .setTotalTests(0)
+                .setReason(
+                    Reason.newBuilder()
+                        .setMsg("Device 49301JEBF1BA1O not found")
+                        .setErrorName("DEVICE_UNAVAILABLE")
+                        .setErrorCode("520750")
+                        .build())
+                .build());
   }
 }

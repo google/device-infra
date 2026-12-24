@@ -934,6 +934,7 @@ public class SessionResultHandlerUtil {
             Module.newBuilder()
                 .setAbi(module.abi())
                 .setName(module.name())
+                .setRuntimeMillis(0L)
                 .setDone(false)
                 .setPassed(0)
                 .setTotalTests(0)

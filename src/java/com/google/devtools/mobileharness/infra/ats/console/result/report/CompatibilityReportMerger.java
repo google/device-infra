@@ -32,6 +32,7 @@ import com.google.common.primitives.Longs;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.common.xml.XmlEscapers;
 import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Attribute;
@@ -49,6 +50,7 @@ import com.google.devtools.mobileharness.infra.ats.console.result.xml.XmlConstan
 import com.google.devtools.mobileharness.infra.ats.console.util.tradefed.TestRecordProtoUtil;
 import com.google.devtools.mobileharness.infra.ats.tradefed.proto.MetricMeasurement.Metric;
 import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.ChildReference;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.DebugInfo;
 import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.platform.android.xts.common.util.AbiUtil;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
@@ -75,6 +77,12 @@ public class CompatibilityReportMerger {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   private static final long PARSE_TIMEOUT_IN_HOUR = 1;
+
+  /**
+   * Maximum UTF-16 code unit length of a synthesized {@link Reason} message repeated across
+   * unexecuted modules; full invocation diagnostics remain in {@code test-record.pb}.
+   */
+  @VisibleForTesting static final int SYNTHESIZED_REASON_MAX_LENGTH = 1024;
 
   private final ListeningExecutorService threadPool;
   private final CompatibilityReportParser reportParser;
@@ -530,7 +538,9 @@ public class CompatibilityReportMerger {
                 + " certain errors. Including unexecuted modules %s.",
             resultBundle.modules());
         report =
-            Optional.of(insertUnexecutedModulesIntoResult(report.get(), resultBundle.modules()));
+            Optional.of(
+                insertUnexecutedModulesIntoResult(
+                    report.get(), resultBundle.modules(), testRecord.get().getDebugInfo()));
       }
     }
 
@@ -560,20 +570,72 @@ public class CompatibilityReportMerger {
 
   @VisibleForTesting
   static Result insertUnexecutedModulesIntoResult(
-      Result result, ImmutableList<TradefedResultBundle.ModuleInfo> modules) {
-    return result.toBuilder()
-        .addAllModuleInfo(
-            modules.stream()
-                .map(module ->
-                    Module.newBuilder()
-                        .setName(module.name())
-                        .setAbi(module.abi())
-                        .setDone(false)
-                        .setPassed(0)
-                        .setTotalTests(0)
-                        .build())
-                .collect(toImmutableList()))
+      Result result, ImmutableList<TradefedResultBundle.ModuleInfo> modules, DebugInfo debugInfo) {
+    if (modules.isEmpty()) {
+      return result;
+    }
+    Reason reason = buildModuleReason(debugInfo);
+    Result.Builder resultBuilder =
+        result.toBuilder()
+            .addAllModuleInfo(
+                modules.stream()
+                    .map(module ->
+                        Module.newBuilder()
+                            .setName(module.name())
+                            .setAbi(module.abi())
+                            .setRuntimeMillis(0L)
+                            .setDone(false)
+                            .setPassed(0)
+                            .setTotalTests(0)
+                            .setReason(reason)
+                            .build())
+                    .collect(toImmutableList()));
+    // Recompute summary so single-bundle reports (which skip full merging) reflect the added
+    // modules in modules_total.
+    return resultBuilder
+        .setSummary(
+            CompatibilityReportUtil.buildSummaryFromModules(resultBuilder.getModuleInfoList()))
         .build();
+  }
+
+  /**
+   * Builds a concise Tradefed compatibility {@link Reason} from invocation {@link DebugInfo},
+   * truncating to {@link #SYNTHESIZED_REASON_MAX_LENGTH} and XML-escaping the message to match
+   * Tradefed's native report serialization while avoiding repeating full stack traces across every
+   * unexecuted module.
+   */
+  private static Reason buildModuleReason(DebugInfo debugInfo) {
+    String rawMsg =
+        !debugInfo.getErrorMessage().isBlank()
+            ? debugInfo.getErrorMessage().strip()
+            : debugInfo
+                .getTrace()
+                .lines()
+                .map(String::strip)
+                .filter(line -> !line.isEmpty())
+                .findFirst()
+                .orElse(CompatibilityReportUtil.INCOMPLETE_MODULE_DEFAULT_REASON);
+    String truncatedMsg = truncateReason(rawMsg);
+    Reason.Builder reasonBuilder =
+        Reason.newBuilder().setMsg(XmlEscapers.xmlContentEscaper().escape(truncatedMsg));
+    String errorName = debugInfo.getDebugInfoContext().getErrorName().strip();
+    if (!errorName.isEmpty()) {
+      reasonBuilder
+          .setErrorName(errorName)
+          .setErrorCode(Long.toString(debugInfo.getDebugInfoContext().getErrorCode()));
+    }
+    return reasonBuilder.build();
+  }
+
+  private static String truncateReason(String text) {
+    if (text.length() <= SYNTHESIZED_REASON_MAX_LENGTH) {
+      return text;
+    }
+    int endIdx = SYNTHESIZED_REASON_MAX_LENGTH;
+    if (Character.isHighSurrogate(text.charAt(endIdx - 1))) {
+      endIdx--;
+    }
+    return text.substring(0, endIdx);
   }
 
   @VisibleForTesting
