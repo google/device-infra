@@ -422,11 +422,19 @@ public final class XtsRunStrategy implements TradefedRunStrategy {
             : null;
 
     if (Flags.xtsJdkDir.getNonNull().isEmpty()) {
-      // Create symlinks for the downloaded JDK only for the dynamic download jobs.
+      // Create symlinks for the downloaded JDK for dynamic download jobs when available, falling
+      // back to the bundled JDK otherwise.
       if (isDynamicMctsJob) {
         Path downloadedJdkPath = XtsDirUtil.getXtsDynamicDownloadJdkDir(sessionId);
-        createSymlink(linkJdkDir, downloadedJdkPath);
-        logger.atInfo().log("Use the downloaded JDK files from %s", downloadedJdkPath);
+        if (localFileUtil.isDirExist(downloadedJdkPath)) {
+          createSymlink(linkJdkDir, downloadedJdkPath);
+          logger.atInfo().log("Use the downloaded JDK files from %s", downloadedJdkPath);
+        } else {
+          logger.atInfo().log(
+              "Downloaded JDK dir %s does not exist, falling back to bundled JDK %s",
+              downloadedJdkPath, sourceXtsBundledJdkDir);
+          createSymlink(linkJdkDir, sourceXtsBundledJdkDir);
+        }
       } else {
         createSymlink(linkJdkDir, sourceXtsBundledJdkDir);
       }

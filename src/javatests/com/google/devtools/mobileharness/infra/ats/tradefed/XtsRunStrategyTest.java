@@ -376,6 +376,42 @@ public final class XtsRunStrategyTest {
             bundledTestCasesDir.resolve("lib64").toRealPath());
   }
 
+  @Test
+  public void setUpWorkDir_dynamicMctsJobWithDownloadedJdk_linksDownloadedJdk() throws Exception {
+    Path xtsRootDir = createBundledTestCases("CtsRangingTestCases");
+    Files.createDirectories(XtsDirUtil.getXtsJdkDir(xtsRootDir, XTS_TYPE));
+    setUpDynamicDownloadJob(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+    Path downloadedJdkDir = XtsDirUtil.getXtsDynamicDownloadJdkDir(SESSION_ID);
+    Files.createDirectories(downloadedJdkDir);
+    testInfo
+        .jobInfo()
+        .properties()
+        .add(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY, "CtsRangingTestCases");
+
+    Path workDir = setUpWorkDirWithRealFs(xtsRootDir);
+
+    assertThat(Files.readSymbolicLink(XtsDirUtil.getXtsJdkDir(workDir, XTS_TYPE)))
+        .isEqualTo(downloadedJdkDir);
+  }
+
+  @Test
+  public void setUpWorkDir_dynamicMctsJobWithoutDownloadedJdk_fallsBackToBundledJdk()
+      throws Exception {
+    Path xtsRootDir = createBundledTestCases("CtsRangingTestCases");
+    Path bundledJdkDir = XtsDirUtil.getXtsJdkDir(xtsRootDir, XTS_TYPE);
+    Files.createDirectories(bundledJdkDir);
+    setUpDynamicDownloadJob(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+    testInfo
+        .jobInfo()
+        .properties()
+        .add(XtsConstants.XTS_DYNAMIC_DOWNLOAD_TEST_MODULES_PROPERTY_KEY, "CtsRangingTestCases");
+
+    Path workDir = setUpWorkDirWithRealFs(xtsRootDir);
+
+    assertThat(Files.readSymbolicLink(XtsDirUtil.getXtsJdkDir(workDir, XTS_TYPE)))
+        .isEqualTo(bundledJdkDir);
+  }
+
   /** Creates bundled xTS test case directories and returns the xTS root dir. */
   private Path createBundledTestCases(String... testCases) throws IOException {
     Path xtsRootDir = tmpFolder.newFolder("xts_root").toPath();
@@ -411,12 +447,8 @@ public final class XtsRunStrategyTest {
     testInfo.jobInfo().properties().add(XtsPropertyName.Job.SESSION_ID, SESSION_ID);
   }
 
-  /**
-   * Sets up the Tradefed work dir with a real file system, and returns the test case links in it,
-   * keyed by name, with the real paths of their targets.
-   */
-  private ImmutableMap<String, Path> setUpWorkDirAndGetTestCaseLinks(Path xtsRootDir)
-      throws Exception {
+  /** Sets up the Tradefed work dir with a real file system and returns the work dir path. */
+  private Path setUpWorkDirWithRealFs(Path xtsRootDir) throws Exception {
     XtsRunStrategy strategyWithRealFs =
         new XtsRunStrategy(
             new LocalFileUtil(),
@@ -432,6 +464,16 @@ public final class XtsRunStrategyTest {
         TradefedTestDriverSpec.newBuilder().setXtsRootDir(xtsRootDir.toString()).build(),
         workDir,
         testInfo);
+    return workDir;
+  }
+
+  /**
+   * Sets up the Tradefed work dir with a real file system, and returns the test case links in it,
+   * keyed by name, with the real paths of their targets.
+   */
+  private ImmutableMap<String, Path> setUpWorkDirAndGetTestCaseLinks(Path xtsRootDir)
+      throws Exception {
+    Path workDir = setUpWorkDirWithRealFs(xtsRootDir);
 
     ImmutableMap.Builder<String, Path> testCaseLinks = ImmutableMap.builder();
     try (DirectoryStream<Path> links =
