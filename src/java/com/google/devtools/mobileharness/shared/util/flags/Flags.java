@@ -833,12 +833,19 @@ public class Flags {
 
   @FlagSpec(
       name = "enable_external_config_service",
-      help = "Whether to enable external config service. Default is false.")
+      help =
+          "No-op in OSS builds (kept for flag compatibility). OSS builds always use the gRPC device"
+              + " config service at --config_service_grpc_target when config service integration is"
+              + " enabled (see --enable_device_config_manager and --fe_connect_to_config_server)."
+              + " Default is false.")
   public static final Flag<Boolean> enableExternalConfigService = Flag.value(false);
 
   @FlagSpec(
       name = "enable_external_master_server",
-      help = "Whether to enable external master server. Default is false.")
+      help =
+          "No-op in OSS builds (kept for flag compatibility). OSS builds always connect to the gRPC"
+              + " master server at --master_grpc_target when --enable_master_syncer is true, and"
+              + " default devices to public in ApiConfig. Default is false.")
   public static final Flag<Boolean> enableExternalMasterServer = Flag.value(false);
 
   @FlagSpec(
