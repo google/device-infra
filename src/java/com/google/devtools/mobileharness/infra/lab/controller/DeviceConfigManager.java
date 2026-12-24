@@ -19,6 +19,7 @@ package com.google.devtools.mobileharness.infra.lab.controller;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static com.google.common.collect.ImmutableSet.toImmutableSet;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static java.util.function.Function.identity;
 import static java.util.stream.Collectors.joining;
 
@@ -31,7 +32,9 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceCon
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceLocator;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceLocatorConfigPair;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
+import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.api.model.error.MobileHarnessExceptions;
 import com.google.devtools.mobileharness.infra.controller.device.DeviceIdManager;
 import com.google.devtools.mobileharness.infra.controller.device.LocalDeviceManager;
 import com.google.devtools.mobileharness.infra.controller.device.config.ApiConfig;
@@ -46,9 +49,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * The lab/device config manager which loads configs from config server and change local configs.
+ *
+ * <p>The abstract methods that load and store configs, and {@link #onDeviceConfigUpdatedToLocal()},
+ * are called with the refresh lock held, either from the polling loop in {@link #run()} or from the
+ * thread that calls {@link #refreshNow()}, and never concurrently.
  */
 public abstract class DeviceConfigManager implements Runnable {
 
@@ -58,48 +66,101 @@ public abstract class DeviceConfigManager implements Runnable {
   private static final Duration CHECK_DEVICE_CONFIG_LONG_INTERVAL = Duration.ofSeconds(30);
   private static final Duration SHORT_INTERVAL_EFFECTIVE_DURATION = Duration.ofSeconds(30);
 
+  /**
+   * How long {@link #refreshNow()} waits for an ongoing refresh (e.g., a polling cycle) to finish.
+   * Long enough for a normal refresh, which makes a few config storage calls and runs the {@link
+   * ApiConfig} listeners, and bounded so that a stuck refresh doesn't block the caller forever.
+   */
+  private static final Duration REFRESH_LOCK_TIMEOUT = Duration.ofMinutes(2);
+
+  /**
+   * Never null in production, where the lab server and the local mode pass {@link
+   * ApiConfig#getInstance()}. {@link #run()} skips the refresh and {@link #refreshNow()} fails if
+   * it is null.
+   */
   private final ApiConfig apiConfig;
+
   private final String hostName;
   private final LocalDeviceManager localDeviceManager;
   private final DeviceIdManager deviceIdManager;
   private final Sleeper sleeper;
   private final Clock clock;
+  private final Duration refreshLockTimeout;
+
+  /**
+   * Serializes config refreshes, i.e., the polling loop in {@link #run()} and any concurrent {@link
+   * #refreshNow()} calls.
+   */
+  private final ReentrantLock refreshLock = new ReentrantLock();
 
   public DeviceConfigManager(
       LocalDeviceManager localDeviceManager,
       DeviceIdManager deviceIdManager,
       ApiConfig apiConfig,
       String hostName) {
+    this(localDeviceManager, deviceIdManager, apiConfig, hostName, REFRESH_LOCK_TIMEOUT);
+  }
+
+  @VisibleForTesting
+  DeviceConfigManager(
+      LocalDeviceManager localDeviceManager,
+      DeviceIdManager deviceIdManager,
+      ApiConfig apiConfig,
+      String hostName,
+      Duration refreshLockTimeout) {
     this.localDeviceManager = localDeviceManager;
     this.deviceIdManager = deviceIdManager;
     this.apiConfig = apiConfig;
     this.hostName = hostName;
     this.sleeper = Sleeper.defaultSleeper();
     this.clock = Clock.systemUTC();
+    this.refreshLockTimeout = refreshLockTimeout;
   }
 
   @Override
   public void run() {
     Instant shortIntervalEndTime = clock.instant().plus(SHORT_INTERVAL_EFFECTIVE_DURATION);
     while (!Thread.interrupted()) {
-      // Only refresh configs when ApiConfigV5 is enabled.
+      // Skips the refresh if there is no ApiConfig, which doesn't happen in production.
       if (apiConfig != null) {
         try {
-          refreshLabConfig();
-        } catch (MobileHarnessException e) {
-          logger.atSevere().withCause(e).log("Failed to refresh lab config.");
-        } catch (Throwable e) {
-          logger.atSevere().withCause(e).log("FATAL ERROR");
-        }
-
-        try {
-          refreshDeviceConfigs();
-        } catch (MobileHarnessException e) {
-          logger.atSevere().withCause(e).log("Failed to refresh device configs.");
+          refreshLock.lockInterruptibly();
         } catch (InterruptedException e) {
+          logger.atInfo().log(
+              "Config polling loop interrupted while waiting for the config refresh lock,"
+                  + " stopping");
           Thread.currentThread().interrupt();
-        } catch (Throwable e) {
-          logger.atSevere().withCause(e).log("FATAL ERROR");
+          break;
+        }
+        try {
+          try {
+            refreshLabConfig();
+          } catch (MobileHarnessException e) {
+            logger.atSevere().withCause(e).log("Failed to refresh lab config.");
+          } catch (Throwable e) {
+            logger.atSevere().withCause(e).log("FATAL ERROR");
+          }
+
+          // An ApiConfig listener may have swallowed an interrupt during the lab config refresh
+          // (see throwIfInterrupted()). Stop instead of refreshing the device configs with the
+          // interrupt flag set, which would make the config storage calls fail.
+          if (Thread.currentThread().isInterrupted()) {
+            logger.atInfo().log(
+                "Config polling loop interrupted while refreshing the lab config, stopping");
+            break;
+          }
+
+          try {
+            refreshDeviceConfigs();
+          } catch (MobileHarnessException e) {
+            logger.atSevere().withCause(e).log("Failed to refresh device configs.");
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          } catch (Throwable e) {
+            logger.atSevere().withCause(e).log("FATAL ERROR");
+          }
+        } finally {
+          refreshLock.unlock();
         }
       }
 
@@ -112,6 +173,77 @@ public abstract class DeviceConfigManager implements Runnable {
         logger.atSevere().log("Interrupted: %s", e.getMessage());
         Thread.currentThread().interrupt();
       }
+    }
+  }
+
+  /**
+   * Refreshes the lab config and the device configs from the config storage now, instead of waiting
+   * for the next polling cycle of {@link #run()}.
+   *
+   * <p>Unlike the polling loop, failures are thrown to the caller. If refreshing the lab config
+   * fails, the device configs are not refreshed. As in the polling loop, the devices are marked
+   * synced even if refreshing the device configs fails.
+   *
+   * <p>It shares a lock with the polling loop, so the two never refresh at the same time. Note that
+   * {@link ApiConfig} notifies its listeners synchronously when the lab config or device configs
+   * change, so the lock is also held while those listeners run, e.g., while {@code
+   * MasterSyncerForDevice} signs up the devices to the master. It waits at most 2 minutes for the
+   * lock. This bounds only the wait for an ongoing refresh, not the refresh that this call runs
+   * after getting the lock.
+   *
+   * @throws MobileHarnessException if there is no {@link ApiConfig}, if an ongoing refresh doesn't
+   *     finish in time, or if loading, applying or storing the configs fails. A per-device failure
+   *     that the config storage reports in a successful call (e.g., in the {@code error_message} of
+   *     {@code UpdateDeviceConfigsResponse}, which {@code ConfigServiceBasedDeviceConfigManager}
+   *     ignores) isn't detected yet, so storing the local configs of devices without a remote
+   *     config can fail without an exception.
+   * @throws InterruptedException if interrupted while waiting for the lock or refreshing, including
+   *     when an {@link ApiConfig} listener catches the interrupt and only restores the interrupt
+   *     flag, and when a config storage call fails because it was interrupted
+   */
+  public void refreshNow() throws MobileHarnessException, InterruptedException {
+    MobileHarnessExceptions.check(
+        apiConfig != null,
+        InfraErrorId.LAB_DEVICE_CONFIG_MANAGER_REFRESH_NO_API_CONFIG,
+        () -> "ApiConfig is not available, so configs cannot be refreshed");
+    if (!refreshLock.tryLock(refreshLockTimeout.toNanos(), NANOSECONDS)) {
+      throw new MobileHarnessException(
+          InfraErrorId.LAB_DEVICE_CONFIG_MANAGER_REFRESH_LOCK_TIMEOUT,
+          String.format(
+              "Timed out after %s waiting for the ongoing config refresh to finish",
+              refreshLockTimeout));
+    }
+    try {
+      refreshLabConfig();
+      throwIfInterrupted();
+      refreshDeviceConfigs();
+    } catch (MobileHarnessException e) {
+      // When interrupted, blocking gRPC calls cancel the call and restore the interrupt flag, and
+      // the config storage wraps the cancellation into a MobileHarnessException.
+      if (Thread.interrupted()) {
+        InterruptedException interrupted =
+            new InterruptedException("Interrupted while refreshing configs");
+        interrupted.initCause(e);
+        throw interrupted;
+      }
+      throw e;
+    } finally {
+      refreshLock.unlock();
+    }
+  }
+
+  /**
+   * Throws {@link InterruptedException} if the current thread has been interrupted.
+   *
+   * <p>{@link ApiConfig} listeners run synchronously during a refresh, and some of them (e.g.,
+   * {@code MasterSyncerForDevice}) catch {@link InterruptedException} and only restore the
+   * interrupt flag. Checking the flag right after them keeps such an interrupt an {@link
+   * InterruptedException}, instead of going on with the rest of the refresh (e.g., config storage
+   * calls), which would fail with a {@link MobileHarnessException} or ignore the interrupt.
+   */
+  private static void throwIfInterrupted() throws InterruptedException {
+    if (Thread.interrupted()) {
+      throw new InterruptedException("Interrupted while refreshing configs");
     }
   }
 
@@ -156,12 +288,7 @@ public abstract class DeviceConfigManager implements Runnable {
   /**
    * Updates local config with remote if remote config exists. Otherwise, update remote with local.
    *
-   * <p>If the remote config contains testbed UUIDs, this function will retrieve the device configs
-   * for these UUIDs and use {@link #storeLabConfig} to update the testbed content from the device
-   * configs.
-   *
-   * @throws MobileHarnessException if RPC call to device config service fails or file operations
-   *     failed while updating remote testbed directory
+   * @throws MobileHarnessException if loading, applying or storing the lab config fails
    */
   @VisibleForTesting
   void refreshLabConfig() throws MobileHarnessException {
@@ -246,6 +373,8 @@ public abstract class DeviceConfigManager implements Runnable {
             .map(entry -> String.format("%s: %s", entry.getKey(), entry.getValue()))
             .collect(joining(", ")));
     apiConfig.setDeviceConfigs(configsToApplyLocally);
+    // The ApiConfig listeners that setDeviceConfigs() runs may swallow an interrupt.
+    throwIfInterrupted();
     onDeviceConfigUpdatedToLocal();
   }
 
