@@ -861,7 +861,8 @@ public class SessionRequestHandlerUtil {
   public static boolean shouldEnableModuleSharding(SessionRequestInfo sessionRequestInfo) {
     return sessionRequestInfo.getShardingMode().equals(ShardingMode.MODULE)
         && sessionRequestInfo.getTestName().isEmpty()
-        && !SessionHandlerHelper.isRunRetry(sessionRequestInfo.getTestPlan());
+        && !SessionHandlerHelper.isRunRetry(sessionRequestInfo.getTestPlan())
+        && !SessionHandlerHelper.isNoopTestPlan(sessionRequestInfo.getTestPlan());
   }
 
   public Optional<DeviceInfo> getDeviceInfo(SessionRequestInfo sessionRequestInfo)
@@ -941,6 +942,9 @@ public class SessionRequestHandlerUtil {
    * @return true if non-tradefed jobs can be created.
    */
   public boolean canCreateNonTradefedJobs(SessionRequestInfo sessionRequestInfo) {
+    if (SessionHandlerHelper.isNoopTestPlan(sessionRequestInfo.getTestPlan())) {
+      return false;
+    }
     if (SessionHandlerHelper.isRunRetry(sessionRequestInfo.getTestPlan())) {
       return true;
     }

@@ -157,6 +157,15 @@ public final class SessionHandlerHelperTest {
     assertThat(SessionHandlerHelper.isSvrTestPlan(null)).isFalse();
   }
 
+  @Test
+  public void isNoopTestPlan_matchesCaseInsensitive() {
+    assertThat(SessionHandlerHelper.isNoopTestPlan("util/timewaster")).isTrue();
+    assertThat(SessionHandlerHelper.isNoopTestPlan("UTIL/TIMEWASTER")).isTrue();
+    assertThat(SessionHandlerHelper.isNoopTestPlan("cts")).isFalse();
+    assertThat(SessionHandlerHelper.isNoopTestPlan("")).isFalse();
+    assertThat(SessionHandlerHelper.isNoopTestPlan(null)).isFalse();
+  }
+
   private static TestSuiteVersion create(int major, int minor, int patch, int revision) {
     return TestSuiteVersion.newBuilder()
         .setMajor(major)

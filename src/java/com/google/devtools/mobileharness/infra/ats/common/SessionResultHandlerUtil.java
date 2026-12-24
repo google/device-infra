@@ -350,10 +350,12 @@ public class SessionResultHandlerUtil {
               .orElse(Optional.empty());
       if (bundle.isPresent()) {
         tradefedResultBundlesBuilder.add(bundle.get());
-      } else if (!isRunRetry) {
+      } else if (!isRunRetry
+          && !SessionHandlerHelper.isNoopTestPlan(sessionRequestInfo.getTestPlan())) {
         // If Tradefed finished without creating result files, insert assigned modules as unexecuted
-        // (done=false) so that subsequent retries can include them. Skip on retries because
-        // unretried modules are already inherited from the baseline report.
+        // (done=false) so that subsequent retries can include them. Skip on retries (unretried
+        // modules are already inherited from the baseline report) and on NOOP plans (which do not
+        // execute xTS modules or emit compatibility reports).
         unexecutedTradefedModulesBuilder.addAll(getUnexecutedTradefedModules(test));
       }
     }

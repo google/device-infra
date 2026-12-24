@@ -56,6 +56,7 @@ import com.google.devtools.mobileharness.platform.android.xts.config.proto.Confi
 import com.google.devtools.mobileharness.platform.android.xts.config.proto.ConfigurationProto.ConfigurationMetadata;
 import com.google.devtools.mobileharness.platform.android.xts.config.proto.ConfigurationProto.Device;
 import com.google.devtools.mobileharness.platform.android.xts.config.proto.ConfigurationProto.Option;
+import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.devtools.mobileharness.platform.android.xts.suite.TestSuiteHelper;
 import com.google.devtools.mobileharness.platform.android.xts.suite.subplan.SubPlan;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
@@ -1276,6 +1277,26 @@ public final class SessionRequestHandlerUtilTest {
                         defaultSessionRequestInfoBuilder()
                             .addAllModuleNames(ImmutableList.of("TfModule1"))))))
         .isFalse();
+  }
+
+  @Test
+  public void canCreateNonTradefedJobs_noopTestPlan_returnsFalse() {
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            defaultSessionRequestInfoBuilder().setTestPlan(XtsConstants.NOOP_TEST_PLAN));
+
+    assertThat(sessionRequestHandlerUtil.canCreateNonTradefedJobs(sessionRequestInfo)).isFalse();
+  }
+
+  @Test
+  public void shouldEnableModuleSharding_noopTestPlan_returnsFalse() {
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            defaultSessionRequestInfoBuilder()
+                .setTestPlan(XtsConstants.NOOP_TEST_PLAN)
+                .setShardingMode(ShardingMode.MODULE));
+
+    assertThat(SessionRequestHandlerUtil.shouldEnableModuleSharding(sessionRequestInfo)).isFalse();
   }
 
   @Test

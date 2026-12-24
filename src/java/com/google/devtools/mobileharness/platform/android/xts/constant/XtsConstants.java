@@ -98,6 +98,9 @@ public class XtsConstants {
   /** The CTS-SVR test plan name. */
   public static final String CTS_SVR_TEST_PLAN = "cts-svr";
 
+  /** The Tradefed test plan name for NOOP runs. */
+  public static final String NOOP_TEST_PLAN = "util/timewaster";
+
   /** The job type of xTS jobs. */
   public static final String XTS_JOB_NAME = "xts_job_name";
 

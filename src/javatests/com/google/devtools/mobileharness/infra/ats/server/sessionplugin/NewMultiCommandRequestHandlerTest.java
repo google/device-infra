@@ -1737,6 +1737,108 @@ public final class NewMultiCommandRequestHandlerTest {
   }
 
   @Test
+  public void handleResultProcessing_noopCommandWithoutResultZip_completesWithoutTestContext()
+      throws Exception {
+    commandInfo = commandInfo.toBuilder().setCommandLine("util/timewaster").build();
+    properties.add(
+        Job.XTS_COMMAND_ID,
+        UUID.nameUUIDFromBytes(commandInfo.getCommandLine().getBytes(UTF_8)).toString());
+    request = request.toBuilder().clearCommands().addCommands(commandInfo).build();
+    setUpPassingJobAndTestResults();
+    when(commandExecutor.run(any())).thenReturn("COMMAND_OUTPUT");
+    doAnswer(invocation -> {
+          Path logDir = invocation.getArgument(1, Path.class);
+          new LocalFileUtil().prepareDir(logDir);
+          return Optional.empty();
+        })
+        .when(sessionResultHandlerUtil)
+        .processResult(any(), any(), any(), any(), eq(ImmutableList.of(jobInfo)), any());
+
+    PrepareSessionRequestResult prepareResult =
+        newMultiCommandRequestHandler.prepareSessionRequestInfo(request, sessionInfo);
+    assertThat(prepareResult.sessionRequestInfo()).isPresent();
+    RequestDetail.Builder requestDetail =
+        RequestDetail.newBuilder()
+            .setOriginalRequest(request)
+            .putCommandDetails(
+                prepareResult.commandDetail().get().getId(), prepareResult.commandDetail().get());
+    when(sessionInfo.getAllJobs()).thenReturn(ImmutableList.of(jobInfo));
+
+    HandleResultProcessingResult handleResultProcessingResult =
+        newMultiCommandRequestHandler.handleResultProcessing(sessionInfo, requestDetail);
+
+    assertThat(handleResultProcessingResult.commandDetails()).hasSize(1);
+    CommandDetail commandDetail =
+        handleResultProcessingResult.commandDetails().values().iterator().next();
+    assertThat(commandDetail.getState()).isEqualTo(CommandState.COMPLETED);
+    assertThat(handleResultProcessingResult.testContexts()).isEmpty();
+  }
+
+  @Test
+  public void handleResultProcessing_uppercaseNoopCommandWithoutResultZip_completes()
+      throws Exception {
+    commandInfo = commandInfo.toBuilder().setCommandLine("UTIL/TIMEWASTER").build();
+    properties.add(
+        Job.XTS_COMMAND_ID,
+        UUID.nameUUIDFromBytes(commandInfo.getCommandLine().getBytes(UTF_8)).toString());
+    request = request.toBuilder().clearCommands().addCommands(commandInfo).build();
+    setUpPassingJobAndTestResults();
+    when(commandExecutor.run(any())).thenReturn("COMMAND_OUTPUT");
+    doAnswer(invocation -> {
+          Path logDir = invocation.getArgument(1, Path.class);
+          new LocalFileUtil().prepareDir(logDir);
+          return Optional.empty();
+        })
+        .when(sessionResultHandlerUtil)
+        .processResult(any(), any(), any(), any(), eq(ImmutableList.of(jobInfo)), any());
+
+    PrepareSessionRequestResult prepareResult =
+        newMultiCommandRequestHandler.prepareSessionRequestInfo(request, sessionInfo);
+    assertThat(prepareResult.sessionRequestInfo()).isPresent();
+    RequestDetail.Builder requestDetail =
+        RequestDetail.newBuilder()
+            .setOriginalRequest(request)
+            .putCommandDetails(
+                prepareResult.commandDetail().get().getId(), prepareResult.commandDetail().get());
+    when(sessionInfo.getAllJobs()).thenReturn(ImmutableList.of(jobInfo));
+
+    HandleResultProcessingResult handleResultProcessingResult =
+        newMultiCommandRequestHandler.handleResultProcessing(sessionInfo, requestDetail);
+
+    assertThat(handleResultProcessingResult.commandDetails()).hasSize(1);
+    CommandDetail commandDetail =
+        handleResultProcessingResult.commandDetails().values().iterator().next();
+    assertThat(commandDetail.getState()).isEqualTo(CommandState.COMPLETED);
+    assertThat(handleResultProcessingResult.testContexts()).isEmpty();
+  }
+
+  @Test
+  public void handleResultProcessing_nonNoopCommandContainingNoopSubstringWithZeroResult_errors()
+      throws Exception {
+    commandInfo =
+        commandInfo.toBuilder().setCommandLine("cts --include-filter util/timewaster").build();
+    properties.add(
+        Job.XTS_COMMAND_ID,
+        UUID.nameUUIDFromBytes(commandInfo.getCommandLine().getBytes(UTF_8)).toString());
+    request = request.toBuilder().clearCommands().addCommands(commandInfo).build();
+    setUpPassingJobAndTestResults();
+    ReportProto.Result result =
+        ReportProto.Result.newBuilder()
+            .setSummary(ReportProto.Summary.newBuilder().setPassed(0).setFailed(0).build())
+            .build();
+    mockProcessResult(result);
+
+    HandleResultProcessingResult handleResultProcessingResult =
+        createJobAndHandleResultProcessing(request);
+
+    assertThat(handleResultProcessingResult.commandDetails()).hasSize(1);
+    CommandDetail commandDetail =
+        handleResultProcessingResult.commandDetails().values().iterator().next();
+    assertThat(commandDetail.getState()).isEqualTo(CommandState.ERROR);
+    assertThat(commandDetail.getErrorReason()).isEqualTo(ErrorReason.RESULT_PROCESSING_ERROR);
+  }
+
+  @Test
   public void handleResultProcessing_getMalformedOutputURL_onlyCleanup() throws Exception {
     setUpPassingJobAndTestResults();
     when(commandExecutor.run(any())).thenReturn("COMMAND_OUTPUT");

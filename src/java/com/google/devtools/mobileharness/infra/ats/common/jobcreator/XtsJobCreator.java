@@ -204,8 +204,11 @@ public abstract class XtsJobCreator {
 
     // When dynamic MCTS modules are provided (e.g. after the setup job downloads the canonical
     // test list), filter against those modules; otherwise, fallback to the static MCTS module list.
+    // Skip module filtering for NOOP plans, which do not execute xTS test modules.
     ImmutableList<String> tfModules =
-        getFilteredTradefedModules(sessionRequestInfo, filteredDynamicMctsModules, subPlan);
+        SessionHandlerHelper.isNoopTestPlan(sessionRequestInfo.getTestPlan())
+            ? ImmutableList.of()
+            : getFilteredTradefedModules(sessionRequestInfo, filteredDynamicMctsModules, subPlan);
 
     // If the dynamic MCTS job is skipped (e.g. the device has no preloaded Mainline modules),
     // create
@@ -346,9 +349,11 @@ public abstract class XtsJobCreator {
     ImmutableMap.Builder<XtsPropertyName, String> extraJobProperties = ImmutableMap.builder();
 
     String filteredTradefedModules =
-        subPlan
-            .map(sp -> filterTradefedModulesBySubPlan(tfModules, sp.subPlan()))
-            .orElseGet(() -> String.join(",", tfModules));
+        SessionHandlerHelper.isNoopTestPlan(testPlan)
+            ? ""
+            : subPlan
+                .map(sp -> filterTradefedModulesBySubPlan(tfModules, sp.subPlan()))
+                .orElseGet(() -> String.join(",", tfModules));
 
     extraJobProperties
         .put(Job.FILTERED_TRADEFED_MODULES, filteredTradefedModules)

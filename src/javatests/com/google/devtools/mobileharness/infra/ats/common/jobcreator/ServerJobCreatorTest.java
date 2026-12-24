@@ -1163,6 +1163,77 @@ public final class ServerJobCreatorTest {
   }
 
   @Test
+  public void createXtsTradefedTestJob_noopTestPlan_skipsModuleFilteringAndSetsEmptyModules()
+      throws Exception {
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            SessionRequestInfo.newBuilder()
+                .setTestPlan(XtsConstants.NOOP_TEST_PLAN)
+                .setCommandLineArgs("util/timewaster --invocation-data mtt=1")
+                .setXtsType("csuite")
+                .setXtsRootDir(xtsRootDir)
+                .setAndroidXtsZip(ANDROID_XTS_ZIP_PATH)
+                .setAtsServerTestEnvironment(TestEnvironment.getDefaultInstance())
+                .setSessionId("session_id"));
+    when(sessionRequestHandlerUtil.initializeJobConfig(any(), any(), any(), any()))
+        .thenReturn(JobConfig.newBuilder().setName("job_name").build());
+    ArgumentCaptor<TradefedJobInfo> tradefedJobInfoCaptor =
+        ArgumentCaptor.forClass(TradefedJobInfo.class);
+    when(sessionRequestHandlerUtil.createXtsTradefedTestJob(
+            eq(sessionRequestInfo), tradefedJobInfoCaptor.capture()))
+        .thenAnswer(invocation -> {
+          JobInfo jobInfo = mock(JobInfo.class);
+          when(jobInfo.properties()).thenReturn(new Properties(new Timing()));
+          return jobInfo;
+        });
+
+    ImmutableList<JobInfo> jobInfos = jobCreator.createXtsTradefedTestJob(sessionRequestInfo);
+
+    assertThat(jobInfos).hasSize(1);
+    verify(sessionRequestHandlerUtil, never()).getFilteredTradefedModules(any(), any());
+    assertThat(tradefedJobInfoCaptor.getValue().extraJobProperties())
+        .containsEntry(Job.XTS_TEST_PLAN, XtsConstants.NOOP_TEST_PLAN);
+    assertThat(tradefedJobInfoCaptor.getValue().extraJobProperties())
+        .containsEntry(Job.FILTERED_TRADEFED_MODULES, "");
+  }
+
+  @Test
+  public void createXtsTradefedTestJob_noopTestPlanWithModuleSharding_createsSingleJob()
+      throws Exception {
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            SessionRequestInfo.newBuilder()
+                .setTestPlan(XtsConstants.NOOP_TEST_PLAN)
+                .setCommandLineArgs("util/timewaster --invocation-data mtt=1")
+                .setXtsType("csuite")
+                .setXtsRootDir(xtsRootDir)
+                .setAndroidXtsZip(ANDROID_XTS_ZIP_PATH)
+                .setShardingMode(ShardingMode.MODULE)
+                .setAtsServerTestEnvironment(TestEnvironment.getDefaultInstance())
+                .setSessionId("session_id"));
+    when(sessionRequestHandlerUtil.initializeJobConfig(any(), any(), any(), any()))
+        .thenReturn(JobConfig.newBuilder().setName("job_name").build());
+    ArgumentCaptor<TradefedJobInfo> tradefedJobInfoCaptor =
+        ArgumentCaptor.forClass(TradefedJobInfo.class);
+    when(sessionRequestHandlerUtil.createXtsTradefedTestJob(
+            eq(sessionRequestInfo), tradefedJobInfoCaptor.capture()))
+        .thenAnswer(invocation -> {
+          JobInfo jobInfo = mock(JobInfo.class);
+          when(jobInfo.properties()).thenReturn(new Properties(new Timing()));
+          return jobInfo;
+        });
+
+    ImmutableList<JobInfo> jobInfos = jobCreator.createXtsTradefedTestJob(sessionRequestInfo);
+
+    assertThat(jobInfos).hasSize(1);
+    verify(sessionRequestHandlerUtil, never()).getFilteredTradefedModules(any(), any());
+    assertThat(tradefedJobInfoCaptor.getValue().extraJobProperties())
+        .containsEntry(Job.XTS_TEST_PLAN, XtsConstants.NOOP_TEST_PLAN);
+    assertThat(tradefedJobInfoCaptor.getValue().extraJobProperties())
+        .containsEntry(Job.FILTERED_TRADEFED_MODULES, "");
+  }
+
+  @Test
   public void configureNonTradefedJobInfo_reformatsResourcePathsAndSetsCommandId()
       throws Exception {
     String storageRoot = tmpFolder.getRoot().getAbsolutePath();

@@ -732,6 +732,21 @@ public final class XtsRunStrategy implements TradefedRunStrategy {
    */
   public void saveFilteredExpandedModuleNames(TestInfo testInfo, Path workDir, Device device)
       throws MobileHarnessException, InterruptedException {
+    // Filtered by include/exclude filters, the given module names, and subplan.
+    // Non-expanded, e.g. `CtsBatteryHealthTestCases`.
+    List<String> filteredTradefedModules =
+        Splitter.on(",")
+            .omitEmptyStrings()
+            .splitToList(
+                testInfo
+                    .jobInfo()
+                    .properties()
+                    .getOptional(Job.FILTERED_TRADEFED_MODULES)
+                    .orElse(""));
+    if (filteredTradefedModules.isEmpty()) {
+      return;
+    }
+
     TestSuiteHelper suiteHelper = new TestSuiteHelper(workDir.toString(), xtsType);
     // It's a map of expanded module names (e.g. `arm64-v8a CtsBatteryHealthTestCases`) to their
     // configurations. Note this includes both TradeFed and non-TradeFed (Mobly) modules.
@@ -746,18 +761,6 @@ public final class XtsRunStrategy implements TradefedRunStrategy {
                         .getOptional(Job.DEVICE_SUPPORTED_ABI_LIST)
                         .orElse(""))
                 .build());
-
-    // Filtered by include/exclude filters, the given module names, and subplan.
-    // Non-expanded, e.g. `CtsBatteryHealthTestCases`.
-    List<String> filteredTradefedModules =
-        Splitter.on(",")
-            .omitEmptyStrings()
-            .splitToList(
-                testInfo
-                    .jobInfo()
-                    .properties()
-                    .getOptional(Job.FILTERED_TRADEFED_MODULES)
-                    .orElse(""));
 
     // List of expanded module names (e.g. `arm64-v8a CtsBatteryHealthTestCases`), separated by
     // comma.

@@ -69,6 +69,11 @@ public class SessionHandlerHelper {
     return testPlan != null && Ascii.equalsIgnoreCase(testPlan, XtsConstants.CTS_SVR_TEST_PLAN);
   }
 
+  /** Returns {@code true} if the test plan is a NOOP plan ({@code util/timewaster}). */
+  public static boolean isNoopTestPlan(@Nullable String testPlan) {
+    return testPlan != null && Ascii.equalsIgnoreCase(testPlan, XtsConstants.NOOP_TEST_PLAN);
+  }
+
   public static boolean useTfRetry(
       boolean isAtsServerRequest, String xtsType, @Nullable TestSuiteVersion testSuiteVersion) {
     if (Flags.useTfRetry.getNonNull()) {

@@ -1489,6 +1489,48 @@ public final class SessionResultHandlerUtilTest {
   }
 
   @Test
+  public void processResult_noopTradefedJobWithoutResultFiles_doesNotInsertUnexecutedModules()
+      throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_noop").toString());
+    Path resultDir = folder.newFolder("tf_noop_result_dir").toPath();
+    Path logDir = folder.newFolder("tf_noop_log_dir").toPath();
+
+    TestInfos testInfos = mock(TestInfos.class);
+    when(jobProperties.getBoolean(Job.IS_XTS_TF_JOB)).thenReturn(Optional.of(true));
+    when(jobInfo.tests()).thenReturn(testInfos);
+    when(testInfos.getAll()).thenReturn(ImmutableListMultimap.of("test_id", testInfo));
+    when(testProperties.getOptional(
+            XtsConstants.TRADEFED_FILTERED_EXPANDED_MODULES_FOR_TEST_PROPERTY_KEY))
+        .thenReturn(Optional.of("arm64-v8a WMShellFlickerTestsPipAppsCSuite"));
+    when(testInfo.getGenFileDir()).thenReturn(folder.newFolder("test_gen_files_noop").toString());
+    when(sessionInfo.getSessionId()).thenReturn("session_id");
+
+    SessionRequestInfo noopRequestInfo =
+        SessionRequestInfo.newBuilder()
+            .setTestPlan(XtsConstants.NOOP_TEST_PLAN)
+            .setCommandLineArgs("util/timewaster --invocation-data mtt=1")
+            .setXtsRootDir("xtsRootDir")
+            .setXtsType("csuite")
+            .build();
+
+    sessionResultHandlerUtil.processResult(
+        resultDir,
+        logDir,
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(jobInfo),
+        noopRequestInfo);
+
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<List<Result>> reportListCaptor = ArgumentCaptor.forClass(List.class);
+    verify(compatibilityReportMerger)
+        .mergeReports(reportListCaptor.capture(), eq(true), anyBoolean());
+    assertThat(reportListCaptor.getValue()).isEmpty();
+    verify(reportCreator, never())
+        .createReport(any(), any(), any(), any(), anyBoolean(), any(), any(), any());
+  }
+
+  @Test
   public void processResult_onlyPreconditionJob_contributesNothingButCopiesDeviceInfoFiles()
       throws Exception {
     flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_3").toString());

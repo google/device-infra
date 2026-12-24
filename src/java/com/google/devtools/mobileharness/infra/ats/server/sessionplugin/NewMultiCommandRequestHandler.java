@@ -45,6 +45,7 @@ import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessExceptionFactory;
 import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
+import com.google.devtools.mobileharness.infra.ats.common.SessionHandlerHelper;
 import com.google.devtools.mobileharness.infra.ats.common.SessionRequestHandlerUtil;
 import com.google.devtools.mobileharness.infra.ats.common.SessionRequestInfoUtil;
 import com.google.devtools.mobileharness.infra.ats.common.SessionResultHandlerUtil;
@@ -140,8 +141,6 @@ final class NewMultiCommandRequestHandler {
   private static final Duration UNZIP_TIMEOUT = Duration.ofHours(1);
 
   @VisibleForTesting static final String OUTPUT_MANIFEST_FILE_NAME = "FILES";
-
-  private static final String NOOP_TEST_COMMAND_LINE = "util/timewaster";
 
   private static final String SLATE_JOB_PROP = "slate-job";
 
@@ -918,7 +917,13 @@ final class NewMultiCommandRequestHandler {
                 ErrorReason.TRADEFED_INVOCATION_ERROR,
                 tradefedInvocationErrorMessage.get());
           } else {
-            if (commandDetailBuilder.getCommandLine().contains(NOOP_TEST_COMMAND_LINE)) {
+            boolean isNoopTestPlan =
+                Optional.ofNullable(
+                        sessionRequestInfoCache.get(commandDetail.getOriginalCommandInfo()))
+                    .map(SessionRequestInfo::getTestPlan)
+                    .map(SessionHandlerHelper::isNoopTestPlan)
+                    .orElse(false);
+            if (isNoopTestPlan) {
               commandDetailBuilder.setState(CommandState.COMPLETED);
             } else {
               setCommandError(
