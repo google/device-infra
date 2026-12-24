@@ -430,7 +430,27 @@ public class ApkInstaller {
   @CanIgnoreReturnValue
   public String installApk(DeviceInfo deviceInfo, ApkInstallArgs installArgs)
       throws MobileHarnessException, InterruptedException {
-    return installApk(deviceInfo, deviceInfo.deviceId().controlId(), installArgs, /* log= */ null);
+    return installApk(deviceInfo, installArgs, /* log= */ null);
+  }
+
+  /**
+   * Installs the APK into the android device using {@link DeviceInfo}.
+   *
+   * <p>Once installed, it will set the device property to avoid installing the same apk again when
+   * flag {@link Flags#cacheInstalledApks} is set to {@code true}.
+   *
+   * <p>NOTE: Do NOT use this method and {@link #installApkIfVersionMismatched} both for one APK.
+   *
+   * @param deviceInfo the device info of the device that the APK is installed to
+   * @param installArgs arguments wrapper for apk installation
+   * @param log optional log collector to receive installation logs
+   * @return the package name of the apk
+   */
+  @CanIgnoreReturnValue
+  public String installApk(
+      DeviceInfo deviceInfo, ApkInstallArgs installArgs, @Nullable LogCollector<?> log)
+      throws MobileHarnessException, InterruptedException {
+    return installApk(deviceInfo, deviceInfo.deviceId().controlId(), installArgs, log);
   }
 
   private String installApk(
