@@ -64,7 +64,11 @@ import com.google.devtools.mobileharness.shared.version.proto.VersionServiceProt
 import com.google.devtools.mobileharness.shared.version.proto.VersionServiceProto.GetVersionResponse;
 import com.google.devtools.mobileharness.shared.version.rpc.stub.grpc.VersionGrpcStub;
 import com.google.inject.Guice;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.CommandExecutionResult;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.DevicePrepareResult;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoRequest.GetDeviceDebugInfoCommand;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesRequest;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesResponse;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
@@ -114,6 +118,9 @@ public class LabServerIntegrationTest {
   /** Name of the lab server log dir under the public dir. See DirUtil.getDefaultLogDir(). */
   private static final String LAB_SERVER_LOG_DIR_NAME = "mh_lab_log";
 
+  /** Serial of the mock Android device. */
+  private static final String DEVICE_SERIAL = "HT8420M00155";
+
   private CountDownLatch labServerFoundDevice;
 
   private int masterPort;
@@ -157,7 +164,7 @@ public class LabServerIntegrationTest {
 
     mockAdb =
         MockAdbController.builder(usmfEnvironment)
-            .addDevice(MockAndroidDevice.pixel7("HT8420M00155"))
+            .addDevice(MockAndroidDevice.pixel7(DEVICE_SERIAL))
             .buildAndDeploy();
 
     UsmfBinary mockAapt = usmfEnvironment.createBinary("aapt").buildAndDeploy();
@@ -203,7 +210,7 @@ public class LabServerIntegrationTest {
                   System.err.printf("lab_server_stderr %s\n", stderr);
                   labServerStderr.append(stderr).append('\n');
 
-                  if (stderr.contains("New device HT8420M00155")) {
+                  if (stderr.contains("New device " + DEVICE_SERIAL)) {
                     labServerFoundDevice.countDown();
                   }
                 }))
@@ -237,6 +244,8 @@ public class LabServerIntegrationTest {
     checkGetVersion();
 
     checkPrepareDevices();
+
+    checkGetDeviceDebugInfo();
 
     checkAllocateDevice();
 
@@ -292,6 +301,26 @@ public class LabServerIntegrationTest {
                 .build());
   }
 
+  /** Checks that the lab server serves DeviceOpsService.GetDeviceDebugInfo over gRPC. */
+  private void checkGetDeviceDebugInfo() throws Exception {
+    GetDeviceDebugInfoResponse response =
+        new DeviceOpsGrpcStub(labServerChannel)
+            .getDeviceDebugInfo(
+                GetDeviceDebugInfoRequest.newBuilder()
+                    .addCommand(GetDeviceDebugInfoCommand.ADB)
+                    .build());
+
+    assertThat(response.getDeviceDebugInfoList()).hasSize(1);
+    CommandExecutionResult result = response.getDeviceDebugInfo(0);
+    assertThat(result.getCommand()).isEqualTo("adb devices -l");
+    // Checks the output of the mock adb, so the test also fails if the lab server can't find or
+    // run adb. Such errors are reported in stderr instead of failing the RPC.
+    assertWithMessage("stdout of \"adb devices -l\" (stderr: %s)", result.getStderr())
+        .that(result.getStdout())
+        .contains(DEVICE_SERIAL);
+    assertThat(result.getStderr()).isEmpty();
+  }
+
   private void checkAllocateDevice() throws Exception {
     // Creates JobInfo and TestInfo.
     JobInfo jobInfo =
@@ -338,7 +367,7 @@ public class LabServerIntegrationTest {
                         .id()
                         .endsWith(requireNonNull(uuidSuffix)),
                 "has a device UUID ending with"))
-        .containsExactly("HT8420M00155");
+        .containsExactly(DEVICE_SERIAL);
     assertThat(allocations.get(0).allocation().getDevice().labLocator().ports().getAll())
         .containsExactly(
             PortType.LAB_SERVER_RPC,

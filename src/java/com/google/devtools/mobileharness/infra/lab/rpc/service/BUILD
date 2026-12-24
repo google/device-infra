@@ -139,7 +139,7 @@ java_library(
     name = "device_ops",
     srcs = ["DeviceOpsServiceImpl.java"],
     deps = [
-        "//src/devtools/mobileharness/api/model/proto:device_java_proto",
+        "//src/java/com/google/devtools/deviceinfra/platform/android/lightning/internal/sdk/adb",
         "//src/java/com/google/devtools/deviceinfra/platform/android/sdk/fastboot",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
         "//src/java/com/google/devtools/mobileharness/infra/controller/device",

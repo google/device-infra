@@ -18,8 +18,16 @@ package com.google.devtools.mobileharness.infra.lab.rpc.service.grpc;
 
 import com.google.devtools.common.metrics.stability.rpc.grpc.GrpcServiceUtil;
 import com.google.devtools.mobileharness.infra.lab.rpc.service.DeviceOpsServiceImpl;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceDebugInfoResponse;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceLogRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.GetDeviceLogResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesRequest;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.PrepareDevicesResponse;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.RunTroubleshootScriptRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.RunTroubleshootScriptResponse;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.TakeScreenshotRequest;
+import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ.TakeScreenshotResponse;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServiceGrpc;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServiceGrpc.DeviceOpsServiceImplBase;
 import io.grpc.stub.StreamObserver;
@@ -34,8 +42,50 @@ public class DeviceOpsGrpcImpl extends DeviceOpsServiceImplBase {
     this.base = base;
   }
 
-  // The overrides of the other RPCs below are google3-only for now. The open-source build serves
-  // only PrepareDevices; the other RPCs return the default UNIMPLEMENTED there.
+  @Override
+  public void takeScreenshot(
+      TakeScreenshotRequest req, StreamObserver<TakeScreenshotResponse> responseObserver) {
+    GrpcServiceUtil.invoke(
+        req,
+        responseObserver,
+        base::takeScreenshot,
+        DeviceOpsServiceGrpc.getServiceDescriptor(),
+        DeviceOpsServiceGrpc.getTakeScreenshotMethod());
+  }
+
+  @Override
+  public void getDeviceLog(
+      GetDeviceLogRequest req, StreamObserver<GetDeviceLogResponse> responseObserver) {
+    GrpcServiceUtil.invoke(
+        req,
+        responseObserver,
+        base::getDeviceLog,
+        DeviceOpsServiceGrpc.getServiceDescriptor(),
+        DeviceOpsServiceGrpc.getGetDeviceLogMethod());
+  }
+
+  @Override
+  public void getDeviceDebugInfo(
+      GetDeviceDebugInfoRequest req, StreamObserver<GetDeviceDebugInfoResponse> responseObserver) {
+    GrpcServiceUtil.invoke(
+        req,
+        responseObserver,
+        base::getDeviceDebugInfo,
+        DeviceOpsServiceGrpc.getServiceDescriptor(),
+        DeviceOpsServiceGrpc.getGetDeviceDebugInfoMethod());
+  }
+
+  @Override
+  public void runTroubleshootScript(
+      RunTroubleshootScriptRequest req,
+      StreamObserver<RunTroubleshootScriptResponse> responseObserver) {
+    GrpcServiceUtil.invoke(
+        req,
+        responseObserver,
+        base::runTroubleshootScript,
+        DeviceOpsServiceGrpc.getServiceDescriptor(),
+        DeviceOpsServiceGrpc.getRunTroubleshootScriptMethod());
+  }
 
   @Override
   public void prepareDevices(
