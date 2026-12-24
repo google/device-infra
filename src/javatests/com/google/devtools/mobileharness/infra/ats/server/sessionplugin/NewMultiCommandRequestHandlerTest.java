@@ -48,6 +48,7 @@ import com.google.devtools.mobileharness.infra.ats.common.SessionRequestHandlerU
 import com.google.devtools.mobileharness.infra.ats.common.SessionResultHandlerUtil;
 import com.google.devtools.mobileharness.infra.ats.common.XtsTypeLoader;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
+import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Summary;
@@ -179,6 +180,14 @@ public final class NewMultiCommandRequestHandlerTest {
     when(jobInfo.properties()).thenReturn(properties);
     when(jobInfo.tests()).thenReturn(testInfos);
     when(testInfos.getAll()).thenReturn(ImmutableListMultimap.of("test_id", testInfo));
+    when(sessionRequestHandlerUtil.getDeviceInfo(any()))
+        .thenReturn(
+            Optional.of(
+                XtsCommonProto.DeviceInfo.newBuilder()
+                    .setDeviceId(DEVICE_ID_1)
+                    .setSupportedAbiList("arm64-v8a,armeabi-v7a")
+                    .setSupportedAbi("arm64-v8a")
+                    .build()));
     when(sessionRequestHandlerUtil.addXtsModuleInfo(any()))
         .thenAnswer(invocation -> invocation.getArgument(0));
     when(deviceQuerier.queryDevice(any()))
@@ -1314,6 +1323,100 @@ public final class NewMultiCommandRequestHandlerTest {
     assertThat(prepareResult.errorReason()).hasValue(ErrorReason.INVALID_REQUEST);
     assertThat(prepareResult.state()).isEqualTo(RequestState.ERROR);
     assertThat(prepareResult.errorMessage().get()).contains("COMMAND_NOT_AVAILABLE");
+  }
+
+  @Test
+  public void prepareSessionRequestInfo_noAvailableDevice_returnsOmnilabError() throws Exception {
+    when(commandExecutor.run(any())).thenReturn("COMMAND_OUTPUT");
+    when(sessionRequestHandlerUtil.getDeviceInfo(any())).thenReturn(Optional.empty());
+
+    PrepareSessionRequestResult prepareResult =
+        newMultiCommandRequestHandler.prepareSessionRequestInfo(request, sessionInfo);
+
+    assertThat(prepareResult.sessionRequestInfo()).isEmpty();
+    assertThat(prepareResult.state()).isEqualTo(RequestState.ERROR);
+    assertThat(prepareResult.errorReason()).hasValue(ErrorReason.OMNILAB_ERROR);
+    assertThat(prepareResult.errorMessage()).isPresent();
+    assertThat(prepareResult.errorMessage().get())
+        .contains(
+            String.format(
+                "None of the requested devices [%s, %s] are available or ready to retrieve device"
+                    + " info.",
+                DEVICE_ID_1, DEVICE_ID_2));
+    assertThat(prepareResult.commandDetail()).isPresent();
+    assertThat(prepareResult.commandDetail().get().getState()).isEqualTo(CommandState.ERROR);
+    assertThat(prepareResult.commandDetail().get().getErrorReason())
+        .isEqualTo(ErrorReason.OMNILAB_ERROR);
+    assertThat(prepareResult.commandDetail().get().getErrorMessage())
+        .contains(
+            String.format(
+                "None of the requested devices [%s, %s] are available or ready to retrieve device"
+                    + " info.",
+                DEVICE_ID_1, DEVICE_ID_2));
+    verify(sessionRequestHandlerUtil, never()).addXtsModuleInfo(any());
+  }
+
+  @Test
+  public void prepareSessionRequestInfo_emptyDeviceSerials_returnsInvalidRequest()
+      throws Exception {
+    CommandInfo commandWithoutDeviceSerials =
+        commandInfo.toBuilder().clearDeviceDimensions().build();
+    NewMultiCommandRequest requestWithoutDeviceSerials =
+        request.toBuilder().clearCommands().addCommands(commandWithoutDeviceSerials).build();
+
+    PrepareSessionRequestResult prepareResult =
+        newMultiCommandRequestHandler.prepareSessionRequestInfo(
+            requestWithoutDeviceSerials, sessionInfo);
+
+    assertThat(prepareResult.sessionRequestInfo()).isEmpty();
+    assertThat(prepareResult.state()).isEqualTo(RequestState.ERROR);
+    assertThat(prepareResult.errorReason()).hasValue(ErrorReason.INVALID_REQUEST);
+    assertThat(prepareResult.errorMessage()).isPresent();
+    assertThat(prepareResult.errorMessage().get())
+        .contains("Device serials are required for ATS server requests.");
+    assertThat(prepareResult.commandDetail()).isPresent();
+    assertThat(prepareResult.commandDetail().get().getState()).isEqualTo(CommandState.ERROR);
+    assertThat(prepareResult.commandDetail().get().getErrorReason())
+        .isEqualTo(ErrorReason.INVALID_REQUEST);
+    assertThat(prepareResult.commandDetail().get().getErrorMessage())
+        .contains("Device serials are required for ATS server requests.");
+    verify(sessionRequestHandlerUtil, never()).getDeviceInfo(any());
+  }
+
+  @Test
+  public void handleResultProcessing_failedCommandWithNoJobs_skipsXtsResultProcessing()
+      throws Exception {
+    when(sessionRequestHandlerUtil.getDeviceInfo(any())).thenReturn(Optional.empty());
+    String commandId =
+        UUID.nameUUIDFromBytes(commandInfo.getCommandLine().getBytes(UTF_8)).toString();
+    CommandDetail commandDetail =
+        CommandDetail.newBuilder()
+            .setId(commandId)
+            .setCommandLine(commandInfo.getCommandLine())
+            .setOriginalCommandInfo(commandInfo)
+            .setState(CommandState.ERROR)
+            .setErrorReason(ErrorReason.OMNILAB_ERROR)
+            .setErrorMessage("None of the requested devices are available.")
+            .build();
+    RequestDetail.Builder requestDetail =
+        RequestDetail.newBuilder()
+            .setOriginalRequest(request)
+            .setState(RequestState.ERROR)
+            .setErrorReason(ErrorReason.OMNILAB_ERROR)
+            .putCommandDetails(commandId, commandDetail);
+    when(sessionInfo.getAllJobs()).thenReturn(ImmutableList.of());
+
+    HandleResultProcessingResult handleResultProcessingResult =
+        newMultiCommandRequestHandler.handleResultProcessing(sessionInfo, requestDetail);
+
+    assertThat(handleResultProcessingResult.errorReason()).hasValue(ErrorReason.OMNILAB_ERROR);
+    assertThat(handleResultProcessingResult.commandDetails().get(commandId).getState())
+        .isEqualTo(CommandState.ERROR);
+    assertThat(handleResultProcessingResult.commandDetails().get(commandId).getErrorReason())
+        .isEqualTo(ErrorReason.OMNILAB_ERROR);
+    verify(sessionRequestHandlerUtil, never()).getDeviceInfo(any());
+    verify(sessionResultHandlerUtil, never())
+        .processResult(any(), any(), any(), any(), any(), any());
   }
 
   @Test

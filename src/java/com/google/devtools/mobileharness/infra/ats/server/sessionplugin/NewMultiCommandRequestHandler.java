@@ -536,6 +536,12 @@ final class NewMultiCommandRequestHandler {
       }
       // TODO: need to handle non device serial case.
     }
+    if (deviceSerials.isEmpty()) {
+      throw MobileHarnessExceptionFactory.createUserFacingException(
+          InfraErrorId.ATS_SERVER_INVALID_REQUEST_ERROR,
+          "Device serials are required for ATS server requests.",
+          /* cause= */ null);
+    }
     String androidXtsZipPath = "";
     String androidXtsZipDownloadUrl = "";
     String androidXtsZipPassword = "";
@@ -651,9 +657,19 @@ final class NewMultiCommandRequestHandler {
 
     SessionRequestInfo tempRequestInfo =
         SessionRequestInfoUtil.buildAndValidate(sessionRequestInfoBuilder);
-    Optional<DeviceInfo> deviceInfo = sessionRequestHandlerUtil.getDeviceInfo(tempRequestInfo);
-    deviceInfo.ifPresent(sessionRequestInfoBuilder::setDeviceInfo);
+    DeviceInfo deviceInfo =
+        sessionRequestHandlerUtil
+            .getDeviceInfo(tempRequestInfo)
+            .orElseThrow(() ->
+                MobileHarnessExceptionFactory.createUserFacingException(
+                    InfraErrorId.OLCS_NO_AVAILABLE_DEVICE,
+                    String.format(
+                        "None of the requested devices %s are available or ready to retrieve"
+                            + " device info.",
+                        deviceSerials),
+                    /* cause= */ null));
     sessionRequestInfoBuilder
+        .setDeviceInfo(deviceInfo)
         .addAllAtsServerTestResources(fileTestResources.build())
         .setAtsServerTestEnvironment(request.getTestEnvironment())
         .setXtsCommandId(getCommandId(commandInfo, request));
@@ -819,29 +835,37 @@ final class NewMultiCommandRequestHandler {
 
       MobileHarnessException resultProcessingException = null; // Store result processing error
       ImmutableList<JobInfo> jobs = commandToJobsMap.get(commandId);
-      try {
-        if (!jobs.isEmpty() && jobs.get(0).properties().has(SLATE_JOB_PROP)) {
-          handleSlateResultProcessing(sessionInfo, jobs, logDir, commandDetailBuilder);
-        } else {
-          handleXtsResultProcessing(
-              sessionInfo,
-              request,
-              commandDetail,
-              jobs,
-              logDir,
-              outputUrl,
-              outputDirPath,
-              commandId,
-              commandDetailBuilder,
-              testContextMapBuilder);
-        }
+      if (commandDetail.getState() == CommandState.ERROR && jobs.isEmpty()) {
+        // Skip result processing when the command already failed before any job was created,
+        // avoiding a redundant session request rebuild and device readiness wait.
+        logger.atInfo().log(
+            "Skipping result processing for failed command [%s] with no jobs in session [%s].",
+            commandId, sessionInfo.getSessionId());
+      } else {
+        try {
+          if (!jobs.isEmpty() && jobs.get(0).properties().has(SLATE_JOB_PROP)) {
+            handleSlateResultProcessing(sessionInfo, jobs, logDir, commandDetailBuilder);
+          } else {
+            handleXtsResultProcessing(
+                sessionInfo,
+                request,
+                commandDetail,
+                jobs,
+                logDir,
+                outputUrl,
+                outputDirPath,
+                commandId,
+                commandDetailBuilder,
+                testContextMapBuilder);
+          }
 
-        createOutputManifestFile(outputDirPath);
-      } catch (MobileHarnessException e) {
-        logger.atWarning().withCause(e).log(
-            "Failed to process result for session %s, command %s",
-            sessionInfo.getSessionId(), commandId);
-        resultProcessingException = e; // Store the exception
+          createOutputManifestFile(outputDirPath);
+        } catch (MobileHarnessException e) {
+          logger.atWarning().withCause(e).log(
+              "Failed to process result for session %s, command %s",
+              sessionInfo.getSessionId(), commandId);
+          resultProcessingException = e; // Store the exception
+        }
       }
 
       // CommandState Resolution Precedence:
@@ -1377,9 +1401,13 @@ final class NewMultiCommandRequestHandler {
 
   /** Maps a {@link MobileHarnessException} to its corresponding {@link ErrorReason}. */
   ErrorReason getErrorReason(MobileHarnessException e) {
-    return INVALID_RESOURCE_ERROR_IDS.contains(e.getErrorId())
-        ? ErrorReason.INVALID_RESOURCE
-        : ErrorReason.INVALID_REQUEST;
+    if (INVALID_RESOURCE_ERROR_IDS.contains(e.getErrorId())) {
+      return ErrorReason.INVALID_RESOURCE;
+    }
+    if (e.getErrorId() == InfraErrorId.OLCS_NO_AVAILABLE_DEVICE) {
+      return ErrorReason.OMNILAB_ERROR;
+    }
+    return ErrorReason.INVALID_REQUEST;
   }
 
   private Optional<String> mountOrUnzipXtsZip(

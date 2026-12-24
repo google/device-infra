@@ -47,6 +47,7 @@ import com.google.devtools.mobileharness.infra.ats.common.SessionRequestHandlerU
 import com.google.devtools.mobileharness.infra.ats.common.SessionResultHandlerUtil;
 import com.google.devtools.mobileharness.infra.ats.common.XtsTypeLoader;
 import com.google.devtools.mobileharness.infra.ats.common.jobcreator.XtsJobCreator;
+import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Summary;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ServiceProto.AtsServerSessionNotification;
@@ -234,6 +235,14 @@ public final class AtsServerSessionPluginTest {
     when(xtsJobCreator.createXtsNonTradefedJobs(any()))
         .thenReturn(ImmutableList.of(moblyJobInfo))
         .thenReturn(ImmutableList.of(moblyJobInfo2));
+    when(sessionRequestHandlerUtil.getDeviceInfo(any()))
+        .thenReturn(
+            Optional.of(
+                XtsCommonProto.DeviceInfo.newBuilder()
+                    .setDeviceId("device_id_1")
+                    .setSupportedAbiList("arm64-v8a,armeabi-v7a")
+                    .setSupportedAbi("arm64-v8a")
+                    .build()));
     when(sessionRequestHandlerUtil.addXtsModuleInfo(any()))
         .thenAnswer(invocation -> invocation.getArgument(0));
     Mockito.doNothing().when(localFileUtil).mergeDir(any(Path.class), any(Path.class));
@@ -1944,6 +1953,34 @@ public final class AtsServerSessionPluginTest {
     assertThat(requestDetail.getCommandDetailsMap()).containsKey(commandId);
     assertThat(requestDetail.getCommandDetailsMap().get(commandId).getState())
         .isEqualTo(CommandState.ERROR);
+  }
+
+  @Test
+  public void onSessionStarting_noAvailableDevice_setsOmnilabError() throws Exception {
+    when(sessionRequestHandlerUtil.getDeviceInfo(any())).thenReturn(Optional.empty());
+    when(sessionInfo.getSessionPluginExecutionConfig())
+        .thenReturn(
+            SessionPluginExecutionConfig.newBuilder()
+                .setConfig(
+                    Any.pack(
+                        SessionRequest.newBuilder().setNewMultiCommandRequest(request).build()))
+                .build());
+
+    plugin.onSessionStarting(new SessionStartingEvent(sessionInfo));
+
+    verify(sessionInfo, never()).addJob(any());
+    verify(sessionInfo, times(2))
+        .setSessionPluginOutput(unaryOperatorCaptor.capture(), eq(RequestDetail.class));
+    RequestDetail requestDetail = Iterables.getLast(unaryOperatorCaptor.getAllValues()).apply(null);
+    assertThat(requestDetail.getState()).isEqualTo(RequestState.ERROR);
+    assertThat(requestDetail.getErrorReason()).isEqualTo(ErrorReason.OMNILAB_ERROR);
+    String commandId =
+        UUID.nameUUIDFromBytes(commandInfo.getCommandLine().getBytes(UTF_8)).toString();
+    assertThat(requestDetail.getCommandDetailsMap()).containsKey(commandId);
+    assertThat(requestDetail.getCommandDetailsMap().get(commandId).getState())
+        .isEqualTo(CommandState.ERROR);
+    assertThat(requestDetail.getCommandDetailsMap().get(commandId).getErrorReason())
+        .isEqualTo(ErrorReason.OMNILAB_ERROR);
   }
 
   @Test
