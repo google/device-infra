@@ -22,6 +22,7 @@ import static com.google.wireless.qa.mobileharness.shared.api.decorator.CrossOve
 import static com.google.wireless.qa.mobileharness.shared.api.decorator.CrossOverAndroidDesktopProvisionDecorator.BUILD_TARGET;
 import static com.google.wireless.qa.mobileharness.shared.api.decorator.CrossOverAndroidDesktopProvisionDecorator.FOIL_PROVISION_CIPD_PATH;
 import static com.google.wireless.qa.mobileharness.shared.api.decorator.CrossOverAndroidDesktopProvisionDecorator.FOIL_PROVISION_CIPD_TAG;
+import static com.google.wireless.qa.mobileharness.shared.api.decorator.CrossOverAndroidDesktopProvisionDecorator.FORCE_TARGET_BUILD_MATCH;
 import static com.google.wireless.qa.mobileharness.shared.api.decorator.CrossOverAndroidDesktopProvisionDecorator.SKIP_STABLE_VERSION;
 import static com.google.wireless.qa.mobileharness.shared.api.decorator.CrossOverAndroidDesktopProvisionDecorator.TEST_ARG_NEEDS_PROVISION_REPAIR;
 import static com.google.wireless.qa.mobileharness.shared.api.decorator.CrossOverAndroidDesktopProvisionDecorator.TEST_PROPERTY_CURRENT_BUILD_ID;
@@ -31,6 +32,7 @@ import static com.google.wireless.qa.mobileharness.shared.api.spec.CrosDecorator
 import static com.google.wireless.qa.mobileharness.shared.api.spec.CrosDecoratorSpec.DT_CONVERTER_CIPD_TAG;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -711,6 +713,446 @@ public class CrossOverAndroidDesktopProvisionDecoratorTest {
     inOrder.verify(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
     inOrder.verify(androidAdbUtil).getProperty("test_dut:5555", AndroidProperty.INCREMENTAL_BUILD);
     verify(androidAdbUtil).disconnect("test_dut:5555");
+    verify(properties).add(TEST_PROPERTY_CURRENT_BUILD_ID, "12345678");
+    verify(commandExecutor, never()).exec(any(Command.class));
+    verify(properties, never()).add(TEST_ARG_NEEDS_PROVISION_REPAIR, "true");
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithMatchingBuildId_skipsProvisioning() throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.TYPE)).thenReturn("brya");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.BUILD_TYPE))
+        .thenReturn("userdebug");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.SIGN)).thenReturn("test-keys");
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("12345678");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("brya-trunk_staging-userdebug");
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    InOrder inOrder = inOrder(androidAdbUtil);
+    inOrder.verify(androidAdbUtil).disconnect("test_dut:5555");
+    inOrder.verify(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    inOrder.verify(androidAdbUtil).getProperty("test_dut:5555", AndroidProperty.INCREMENTAL_BUILD);
+    inOrder.verify(androidAdbUtil).getProperty("test_dut:5555", AndroidProperty.TYPE);
+    inOrder.verify(androidAdbUtil).getProperty("test_dut:5555", AndroidProperty.BUILD_TYPE);
+    inOrder.verify(androidAdbUtil).getProperty("test_dut:5555", AndroidProperty.SIGN);
+    verify(androidAdbUtil).disconnect("test_dut:5555");
+    verify(properties).add(TEST_PROPERTY_CURRENT_BUILD_ID, "12345678");
+    verify(commandExecutor, never()).exec(any(Command.class));
+    verify(properties, never()).add(TEST_ARG_NEEDS_PROVISION_REPAIR, "true");
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithMatchingSignedUserBuild_skipsProvisioning()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.TYPE)).thenReturn("lapis");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.BUILD_TYPE))
+        .thenReturn("user");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.SIGN))
+        .thenReturn("release-keys");
+    when(androidAdbUtil.getProperty("test_dut:5555", ImmutableList.of("ro.debuggable")))
+        .thenReturn("1");
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("12345678");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("lapis-user");
+    when(params.has(USE_SIGNED_IMAGE)).thenReturn(true);
+    when(params.get(USE_SIGNED_IMAGE)).thenReturn("true");
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    verify(properties).add(TEST_PROPERTY_CURRENT_BUILD_ID, "12345678");
+    verify(commandExecutor, never()).exec(any(Command.class));
+    verify(properties, never()).add(TEST_ARG_NEEDS_PROVISION_REPAIR, "true");
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchUserBuildWithNonDebuggableDevice_provisionsTargetBuild()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.TYPE)).thenReturn("lapis");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.BUILD_TYPE))
+        .thenReturn("user");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.SIGN))
+        .thenReturn("release-keys");
+    when(androidAdbUtil.getProperty("test_dut:5555", ImmutableList.of("ro.debuggable")))
+        .thenReturn("0");
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("12345678");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("lapis-user");
+    when(params.has(USE_SIGNED_IMAGE)).thenReturn(true);
+    when(params.get(USE_SIGNED_IMAGE)).thenReturn("true");
+
+    when(provisionResult.exitCode()).thenReturn(0);
+    when(provisionResult.stdout()).thenReturn("Provisioned OK");
+    when(commandExecutor.exec(any(Command.class)))
+        .thenReturn(versionResult)
+        .thenReturn(provisionResult);
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    verify(commandExecutor, times(2)).exec(any(Command.class));
+    verify(properties, never()).add(eq(TEST_PROPERTY_CURRENT_BUILD_ID), any());
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithDifferentBuildType_provisionsTargetBuild()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.TYPE)).thenReturn("lapis");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.BUILD_TYPE))
+        .thenReturn("userdebug");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.SIGN)).thenReturn("test-keys");
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("12345678");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("lapis-user");
+
+    when(provisionResult.exitCode()).thenReturn(0);
+    when(provisionResult.stdout()).thenReturn("Provisioned OK");
+    when(commandExecutor.exec(any(Command.class)))
+        .thenReturn(versionResult)
+        .thenReturn(provisionResult);
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    verify(commandExecutor, times(2)).exec(any(Command.class));
+    verify(properties, never()).add(eq(TEST_PROPERTY_CURRENT_BUILD_ID), any());
+    verify(properties, never()).add(TEST_ARG_NEEDS_PROVISION_REPAIR, "true");
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithDifferentProduct_provisionsTargetBuild()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.TYPE)).thenReturn("fatcat");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.BUILD_TYPE))
+        .thenReturn("userdebug");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.SIGN)).thenReturn("test-keys");
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("12345678");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("lapis-trunk_staging-userdebug");
+
+    when(provisionResult.exitCode()).thenReturn(0);
+    when(provisionResult.stdout()).thenReturn("Provisioned OK");
+    when(commandExecutor.exec(any(Command.class)))
+        .thenReturn(versionResult)
+        .thenReturn(provisionResult);
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    verify(commandExecutor, times(2)).exec(any(Command.class));
+    verify(properties, never()).add(eq(TEST_PROPERTY_CURRENT_BUILD_ID), any());
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithSignedImageMismatch_provisionsTargetBuild()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.TYPE)).thenReturn("lapis");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.BUILD_TYPE))
+        .thenReturn("user");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.SIGN)).thenReturn("test-keys");
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("12345678");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("lapis-user");
+    when(params.has(USE_SIGNED_IMAGE)).thenReturn(true);
+    when(params.get(USE_SIGNED_IMAGE)).thenReturn("true");
+
+    when(provisionResult.exitCode()).thenReturn(0);
+    when(provisionResult.stdout()).thenReturn("Provisioned OK");
+    when(commandExecutor.exec(any(Command.class)))
+        .thenReturn(versionResult)
+        .thenReturn(provisionResult);
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    ArgumentCaptor<Command> commandCaptor = ArgumentCaptor.forClass(Command.class);
+    verify(commandExecutor, times(2)).exec(commandCaptor.capture());
+    assertThat(commandCaptor.getAllValues().get(1).getCommand()).contains("-use-signed-image");
+    verify(properties, never()).add(eq(TEST_PROPERTY_CURRENT_BUILD_ID), any());
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithUnsignedRequestedOnReleaseKeys_provisionsTargetBuild()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.TYPE)).thenReturn("lapis");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.BUILD_TYPE))
+        .thenReturn("user");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.SIGN))
+        .thenReturn("release-keys");
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("12345678");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("lapis-user");
+
+    when(provisionResult.exitCode()).thenReturn(0);
+    when(provisionResult.stdout()).thenReturn("Provisioned OK");
+    when(commandExecutor.exec(any(Command.class)))
+        .thenReturn(versionResult)
+        .thenReturn(provisionResult);
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    verify(commandExecutor, times(2)).exec(any(Command.class));
+    verify(properties, never()).add(eq(TEST_PROPERTY_CURRENT_BUILD_ID), any());
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithUseTestRamdisk_provisionsTargetBuild()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("12345678");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("lapis-user");
+    when(params.has(USE_TEST_RAMDISK)).thenReturn(true);
+    when(params.get(USE_TEST_RAMDISK)).thenReturn("true");
+
+    when(provisionResult.exitCode()).thenReturn(0);
+    when(provisionResult.stdout()).thenReturn("Provisioned OK");
+    when(commandExecutor.exec(any(Command.class)))
+        .thenReturn(versionResult)
+        .thenReturn(provisionResult);
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    ArgumentCaptor<Command> commandCaptor = ArgumentCaptor.forClass(Command.class);
+    verify(commandExecutor, times(2)).exec(commandCaptor.capture());
+    assertThat(commandCaptor.getAllValues().get(1).getCommand()).contains("-use-test-ramdisk");
+    verify(properties, never()).add(eq(TEST_PROPERTY_CURRENT_BUILD_ID), any());
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithUnrecognizedBuildTargetSuffix_provisionsTargetBuild()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("12345678");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("brya-trunk_staging-userdebug_coverage");
+
+    when(provisionResult.exitCode()).thenReturn(0);
+    when(provisionResult.stdout()).thenReturn("Provisioned OK");
+    when(commandExecutor.exec(any(Command.class)))
+        .thenReturn(versionResult)
+        .thenReturn(provisionResult);
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    verify(commandExecutor, times(2)).exec(any(Command.class));
+    verify(properties, never()).add(eq(TEST_PROPERTY_CURRENT_BUILD_ID), any());
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithMalformedBuildTarget_provisionsTargetBuild()
+      throws Exception {
+    for (String malformedTarget : ImmutableList.of("brya", "-user", "brya-")) {
+      doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+      when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+      when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+      when(params.has(BUILD_ID)).thenReturn(true);
+      when(params.get(BUILD_ID)).thenReturn("12345678");
+      when(params.has(BUILD_TARGET)).thenReturn(true);
+      when(params.get(BUILD_TARGET)).thenReturn(malformedTarget);
+      when(provisionResult.exitCode()).thenReturn(0);
+      when(provisionResult.stdout()).thenReturn("Provisioned OK");
+      when(commandExecutor.exec(any(Command.class)))
+          .thenReturn(versionResult)
+          .thenReturn(provisionResult);
+
+      decorator.setUp(SetupContext.create(testInfo));
+    }
+
+    verify(commandExecutor, times(6)).exec(any(Command.class));
+    verify(properties, never()).add(eq(TEST_PROPERTY_CURRENT_BUILD_ID), any());
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithEmptyBuildTags_provisionsTargetBuild()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.TYPE)).thenReturn("brya");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.BUILD_TYPE))
+        .thenReturn("userdebug");
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.SIGN)).thenReturn("");
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("12345678");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("brya-trunk_staging-userdebug");
+
+    when(provisionResult.exitCode()).thenReturn(0);
+    when(provisionResult.stdout()).thenReturn("Provisioned OK");
+    when(commandExecutor.exec(any(Command.class)))
+        .thenReturn(versionResult)
+        .thenReturn(provisionResult);
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    verify(commandExecutor, times(2)).exec(any(Command.class));
+    verify(properties, never()).add(eq(TEST_PROPERTY_CURRENT_BUILD_ID), any());
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithPropertyReadFailure_provisionsTargetBuild()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.TYPE))
+        .thenThrow(
+            new MobileHarnessException(BasicErrorId.COMMAND_EXEC_FAIL, "adb getprop failed"));
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("12345678");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("brya-trunk_staging-userdebug");
+
+    when(provisionResult.exitCode()).thenReturn(0);
+    when(provisionResult.stdout()).thenReturn("Provisioned OK");
+    when(commandExecutor.exec(any(Command.class)))
+        .thenReturn(versionResult)
+        .thenReturn(provisionResult);
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    verify(commandExecutor, times(2)).exec(any(Command.class));
+    verify(properties, never()).add(eq(TEST_PROPERTY_CURRENT_BUILD_ID), any());
+  }
+
+  @Test
+  public void hasReleaseKeysTag_handlesCommaSeparatedAndEmptyTags() {
+    assertThat(CrossOverAndroidDesktopProvisionDecorator.hasReleaseKeysTag("release-keys"))
+        .isTrue();
+    assertThat(
+            CrossOverAndroidDesktopProvisionDecorator.hasReleaseKeysTag("dev-keys, release-keys"))
+        .isTrue();
+    assertThat(CrossOverAndroidDesktopProvisionDecorator.hasReleaseKeysTag("test-keys")).isFalse();
+    assertThat(CrossOverAndroidDesktopProvisionDecorator.hasReleaseKeysTag("")).isFalse();
+    assertThat(CrossOverAndroidDesktopProvisionDecorator.hasReleaseKeysTag(null)).isFalse();
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithDifferentBuildId_provisionsTargetBuild()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.INCREMENTAL_BUILD))
+        .thenReturn("12345678")
+        .thenReturn("99999999");
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("99999999");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("brya-trunk_staging-userdebug");
+
+    when(provisionResult.exitCode()).thenReturn(0);
+    when(provisionResult.stdout()).thenReturn("Foil provision completed successfully.");
+    when(commandExecutor.exec(any(Command.class)))
+        .thenReturn(versionResult)
+        .thenReturn(provisionResult);
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    InOrder inOrder = inOrder(androidAdbUtil, commandExecutor);
+    inOrder.verify(androidAdbUtil).disconnect("test_dut:5555");
+    inOrder.verify(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    inOrder.verify(androidAdbUtil).getProperty("test_dut:5555", AndroidProperty.INCREMENTAL_BUILD);
+    inOrder.verify(androidAdbUtil).disconnect("test_dut:5555");
+    inOrder.verify(commandExecutor, times(2)).exec(any(Command.class));
+    inOrder.verify(androidAdbUtil).disconnect("test_dut:5555");
+    inOrder.verify(androidAdbUtil).connect("test_dut:5555");
+    inOrder.verify(androidAdbUtil).getProperty("test_dut:5555", AndroidProperty.INCREMENTAL_BUILD);
+
+    ArgumentCaptor<Command> commandCaptor = ArgumentCaptor.forClass(Command.class);
+    verify(commandExecutor, times(2)).exec(commandCaptor.capture());
+    assertThat(commandCaptor.getAllValues().get(1).getCommand())
+        .containsAtLeast("-build-id", "99999999", "-build-target", "brya-trunk_staging-userdebug");
+    verify(properties, never()).add(eq(TEST_PROPERTY_CURRENT_BUILD_ID), any());
+    verify(properties, never()).add(TEST_ARG_NEEDS_PROVISION_REPAIR, "true");
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchWithStableVersionMismatch_resolvesAndProvisions()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(androidAdbUtil.getProperty("test_dut:5555", AndroidProperty.INCREMENTAL_BUILD))
+        .thenReturn("12345678")
+        .thenReturn("98765432");
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("true");
+    when(params.has(BUILD_ID)).thenReturn(false);
+    when(params.has(BUILD_TARGET)).thenReturn(false);
+
+    String stableVersionJson =
+        """
+        {
+          "android": {
+            "build_id": "98765432",
+            "build_target": "brya-trunk_staging-userdebug"
+          }
+        }
+        """;
+    when(stableVersionResult.exitCode()).thenReturn(0);
+    when(stableVersionResult.stdout()).thenReturn(stableVersionJson);
+    when(provisionResult.exitCode()).thenReturn(0);
+    when(provisionResult.stdout()).thenReturn("Provisioned OK");
+    when(commandExecutor.exec(any(Command.class)))
+        .thenReturn(versionResult)
+        .thenReturn(stableVersionResult)
+        .thenReturn(versionResult)
+        .thenReturn(provisionResult);
+
+    decorator.setUp(SetupContext.create(testInfo));
+
+    ArgumentCaptor<Command> commandCaptor = ArgumentCaptor.forClass(Command.class);
+    verify(commandExecutor, times(4)).exec(commandCaptor.capture());
+    assertThat(commandCaptor.getAllValues().get(3).getCommand())
+        .containsAtLeast("-build-id", "98765432", "-build-target", "brya-trunk_staging-userdebug");
+    verify(properties, never()).add(eq(TEST_PROPERTY_CURRENT_BUILD_ID), any());
+    verify(properties, never()).add(TEST_ARG_NEEDS_PROVISION_REPAIR, "true");
+  }
+
+  @Test
+  public void setUp_forceTargetBuildMatchFalseWithDifferentBuildId_skipsProvisioning()
+      throws Exception {
+    doNothing().when(androidAdbUtil).connect("test_dut:5555", ADB_CONNECT_CHECK_TIMEOUT);
+    when(params.has(FORCE_TARGET_BUILD_MATCH)).thenReturn(true);
+    when(params.get(FORCE_TARGET_BUILD_MATCH)).thenReturn("false");
+    when(params.has(BUILD_ID)).thenReturn(true);
+    when(params.get(BUILD_ID)).thenReturn("99999999");
+    when(params.has(BUILD_TARGET)).thenReturn(true);
+    when(params.get(BUILD_TARGET)).thenReturn("brya-trunk_staging-userdebug");
+
+    decorator.setUp(SetupContext.create(testInfo));
+
     verify(properties).add(TEST_PROPERTY_CURRENT_BUILD_ID, "12345678");
     verify(commandExecutor, never()).exec(any(Command.class));
     verify(properties, never()).add(TEST_ARG_NEEDS_PROVISION_REPAIR, "true");

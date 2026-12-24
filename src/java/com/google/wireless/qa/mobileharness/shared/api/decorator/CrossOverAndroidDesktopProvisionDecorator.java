@@ -18,8 +18,11 @@ package com.google.wireless.qa.mobileharness.shared.api.decorator;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Ascii;
+import com.google.common.base.Splitter;
 import com.google.common.base.Strings;
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
@@ -53,12 +56,20 @@ import javax.inject.Inject;
 /**
  * Decorator for CrossOver provisioning on Android Desktop devices.
  *
- * <p>This decorator strictly handles the OS transition from ChromeOS to Android OS. It checks if
- * the DUT is already accessible over ADB (running Android OS); if so, provisioning is skipped
- * regardless of the Android build currently installed, and aligning the device to a specific build
- * is deferred to downstream flashing decorators. Otherwise, it resolves DUT stable OS and firmware
- * image targets (via dt-converter and labservice), provisions the device from ChromeOS to Android
- * OS using foil-provision, and reconnects ADB for subsequent test drivers.
+ * <p>By default, this decorator strictly handles the OS transition from ChromeOS to Android OS. It
+ * checks if the DUT is already accessible over ADB (running Android OS); if so, provisioning is
+ * skipped regardless of the Android build currently installed, and aligning the device to a
+ * specific build is deferred to downstream flashing decorators. When {@link
+ * #FORCE_TARGET_BUILD_MATCH} is set to {@code true}, provisioning is skipped only when {@link
+ * #USE_TEST_RAMDISK} is not enabled and the DUT's installed {@code ro.build.version.incremental},
+ * {@code ro.product.name}, {@code ro.build.type}, {@code ro.build.tags}, and (for {@code -user}
+ * targets) {@code ro.debuggable=1} match the resolved target {@link #BUILD_ID}, {@link
+ * #BUILD_TARGET}, and {@link #USE_SIGNED_IMAGE}; otherwise {@code foil-provision ate} runs to flash
+ * the requested build. Release-config infixes in {@link #BUILD_TARGET} (such as {@code
+ * trunk_staging} vs. {@code desktop_next}) are not exposed via Android system properties and are
+ * not verified by this check. Otherwise, when the DUT is not ADB accessible, it resolves DUT stable
+ * OS and firmware image targets (via dt-converter and labservice), provisions the device from
+ * ChromeOS to Android OS using foil-provision, and reconnects ADB for subsequent test drivers.
  *
  * <p>Note: This decorator is not supported for Maui cables, as devices using Maui cables are
  * expected to be directly plugged in.
@@ -76,6 +87,7 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
   public static final String DEFAULT_CIPD_TAG = CrosDecoratorSpec.DEFAULT_CIPD_TAG;
   public static final String BUILD_ID = CrosDecoratorSpec.BUILD_ID;
   public static final String BUILD_TARGET = CrosDecoratorSpec.BUILD_TARGET;
+  public static final String FORCE_TARGET_BUILD_MATCH = CrosDecoratorSpec.FORCE_TARGET_BUILD_MATCH;
   public static final String USE_SIGNED_IMAGE = CrosDecoratorSpec.USE_SIGNED_IMAGE;
   public static final String USE_TEST_RAMDISK = CrosDecoratorSpec.USE_TEST_RAMDISK;
   public static final String SKIP_STABLE_VERSION = CrosDecoratorSpec.SKIP_STABLE_VERSION;
@@ -105,6 +117,14 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
   @VisibleForTesting static final Duration ADB_CONNECT_CHECK_TIMEOUT = Duration.ofSeconds(15);
 
   private static final Duration DT_CONVERTER_TIMEOUT = Duration.ofMinutes(2);
+
+  private static final String BUILD_TYPE_USER = "user";
+  private static final ImmutableSet<String> KNOWN_BUILD_TYPES =
+      ImmutableSet.of(BUILD_TYPE_USER, "userdebug", "eng");
+  private static final ImmutableList<String> PROP_RO_DEBUGGABLE = ImmutableList.of("ro.debuggable");
+  private static final String RELEASE_KEYS_TAG = "release-keys";
+  private static final Splitter BUILD_TAGS_SPLITTER =
+      Splitter.on(',').trimResults().omitEmptyStrings();
 
   /** Data holder for resolved build ID and build target. */
   static class BuildInfo {
@@ -239,7 +259,19 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
         .alsoTo(logger)
         .log("CrossOverAndroidDesktopProvisionDecorator is running on device: %s", dutName);
 
-    if (isDeviceAdbAccessible(testInfo, dutName)) {
+    boolean forceTargetBuildMatch =
+        Ascii.equalsIgnoreCase("true", getParam(testInfo, FORCE_TARGET_BUILD_MATCH, "false"));
+    Optional<String> currentBuildId = getAdbAccessibleBuildId(testInfo, dutName);
+    if (currentBuildId.isPresent() && !forceTargetBuildMatch) {
+      testInfo.properties().add(TEST_PROPERTY_CURRENT_BUILD_ID, currentBuildId.get());
+      testInfo
+          .log()
+          .atInfo()
+          .alsoTo(logger)
+          .log(
+              "Device %s is already ADB accessible (running Android build %s); skipping CrossOver"
+                  + " provisioning.",
+              dutName, currentBuildId.get());
       return SetupResult.continueDecorated();
     }
 
@@ -253,6 +285,31 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
           String.format(
               "Missing build_id or build_target for device %s (build_id=%s, build_target=%s)",
               dutName, buildId, buildTarget));
+    }
+
+    if (currentBuildId.isPresent()) {
+      Optional<String> mismatch =
+          findTargetBuildMismatch(testInfo, dutName, currentBuildId.get(), buildId, buildTarget);
+      if (mismatch.isEmpty()) {
+        testInfo.properties().add(TEST_PROPERTY_CURRENT_BUILD_ID, currentBuildId.get());
+        testInfo
+            .log()
+            .atInfo()
+            .alsoTo(logger)
+            .log(
+                "Device %s already matches target build %s (%s); skipping CrossOver provisioning.",
+                dutName, currentBuildId.get(), buildTarget);
+        return SetupResult.continueDecorated();
+      }
+      testInfo
+          .log()
+          .atInfo()
+          .alsoTo(logger)
+          .log(
+              "Device %s (build=%s) does not match target %s/%s (%s); proceeding with CrossOver"
+                  + " provisioning.",
+              dutName, currentBuildId.get(), buildId, buildTarget, mismatch.get());
+      disconnectAdbQuietly(testInfo, dutName + DEFAULT_ADB_PORT);
     }
 
     resolveFoilProvisionPath(testInfo);
@@ -322,13 +379,11 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
    * Checks whether the device is already accessible over ADB (indicating it is booted into Android
    * OS and does not require CrossOver provisioning from ChromeOS).
    *
-   * <p>This check only verifies the OS transition state. Any stale or offline ADB transport left in
-   * the host ADB server is disconnected first on a best-effort basis to prevent false-positive
-   * "already connected" states. If the device is responsive over ADB, its current Android build ID
-   * is recorded in {@link #TEST_PROPERTY_CURRENT_BUILD_ID} and provisioning is skipped regardless
-   * of any requested {@code build_id}; aligning the build is deferred to downstream flashing
-   * decorators. If the check fails, the ADB transport is again disconnected quietly before
-   * proceeding to CrossOver provisioning.
+   * <p>Any stale or offline ADB transport left in the host ADB server is disconnected first on a
+   * best-effort basis to prevent false-positive "already connected" states. Whether provisioning is
+   * skipped (and {@link #TEST_PROPERTY_CURRENT_BUILD_ID} is recorded) depends on {@link
+   * #FORCE_TARGET_BUILD_MATCH} in {@link #setUp}. If the check fails, the ADB transport is again
+   * disconnected quietly before proceeding to CrossOver provisioning.
    *
    * <p>Note: Connects to {@code dutName + ":5555"} over TCP/IP ADB with a short timeout ({@link
    * #ADB_CONNECT_CHECK_TIMEOUT}) to fail fast when the DUT is booted into ChromeOS. This decorator
@@ -341,6 +396,11 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
    */
   @VisibleForTesting
   boolean isDeviceAdbAccessible(TestInfo testInfo, String dutName) throws InterruptedException {
+    return getAdbAccessibleBuildId(testInfo, dutName).isPresent();
+  }
+
+  private Optional<String> getAdbAccessibleBuildId(TestInfo testInfo, String dutName)
+      throws InterruptedException {
     String connectionTarget = dutName + DEFAULT_ADB_PORT;
     disconnectAdbQuietly(testInfo, connectionTarget);
     try {
@@ -348,16 +408,7 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
       String currentBuildId =
           androidAdbUtil.getProperty(connectionTarget, AndroidProperty.INCREMENTAL_BUILD);
       if (!Strings.isNullOrEmpty(currentBuildId)) {
-        testInfo.properties().add(TEST_PROPERTY_CURRENT_BUILD_ID, currentBuildId);
-        testInfo
-            .log()
-            .atInfo()
-            .alsoTo(logger)
-            .log(
-                "Device %s is already ADB accessible (running Android build %s); skipping CrossOver"
-                    + " provisioning.",
-                dutName, currentBuildId);
-        return true;
+        return Optional.of(currentBuildId);
       }
       testInfo
           .log()
@@ -377,6 +428,86 @@ public class CrossOverAndroidDesktopProvisionDecorator extends CrosBaseDecorator
               connectionTarget, e.getMessage());
     }
     disconnectAdbQuietly(testInfo, connectionTarget);
+    return Optional.empty();
+  }
+
+  /**
+   * Returns empty when an already ADB-accessible DUT matches the requested build ID, build target
+   * product and variant, signing mode, and {@code -user} debuggability so provisioning can be
+   * safely skipped; otherwise returns a diagnostic mismatch reason.
+   */
+  private Optional<String> findTargetBuildMismatch(
+      TestInfo testInfo,
+      String dutName,
+      String currentBuildId,
+      String targetBuildId,
+      String targetBuildTarget)
+      throws InterruptedException {
+    if (Ascii.equalsIgnoreCase("true", getParam(testInfo, USE_TEST_RAMDISK, "false"))) {
+      return Optional.of("use_test_ramdisk=true");
+    }
+    if (!currentBuildId.equals(targetBuildId)) {
+      return Optional.of("build_id=" + currentBuildId);
+    }
+
+    int firstDash = targetBuildTarget.indexOf('-');
+    int lastDash = targetBuildTarget.lastIndexOf('-');
+    if (firstDash <= 0 || lastDash >= targetBuildTarget.length() - 1) {
+      return Optional.of("unrecognized build_target=" + targetBuildTarget);
+    }
+    String expectedProduct = targetBuildTarget.substring(0, firstDash);
+    String expectedBuildType = Ascii.toLowerCase(targetBuildTarget.substring(lastDash + 1));
+    if (!KNOWN_BUILD_TYPES.contains(expectedBuildType)) {
+      return Optional.of("unrecognized build_target=" + targetBuildTarget);
+    }
+
+    String target = dutName + DEFAULT_ADB_PORT;
+    boolean useSignedImage =
+        Ascii.equalsIgnoreCase("true", getParam(testInfo, USE_SIGNED_IMAGE, "false"));
+    try {
+      String product = readTrimmedProperty(target, AndroidProperty.TYPE);
+      if (!Ascii.equalsIgnoreCase(expectedProduct, product)) {
+        return Optional.of("ro.product.name=" + product);
+      }
+      String buildType = readTrimmedProperty(target, AndroidProperty.BUILD_TYPE);
+      if (!Ascii.equalsIgnoreCase(expectedBuildType, buildType)) {
+        return Optional.of("ro.build.type=" + buildType);
+      }
+      String buildTags = readTrimmedProperty(target, AndroidProperty.SIGN);
+      if (buildTags.isEmpty() || useSignedImage != hasReleaseKeysTag(buildTags)) {
+        return Optional.of("ro.build.tags=" + buildTags + ", use_signed_image=" + useSignedImage);
+      }
+      if (expectedBuildType.equals(BUILD_TYPE_USER)) {
+        String debuggable =
+            Strings.nullToEmpty(androidAdbUtil.getProperty(target, PROP_RO_DEBUGGABLE)).trim();
+        if (!debuggable.equals("1")) {
+          return Optional.of("ro.debuggable=" + debuggable);
+        }
+      }
+    } catch (MobileHarnessException e) {
+      return Optional.of("property read failed: " + e.getMessage());
+    }
+    return Optional.empty();
+  }
+
+  private String readTrimmedProperty(String connectionTarget, AndroidProperty property)
+      throws MobileHarnessException, InterruptedException {
+    return Strings.nullToEmpty(androidAdbUtil.getProperty(connectionTarget, property)).trim();
+  }
+
+  /**
+   * Returns whether the comma-separated {@code ro.build.tags} value includes {@code release-keys}.
+   */
+  @VisibleForTesting
+  static boolean hasReleaseKeysTag(@Nullable String buildTags) {
+    if (Strings.isNullOrEmpty(buildTags)) {
+      return false;
+    }
+    for (String tag : BUILD_TAGS_SPLITTER.split(buildTags)) {
+      if (Ascii.equalsIgnoreCase(RELEASE_KEYS_TAG, tag)) {
+        return true;
+      }
+    }
     return false;
   }
 

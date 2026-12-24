@@ -94,8 +94,7 @@ public interface CrosDecoratorSpec {
       help =
           "Target build ID to provision onto the device. If not specified, resolved via"
               + " dt-converter stable-version. Only used when the DUT is not yet ADB accessible"
-              + " (still booted into ChromeOS); a DUT already running Android OS is not"
-              + " re-flashed to match this build, which is deferred to downstream flashers.",
+              + " unless force_target_build_match=true.",
       required = false)
   String BUILD_ID = "build_id";
 
@@ -104,9 +103,27 @@ public interface CrosDecoratorSpec {
       help =
           "Target build target (e.g. brya-trunk_staging-userdebug) to provision. If not specified,"
               + " resolved via dt-converter stable-version. Only used when the DUT is not yet ADB"
-              + " accessible (still booted into ChromeOS).",
+              + " accessible unless force_target_build_match=true.",
       required = false)
   String BUILD_TARGET = "build_target";
+
+  /**
+   * Parameter name to enforce target build matching on already ADB-accessible Android DUTs before
+   * skipping provisioning.
+   *
+   * <p>When {@code true}, skips provisioning only when {@code use_test_ramdisk} is false and the
+   * DUT's {@code ro.build.version.incremental}, {@code ro.product.name}, {@code ro.build.type},
+   * {@code ro.build.tags}, and (for {@code -user} targets) {@code ro.debuggable=1} match the
+   * resolved {@code build_id}, {@code build_target}, and {@code use_signed_image}. Release-config
+   * infixes in {@code build_target} (e.g. {@code trunk_staging} vs. {@code desktop_next}) are not
+   * exposed via Android system properties and are not verified.
+   */
+  @ParamAnnotation(
+      help =
+          "Re-provision ADB-accessible DUTs unless target build matches (release-config infixes"
+              + " not verified; never skips if use_test_ramdisk=true). Defaults to false.",
+      required = false)
+  String FORCE_TARGET_BUILD_MATCH = "force_target_build_match";
 
   /** Parameter name for indicating whether to use signed image for provisioning. */
   @ParamAnnotation(
