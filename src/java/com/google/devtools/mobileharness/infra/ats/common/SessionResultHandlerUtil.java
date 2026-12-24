@@ -306,6 +306,7 @@ public class SessionResultHandlerUtil {
     ImmutableList.Builder<TradefedResultBundle> tradefedResultBundlesBuilder =
         ImmutableList.builder();
     ImmutableList.Builder<Module> unexecutedTradefedModulesBuilder = ImmutableList.builder();
+    boolean isRunRetry = SessionHandlerHelper.isRunRetry(sessionRequestInfo.getTestPlan());
     boolean curSessionHasNonTfJob = false;
     boolean curSessionHasTfJob = false;
     boolean previousSessionHasNonTfModule = false;
@@ -339,7 +340,9 @@ public class SessionResultHandlerUtil {
               test.locator().getId(), logDir));
       Optional<TradefedResultBundle> bundle =
           callAndLogException(
-                  () -> copyTradefedTestResultFiles(test, tmpTradefedTestResultsDir, resultDir),
+                  () ->
+                      copyTradefedTestResultFiles(
+                          test, tmpTradefedTestResultsDir, resultDir, isRunRetry),
                   String.format(
                       "Failed to copy tradefed test [%s]'s result files to tmp result dir [%s],"
                           + " result dir [%s].",
@@ -347,9 +350,10 @@ public class SessionResultHandlerUtil {
               .orElse(Optional.empty());
       if (bundle.isPresent()) {
         tradefedResultBundlesBuilder.add(bundle.get());
-      } else {
+      } else if (!isRunRetry) {
         // If Tradefed finished without creating result files, insert assigned modules as unexecuted
-        // (done=false) so that subsequent retries can include them.
+        // (done=false) so that subsequent retries can include them. Skip on retries because
+        // unretried modules are already inherited from the baseline report.
         unexecutedTradefedModulesBuilder.addAll(getUnexecutedTradefedModules(test));
       }
     }
@@ -462,10 +466,19 @@ public class SessionResultHandlerUtil {
     if (!skippedNonTradefedModules.isEmpty()) {
       reportList.add(Result.newBuilder().addAllModuleInfo(skippedNonTradefedModules).build());
     }
-    // Adds unexecuted Tradefed modules (from failed runs lacking result files) into the report.
+    // Adds unexecuted Tradefed modules (from failed runs lacking result files) into the report
+    // only on non-retry runs when at least one real report with non-blank <Result> metadata
+    // attributes exists (avoiding bare reports with empty headers when every job aborted early).
     ImmutableList<Module> unexecutedTradefedModules = unexecutedTradefedModulesBuilder.build();
     if (!unexecutedTradefedModules.isEmpty()) {
-      reportList.add(Result.newBuilder().addAllModuleInfo(unexecutedTradefedModules).build());
+      if (reportList.stream().anyMatch(SessionResultHandlerUtil::hasReportMetadata)) {
+        reportList.add(Result.newBuilder().addAllModuleInfo(unexecutedTradefedModules).build());
+      } else {
+        logger.atInfo().log(
+            "Skipping %d unexecuted Tradefed modules because no report with metadata attributes"
+                + " was generated.",
+            unexecutedTradefedModules.size());
+      }
     }
 
     Optional<Result> mergedReport =
@@ -480,7 +493,6 @@ public class SessionResultHandlerUtil {
             String.valueOf(testReportHasNonTfModule))
         .put(SuiteCommon.TEST_REPORT_PROPERTY_HAS_TF_MODULE, String.valueOf(testReportHasTfModule));
 
-    boolean isRunRetry = SessionHandlerHelper.isRunRetry(sessionRequestInfo.getTestPlan());
     if (!isRunRetry && mergedReport.isPresent()) {
       Result.Builder finalReportBuilder = mergedReport.get().toBuilder();
       List<Attribute> attributes =
@@ -817,7 +829,7 @@ public class SessionResultHandlerUtil {
   @VisibleForTesting
   @CanIgnoreReturnValue
   Optional<TradefedResultBundle> copyTradefedTestResultFiles(
-      TestInfo tradefedTestInfo, Path tmpResultDir, Path resultDirInZip)
+      TestInfo tradefedTestInfo, Path tmpResultDir, Path resultDirInZip, boolean isRunRetry)
       throws MobileHarnessException, InterruptedException {
     Path tmpTestResultDir = prepareLogOrResultDirForTest(tradefedTestInfo, tmpResultDir);
     ImmutableList<Path> genFiles = getGenFilesFromTest(tradefedTestInfo);
@@ -885,11 +897,6 @@ public class SessionResultHandlerUtil {
                     .toString()
                     .equals(SessionHandlerHelper.TEST_RECORD_PROTOBUFFER_FILE_NAME))
             .findFirst();
-    // Retrieve the list of filtered (by include/exclude filters, the given module names, or
-    // subplan) expanded module names (e.g. `arm64-v8a CtsBatteryHealthTestCases`) for the Tradefed
-    // test, from test properties.
-    ImmutableList<TradefedResultBundle.ModuleInfo> filteredExpandedTradefedModules =
-        getTradefedModules(tradefedTestInfo);
     Path deviceInfoDir = Path.of(tradefedTestInfo.getGenFileDir(), DEVICE_INFO_DIR_NAME);
     if (localFileUtil.isDirExist(deviceInfoDir)) {
       Path destDir = resultDirInZip.resolve(DEVICE_INFO_DIR_NAME);
@@ -899,7 +906,22 @@ public class SessionResultHandlerUtil {
     return Optional.ofNullable(testResultXmlFile)
         .map(resultXmlFile ->
             TradefedResultBundle.of(
-                resultXmlFile, testRecordFile, filteredExpandedTradefedModules));
+                resultXmlFile,
+                testRecordFile,
+                // On retry runs, omit assigned modules so an empty Tradefed report does not
+                // inject unfiltered suite modules into the retry delta (unretried modules are
+                // already inherited from the baseline report).
+                isRunRetry ? ImmutableList.of() : getTradefedModules(tradefedTestInfo)));
+  }
+
+  /**
+   * Returns {@code true} if {@code report} contains at least one non-blank {@code <Result>}
+   * metadata attribute (excluding placeholder empty-value attributes emitted when merging
+   * attribute-less reports).
+   */
+  private static boolean hasReportMetadata(Result report) {
+    return report.getAttributeList().stream()
+        .anyMatch(attribute -> !attribute.getValue().isBlank());
   }
 
   /**

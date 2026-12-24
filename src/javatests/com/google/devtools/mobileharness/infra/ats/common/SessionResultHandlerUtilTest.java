@@ -18,6 +18,7 @@ package com.google.devtools.mobileharness.infra.ats.common;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorService;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -34,12 +35,15 @@ import static org.mockito.Mockito.when;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.job.out.Result.ResultTypeWithCause;
 import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Attribute;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.BuildInfo;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Metric;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
@@ -48,6 +52,8 @@ import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportPr
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportCreator;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportFormat;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportMerger;
+import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportMerger.ParseResult;
+import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportMerger.TradefedResultBundle;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.MoblyReportParser.MoblyReportInfo;
 import com.google.devtools.mobileharness.infra.client.longrunningservice.model.SessionInfo;
 import com.google.devtools.mobileharness.platform.android.xts.config.proto.ConfigurationProto.Configuration;
@@ -59,9 +65,12 @@ import com.google.devtools.mobileharness.platform.android.xts.constant.XtsProper
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteCommon;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.PreviousResultLoader;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryReportMerger;
+import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryReportMerger.MergedResult;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.flags.core.SetFlags;
+import com.google.inject.AbstractModule;
 import com.google.inject.Guice;
+import com.google.inject.Provides;
 import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
@@ -73,11 +82,13 @@ import com.google.wireless.qa.mobileharness.shared.model.job.out.Properties;
 import com.google.wireless.qa.mobileharness.shared.proto.Job.JobType;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
+import javax.xml.stream.XMLInputFactory;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -668,7 +679,8 @@ public final class SessionResultHandlerUtilTest {
     Path tmpResultDir = folder.newFolder("tmp_result_dir").toPath();
     Path resultDirInZip = folder.newFolder("result_dir_in_zip").toPath();
 
-    sessionResultHandlerUtil.copyTradefedTestResultFiles(testInfo, tmpResultDir, resultDirInZip);
+    sessionResultHandlerUtil.copyTradefedTestResultFiles(
+        testInfo, tmpResultDir, resultDirInZip, /* isRunRetry= */ false);
 
     Path resultDeviceInfoDir = resultDirInZip.resolve("device-info-files");
     assertThat(resultDeviceInfoDir.toFile().exists()).isTrue();
@@ -679,29 +691,39 @@ public final class SessionResultHandlerUtilTest {
   }
 
   @Test
-  public void processResult_tradefedJobFailedWithoutResultFiles_insertsUnexecutedModules()
+  public void processResult_tradefedJobFailedWithoutResultFiles_withOtherReport_insertsModules()
       throws Exception {
     flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_1").toString());
     Path resultDir = folder.newFolder("tf_fail_result_dir").toPath();
     Path logDir = folder.newFolder("tf_fail_log_dir").toPath();
 
-    TestInfos testInfos = mock(TestInfos.class);
-    com.google.devtools.mobileharness.api.model.job.out.Result result =
-        mock(com.google.devtools.mobileharness.api.model.job.out.Result.class);
-    when(jobProperties.getBoolean(Job.IS_XTS_TF_JOB)).thenReturn(Optional.of(true));
-    when(jobInfo.tests()).thenReturn(testInfos);
-    when(testInfos.getAll()).thenReturn(ImmutableListMultimap.of("test_id", testInfo));
-    when(testInfo.resultWithCause()).thenReturn(result);
-    when(result.get())
-        .thenReturn(
-            ResultTypeWithCause.create(
-                TestResult.ERROR,
-                new MobileHarnessException(
-                    InfraErrorId.DM_RESERVE_BUSY_DEVICE, "Device is not available.")));
-    when(testProperties.getOptional(
-            XtsConstants.TRADEFED_FILTERED_EXPANDED_MODULES_FOR_TEST_PROPERTY_KEY))
-        .thenReturn(Optional.of("arm64-v8a CtsModule1,arm64-v8a CtsModule2"));
-    when(testInfo.getGenFileDir()).thenReturn(folder.newFolder("test_gen_files_1").toString());
+    JobInfo failedTfJob =
+        createTradefedJob(
+            "test_id_failed",
+            TestResult.ERROR,
+            folder.newFolder("test_gen_files_1").toPath(),
+            /* createResultXml= */ false,
+            "arm64-v8a CtsModule1,arm64-v8a CtsModule2");
+    JobInfo completedTfJob =
+        createTradefedJob(
+            "test_id_completed",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_1_completed").toPath(),
+            /* createResultXml= */ true,
+            "arm64-v8a MctsModule1");
+    Result otherTfReport =
+        Result.newBuilder()
+            .addAttribute(Attribute.newBuilder().setKey("suite_plan").setValue("cts"))
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName("MctsModule1")
+                    .setAbi("arm64-v8a")
+                    .setDone(true)
+                    .setPassed(1)
+                    .setTotalTests(1))
+            .build();
+    when(compatibilityReportMerger.mergeResultBundles(anyList(), anyBoolean()))
+        .thenReturn(ParseResult.of(Optional.empty(), Optional.of(otherTfReport)));
     when(sessionInfo.getSessionId()).thenReturn("session_id");
 
     sessionResultHandlerUtil.processResult(
@@ -709,7 +731,7 @@ public final class SessionResultHandlerUtilTest {
         logDir,
         /* latestResultLink= */ null,
         /* latestLogLink= */ null,
-        ImmutableList.of(jobInfo),
+        ImmutableList.of(failedTfJob, completedTfJob),
         newCtsSessionRequestInfo());
 
     @SuppressWarnings("unchecked") // safe by specification
@@ -718,11 +740,12 @@ public final class SessionResultHandlerUtilTest {
         .mergeReports(reportListCaptor.capture(), eq(true), anyBoolean());
 
     List<Result> reportList = reportListCaptor.getValue();
-    assertThat(reportList).isNotEmpty();
-    ImmutableList<Module> unexecutedModules =
+    assertThat(reportList).hasSize(2);
+    ImmutableList<Module> modules =
         reportList.stream().flatMap(r -> r.getModuleInfoList().stream()).collect(toImmutableList());
-    assertThat(unexecutedModules)
+    assertThat(modules)
         .containsExactly(
+            otherTfReport.getModuleInfo(0),
             Module.newBuilder()
                 .setName("CtsModule1")
                 .setAbi("arm64-v8a")
@@ -741,32 +764,46 @@ public final class SessionResultHandlerUtilTest {
   }
 
   @Test
-  public void processResult_tradefedJobPassedWithoutResultFiles_insertsUnexecutedModules()
+  public void processResult_tradefedJobPassedWithoutResultFiles_withMoblyReport_insertsModules()
       throws Exception {
     flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_2").toString());
     Path resultDir = folder.newFolder("tf_pass_result_dir").toPath();
     Path logDir = folder.newFolder("tf_pass_log_dir").toPath();
 
-    TestInfos testInfos = mock(TestInfos.class);
-    com.google.devtools.mobileharness.api.model.job.out.Result result =
-        mock(com.google.devtools.mobileharness.api.model.job.out.Result.class);
-    when(jobProperties.getBoolean(Job.IS_XTS_TF_JOB)).thenReturn(Optional.of(true));
-    when(jobInfo.tests()).thenReturn(testInfos);
-    when(testInfos.getAll()).thenReturn(ImmutableListMultimap.of("test_id", testInfo));
-    when(testInfo.resultWithCause()).thenReturn(result);
-    when(result.get()).thenReturn(ResultTypeWithCause.create(TestResult.PASS, /* cause= */ null));
-    when(testProperties.getOptional(
-            XtsConstants.TRADEFED_FILTERED_EXPANDED_MODULES_FOR_TEST_PROPERTY_KEY))
-        .thenReturn(Optional.of("arm64-v8a CtsModule1,arm64-v8a CtsModule2"));
-    when(testInfo.getGenFileDir()).thenReturn(folder.newFolder("test_gen_files_2").toString());
-    when(sessionInfo.getSessionId()).thenReturn("session_id");
+    JobInfo passedTfJobWithoutXml =
+        createTradefedJob(
+            "test_id_tf_pass",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_2").toPath(),
+            /* createResultXml= */ false,
+            "arm64-v8a CtsModule1,arm64-v8a CtsModule2");
+    setUpNonTradefedJob(
+        /* xtsJobName= */ null,
+        TestResult.PASS,
+        /* cause= */ null,
+        folder.newFolder("mobly_gen_files_2").toString());
+    when(jobProperties.get(SessionHandlerHelper.XTS_MODULE_NAME_PROP)).thenReturn("MoblyModule1");
+    Result moblyReport =
+        Result.newBuilder()
+            .addAttribute(Attribute.newBuilder().setKey("suite_plan").setValue("cts"))
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName("MoblyModule1")
+                    .setAbi("arm64-v8a")
+                    .setIsNonTfModule(true)
+                    .setDone(true)
+                    .setPassed(1)
+                    .setTotalTests(1))
+            .build();
+    when(compatibilityReportMerger.mergeMoblyReports(anyList(), anyBoolean()))
+        .thenReturn(Optional.of(moblyReport));
 
     sessionResultHandlerUtil.processResult(
         resultDir,
         logDir,
         /* latestResultLink= */ null,
         /* latestLogLink= */ null,
-        ImmutableList.of(jobInfo),
+        ImmutableList.of(passedTfJobWithoutXml, jobInfo),
         newCtsSessionRequestInfo());
 
     @SuppressWarnings("unchecked") // safe by specification
@@ -775,11 +812,12 @@ public final class SessionResultHandlerUtilTest {
         .mergeReports(reportListCaptor.capture(), eq(true), anyBoolean());
 
     List<Result> reportList = reportListCaptor.getValue();
-    assertThat(reportList).isNotEmpty();
-    ImmutableList<Module> unexecutedModules =
+    assertThat(reportList).hasSize(2);
+    ImmutableList<Module> modules =
         reportList.stream().flatMap(r -> r.getModuleInfoList().stream()).collect(toImmutableList());
-    assertThat(unexecutedModules)
+    assertThat(modules)
         .containsExactly(
+            moblyReport.getModuleInfo(0),
             Module.newBuilder()
                 .setName("CtsModule1")
                 .setAbi("arm64-v8a")
@@ -795,6 +833,655 @@ public final class SessionResultHandlerUtilTest {
                 .setTotalTests(0)
                 .build())
         .inOrder();
+  }
+
+  @Test
+  public void processResult_singleTradefedJobWithoutResultFiles_doesNotInsertUnexecutedModules()
+      throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_single_tf").toString());
+    Path resultDir = folder.newFolder("single_tf_result_dir").toPath();
+    Path logDir = folder.newFolder("single_tf_log_dir").toPath();
+
+    JobInfo tfJobWithoutXml =
+        createTradefedJob(
+            "test_id_single",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_single").toPath(),
+            /* createResultXml= */ false,
+            "arm64-v8a CtsModule1,arm64-v8a CtsModule2");
+    when(compatibilityReportMerger.mergeReports(anyList(), anyBoolean(), anyBoolean()))
+        .thenReturn(Optional.empty());
+    when(sessionInfo.getSessionId()).thenReturn("session_id");
+
+    Optional<Result> result =
+        sessionResultHandlerUtil.processResult(
+            resultDir,
+            logDir,
+            /* latestResultLink= */ null,
+            /* latestLogLink= */ null,
+            ImmutableList.of(tfJobWithoutXml),
+            newCtsSessionRequestInfo());
+
+    assertThat(result).isEmpty();
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<List<Result>> reportListCaptor = ArgumentCaptor.forClass(List.class);
+    verify(compatibilityReportMerger)
+        .mergeReports(reportListCaptor.capture(), eq(true), anyBoolean());
+    assertThat(reportListCaptor.getValue()).isEmpty();
+    verify(reportCreator, never())
+        .createReport(any(), any(), any(), any(), anyBoolean(), any(), any(), any());
+  }
+
+  @Test
+  public void
+      processResult_tradefedJobWithoutResultFilesAndMoblyReportWithoutAttributes_skipsModules()
+          throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_mobly_no_attr").toString());
+    Path resultDir = folder.newFolder("mobly_no_attr_result_dir").toPath();
+    Path logDir = folder.newFolder("mobly_no_attr_log_dir").toPath();
+
+    JobInfo tfJobWithoutXml =
+        createTradefedJob(
+            "test_id_tf_no_xml",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_mobly_no_attr").toPath(),
+            /* createResultXml= */ false,
+            "arm64-v8a CtsModule1,arm64-v8a CtsModule2");
+    setUpNonTradefedJob(
+        /* xtsJobName= */ null,
+        TestResult.ERROR,
+        new MobileHarnessException(InfraErrorId.DM_RESERVE_BUSY_DEVICE, "No device"),
+        folder.newFolder("mobly_gen_files_no_attr").toString());
+    when(jobProperties.get(SessionHandlerHelper.XTS_MODULE_NAME_PROP)).thenReturn("MoblyModule1");
+    Result moblyReportWithoutAttributes =
+        Result.newBuilder()
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName("MoblyModule1")
+                    .setIsNonTfModule(true)
+                    .setDone(false)
+                    .setPassed(0)
+                    .setTotalTests(0))
+            .build();
+    when(compatibilityReportMerger.mergeMoblyReports(anyList(), anyBoolean()))
+        .thenReturn(Optional.of(moblyReportWithoutAttributes));
+
+    sessionResultHandlerUtil.processResult(
+        resultDir,
+        logDir,
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(tfJobWithoutXml, jobInfo),
+        newCtsSessionRequestInfo());
+
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<List<Result>> reportListCaptor = ArgumentCaptor.forClass(List.class);
+    verify(compatibilityReportMerger)
+        .mergeReports(reportListCaptor.capture(), eq(true), anyBoolean());
+    assertThat(reportListCaptor.getValue()).containsExactly(moblyReportWithoutAttributes);
+  }
+
+  @Test
+  public void processResult_retryTradefedJobWithoutResultFiles_passesNullDeltaToRetryReportMerger()
+      throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_retry_no_xml").toString());
+    flags.set("use_tf_retry", "false");
+    Path resultDir = folder.newFolder("retry_no_xml_result_dir").toPath();
+    Path logDir = folder.newFolder("retry_no_xml_log_dir").toPath();
+
+    JobInfo retryTfJob =
+        createTradefedJob(
+            "test_id_retry_no_xml",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_retry_no_xml").toPath(),
+            /* createResultXml= */ false,
+            "arm64-v8a CtsModule1,arm64-v8a CtsModule2");
+    Result baselineReport =
+        Result.newBuilder()
+            .addAttribute(Attribute.newBuilder().setKey("suite_plan").setValue("cts-on-gsi"))
+            .setSummary(Summary.newBuilder().setPassed(10).setFailed(2).setModulesTotal(1))
+            .build();
+    when(compatibilityReportMerger.mergeReports(anyList(), anyBoolean(), anyBoolean()))
+        .thenReturn(Optional.empty());
+    when(retryReportMerger.mergeReports(
+            eq(Path.of("/retry/results")),
+            eq("prev_session_id"),
+            eq(null),
+            eq(null),
+            eq(ImmutableList.of())))
+        .thenReturn(MergedResult.of(baselineReport, baselineReport, /* retryResult= */ null));
+    when(sessionInfo.getSessionId()).thenReturn("session_id");
+
+    SessionRequestInfo retryRequestInfo =
+        SessionRequestInfo.newBuilder()
+            .setTestPlan("retry")
+            .setCommandLineArgs("retry --retry 0")
+            .setXtsRootDir("xtsRootDir")
+            .setXtsType("cts")
+            .setRetryResultDir("/retry/results")
+            .setRetrySessionId("prev_session_id")
+            .build();
+
+    Optional<Result> result =
+        sessionResultHandlerUtil.processResult(
+            resultDir,
+            logDir,
+            /* latestResultLink= */ null,
+            /* latestLogLink= */ null,
+            ImmutableList.of(retryTfJob),
+            retryRequestInfo);
+
+    assertThat(result).hasValue(baselineReport);
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<List<Result>> reportListCaptor = ArgumentCaptor.forClass(List.class);
+    verify(compatibilityReportMerger)
+        .mergeReports(reportListCaptor.capture(), eq(true), anyBoolean());
+    assertThat(reportListCaptor.getValue()).isEmpty();
+    verify(retryReportMerger)
+        .mergeReports(
+            eq(Path.of("/retry/results")),
+            eq("prev_session_id"),
+            eq(null),
+            eq(null),
+            eq(ImmutableList.of()));
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<Map<String, String>> testReportPropertiesCaptor =
+        ArgumentCaptor.forClass(Map.class);
+    verify(reportCreator)
+        .createReport(
+            eq(baselineReport),
+            any(),
+            eq(resultDir),
+            eq(null),
+            anyBoolean(),
+            eq("cts-on-gsi"),
+            testReportPropertiesCaptor.capture(),
+            any());
+    assertThat(testReportPropertiesCaptor.getValue())
+        .containsEntry(SuiteCommon.TEST_REPORT_PROPERTY_TEST_PLAN, "cts-on-gsi");
+  }
+
+  @Test
+  public void processResult_tfRetryTradefedJobWithoutResultFiles_returnsEmptyWithoutCreatingReport()
+      throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_tf_retry_no_xml").toString());
+    flags.set("use_tf_retry", "true");
+    Path resultDir = folder.newFolder("tf_retry_no_xml_result_dir").toPath();
+    Path logDir = folder.newFolder("tf_retry_no_xml_log_dir").toPath();
+
+    JobInfo retryTfJob =
+        createTradefedJob(
+            "test_id_tf_retry_no_xml",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_tf_retry_no_xml").toPath(),
+            /* createResultXml= */ false,
+            "arm64-v8a CtsModule1,arm64-v8a CtsModule2");
+    when(compatibilityReportMerger.mergeReports(anyList(), anyBoolean(), anyBoolean()))
+        .thenReturn(Optional.empty());
+    when(sessionInfo.getSessionId()).thenReturn("session_id");
+
+    SessionRequestInfo retryRequestInfo =
+        SessionRequestInfo.newBuilder()
+            .setTestPlan("retry")
+            .setCommandLineArgs("retry --retry 0")
+            .setXtsRootDir("xtsRootDir")
+            .setXtsType("cts")
+            .setRetryResultDir("/retry/results")
+            .setRetrySessionId("prev_session_id")
+            .build();
+
+    Optional<Result> result =
+        sessionResultHandlerUtil.processResult(
+            resultDir,
+            logDir,
+            /* latestResultLink= */ null,
+            /* latestLogLink= */ null,
+            ImmutableList.of(retryTfJob),
+            retryRequestInfo);
+
+    assertThat(result).isEmpty();
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<List<Result>> reportListCaptor = ArgumentCaptor.forClass(List.class);
+    verify(compatibilityReportMerger)
+        .mergeReports(reportListCaptor.capture(), eq(true), anyBoolean());
+    assertThat(reportListCaptor.getValue()).isEmpty();
+    verify(retryReportMerger, never()).mergeReports(any(), anyString(), any(), any(), any());
+    verify(reportCreator, never())
+        .createReport(any(), any(), any(), any(), anyBoolean(), any(), any(), any());
+  }
+
+  @Test
+  public void processResult_retryTradefedJobWithoutResultFilesWithOtherReport_skipsModules()
+      throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_retry_mixed").toString());
+    flags.set("use_tf_retry", "false");
+    Path resultDir = folder.newFolder("retry_mixed_result_dir").toPath();
+    Path logDir = folder.newFolder("retry_mixed_log_dir").toPath();
+
+    JobInfo abortedRetryTfJob =
+        createTradefedJob(
+            "test_id_retry_aborted",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_retry_aborted").toPath(),
+            /* createResultXml= */ false,
+            "arm64-v8a CtsModule1,arm64-v8a CtsModule2");
+    JobInfo completedRetryTfJob =
+        createTradefedJob(
+            "test_id_retry_completed",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_retry_completed").toPath(),
+            /* createResultXml= */ true,
+            "arm64-v8a MctsModule1");
+    Result completedRetryReport =
+        Result.newBuilder()
+            .addAttribute(Attribute.newBuilder().setKey("suite_plan").setValue("cts"))
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName("MctsModule1")
+                    .setAbi("arm64-v8a")
+                    .setDone(true)
+                    .setPassed(1)
+                    .setTotalTests(1))
+            .build();
+    when(compatibilityReportMerger.mergeResultBundles(anyList(), anyBoolean()))
+        .thenReturn(ParseResult.of(Optional.empty(), Optional.of(completedRetryReport)));
+    when(compatibilityReportMerger.mergeReports(anyList(), anyBoolean(), anyBoolean()))
+        .thenReturn(Optional.of(completedRetryReport));
+    when(retryReportMerger.mergeReports(
+            eq(Path.of("/retry/results")),
+            eq("prev_session_id"),
+            eq(null),
+            eq(completedRetryReport),
+            eq(ImmutableList.of())))
+        .thenReturn(
+            MergedResult.of(completedRetryReport, completedRetryReport, completedRetryReport));
+    when(sessionInfo.getSessionId()).thenReturn("session_id");
+
+    SessionRequestInfo retryRequestInfo =
+        SessionRequestInfo.newBuilder()
+            .setTestPlan("retry")
+            .setCommandLineArgs("retry --retry 0")
+            .setXtsRootDir("xtsRootDir")
+            .setXtsType("cts")
+            .setRetryResultDir("/retry/results")
+            .setRetrySessionId("prev_session_id")
+            .build();
+
+    sessionResultHandlerUtil.processResult(
+        resultDir,
+        logDir,
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(abortedRetryTfJob, completedRetryTfJob),
+        retryRequestInfo);
+
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<List<Result>> reportListCaptor = ArgumentCaptor.forClass(List.class);
+    verify(compatibilityReportMerger)
+        .mergeReports(reportListCaptor.capture(), eq(true), anyBoolean());
+    assertThat(reportListCaptor.getValue()).containsExactly(completedRetryReport);
+  }
+
+  @Test
+  public void processResult_retryTradefedJobWithResultXml_omitsAssignedModulesFromBundle()
+      throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_retry_xml").toString());
+    flags.set("use_tf_retry", "false");
+    Path resultDir = folder.newFolder("retry_xml_result_dir").toPath();
+    Path logDir = folder.newFolder("retry_xml_log_dir").toPath();
+
+    JobInfo retryTfJobWithXml =
+        createTradefedJob(
+            "test_id_retry_xml",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_retry_xml").toPath(),
+            /* createResultXml= */ true,
+            "arm64-v8a CtsModule1,arm64-v8a CtsModule2");
+    Result emptyDeltaReport =
+        Result.newBuilder()
+            .addAttribute(Attribute.newBuilder().setKey("suite_plan").setValue("cts-on-gsi"))
+            .build();
+    when(compatibilityReportMerger.mergeResultBundles(anyList(), anyBoolean()))
+        .thenReturn(ParseResult.of(Optional.empty(), Optional.of(emptyDeltaReport)));
+    when(compatibilityReportMerger.mergeReports(anyList(), anyBoolean(), anyBoolean()))
+        .thenReturn(Optional.of(emptyDeltaReport));
+    when(retryReportMerger.mergeReports(any(), eq("prev_session_id"), eq(null), any(), any()))
+        .thenReturn(MergedResult.of(emptyDeltaReport, emptyDeltaReport, emptyDeltaReport));
+    when(sessionInfo.getSessionId()).thenReturn("session_id");
+
+    SessionRequestInfo retryRequestInfo =
+        SessionRequestInfo.newBuilder()
+            .setTestPlan("retry")
+            .setCommandLineArgs("retry --retry 0")
+            .setXtsRootDir("xtsRootDir")
+            .setXtsType("cts")
+            .setRetryResultDir("/retry/results")
+            .setRetrySessionId("prev_session_id")
+            .build();
+
+    sessionResultHandlerUtil.processResult(
+        resultDir,
+        logDir,
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(retryTfJobWithXml),
+        retryRequestInfo);
+
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<List<TradefedResultBundle>> bundlesCaptor = ArgumentCaptor.forClass(List.class);
+    verify(compatibilityReportMerger).mergeResultBundles(bundlesCaptor.capture(), anyBoolean());
+    assertThat(bundlesCaptor.getValue()).hasSize(1);
+    assertThat(bundlesCaptor.getValue().get(0).modules()).isEmpty();
+  }
+
+  @Test
+  public void processResult_freshTradefedJobWithResultXml_includesAssignedModulesInBundle()
+      throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_fresh_xml").toString());
+    Path resultDir = folder.newFolder("fresh_xml_result_dir").toPath();
+    Path logDir = folder.newFolder("fresh_xml_log_dir").toPath();
+
+    JobInfo freshTfJobWithXml =
+        createTradefedJob(
+            "test_id_fresh_xml",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_fresh_xml").toPath(),
+            /* createResultXml= */ true,
+            "arm64-v8a CtsModule1,arm64-v8a CtsModule2");
+    when(compatibilityReportMerger.mergeResultBundles(anyList(), anyBoolean()))
+        .thenReturn(ParseResult.of(Optional.empty(), Optional.empty()));
+    when(compatibilityReportMerger.mergeReports(anyList(), anyBoolean(), anyBoolean()))
+        .thenReturn(Optional.empty());
+    when(sessionInfo.getSessionId()).thenReturn("session_id");
+
+    sessionResultHandlerUtil.processResult(
+        resultDir,
+        logDir,
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(freshTfJobWithXml),
+        newCtsSessionRequestInfo());
+
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<List<TradefedResultBundle>> bundlesCaptor = ArgumentCaptor.forClass(List.class);
+    verify(compatibilityReportMerger).mergeResultBundles(bundlesCaptor.capture(), anyBoolean());
+    assertThat(bundlesCaptor.getValue()).hasSize(1);
+    assertThat(bundlesCaptor.getValue().get(0).modules())
+        .containsExactly(
+            TradefedResultBundle.ModuleInfo.of("arm64-v8a", "CtsModule1"),
+            TradefedResultBundle.ModuleInfo.of("arm64-v8a", "CtsModule2"))
+        .inOrder();
+  }
+
+  @Test
+  public void processResult_tradefedWithoutXmlAndMultipleMoblyJobsWithoutAttributes_skipsModules()
+      throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_real_multi_mobly").toString());
+    Path resultDir = folder.newFolder("real_multi_mobly_result_dir").toPath();
+    Path logDir = folder.newFolder("real_multi_mobly_log_dir").toPath();
+
+    JobInfo tfJobWithoutXml =
+        createTradefedJob(
+            "test_id_real_tf",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_real_tf").toPath(),
+            /* createResultXml= */ false,
+            "arm64-v8a CtsModule1,arm64-v8a CtsModule2");
+    Path moblyGenDir1 = folder.newFolder("mobly_gen_files_real_1").toPath();
+    Files.writeString(
+        moblyGenDir1.resolve("ats_module_run_result.textproto"),
+        "result: ERROR\ncause: \"No device\"\n");
+    Path moblyGenDir2 = folder.newFolder("mobly_gen_files_real_2").toPath();
+    Files.writeString(
+        moblyGenDir2.resolve("ats_module_run_result.textproto"),
+        "result: ERROR\ncause: \"No device\"\n");
+    JobInfo moblyJob1 =
+        createNonTradefedJob(
+            "mobly_test_1",
+            "MoblyModule1",
+            TestResult.ERROR,
+            new MobileHarnessException(InfraErrorId.DM_RESERVE_BUSY_DEVICE, "No device"),
+            moblyGenDir1);
+    JobInfo moblyJob2 =
+        createNonTradefedJob(
+            "mobly_test_2",
+            "MoblyModule2",
+            TestResult.ERROR,
+            new MobileHarnessException(InfraErrorId.DM_RESERVE_BUSY_DEVICE, "No device"),
+            moblyGenDir2);
+    when(sessionInfo.getSessionId()).thenReturn("session_id");
+
+    // Uses real CompatibilityReportMerger: merging 2 Mobly reports without result attribute files
+    // produces 5 empty-string attributes (start/end/start_display/end_display/devices = ""), which
+    // must not trick SessionResultHandlerUtil into appending unexecuted Tradefed modules.
+    SessionResultHandlerUtil realUtil = createSessionResultHandlerUtilWithRealMergers();
+    Optional<Result> result =
+        realUtil.processResult(
+            resultDir,
+            logDir,
+            /* latestResultLink= */ null,
+            /* latestLogLink= */ null,
+            ImmutableList.of(tfJobWithoutXml, moblyJob1, moblyJob2),
+            newCtsSessionRequestInfo());
+
+    assertThat(result).isPresent();
+    assertThat(result.get().getModuleInfoList().stream().map(Module::getName))
+        .containsExactly("MoblyModule1", "MoblyModule2");
+  }
+
+  @Test
+  public void
+      processResult_tradefedWithoutXmlAndMoblyWithResultAttributes_realMergerInsertsModules()
+          throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_real_mobly_with_attr").toString());
+    Path resultDir = folder.newFolder("real_mobly_with_attr_result_dir").toPath();
+    Path logDir = folder.newFolder("real_mobly_with_attr_log_dir").toPath();
+
+    JobInfo tfJobWithoutXml =
+        createTradefedJob(
+            "test_id_real_tf_missing",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_real_tf_missing").toPath(),
+            /* createResultXml= */ false,
+            "arm64-v8a CtsModule1,arm64-v8a CtsModule2");
+    Path moblyGenDir = folder.newFolder("mobly_gen_files_real_with_attr").toPath();
+    Files.writeString(
+        moblyGenDir.resolve("mobly_run_result_attributes.textproto"),
+        """
+        attribute { key: "suite_plan" value: "cts" }
+        attribute { key: "start" value: "1000" }
+        attribute { key: "end" value: "2000" }
+        """);
+    Files.writeString(
+        moblyGenDir.resolve("ats_module_run_result.textproto"),
+        "result: ERROR\ncause: \"Mobly failed\"\n");
+    JobInfo moblyJob =
+        createNonTradefedJob(
+            "mobly_test_with_attr",
+            "MoblyModule1",
+            TestResult.ERROR,
+            new MobileHarnessException(InfraErrorId.DM_RESERVE_BUSY_DEVICE, "Mobly failed"),
+            moblyGenDir);
+    when(sessionInfo.getSessionId()).thenReturn("session_id");
+
+    SessionResultHandlerUtil realUtil = createSessionResultHandlerUtilWithRealMergers();
+    Optional<Result> result =
+        realUtil.processResult(
+            resultDir,
+            logDir,
+            /* latestResultLink= */ null,
+            /* latestLogLink= */ null,
+            ImmutableList.of(tfJobWithoutXml, moblyJob),
+            newCtsSessionRequestInfo());
+
+    assertThat(result).isPresent();
+    assertThat(result.get().getModuleInfoList().stream().map(Module::getName))
+        .containsExactly("MoblyModule1", "CtsModule1", "CtsModule2")
+        .inOrder();
+    assertThat(result.get().getAttributeList())
+        .contains(Attribute.newBuilder().setKey("suite_plan").setValue("cts").build());
+  }
+
+  @Test
+  public void processResult_freshEarlyAbortWithoutResultFiles_realMergerReturnsEmpty()
+      throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_real_fresh_abort").toString());
+    Path resultDir = folder.newFolder("real_fresh_abort_result_dir").toPath();
+    Path logDir = folder.newFolder("real_fresh_abort_log_dir").toPath();
+
+    JobInfo tfJobWithoutXml =
+        createTradefedJob(
+            "test_id_real_fresh_abort",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_real_fresh_abort").toPath(),
+            /* createResultXml= */ false,
+            "arm64-v8a CtsModule1,armeabi-v7a OutOfPlanModule");
+    when(sessionInfo.getSessionId()).thenReturn("session_id");
+
+    SessionResultHandlerUtil realUtil = createSessionResultHandlerUtilWithRealMergers();
+    Optional<Result> result =
+        realUtil.processResult(
+            resultDir,
+            logDir,
+            /* latestResultLink= */ null,
+            /* latestLogLink= */ null,
+            ImmutableList.of(tfJobWithoutXml),
+            SessionRequestInfo.newBuilder()
+                .setTestPlan("cts-on-gsi")
+                .setCommandLineArgs("cts-on-gsi")
+                .setXtsRootDir("xtsRootDir")
+                .setXtsType("cts")
+                .build());
+
+    assertThat(result).isEmpty();
+    verify(reportCreator, never())
+        .createReport(any(), any(), any(), any(), anyBoolean(), any(), any(), any());
+  }
+
+  @Test
+  public void
+      processResult_retryEarlyAbortWithoutResultFiles_realMergersPreserveBaselineHeadersAndModules()
+          throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp_dir_root_real_retry_abort").toString());
+    flags.set("use_tf_retry", "false");
+    Path resultDir = folder.newFolder("real_retry_abort_result_dir").toPath();
+    Path logDir = folder.newFolder("real_retry_abort_log_dir").toPath();
+
+    Result baselineReport =
+        Result.newBuilder()
+            .addAttribute(Attribute.newBuilder().setKey("suite_plan").setValue("cts-on-gsi"))
+            .addAttribute(Attribute.newBuilder().setKey("suite_name").setValue("CTS"))
+            .addAttribute(Attribute.newBuilder().setKey("suite_version").setValue("15_r10"))
+            .addAttribute(Attribute.newBuilder().setKey("start").setValue("1000"))
+            .addAttribute(Attribute.newBuilder().setKey("end").setValue("2000"))
+            .addAttribute(Attribute.newBuilder().setKey("command_line_args").setValue("cts-on-gsi"))
+            .setBuild(BuildInfo.newBuilder().setBuildFingerprint("moto/test/device:15/1/user"))
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName("SignedCtsModule")
+                    .setAbi("arm64-v8a")
+                    .setDone(true)
+                    .setPassed(0)
+                    .setFailedTests(2)
+                    .setTotalTests(2)
+                    .addTestCase(
+                        TestCase.newBuilder()
+                            .setName("com.example.SignedTest")
+                            .addTest(
+                                ReportProto.Test.newBuilder()
+                                    .setName("testFail1")
+                                    .setResult("fail"))
+                            .addTest(
+                                ReportProto.Test.newBuilder()
+                                    .setName("testFail2")
+                                    .setResult("fail"))))
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName("PartialFailModule")
+                    .setAbi("arm64-v8a")
+                    .setDone(true)
+                    .setPassed(1)
+                    .setFailedTests(1)
+                    .setTotalTests(2)
+                    .addTestCase(
+                        TestCase.newBuilder()
+                            .setName("com.example.PartialTest")
+                            .addTest(
+                                ReportProto.Test.newBuilder().setName("testPass").setResult("pass"))
+                            .addTest(
+                                ReportProto.Test.newBuilder()
+                                    .setName("testFail")
+                                    .setResult("fail"))))
+            .setSummary(
+                Summary.newBuilder().setPassed(1).setFailed(3).setModulesDone(2).setModulesTotal(2))
+            .build();
+    when(previousResultLoader.loadPreviousResult(Path.of("/retry/results"), "prev_session_id"))
+        .thenReturn(baselineReport);
+    when(sessionInfo.getSessionId()).thenReturn("session_id");
+
+    JobInfo retryTfJob =
+        createTradefedJob(
+            "test_id_real_retry_abort",
+            TestResult.PASS,
+            folder.newFolder("test_gen_files_real_retry_abort").toPath(),
+            /* createResultXml= */ false,
+            "arm64-v8a SignedCtsModule,arm64-v8a PartialFailModule,armeabi-v7a OutOfPlanModule");
+    SessionRequestInfo retryRequestInfo =
+        SessionRequestInfo.newBuilder()
+            .setTestPlan("retry")
+            .setCommandLineArgs("retry --retry 0")
+            .setXtsRootDir("xtsRootDir")
+            .setXtsType("cts")
+            .setRetryResultDir("/retry/results")
+            .setRetrySessionId("prev_session_id")
+            .build();
+
+    SessionResultHandlerUtil realUtil = createSessionResultHandlerUtilWithRealMergers();
+    Optional<Result> result =
+        realUtil.processResult(
+            resultDir,
+            logDir,
+            /* latestResultLink= */ null,
+            /* latestLogLink= */ null,
+            ImmutableList.of(retryTfJob),
+            retryRequestInfo);
+
+    assertThat(result).isPresent();
+    Result merged = result.get();
+    assertThat(merged.getAttributeList())
+        .containsAtLeast(
+            Attribute.newBuilder().setKey("suite_plan").setValue("cts-on-gsi").build(),
+            Attribute.newBuilder().setKey("suite_name").setValue("CTS").build(),
+            Attribute.newBuilder().setKey("suite_version").setValue("15_r10").build(),
+            Attribute.newBuilder().setKey("command_line_args").setValue("cts-on-gsi").build());
+    assertThat(merged.getModuleInfoList()).hasSize(2);
+    Module signedModule = merged.getModuleInfo(0);
+    assertThat(signedModule.getName()).isEqualTo("SignedCtsModule");
+    assertThat(signedModule.getDone()).isTrue();
+    assertThat(signedModule.getFailedTests()).isEqualTo(2);
+    assertThat(signedModule.getTotalTests()).isEqualTo(2);
+    Module partialModule = merged.getModuleInfo(1);
+    assertThat(partialModule.getName()).isEqualTo("PartialFailModule");
+    assertThat(partialModule.getDone()).isTrue();
+    assertThat(partialModule.getPassed()).isEqualTo(1);
+    assertThat(partialModule.getFailedTests()).isEqualTo(1);
+    assertThat(partialModule.getTotalTests()).isEqualTo(2);
+
+    @SuppressWarnings("unchecked") // safe by specification
+    ArgumentCaptor<Map<String, String>> testReportPropertiesCaptor =
+        ArgumentCaptor.forClass(Map.class);
+    verify(reportCreator)
+        .createReport(
+            eq(merged),
+            any(),
+            eq(resultDir),
+            eq(null),
+            anyBoolean(),
+            eq("cts-on-gsi"),
+            testReportPropertiesCaptor.capture(),
+            any());
+    assertThat(testReportPropertiesCaptor.getValue())
+        .containsEntry(SuiteCommon.TEST_REPORT_PROPERTY_TEST_PLAN, "cts-on-gsi");
   }
 
   @Test
@@ -1163,6 +1850,126 @@ public final class SessionResultHandlerUtilTest {
       when(testInfo.getGenFileDir()).thenReturn(genFileDir);
     }
     when(sessionInfo.getSessionId()).thenReturn("session_id");
+  }
+
+  /**
+   * Creates a mocked Tradefed {@link JobInfo} with a single test and optional {@code
+   * test_result.xml} and expanded Tradefed modules property.
+   */
+  private JobInfo createTradefedJob(
+      String testId,
+      TestResult testResult,
+      Path genFileDir,
+      boolean createResultXml,
+      String expandedModules)
+      throws Exception {
+    if (createResultXml) {
+      Path tfResultDir =
+          Files.createDirectories(
+              genFileDir.resolve("android-cts-gen-files/results/2025.01.01_12.00.00"));
+      Files.createFile(tfResultDir.resolve(SessionHandlerHelper.TEST_RESULT_XML_FILE_NAME));
+    }
+    JobInfo tfJobInfo = mock(JobInfo.class);
+    TestInfo tfTestInfo = mock(TestInfo.class);
+    TestLocator tfTestLocator = mock(TestLocator.class);
+    TestInfos tfTestInfos = mock(TestInfos.class);
+    Properties tfJobProperties = mock(Properties.class);
+    Properties tfTestProperties = mock(Properties.class);
+    com.google.devtools.mobileharness.api.model.job.out.Result result =
+        mock(com.google.devtools.mobileharness.api.model.job.out.Result.class);
+    ResultTypeWithCause resultTypeWithCause =
+        ResultTypeWithCause.create(
+            testResult,
+            testResult == TestResult.ERROR
+                ? new MobileHarnessException(
+                    InfraErrorId.DM_RESERVE_BUSY_DEVICE, "Device is not available.")
+                : null);
+
+    when(tfJobInfo.properties()).thenReturn(tfJobProperties);
+    when(tfJobInfo.type()).thenReturn(jobType);
+    when(tfJobInfo.tests()).thenReturn(tfTestInfos);
+    when(tfJobInfo.resultWithCause()).thenReturn(result);
+    when(tfJobProperties.getBoolean(Job.IS_XTS_TF_JOB)).thenReturn(Optional.of(true));
+    when(tfJobProperties.getBoolean(Job.IS_XTS_NON_TF_JOB)).thenReturn(Optional.of(false));
+    when(tfTestInfos.getAll()).thenReturn(ImmutableListMultimap.of(testId, tfTestInfo));
+    when(tfTestInfo.jobInfo()).thenReturn(tfJobInfo);
+    when(tfTestInfo.locator()).thenReturn(tfTestLocator);
+    when(tfTestLocator.getId()).thenReturn(testId);
+    when(tfTestInfo.properties()).thenReturn(tfTestProperties);
+    when(tfTestInfo.resultWithCause()).thenReturn(result);
+    when(result.get()).thenReturn(resultTypeWithCause);
+    when(tfTestInfo.getGenFileDir()).thenReturn(genFileDir.toString());
+    when(tfTestProperties.getOptional(
+            XtsConstants.TRADEFED_FILTERED_EXPANDED_MODULES_FOR_TEST_PROPERTY_KEY))
+        .thenReturn(Optional.of(expandedModules));
+    return tfJobInfo;
+  }
+
+  /**
+   * Creates a {@link SessionResultHandlerUtil} wired with real {@link CompatibilityReportMerger}
+   * and {@link RetryReportMerger} instances to verify end-to-end report merging behavior.
+   */
+  private SessionResultHandlerUtil createSessionResultHandlerUtilWithRealMergers() {
+    return Guice.createInjector(
+            new AbstractModule() {
+              @Override
+              protected void configure() {
+                bind(CompatibilityReportCreator.class).toInstance(reportCreator);
+                bind(PreviousResultLoader.class).toInstance(previousResultLoader);
+                bind(SessionInfo.class).toInstance(sessionInfo);
+                bind(LocalFileUtil.class).toInstance(localFileUtil);
+                bind(Clock.class).toInstance(Clock.systemUTC());
+                bind(ListeningExecutorService.class).toInstance(newDirectExecutorService());
+              }
+
+              @Provides
+              XMLInputFactory provideXmlInputFactory() {
+                return XMLInputFactory.newInstance();
+              }
+            })
+        .getInstance(SessionResultHandlerUtil.class);
+  }
+
+  /**
+   * Creates a mocked non-Tradefed (Mobly) {@link JobInfo} with a single test and its own {@code
+   * genFileDir}.
+   */
+  private JobInfo createNonTradefedJob(
+      String testId,
+      String moduleName,
+      TestResult testResult,
+      @Nullable MobileHarnessException cause,
+      Path genFileDir)
+      throws Exception {
+    JobInfo nonTfJobInfo = mock(JobInfo.class);
+    TestInfo nonTfTestInfo = mock(TestInfo.class);
+    TestLocator nonTfTestLocator = mock(TestLocator.class);
+    TestInfos nonTfTestInfos = mock(TestInfos.class);
+    Properties nonTfJobProperties = mock(Properties.class);
+    Properties nonTfTestProperties = mock(Properties.class);
+    com.google.devtools.mobileharness.api.model.job.out.Result result =
+        mock(com.google.devtools.mobileharness.api.model.job.out.Result.class);
+
+    when(nonTfJobInfo.properties()).thenReturn(nonTfJobProperties);
+    when(nonTfJobInfo.type()).thenReturn(jobType);
+    when(nonTfJobInfo.params()).thenReturn(mock(Params.class));
+    when(nonTfJobInfo.tests()).thenReturn(nonTfTestInfos);
+    when(nonTfJobInfo.resultWithCause()).thenReturn(result);
+    when(nonTfJobProperties.getBoolean(Job.IS_XTS_TF_JOB)).thenReturn(Optional.of(false));
+    when(nonTfJobProperties.getBoolean(Job.IS_XTS_NON_TF_JOB)).thenReturn(Optional.of(true));
+    when(nonTfJobProperties.get(XtsConstants.XTS_JOB_NAME)).thenReturn(null);
+    when(nonTfJobProperties.get(SessionHandlerHelper.XTS_MODULE_NAME_PROP)).thenReturn(moduleName);
+    when(nonTfJobProperties.getOptional(SessionHandlerHelper.XTS_MODULE_NAME_PROP))
+        .thenReturn(Optional.of(moduleName));
+    when(nonTfTestInfos.getAll()).thenReturn(ImmutableListMultimap.of(testId, nonTfTestInfo));
+    when(nonTfTestInfo.jobInfo()).thenReturn(nonTfJobInfo);
+    when(nonTfTestInfo.locator()).thenReturn(nonTfTestLocator);
+    when(nonTfTestLocator.getId()).thenReturn(testId);
+    when(nonTfTestInfo.properties()).thenReturn(nonTfTestProperties);
+    when(nonTfTestInfo.resultWithCause()).thenReturn(result);
+    when(result.get()).thenReturn(ResultTypeWithCause.create(testResult, cause));
+    when(nonTfTestInfo.getGenFileDir()).thenReturn(genFileDir.toString());
+    return nonTfJobInfo;
   }
 
   private static SessionRequestInfo newCtsSessionRequestInfo() {
