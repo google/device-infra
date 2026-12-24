@@ -111,7 +111,6 @@ public final class OssStubsModule extends AbstractModule {
     bind(LabSyncStub.class).to(LabSyncGrpcStub.class).in(Singleton.class);
 
     if (Flags.feConnectToConfigServer.getNonNull()) {
-
       install(new DeviceConfigGrpcStubModule());
 
       bind(ConfigurationProvider.class).to(ConfigurationProviderImpl.class).in(Singleton.class);
