@@ -25,16 +25,27 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.common.SessionRequestInfoUtil;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
 import com.google.devtools.mobileharness.infra.ats.console.command.parser.CommandLineParser;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter.StoreState;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Attribute;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportParser;
+import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.TestResultProtoUtil;
+import com.google.devtools.mobileharness.infra.ats.console.result.xml.XmlConstants;
 import com.google.devtools.mobileharness.infra.ats.console.util.result.ResultListerHelper;
+import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteCommon;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
+import com.google.devtools.mobileharness.shared.util.shell.ShellUtils;
+import com.google.devtools.mobileharness.shared.util.shell.ShellUtils.TokenizationException;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import javax.annotation.Nullable;
@@ -50,15 +61,18 @@ public class PreviousResultLoader {
   private final LocalFileUtil localFileUtil;
   private final ResultListerHelper resultListerHelper;
   private final CompatibilityReportParser compatibilityReportParser;
+  private final IncrementalResultConverter incrementalResultConverter;
 
   @Inject
   PreviousResultLoader(
       LocalFileUtil localFileUtil,
       ResultListerHelper resultListerHelper,
-      CompatibilityReportParser compatibilityReportParser) {
+      CompatibilityReportParser compatibilityReportParser,
+      IncrementalResultConverter incrementalResultConverter) {
     this.localFileUtil = localFileUtil;
     this.resultListerHelper = resultListerHelper;
     this.compatibilityReportParser = compatibilityReportParser;
+    this.incrementalResultConverter = incrementalResultConverter;
   }
 
   /**
@@ -77,35 +91,34 @@ public class PreviousResultLoader {
       @Nullable String previousSessionResultDirName)
       throws MobileHarnessException {
     Preconditions.checkState(previousSessionIndex != null || previousSessionResultDirName != null);
-    Path testResultProtoFile =
-        getPrevSessionTestResultProtoFile(
-            resultsDir, previousSessionIndex, previousSessionResultDirName);
+    Path prevSessionResultDir =
+        getPrevSessionResultDir(resultsDir, previousSessionIndex, previousSessionResultDirName);
+    String sessionIdentifier =
+        previousSessionIndex != null
+            ? String.valueOf(previousSessionIndex)
+            : previousSessionResultDirName;
+    Path testResultProtoFile = prevSessionResultDir.resolve(SuiteCommon.TEST_RESULT_PB_FILE_NAME);
     if (localFileUtil.isFileExist(testResultProtoFile)) {
-      return loadResult(
-          testResultProtoFile,
-          previousSessionIndex != null
-              ? String.valueOf(previousSessionIndex)
-              : previousSessionResultDirName);
-    } else {
-      // TODO: Remove the legacy result support.
-      Optional<Result> result =
-          getPrevLegacySessionTestResult(
-              resultsDir, previousSessionIndex, previousSessionResultDirName);
-      if (result.isPresent()) {
-        logger.atInfo().log(
-            "Will retry legacy session result for session %s",
-            previousSessionIndex != null ? previousSessionIndex : previousSessionResultDirName);
-        return result.get();
-      } else {
-        throw new MobileHarnessException(
-            ExtErrorId.PREV_RESULT_LOADER_MISSING_TEST_RESULT_XML_FILE_IN_SESSION,
-            String.format(
-                "The test result xml file does not exist for session %s.",
-                previousSessionIndex != null
-                    ? previousSessionIndex
-                    : previousSessionResultDirName));
-      }
+      return loadResult(testResultProtoFile, sessionIdentifier);
     }
+
+    Path storeDir = prevSessionResultDir.resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME);
+    StoreState storeState = incrementalResultConverter.inspectStoreState(storeDir);
+    if (storeState == StoreState.CLEANLY_CLOSED || storeState == StoreState.INCOMPLETE) {
+      return loadIncrementalResult(storeDir, storeState, sessionIdentifier);
+    }
+
+    // TODO: Remove the legacy result support.
+    Optional<Result> result =
+        getPrevLegacySessionTestResult(resultsDir, prevSessionResultDir, sessionIdentifier);
+    if (result.isPresent()) {
+      logger.atInfo().log("Will retry legacy session result for session %s", sessionIdentifier);
+      return result.get();
+    }
+    throw new MobileHarnessException(
+        ExtErrorId.PREV_RESULT_LOADER_MISSING_TEST_RESULT_XML_FILE_IN_SESSION,
+        String.format(
+            "The test result xml file does not exist for session %s.", sessionIdentifier));
   }
 
   /**
@@ -118,6 +131,22 @@ public class PreviousResultLoader {
       throws MobileHarnessException {
     Path testResultProtoFile = resultDir.resolve(SuiteCommon.TEST_RESULT_PB_FILE_NAME);
     return loadResult(testResultProtoFile, previousSessionId);
+  }
+
+  /**
+   * Loads the incremental session metadata for the given session from ATS Console, if present and
+   * readable.
+   */
+  public Optional<IncrementalSessionMetadata> getPrevSessionIncrementalMetadata(
+      Path resultsDir,
+      @Nullable Integer previousSessionIndex,
+      @Nullable String previousSessionResultDirName)
+      throws MobileHarnessException {
+    Preconditions.checkState(previousSessionIndex != null || previousSessionResultDirName != null);
+    Path prevSessionResultDir =
+        getPrevSessionResultDir(resultsDir, previousSessionIndex, previousSessionResultDirName);
+    return IncrementalSessionMetadataUtil.readFromStoreDirIfPresent(
+        prevSessionResultDir.resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME));
   }
 
   private Result loadResult(Path testResultProtoFile, String previousSessionIdOrIndex)
@@ -134,13 +163,92 @@ public class PreviousResultLoader {
     }
   }
 
-  private Path getPrevSessionTestResultProtoFile(
-      Path resultsDir,
-      @Nullable Integer previousSessionIndex,
-      @Nullable String previousSessionResultDirName)
+  private Result loadIncrementalResult(
+      Path storeDir, StoreState storeState, String sessionIdentifier)
       throws MobileHarnessException {
-    return getPrevSessionResultDir(resultsDir, previousSessionIndex, previousSessionResultDirName)
-        .resolve(SuiteCommon.TEST_RESULT_PB_FILE_NAME);
+    if (storeState == StoreState.INCOMPLETE) {
+      logger.atWarning().log(
+          "Incremental store [%s] for session %s is incomplete (missing %s or %s); loading"
+              + " available incremental results.",
+          storeDir,
+          sessionIdentifier,
+          XtsConstants.INCREMENTAL_COMPLETE_FILE_NAME,
+          XtsConstants.INCREMENTAL_SESSION_END_FILE_NAME);
+    }
+    IncrementalSessionMetadata metadata =
+        readIncrementalSessionMetadata(storeDir, sessionIdentifier);
+    Result result =
+        incrementalResultConverter
+            .convert(storeDir, /* skipDeviceInfo= */ false)
+            .orElseThrow(() ->
+                new MobileHarnessException(
+                    ExtErrorId.PREV_RESULT_LOADER_INCREMENTAL_SESSION_NOT_RESUMABLE,
+                    String.format(
+                        "Session %s is not resumable from incremental store [%s]: the store"
+                            + " could not be converted (for example, an interrupted retry, a"
+                            + " run with --skip-device-info, or Tradefed killed before writing"
+                            + " its plan).",
+                        sessionIdentifier, storeDir)));
+
+    result = IncrementalSessionMetadataUtil.applyCommandLineArgs(result, metadata);
+    try {
+      // Strip --subplan because CommandLineParser runs without xts_root_dir/xts_type to resolve
+      // subplan files, and resolved subplan filters are already persisted in session_metadata.pb.
+      result = injectArgs(result, stripSubplanArgs(metadata.getCommandLineArgs()));
+    } catch (TokenizationException | MobileHarnessException e) {
+      // Tolerate CLI parse errors so partial incremental results remain resumable.
+      logger.atWarning().withCause(e).log(
+          "Failed to parse command_line_args [%s] from incremental session metadata; continuing"
+              + " without injected CLI filters.",
+          metadata.getCommandLineArgs());
+    }
+
+    Result.Builder resultBuilder =
+        result.toBuilder()
+            .addAllIncludeFilter(metadata.getSubplanTfIncludeFiltersList())
+            .addAllIncludeFilter(metadata.getSubplanNonTfIncludeFiltersList())
+            .addAllExcludeFilter(metadata.getSubplanTfExcludeFiltersList())
+            .addAllExcludeFilter(metadata.getSubplanNonTfExcludeFiltersList());
+    ImmutableList<Module> unexecutedNonTfModules =
+        IncrementalSessionMetadataUtil.createUnexecutedNonTfModules(
+            resultBuilder.getModuleInfoList(), metadata);
+    if (!unexecutedNonTfModules.isEmpty()) {
+      resultBuilder
+          .addAllModuleInfo(unexecutedNonTfModules)
+          .setSummary(
+              CompatibilityReportUtil.buildSummaryFromModules(resultBuilder.getModuleInfoList()));
+    }
+    return resultBuilder.build();
+  }
+
+  private static IncrementalSessionMetadata readIncrementalSessionMetadata(
+      Path storeDir, String sessionIdentifier) throws MobileHarnessException {
+    Path metadataPath = storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME);
+    try {
+      return IncrementalSessionMetadataUtil.readFromFile(metadataPath);
+    } catch (IOException e) {
+      throw new MobileHarnessException(
+          ExtErrorId.PREV_RESULT_LOADER_INCREMENTAL_SESSION_NOT_RESUMABLE,
+          String.format(
+              "Session %s is not resumable: incremental session metadata [%s] is missing or"
+                  + " unreadable.",
+              sessionIdentifier, metadataPath),
+          e);
+    }
+  }
+
+  private static String stripSubplanArgs(String commandLineArgs) throws TokenizationException {
+    ImmutableList<String> tokens = ShellUtils.tokenize(commandLineArgs);
+    List<String> filteredTokens = new ArrayList<>(tokens.size());
+    for (int i = 0; i < tokens.size(); i++) {
+      String token = tokens.get(i);
+      if (token.equals("--subplan")) {
+        i++; // Also skip its value.
+      } else if (!token.startsWith("--subplan=")) {
+        filteredTokens.add(token);
+      }
+    }
+    return ShellUtils.joinTokens(filteredTokens);
   }
 
   /**
@@ -173,13 +281,8 @@ public class PreviousResultLoader {
 
   /** Try to find the result with the legacy path for ATS Console. */
   private Optional<Result> getPrevLegacySessionTestResult(
-      Path resultsDir,
-      @Nullable Integer previousSessionIndex,
-      @Nullable String previousSessionResultDirName)
+      Path resultsDir, Path prevSessionResultDir, String sessionIdentifier)
       throws MobileHarnessException {
-    Preconditions.checkState(previousSessionIndex != null || previousSessionResultDirName != null);
-    Path prevSessionResultDir =
-        getPrevSessionResultDir(resultsDir, previousSessionIndex, previousSessionResultDirName);
     List<File> testResultXmlFiles =
         localFileUtil.listFiles(
             prevSessionResultDir.toAbsolutePath().toString(),
@@ -190,20 +293,25 @@ public class PreviousResultLoader {
           ExtErrorId.PREV_RESULT_LOADER_LOAD_LEGACY_TEST_RESULT_XML_FILE_ERROR,
           String.format(
               "Failed to load legacy test result XML file under %s for session %s.",
-              resultsDir.toAbsolutePath(), previousSessionIndex));
+              resultsDir.toAbsolutePath(), sessionIdentifier));
     }
     Optional<Result> result =
         compatibilityReportParser.parse(testResultXmlFiles.get(0).toPath(), /* shallow= */ false);
-    return Optional.ofNullable(result.isPresent() ? injectArgsFromCommandLine(result.get()) : null);
+    if (result.isEmpty()) {
+      return Optional.empty();
+    }
+    String commandLineArgsStr =
+        result.get().getAttributeList().stream()
+            .filter(attr -> attr.getKey().equals(XmlConstants.COMMAND_LINE_ARGS))
+            .findFirst()
+            .map(Attribute::getValue)
+            .orElse("");
+    return Optional.of(injectArgs(result.get(), commandLineArgsStr));
   }
 
   /** Injects missing args like modules and filters from command line to the result. */
-  private Result injectArgsFromCommandLine(Result result) throws MobileHarnessException {
-    Optional<Attribute> commandLineArgs =
-        result.getAttributeList().stream()
-            .filter(attr -> attr.getKey().equals("command_line_args"))
-            .findFirst();
-    String commandLineArgsStr = commandLineArgs.isPresent() ? commandLineArgs.get().getValue() : "";
+  private static Result injectArgs(Result result, String commandLineArgsStr)
+      throws MobileHarnessException {
     if (commandLineArgsStr.isEmpty()) {
       return result;
     }

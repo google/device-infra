@@ -26,6 +26,7 @@ package(
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/result/report:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/util/result:__pkg__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/util/tradefed:__subpackages__",
+        "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/suite/retry:__pkg__",
     ],
 )
 

@@ -27,6 +27,10 @@ import com.google.common.truth.TruthJUnit;
 import com.google.devtools.mobileharness.infra.ats.common.SessionHandlerHelper;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata.PlannedModule;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Attribute;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
+import com.google.devtools.mobileharness.infra.ats.console.result.xml.XmlConstants;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.out.Properties;
@@ -118,6 +122,35 @@ public final class IncrementalSessionMetadataUtilTest {
   }
 
   @Test
+  public void readFromStoreDirIfPresent_valid_returnsMetadata() throws Exception {
+    Path validStore = tempFolder.newFolder("valid_store").toPath();
+    IncrementalSessionMetadata metadata =
+        IncrementalSessionMetadata.newBuilder().setTestPlan("cts").setHasTfModule(true).build();
+    IncrementalSessionMetadataUtil.writeIfAbsent(
+        metadata, validStore.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME));
+
+    assertThat(IncrementalSessionMetadataUtil.readFromStoreDirIfPresent(validStore))
+        .hasValue(metadata);
+  }
+
+  @Test
+  public void readFromStoreDirIfPresent_absent_returnsEmpty() throws Exception {
+    Path missingStore = tempFolder.newFolder("missing_store").toPath();
+
+    assertThat(IncrementalSessionMetadataUtil.readFromStoreDirIfPresent(missingStore)).isEmpty();
+  }
+
+  @Test
+  public void readFromStoreDirIfPresent_corrupt_returnsEmpty() throws Exception {
+    Path corruptStore = tempFolder.newFolder("corrupt_store").toPath();
+    Files.write(
+        corruptStore.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME),
+        new byte[] {(byte) 0xFF, (byte) 0xFF, 0x01});
+
+    assertThat(IncrementalSessionMetadataUtil.readFromStoreDirIfPresent(corruptStore)).isEmpty();
+  }
+
+  @Test
   public void resolveExpectedTfJobNames_unnamedAndNamedAndDeduplicated() {
     JobInfo unnamedTfJob = mockJobWithProperties();
     JobInfo staticJob =
@@ -176,6 +209,103 @@ public final class IncrementalSessionMetadataUtilTest {
             PlannedModule.newBuilder().setName("CtsHostMoblyMod").build())
         .inOrder();
     assertThat(resolved.get(1).hasAbi()).isFalse();
+  }
+
+  @Test
+  public void plannedModule_missingModuleName_throwsIllegalArgumentException() {
+    JobInfo jobWithoutModuleName =
+        mockJobWithProperties(SessionHandlerHelper.XTS_MODULE_PARAMETER_PROP, "instant");
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> IncrementalSessionMetadataUtil.plannedModule(jobWithoutModuleName));
+  }
+
+  @Test
+  public void applyCommandLineArgs_replacesExistingAttributeAndPreservesOthers() {
+    Result report =
+        Result.newBuilder()
+            .addAttribute(
+                Attribute.newBuilder().setKey(XmlConstants.SUITE_PLAN_ATTR).setValue("cts"))
+            .addAttribute(
+                Attribute.newBuilder()
+                    .setKey(XmlConstants.COMMAND_LINE_ARGS)
+                    .setValue("old_command"))
+            .build();
+    IncrementalSessionMetadata metadata =
+        IncrementalSessionMetadata.newBuilder().setCommandLineArgs("cts -m CtsFoo").build();
+
+    Result updated = IncrementalSessionMetadataUtil.applyCommandLineArgs(report, metadata);
+
+    assertThat(updated.getAttributeList())
+        .containsExactly(
+            Attribute.newBuilder().setKey(XmlConstants.SUITE_PLAN_ATTR).setValue("cts").build(),
+            Attribute.newBuilder()
+                .setKey(XmlConstants.COMMAND_LINE_ARGS)
+                .setValue("cts -m CtsFoo")
+                .build())
+        .inOrder();
+  }
+
+  @Test
+  public void applyCommandLineArgs_emptyCommandLineArgs_removesExistingAttribute() {
+    Result report =
+        Result.newBuilder()
+            .addAttribute(
+                Attribute.newBuilder().setKey(XmlConstants.SUITE_PLAN_ATTR).setValue("cts"))
+            .addAttribute(
+                Attribute.newBuilder()
+                    .setKey(XmlConstants.COMMAND_LINE_ARGS)
+                    .setValue("old_command"))
+            .build();
+
+    Result updated =
+        IncrementalSessionMetadataUtil.applyCommandLineArgs(
+            report, IncrementalSessionMetadata.getDefaultInstance());
+
+    assertThat(updated.getAttributeList())
+        .containsExactly(
+            Attribute.newBuilder().setKey(XmlConstants.SUITE_PLAN_ATTR).setValue("cts").build());
+  }
+
+  @Test
+  public void
+      createUnexecutedNonTfModules_createsMissingWithOptionalAbiAndDeduplicatesByAbiAndName() {
+    ImmutableList<Module> existingModules =
+        ImmutableList.of(
+            Module.newBuilder().setAbi("arm64-v8a").setName("MoblyExecuted").build(),
+            Module.newBuilder().setAbi("armeabi-v7a").setName("MoblyMultiAbi").build());
+    IncrementalSessionMetadata metadata =
+        IncrementalSessionMetadata.newBuilder()
+            .addExpectedNonTfModules(
+                PlannedModule.newBuilder().setAbi("arm64-v8a").setName("MoblyExecuted"))
+            .addExpectedNonTfModules(
+                PlannedModule.newBuilder().setAbi("arm64-v8a").setName("MoblyMultiAbi"))
+            .addExpectedNonTfModules(
+                PlannedModule.newBuilder().setName("MoblyHostPending[instant]"))
+            .build();
+
+    ImmutableList<Module> unexecuted =
+        IncrementalSessionMetadataUtil.createUnexecutedNonTfModules(existingModules, metadata);
+
+    assertThat(unexecuted)
+        .containsExactly(
+            Module.newBuilder()
+                .setName("MoblyMultiAbi")
+                .setAbi("arm64-v8a")
+                .setDone(false)
+                .setIsNonTfModule(true)
+                .setPassed(0)
+                .setTotalTests(0)
+                .build(),
+            Module.newBuilder()
+                .setName("MoblyHostPending[instant]")
+                .setDone(false)
+                .setIsNonTfModule(true)
+                .setPassed(0)
+                .setTotalTests(0)
+                .build())
+        .inOrder();
   }
 
   private static JobInfo mockJobWithProperties(String... keyValues) {

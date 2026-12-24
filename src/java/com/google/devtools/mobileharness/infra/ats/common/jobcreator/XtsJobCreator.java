@@ -40,6 +40,7 @@ import com.google.devtools.mobileharness.infra.ats.common.SessionHandlerHelper;
 import com.google.devtools.mobileharness.infra.ats.common.SessionRequestHandlerUtil;
 import com.google.devtools.mobileharness.infra.ats.common.SessionRequestHandlerUtil.TradefedJobInfo;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.platform.android.xts.common.util.XtsDirUtil;
 import com.google.devtools.mobileharness.platform.android.xts.config.ConfigurationUtil;
 import com.google.devtools.mobileharness.platform.android.xts.config.ConfigurationXmlParser;
@@ -388,11 +389,11 @@ public abstract class XtsJobCreator {
                 : null);
     if (SessionHandlerHelper.isRunRetry(testPlan)) {
       extraJobProperties.put(Job.IS_RUN_RETRY, "true");
-      Optional<Properties> testReportProperties =
+      Optional<PrevSessionProperties> prevSessionProperties =
           addPrevSessionPropertiesForRetry(sessionRequestInfo, extraJobProperties);
       if (useTfRetry) {
         logger.atInfo().log("Preparing for TF retry...");
-        prepareTfRetry(sessionRequestInfo, driverParams, jobFiles, testReportProperties);
+        prepareTfRetry(sessionRequestInfo, driverParams, jobFiles, prevSessionProperties);
       } else {
         RetryContext retryContext = getRetryContext(sessionRequestInfo, /* forTf= */ true);
         sessionRequestInfo = retryContext.sessionRequestInfo();
@@ -629,9 +630,9 @@ public abstract class XtsJobCreator {
     SessionRequestInfo effectiveSessionRequestInfo = sessionRequestInfo;
     if (SessionHandlerHelper.isRunRetry(testPlan)) {
       extraJobProperties.put(Job.IS_RUN_RETRY, "true");
-      Optional<Properties> testReportProperties =
+      Optional<PrevSessionProperties> prevSessionProperties =
           addPrevSessionPropertiesForRetry(sessionRequestInfo, extraJobProperties);
-      validateNonTfModuleForRetry(testReportProperties);
+      validateNonTfModuleForRetry(prevSessionProperties);
       RetryContext retryContext = getRetryContext(sessionRequestInfo, /* forTf= */ false);
       effectiveSessionRequestInfo = retryContext.sessionRequestInfo();
       subPlan = retryContext.subPlan();
@@ -995,35 +996,32 @@ public abstract class XtsJobCreator {
   }
 
   /**
-   * Adds properties from the previous session's test report to {@code extraJobProperties} for a
-   * retry run.
+   * Adds properties from the previous session's test report (or incremental session metadata
+   * fallback) to {@code extraJobProperties} for a retry run.
    */
   @CanIgnoreReturnValue
-  private Optional<Properties> addPrevSessionPropertiesForRetry(
+  private Optional<PrevSessionProperties> addPrevSessionPropertiesForRetry(
       SessionRequestInfo sessionRequestInfo,
       ImmutableMap.Builder<XtsPropertyName, String> extraJobProperties)
       throws MobileHarnessException {
-    Optional<Path> testReportPropertiesFile =
-        getPrevSessionTestReportProperties(sessionRequestInfo);
-    if (testReportPropertiesFile.isEmpty()) {
+    Optional<PrevSessionProperties> prevSessionProperties =
+        getPrevSessionProperties(sessionRequestInfo);
+    if (prevSessionProperties.isEmpty()) {
       return Optional.empty();
     }
-    Properties testReportProperties =
-        TestReportPropertiesUtil.loadTestReportProperties(testReportPropertiesFile.get());
-
-    boolean hasTfModule = TestReportPropertiesUtil.hasTfModule(testReportProperties);
-    boolean hasNonTfModule = TestReportPropertiesUtil.hasNonTfModule(testReportProperties);
-
     extraJobProperties
-        .put(Job.PREV_SESSION_HAS_TF_MODULE, String.valueOf(hasTfModule))
-        .put(Job.PREV_SESSION_HAS_NON_TF_MODULE, String.valueOf(hasNonTfModule));
-    return Optional.of(testReportProperties);
+        .put(
+            Job.PREV_SESSION_HAS_TF_MODULE,
+            String.valueOf(prevSessionProperties.get().hasTfModule()))
+        .put(
+            Job.PREV_SESSION_HAS_NON_TF_MODULE,
+            String.valueOf(prevSessionProperties.get().hasNonTfModule()));
+    return prevSessionProperties;
   }
 
-  private void validateNonTfModuleForRetry(Optional<Properties> testReportProperties)
+  private void validateNonTfModuleForRetry(Optional<PrevSessionProperties> prevSessionProperties)
       throws MobileHarnessException {
-    if (testReportProperties.isPresent()
-        && !TestReportPropertiesUtil.hasNonTfModule(testReportProperties.get())) {
+    if (prevSessionProperties.isPresent() && !prevSessionProperties.get().hasNonTfModule()) {
       // If previous session doesn't have Non-TF module, throw exception to skip the retry.
       throw MobileHarnessExceptionFactory.createUserFacingException(
           InfraErrorId.XTS_NO_MATCHED_NON_TF_MODULES_TO_RETRY,
@@ -1147,14 +1145,28 @@ public abstract class XtsJobCreator {
 
   private Optional<String> getPrevSessionTestPlan(SessionRequestInfo sessionRequestInfo)
       throws MobileHarnessException {
+    return getPrevSessionProperties(sessionRequestInfo).flatMap(PrevSessionProperties::testPlan);
+  }
+
+  private Optional<PrevSessionProperties> getPrevSessionProperties(
+      SessionRequestInfo sessionRequestInfo) throws MobileHarnessException {
     Optional<Path> testReportPropertiesFile =
         getPrevSessionTestReportProperties(sessionRequestInfo);
-    if (testReportPropertiesFile.isEmpty()) {
-      return Optional.empty();
+    if (testReportPropertiesFile.isPresent()) {
+      Properties testReportProperties =
+          TestReportPropertiesUtil.loadTestReportProperties(testReportPropertiesFile.get());
+      return Optional.of(
+          new PrevSessionProperties(
+              TestReportPropertiesUtil.getTestPlan(testReportProperties),
+              TestReportPropertiesUtil.hasTfModule(testReportProperties),
+              TestReportPropertiesUtil.hasNonTfModule(testReportProperties)));
     }
-    Properties testReportProperties =
-        TestReportPropertiesUtil.loadTestReportProperties(testReportPropertiesFile.get());
-    return TestReportPropertiesUtil.getTestPlan(testReportProperties);
+    return getPrevSessionMetadata(sessionRequestInfo)
+        .map(metadata ->
+            new PrevSessionProperties(
+                Optional.of(metadata.getTestPlan()),
+                metadata.getHasTfModule(),
+                metadata.getHasNonTfModule()));
   }
 
   private void injectSuiteVersion(
@@ -1240,9 +1252,9 @@ public abstract class XtsJobCreator {
       SessionRequestInfo sessionRequestInfo,
       Map<String, String> driverParams,
       ListMultimap<String, String> jobFiles,
-      Optional<Properties> testReportProperties)
+      Optional<PrevSessionProperties> prevSessionProperties)
       throws MobileHarnessException {
-    validateTfModuleForRetry(sessionRequestInfo, testReportProperties);
+    validateTfModuleForRetry(sessionRequestInfo, prevSessionProperties);
     injectTfRunRetryFiles(sessionRequestInfo, driverParams, jobFiles);
     if (sessionRequestInfo.hasRetryType()) {
       driverParams.put("retry_type", sessionRequestInfo.getRetryType().toString());
@@ -1250,10 +1262,9 @@ public abstract class XtsJobCreator {
   }
 
   private void validateTfModuleForRetry(
-      SessionRequestInfo sessionRequestInfo, Optional<Properties> testReportProperties)
+      SessionRequestInfo sessionRequestInfo, Optional<PrevSessionProperties> prevSessionProperties)
       throws MobileHarnessException {
-    if (testReportProperties.isPresent()
-        && !TestReportPropertiesUtil.hasTfModule(testReportProperties.get())) {
+    if (prevSessionProperties.isPresent() && !prevSessionProperties.get().hasTfModule()) {
       throw MobileHarnessExceptionFactory.createUserFacingException(
           sessionRequestInfo.getIsAtsServerRequest()
               ? InfraErrorId.ATS_SERVER_TF_RETRY_WITHOUT_TF_MODULE
@@ -1272,6 +1283,11 @@ public abstract class XtsJobCreator {
   protected abstract Optional<Path> getPrevSessionTestReportProperties(
       SessionRequestInfo sessionRequestInfo) throws MobileHarnessException;
 
+  protected Optional<IncrementalSessionMetadata> getPrevSessionMetadata(
+      SessionRequestInfo sessionRequestInfo) throws MobileHarnessException {
+    return Optional.empty();
+  }
+
   protected abstract void injectEnvSpecificProperties(
       SessionRequestInfo sessionRequestInfo, Map<String, String> driverParams, int jobDeviceCount)
       throws InterruptedException, MobileHarnessException;
@@ -1284,6 +1300,9 @@ public abstract class XtsJobCreator {
 
   /** The retry subplan and the session request with the previous session's args preserved. */
   private record RetryContext(SubPlan subPlan, SessionRequestInfo sessionRequestInfo) {}
+
+  private record PrevSessionProperties(
+      Optional<String> testPlan, boolean hasTfModule, boolean hasNonTfModule) {}
 
   private static class ResolvedSubPlan {
     private final Path path;

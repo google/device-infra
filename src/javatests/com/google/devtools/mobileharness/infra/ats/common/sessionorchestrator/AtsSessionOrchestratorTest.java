@@ -967,4 +967,13 @@ public final class AtsSessionOrchestratorTest {
     verify(sessionInfo).addJob(tfJob2);
     verify(xtsJobCreator, never()).onMainJobsCreated(any(), any(), any());
   }
+
+  @Test
+  public void isSessionCancelled_tracksCancellation() {
+    assertThat(orchestrator.isSessionCancelled()).isFalse();
+
+    orchestrator.onSessionCancellation("Cancelled by user.", /* killTradefedSignal= */ 15);
+
+    assertThat(orchestrator.isSessionCancelled()).isTrue();
+  }
 }

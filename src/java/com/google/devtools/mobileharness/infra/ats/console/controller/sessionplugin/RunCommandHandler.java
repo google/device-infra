@@ -26,8 +26,10 @@ import static java.util.Arrays.stream;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Ascii;
+import com.google.common.collect.ArrayListMultimap;
 import com.google.common.collect.ImmutableMultimap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.ListMultimap;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.common.SessionHandlerHelper;
@@ -46,17 +48,23 @@ import com.google.devtools.mobileharness.infra.ats.console.controller.proto.Sess
 import com.google.devtools.mobileharness.infra.ats.console.controller.proto.SessionPluginProto.RunCommand;
 import com.google.devtools.mobileharness.infra.ats.console.controller.proto.SessionPluginProto.RunCommandState;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata.PlannedModule;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
 import com.google.devtools.mobileharness.infra.ats.console.util.verifier.VerifierResultHelper;
 import com.google.devtools.mobileharness.infra.client.longrunningservice.constant.SessionProperties;
 import com.google.devtools.mobileharness.infra.client.longrunningservice.model.SessionInfo;
 import com.google.devtools.mobileharness.platform.android.xts.common.util.XtsDirUtil;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
+import com.google.devtools.mobileharness.platform.android.xts.constant.XtsPropertyName.Job;
 import com.google.devtools.mobileharness.platform.android.xts.suite.TestSuiteInfoProvider;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.time.TimeUtils;
 import com.google.wireless.qa.mobileharness.shared.constant.PropertyName.Test;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
+import com.google.wireless.qa.mobileharness.shared.proto.Job.TestStatus;
+import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -115,7 +123,8 @@ class RunCommandHandler {
    * Copies xTS tradefed and non-tradefed generated logs/results into proper locations within the
    * given xts root dir.
    */
-  void handleResultProcessing(RunCommand command, RunCommandState runCommandState)
+  void handleResultProcessing(
+      RunCommand command, RunCommandState runCommandState, boolean sessionCancelled)
       throws MobileHarnessException, InterruptedException {
     if (!initialized) {
       return;
@@ -165,6 +174,7 @@ class RunCommandHandler {
         logger.atInfo().with(IMPORTANCE, IMPORTANT).log("Push cts-v-host results to %s", serials);
         verifierResultHelper.pushResults(serials, result, xtsRootDir, resultDir);
       }
+      maybeWriteSessionEndMarker(allJobs, sessionCancelled);
     } finally {
       sessionResultHandlerUtil.cleanUpJobGenDirs(allJobs);
       if (sessionRequestInfo.hasSubPlanNameBackup()) {
@@ -222,6 +232,74 @@ class RunCommandHandler {
             return builder.build();
           },
           AtsSessionPluginOutput.class);
+    }
+  }
+
+  private void maybeWriteSessionEndMarker(List<JobInfo> allJobs, boolean sessionCancelled) {
+    if (!sessionRequestInfo.hasIncrementalResultStoreDir() || sessionCancelled) {
+      return;
+    }
+    Path storeDir = Path.of(sessionRequestInfo.getIncrementalResultStoreDir());
+    Optional<IncrementalSessionMetadata> metadata =
+        IncrementalSessionMetadataUtil.readFromStoreDirIfPresent(storeDir);
+    if (metadata.isEmpty() || !shouldWriteSessionEndMarker(storeDir, metadata.get(), allJobs)) {
+      return;
+    }
+    writeSessionEndMarker(storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_END_FILE_NAME));
+  }
+
+  private static boolean shouldWriteSessionEndMarker(
+      Path storeDir, IncrementalSessionMetadata metadata, List<JobInfo> allJobs) {
+    ListMultimap<String, JobInfo> tfJobsByName = ArrayListMultimap.create();
+    ListMultimap<PlannedModule, JobInfo> nonTfJobsByModule = ArrayListMultimap.create();
+    for (JobInfo jobInfo : allJobs) {
+      if (jobInfo.properties().getBoolean(Job.IS_XTS_TF_JOB).orElse(false)) {
+        tfJobsByName.put(IncrementalSessionMetadataUtil.tfJobStoreName(jobInfo), jobInfo);
+      } else if (jobInfo.properties().getBoolean(Job.IS_XTS_NON_TF_JOB).orElse(false)
+          && jobInfo.properties().has(SessionHandlerHelper.XTS_MODULE_NAME_PROP)) {
+        nonTfJobsByModule.put(IncrementalSessionMetadataUtil.plannedModule(jobInfo), jobInfo);
+      }
+    }
+
+    for (String expectedTfJobName : metadata.getExpectedTfJobNamesList()) {
+      List<JobInfo> jobs = tfJobsByName.get(expectedTfJobName);
+      if (jobs.isEmpty() || jobs.stream().anyMatch(job -> job.status().get() != TestStatus.DONE)) {
+        return false;
+      }
+      boolean hasInvocationFile =
+          Files.isRegularFile(
+              storeDir
+                  .resolve(expectedTfJobName)
+                  .resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME),
+              LinkOption.NOFOLLOW_LINKS);
+      boolean hasCompletedTestResult =
+          jobs.stream()
+              .flatMap(job -> job.tests().getAll().values().stream())
+              .anyMatch(test ->
+                  SessionResultHandlerUtil.COMPLETED_RESULTS.contains(
+                      test.resultWithCause().get().type()));
+      if (!hasInvocationFile && !hasCompletedTestResult) {
+        return false;
+      }
+    }
+
+    for (PlannedModule expectedModule : metadata.getExpectedNonTfModulesList()) {
+      List<JobInfo> jobs = nonTfJobsByModule.get(expectedModule);
+      if (jobs.isEmpty() || jobs.stream().anyMatch(job -> job.status().get() != TestStatus.DONE)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static void writeSessionEndMarker(Path sessionEndPath) {
+    try {
+      Files.createFile(sessionEndPath);
+    } catch (FileAlreadyExistsException e) {
+      // Already written by an earlier attempt.
+    } catch (IOException e) {
+      logger.atWarning().withCause(e).log(
+          "Failed to write incremental session end marker to [%s].", sessionEndPath);
     }
   }
 
