@@ -62,4 +62,9 @@ message AndroidVideoDecoratorSpec {
   }
 
   optional bool video_on_pass = 6 [default = true];
+
+  // Enables per-test-case video slicing and timing index generation from
+  // instrument_test_result.pb during post-processing. Internal flag while
+  // rollout and product semantics are finalized.
+  optional bool enable_per_test_video_slicing = 7 [default = false];
 }
