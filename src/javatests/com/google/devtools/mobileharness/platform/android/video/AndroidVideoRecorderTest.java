@@ -42,6 +42,13 @@ public final class AndroidVideoRecorderTest {
         .inOrder();
   }
 
+  @Test
+  public void getRecordingStartTime_defaultImplementation_returnsEmpty() {
+    FakeRecorder recorder = new FakeRecorder();
+
+    assertThat(recorder.getRecordingStartTime()).isEmpty();
+  }
+
   /** A recorder that only implements the abstract methods of {@link AndroidVideoRecorder}. */
   private static final class FakeRecorder implements AndroidVideoRecorder {
     private ImmutableList<Object> startedArgs = ImmutableList.of();

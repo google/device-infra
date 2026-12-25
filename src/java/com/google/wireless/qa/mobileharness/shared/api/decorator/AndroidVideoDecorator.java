@@ -156,6 +156,8 @@ public class AndroidVideoDecorator extends LifecycleDecorator
     TestInfo testInfo = context.testInfo();
     List<Path> generatedFiles = new ArrayList<>();
     if (recorder != null) {
+      Instant effectiveStartTime = recorder.getRecordingStartTime().orElse(startTime);
+      Instant endTime = Instant.now();
       try {
         generatedFiles = recorder.stop();
       } catch (MobileHarnessException | RuntimeException e) {
@@ -172,12 +174,10 @@ public class AndroidVideoDecorator extends LifecycleDecorator
         return;
       }
 
-      Instant endTime = Instant.now();
-
       VideoOutput.Builder outputBuilder =
           VideoOutput.newBuilder()
               .setVideoType(usedVideoType)
-              .setStartTime(TimeUtils.toProtoTimestamp(startTime))
+              .setStartTime(TimeUtils.toProtoTimestamp(effectiveStartTime))
               .setEndTime(TimeUtils.toProtoTimestamp(endTime))
               .setContainerFormat(getContainerFormat(usedVideoType));
 
@@ -243,6 +243,7 @@ public class AndroidVideoDecorator extends LifecycleDecorator
 
     recorder = screenshotRecorder;
     usedVideoType = VideoOutput.VideoType.STITCHED_SCREENSHOTS;
+    startTime = Instant.now();
     try {
       recorder.start(deviceId, testId, genFileDir, spec, testInfo.timer().remainingTimeJava());
     } catch (MobileHarnessException | RuntimeException e) {
