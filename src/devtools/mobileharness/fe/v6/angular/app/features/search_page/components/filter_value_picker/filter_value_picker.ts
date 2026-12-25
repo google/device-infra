@@ -16,6 +16,7 @@ import {
   ElementRef,
   inject,
   linkedSignal,
+  Signal,
   viewChild,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
@@ -259,8 +260,13 @@ export class FilterValuePicker {
     ),
   );
 
-  /** Filtered and sorted candidate value items for list view. */
-  readonly displayList = computed(() =>
+  /** Values that can't be combined with others, from the picker config. */
+  private readonly exclusiveValues = computed(
+    () => new Set(this.config()?.exclusiveValues ?? []),
+  );
+
+  /** Filtered and sorted candidate value items, exclusive ones included. */
+  private readonly filteredValues = computed(() =>
     computeFilteredAndSortedValues({
       items: this.baseDisplayValues(),
       query: this.searchQuery(),
@@ -269,6 +275,16 @@ export class FilterValuePicker {
       isPlain: this.isPlain(),
       key: this.config()?.key,
     }),
+  );
+
+  /** Filtered and sorted candidate value items for list view. */
+  readonly displayList: Signal<PickerValueItem[]> = computed(() =>
+    this.filteredValues().filter((i) => !this.exclusiveValues().has(i.value)),
+  );
+
+  /** Exclusive candidate value items, listed below the others after a divider. */
+  readonly exclusiveList: Signal<PickerValueItem[]> = computed(() =>
+    this.filteredValues().filter((i) => this.exclusiveValues().has(i.value)),
   );
 
   /** Dynamic height for virtual scroll viewport based on item count and pinned state. */
@@ -346,7 +362,7 @@ export class FilterValuePicker {
     if (next.has(item.value)) {
       next.delete(item.value);
     } else {
-      next.add(item.value);
+      this.selectWithExclusivity(next, item.value);
     }
     this.selectedSet.set(next);
   }
@@ -373,7 +389,7 @@ export class FilterValuePicker {
     if (!q) return;
 
     const nextSel = new Set(this.selectedSet());
-    nextSel.add(q);
+    this.selectWithExclusivity(nextSel, q);
     this.selectedSet.set(nextSel);
     this.searchQuery.set('');
   }
@@ -429,5 +445,18 @@ export class FilterValuePicker {
   /** TrackBy function for virtual scroll list items. */
   trackByItemValue(index: number, item: PickerValueItem): string {
     return item.value;
+  }
+
+  /** Adds `value` to `next`, enforcing exclusivity against `exclusiveValues`. */
+  private selectWithExclusivity(next: Set<string>, value: string): void {
+    const exclusive = this.exclusiveValues();
+    if (exclusive.has(value)) {
+      next.clear();
+    } else {
+      for (const exclusiveValue of exclusive) {
+        next.delete(exclusiveValue);
+      }
+    }
+    next.add(value);
   }
 }
