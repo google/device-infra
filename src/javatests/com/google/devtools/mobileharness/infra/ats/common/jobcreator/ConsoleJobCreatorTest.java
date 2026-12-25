@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -2222,6 +2223,160 @@ public final class ConsoleJobCreatorTest {
                 .setHasTfModule(true)
                 .setHasNonTfModule(false)
                 .build());
+  }
+
+  @Test
+  public void createXtsSetupAndTearDownJob_retryWithMetadataFallbackCtsPlan_createsJobs()
+      throws Exception {
+    when(previousResultLoader.getPrevSessionTestReportProperties(any(Path.class), anyInt(), any()))
+        .thenReturn(Optional.empty());
+    when(previousResultLoader.getPrevSessionIncrementalMetadata(any(Path.class), anyInt(), any()))
+        .thenReturn(
+            Optional.of(IncrementalSessionMetadata.newBuilder().setTestPlan("cts").build()));
+
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            SessionRequestInfo.newBuilder()
+                .setTestPlan("retry")
+                .setCommandLineArgs("retry --retry 0")
+                .setXtsRootDir(XTS_ROOT_DIR_PATH)
+                .setXtsType("cts")
+                .setRetrySessionIndex(0)
+                .setIsXtsDynamicDownloadEnabled(true));
+
+    when(sessionRequestHandlerUtil.canCreateNonTradefedJobs(sessionRequestInfo)).thenReturn(false);
+    when(sessionRequestHandlerUtil.getFilteredTradefedModules(eq(sessionRequestInfo), any()))
+        .thenReturn(ImmutableList.of("ModuleA"));
+    when(sessionRequestHandlerUtil.createJobGenDir(any())).thenReturn(Path.of("/tmp/gen"));
+    when(sessionRequestHandlerUtil.createJobTmpDir(any())).thenReturn(Path.of("/tmp/tmp"));
+
+    Optional<JobInfo> setupJobOpt = jobCreator.createXtsSetupJob(sessionRequestInfo);
+    assertThat(setupJobOpt).isPresent();
+    assertThat(setupJobOpt.get().properties().get(XtsConstants.IS_XTS_DYNAMIC_DOWNLOAD_ENABLED))
+        .isEqualTo("true");
+
+    Optional<JobInfo> teardownJobOpt = jobCreator.createXtsTearDownJob(sessionRequestInfo);
+    assertThat(teardownJobOpt).isPresent();
+    assertThat(teardownJobOpt.get().properties().get(XtsConstants.IS_XTS_DYNAMIC_DOWNLOAD_ENABLED))
+        .isEqualTo("true");
+  }
+
+  @Test
+  public void createXtsTradefedTestJobInfo_metadataFallback_setsPrevSessionHasTfAndNonTfProperties()
+      throws Exception {
+    SubPlan subPlan = new SubPlan();
+    subPlan.setPreviousSessionDeviceBuildFingerprint("[fake device build fingerprint]");
+    subPlan.addIncludeFilter("armeabi-v7a ModuleA android.test.Foo#test1");
+    File xtsRootDir = folder.newFolder("xts_root_dir_metadata_props");
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            SessionRequestInfo.newBuilder()
+                .setTestPlan("retry")
+                .setCommandLineArgs("retry --retry 0")
+                .setXtsType("cts")
+                .setXtsRootDir(xtsRootDir.getAbsolutePath())
+                .setRetrySessionIndex(0)
+                .setEnableDefaultLogs(false));
+
+    when(previousResultLoader.getPrevSessionTestReportProperties(any(Path.class), anyInt(), any()))
+        .thenReturn(Optional.empty());
+    when(previousResultLoader.getPrevSessionIncrementalMetadata(any(Path.class), anyInt(), any()))
+        .thenReturn(
+            Optional.of(
+                IncrementalSessionMetadata.newBuilder()
+                    .setHasTfModule(true)
+                    .setHasNonTfModule(true)
+                    .build()));
+    when(retryGenerator.generateRetrySubPlan(any())).thenReturn(subPlan);
+    doCallRealMethod().when(localFileUtil).prepareDir(any(Path.class));
+    when(sessionRequestHandlerUtil.initializeJobConfig(eq(sessionRequestInfo), any(), any(), any()))
+        .thenReturn(JobConfig.getDefaultInstance());
+
+    ImmutableList<TradefedJobInfo> tradefedJobInfoList =
+        jobCreator.createXtsTradefedTestJobInfo(
+            sessionRequestInfo, ImmutableList.of("mock_module"));
+
+    assertThat(tradefedJobInfoList).hasSize(1);
+    assertThat(tradefedJobInfoList.get(0).extraJobProperties())
+        .containsAtLeast(
+            Job.IS_RUN_RETRY,
+            "true",
+            Job.PREV_SESSION_HAS_TF_MODULE,
+            "true",
+            Job.PREV_SESSION_HAS_NON_TF_MODULE,
+            "true");
+  }
+
+  @Test
+  public void createXtsTradefedTestJobInfo_testReportPropertiesPresent_skipsMetadataFallback()
+      throws Exception {
+    SubPlan subPlan = new SubPlan();
+    subPlan.setPreviousSessionDeviceBuildFingerprint("[fake device build fingerprint]");
+    subPlan.addIncludeFilter("armeabi-v7a ModuleA android.test.Foo#test1");
+    File xtsRootDir = folder.newFolder("xts_root_dir_props_precedence");
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            SessionRequestInfo.newBuilder()
+                .setTestPlan("retry")
+                .setCommandLineArgs("retry --retry 0")
+                .setXtsType("cts")
+                .setXtsRootDir(xtsRootDir.getAbsolutePath())
+                .setRetrySessionIndex(0)
+                .setEnableDefaultLogs(false));
+
+    Path testReportPropertiesFile = folder.newFile("test-report-precedence.properties").toPath();
+    java.util.Properties testReportProperties = new java.util.Properties();
+    testReportProperties.setProperty(SuiteCommon.TEST_REPORT_PROPERTY_HAS_TF_MODULE, "true");
+    testReportProperties.setProperty(SuiteCommon.TEST_REPORT_PROPERTY_HAS_NON_TF_MODULE, "false");
+    testReportProperties.setProperty(SuiteCommon.TEST_REPORT_PROPERTY_TEST_PLAN, "cts");
+    try (FileOutputStream outputStream = new FileOutputStream(testReportPropertiesFile.toFile())) {
+      testReportProperties.store(outputStream, null);
+    }
+    when(previousResultLoader.getPrevSessionTestReportProperties(any(Path.class), anyInt(), any()))
+        .thenReturn(Optional.of(testReportPropertiesFile));
+    when(retryGenerator.generateRetrySubPlan(any())).thenReturn(subPlan);
+    doCallRealMethod().when(localFileUtil).prepareDir(any(Path.class));
+    when(sessionRequestHandlerUtil.initializeJobConfig(eq(sessionRequestInfo), any(), any(), any()))
+        .thenReturn(JobConfig.getDefaultInstance());
+
+    ImmutableList<TradefedJobInfo> tradefedJobInfoList =
+        jobCreator.createXtsTradefedTestJobInfo(
+            sessionRequestInfo, ImmutableList.of("mock_module"));
+
+    assertThat(tradefedJobInfoList).hasSize(1);
+    assertThat(tradefedJobInfoList.get(0).extraJobProperties())
+        .containsAtLeast(
+            Job.PREV_SESSION_HAS_TF_MODULE, "true", Job.PREV_SESSION_HAS_NON_TF_MODULE, "false");
+    verify(previousResultLoader, never()).getPrevSessionIncrementalMetadata(any(), any(), any());
+  }
+
+  @Test
+  public void createXtsNonTradefedJobs_metadataFallbackWithoutNonTfModule_throwsException()
+      throws Exception {
+    when(localFileUtil.isDirExist(Path.of(XTS_ROOT_DIR_PATH))).thenReturn(true);
+    doCallRealMethod()
+        .when(sessionRequestHandlerUtil)
+        .canCreateNonTradefedJobs(any(SessionRequestInfo.class));
+    when(previousResultLoader.getPrevSessionTestReportProperties(any(Path.class), anyInt(), any()))
+        .thenReturn(Optional.empty());
+    when(previousResultLoader.getPrevSessionIncrementalMetadata(any(Path.class), anyInt(), any()))
+        .thenReturn(
+            Optional.of(IncrementalSessionMetadata.newBuilder().setHasNonTfModule(false).build()));
+
+    SessionRequestInfo sessionRequestInfo =
+        SessionRequestInfoUtil.buildAndValidate(
+            SessionRequestInfo.newBuilder()
+                .setTestPlan("retry")
+                .setCommandLineArgs("retry --retry 0")
+                .setXtsType("cts")
+                .setXtsRootDir(XTS_ROOT_DIR_PATH)
+                .setRetrySessionIndex(0));
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> jobCreator.createXtsNonTradefedJobs(sessionRequestInfo));
+    assertThat(thrown.getErrorId()).isEqualTo(InfraErrorId.XTS_NO_MATCHED_NON_TF_MODULES_TO_RETRY);
   }
 
   private static JobInfo mockJobWithProperties(String... keyValues) {

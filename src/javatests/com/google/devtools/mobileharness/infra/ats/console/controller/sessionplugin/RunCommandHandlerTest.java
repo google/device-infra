@@ -29,7 +29,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableList;
+import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
 import com.google.devtools.mobileharness.infra.ats.common.LocalDeviceUtil;
 import com.google.devtools.mobileharness.infra.ats.common.SessionHandlerHelper;
 import com.google.devtools.mobileharness.infra.ats.common.SessionRequestHandlerUtil;
@@ -41,6 +43,9 @@ import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.S
 import com.google.devtools.mobileharness.infra.ats.console.controller.proto.SessionPluginProto.DeviceType;
 import com.google.devtools.mobileharness.infra.ats.console.controller.proto.SessionPluginProto.RunCommand;
 import com.google.devtools.mobileharness.infra.ats.console.controller.proto.SessionPluginProto.RunCommandState;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata.PlannedModule;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportCreator;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportMerger;
@@ -68,6 +73,7 @@ import com.google.wireless.qa.mobileharness.shared.model.job.JobLocator;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobSetting;
 import com.google.wireless.qa.mobileharness.shared.model.job.out.Timing;
 import com.google.wireless.qa.mobileharness.shared.proto.Job.JobType;
+import com.google.wireless.qa.mobileharness.shared.proto.Job.TestStatus;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -388,7 +394,8 @@ public final class RunCommandHandlerTest {
     when(sessionResultHandlerUtil.isSessionCompleted(anyList())).thenReturn(true);
 
     runCommandHandler.initialize(command);
-    runCommandHandler.handleResultProcessing(command, RunCommandState.getDefaultInstance());
+    runCommandHandler.handleResultProcessing(
+        command, RunCommandState.getDefaultInstance(), /* sessionCancelled= */ false);
 
     Path resultsDir = xtsRootDir.toPath().resolve("android-cts/results");
     Path logsDir = xtsRootDir.toPath().resolve("android-cts/logs");
@@ -460,7 +467,8 @@ public final class RunCommandHandlerTest {
         .thenReturn(previousResult);
 
     runCommandHandler.initialize(command);
-    runCommandHandler.handleResultProcessing(command, RunCommandState.getDefaultInstance());
+    runCommandHandler.handleResultProcessing(
+        command, RunCommandState.getDefaultInstance(), /* sessionCancelled= */ false);
 
     Path resultsDir = xtsRootDir.toPath().resolve("android-cts/results");
     Path resultDir =
@@ -679,5 +687,220 @@ public final class RunCommandHandlerTest {
     runCommandHandler.handleNonTradefedJobEnd(jobInfo);
 
     verify(sessionResultHandlerUtil).handleNonTradefedJobEnd(jobInfo);
+  }
+
+  @Test
+  public void handleResultProcessing_incrementalCompleted_writesSessionEndMarker()
+      throws Exception {
+    IncrementalRun run =
+        initializeIncrementalRun(
+            IncrementalSessionMetadata.newBuilder()
+                .addExpectedTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
+                .addExpectedNonTfModules(PlannedModule.newBuilder().setName("MoblyErrorMod"))
+                .build());
+    Files.createDirectories(run.storeDir().resolve(XtsConstants.STATIC_XTS_JOB_NAME));
+    Files.write(
+        run.storeDir()
+            .resolve(XtsConstants.STATIC_XTS_JOB_NAME)
+            .resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME),
+        new byte[] {1});
+
+    JobInfo tfJob = createEndedTfJob(XtsConstants.STATIC_XTS_JOB_NAME, TestResult.PASS);
+    // Mobly ERROR must not suppress session_end.pb once the job ended.
+    JobInfo nonTfJob = createEndedNonTfJob("MoblyErrorMod", TestResult.ERROR);
+    when(sessionInfo.getAllJobs()).thenReturn(ImmutableList.of(tfJob, nonTfJob));
+
+    runCommandHandler.handleResultProcessing(
+        run.command(), RunCommandState.getDefaultInstance(), /* sessionCancelled= */ false);
+
+    assertThat(Files.isRegularFile(run.sessionEndPath())).isTrue();
+  }
+
+  @Test
+  public void handleResultProcessing_emptyPlanPassTfJobWithoutInvocationPb_writesSessionEndMarker()
+      throws Exception {
+    IncrementalRun run =
+        initializeIncrementalRun(
+            IncrementalSessionMetadata.newBuilder()
+                .addExpectedTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
+                .build());
+    when(sessionInfo.getAllJobs())
+        .thenReturn(
+            ImmutableList.of(createEndedTfJob(XtsConstants.STATIC_XTS_JOB_NAME, TestResult.PASS)));
+
+    runCommandHandler.handleResultProcessing(
+        run.command(), RunCommandState.getDefaultInstance(), /* sessionCancelled= */ false);
+
+    assertThat(Files.isRegularFile(run.sessionEndPath())).isTrue();
+  }
+
+  @Test
+  public void handleResultProcessing_cancelledSession_doesNotWriteSessionEndMarker()
+      throws Exception {
+    IncrementalRun run =
+        initializeIncrementalRun(
+            IncrementalSessionMetadata.newBuilder()
+                .addExpectedTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
+                .build());
+    when(sessionInfo.getAllJobs())
+        .thenReturn(
+            ImmutableList.of(createEndedTfJob(XtsConstants.STATIC_XTS_JOB_NAME, TestResult.PASS)));
+
+    runCommandHandler.handleResultProcessing(
+        run.command(), RunCommandState.getDefaultInstance(), /* sessionCancelled= */ true);
+
+    assertThat(Files.exists(run.sessionEndPath())).isFalse();
+  }
+
+  @Test
+  public void handleResultProcessing_missingScheduledJob_doesNotWriteSessionEndMarker()
+      throws Exception {
+    IncrementalRun run =
+        initializeIncrementalRun(
+            IncrementalSessionMetadata.newBuilder()
+                .addExpectedTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
+                .addExpectedTfJobNames(XtsConstants.DYNAMIC_MCTS_JOB_NAME)
+                .build());
+    when(sessionInfo.getAllJobs())
+        .thenReturn(
+            ImmutableList.of(createEndedTfJob(XtsConstants.STATIC_XTS_JOB_NAME, TestResult.PASS)));
+
+    runCommandHandler.handleResultProcessing(
+        run.command(), RunCommandState.getDefaultInstance(), /* sessionCancelled= */ false);
+
+    assertThat(Files.exists(run.sessionEndPath())).isFalse();
+  }
+
+  @Test
+  public void handleResultProcessing_missingScheduledMoblyJob_doesNotWriteSessionEndMarker()
+      throws Exception {
+    IncrementalRun run =
+        initializeIncrementalRun(
+            IncrementalSessionMetadata.newBuilder()
+                .addExpectedTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
+                .addExpectedNonTfModules(PlannedModule.newBuilder().setName("MoblyNotStarted"))
+                .build());
+    when(sessionInfo.getAllJobs())
+        .thenReturn(
+            ImmutableList.of(createEndedTfJob(XtsConstants.STATIC_XTS_JOB_NAME, TestResult.PASS)));
+
+    runCommandHandler.handleResultProcessing(
+        run.command(), RunCommandState.getDefaultInstance(), /* sessionCancelled= */ false);
+
+    assertThat(Files.exists(run.sessionEndPath())).isFalse();
+  }
+
+  @Test
+  public void handleResultProcessing_runningMoblyJob_doesNotWriteSessionEndMarker()
+      throws Exception {
+    IncrementalRun run =
+        initializeIncrementalRun(
+            IncrementalSessionMetadata.newBuilder()
+                .addExpectedNonTfModules(PlannedModule.newBuilder().setName("MoblyRunning"))
+                .build());
+    JobInfo moblyJob = createEndedNonTfJob("MoblyRunning", TestResult.PASS);
+    moblyJob.status().set(TestStatus.RUNNING);
+    when(sessionInfo.getAllJobs()).thenReturn(ImmutableList.of(moblyJob));
+
+    runCommandHandler.handleResultProcessing(
+        run.command(), RunCommandState.getDefaultInstance(), /* sessionCancelled= */ false);
+
+    assertThat(Files.exists(run.sessionEndPath())).isFalse();
+  }
+
+  @Test
+  public void
+      handleResultProcessing_uncompletedTfJobWithoutInvocationPb_doesNotWriteSessionEndMarker()
+          throws Exception {
+    IncrementalRun run =
+        initializeIncrementalRun(
+            IncrementalSessionMetadata.newBuilder()
+                .addExpectedTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
+                .build());
+    when(sessionInfo.getAllJobs())
+        .thenReturn(
+            ImmutableList.of(createEndedTfJob(XtsConstants.STATIC_XTS_JOB_NAME, TestResult.ERROR)));
+
+    runCommandHandler.handleResultProcessing(
+        run.command(), RunCommandState.getDefaultInstance(), /* sessionCancelled= */ false);
+
+    assertThat(Files.exists(run.sessionEndPath())).isFalse();
+  }
+
+  private record IncrementalRun(RunCommand command, Path storeDir) {
+    Path sessionEndPath() {
+      return storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_END_FILE_NAME);
+    }
+  }
+
+  private IncrementalRun initializeIncrementalRun(IncrementalSessionMetadata metadata)
+      throws Exception {
+    File xtsRootDir = folder.newFolder(XTS_ROOT_DIR_NAME);
+    RunCommand command =
+        RunCommand.newBuilder()
+            .setTestPlan("cts")
+            .setXtsType("cts")
+            .setXtsRootDir(xtsRootDir.getAbsolutePath())
+            .setEnableIncrementalResultReporting(true)
+            .build();
+    runCommandHandler.initialize(command);
+    Path storeDir =
+        Path.of(runCommandHandler.getSessionRequestInfo().getIncrementalResultStoreDir());
+    IncrementalSessionMetadataUtil.writeIfAbsent(
+        metadata, storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME));
+    return new IncrementalRun(command, storeDir);
+  }
+
+  private JobInfo createEndedTfJob(String xtsJobName, TestResult testResult) throws Exception {
+    return createEndedJob(
+        "tf_" + xtsJobName,
+        "TradefedTest",
+        Job.IS_XTS_TF_JOB,
+        XtsConstants.XTS_JOB_NAME,
+        xtsJobName,
+        testResult);
+  }
+
+  private JobInfo createEndedNonTfJob(String moduleName, TestResult testResult) throws Exception {
+    return createEndedJob(
+        "nontf_" + moduleName,
+        "MoblyAospTest",
+        Job.IS_XTS_NON_TF_JOB,
+        SessionHandlerHelper.XTS_MODULE_NAME_PROP,
+        moduleName,
+        testResult);
+  }
+
+  private JobInfo createEndedJob(
+      String jobId,
+      String driver,
+      Job jobFlagProp,
+      String idProp,
+      String idValue,
+      TestResult testResult)
+      throws Exception {
+    File genDir = folder.newFolder("gen_" + jobId);
+    JobInfo jobInfo =
+        JobInfo.newBuilder()
+            .setLocator(new JobLocator(jobId, jobId))
+            .setType(JobType.newBuilder().setDevice("AndroidRealDevice").setDriver(driver).build())
+            .setSetting(JobSetting.newBuilder().setGenFileDir(genDir.getAbsolutePath()).build())
+            .setTiming(new Timing())
+            .build();
+    jobInfo.status().set(TestStatus.DONE);
+    jobInfo.properties().add(jobFlagProp, "true");
+    jobInfo.properties().add(idProp, idValue);
+    jobInfo.tests().add("test_" + jobId, "test_name");
+    var test = jobInfo.tests().getOnly();
+    if (testResult == TestResult.PASS) {
+      test.resultWithCause().setPass();
+    } else {
+      test.resultWithCause()
+          .setNonPassing(
+              testResult,
+              new MobileHarnessException(
+                  BasicErrorId.USER_PLUGIN_ERROR, "Test error " + testResult));
+    }
+    return jobInfo;
   }
 }
