@@ -2491,12 +2491,13 @@ public final class NewMultiCommandRequestHandlerTest {
     ReportProto.Result result =
         ReportProto.Result.newBuilder()
             .setSummary(
-                ReportProto.Summary.newBuilder()
+                Summary.newBuilder()
                     .setPassed(10)
                     .setFailed(0)
                     .setModulesTotal(2)
                     .setModulesDone(1)
                     .build())
+            .addModuleInfo(Module.newBuilder().setName("CtsModule1").setDone(true))
             .build();
     mockProcessResult(result);
 
@@ -2640,12 +2641,13 @@ public final class NewMultiCommandRequestHandlerTest {
     ReportProto.Result result =
         ReportProto.Result.newBuilder()
             .setSummary(
-                ReportProto.Summary.newBuilder()
+                Summary.newBuilder()
                     .setPassed(10)
                     .setFailed(0)
                     .setModulesTotal(2)
                     .setModulesDone(1)
                     .build())
+            .addModuleInfo(Module.newBuilder().setName("CtsModule1").setDone(true))
             .build();
     mockProcessResult(result);
 
@@ -2686,6 +2688,157 @@ public final class NewMultiCommandRequestHandlerTest {
     assertThat(commandDetail.getState()).isEqualTo(CommandState.ERROR);
     assertThat(commandDetail.getErrorReason()).isEqualTo(ErrorReason.TRADEFED_INVOCATION_ERROR);
     assertThat(commandDetail.getErrorMessage()).isEqualTo(tradefedInvocationErrorMessage);
+  }
+
+  @Test
+  public void
+      handleResultProcessing_physicalDeviceNotAvailableWithCompletedTradefedModule_toleratedAsCompleted()
+          throws Exception {
+    String errorMessage =
+        "com.android.tradefed.device.DeviceNotAvailableException: Could not find device"
+            + " device_id_1";
+
+    HandleResultProcessingResult result =
+        runHandleResultProcessingWithTradefedError(errorMessage, completedTradefedModuleReport());
+
+    CommandDetail commandDetail = result.commandDetails().values().iterator().next();
+    assertThat(commandDetail.getState()).isEqualTo(CommandState.COMPLETED);
+    assertThat(commandDetail.getErrorReason()).isEqualTo(ErrorReason.UNKNOWN_REASON);
+    assertThat(commandDetail.getErrorMessage()).isEqualTo(errorMessage);
+    assertThat(commandDetail.getTotalModuleCount()).isEqualTo(2);
+    assertThat(commandDetail.getFailedModuleCount()).isEqualTo(1);
+    assertThat(result.errorReason()).hasValue(ErrorReason.UNKNOWN_REASON);
+  }
+
+  @Test
+  public void
+      handleResultProcessing_physicalDeviceUnresponsiveWithCompletedTradefedModule_toleratedAsCompleted()
+          throws Exception {
+    String errorMessage =
+        "com.android.tradefed.device.DeviceUnresponsiveException: Device device_id_1 is online but"
+            + " unresponsive";
+
+    HandleResultProcessingResult result =
+        runHandleResultProcessingWithTradefedError(errorMessage, completedTradefedModuleReport());
+
+    CommandDetail commandDetail = result.commandDetails().values().iterator().next();
+    assertThat(commandDetail.getState()).isEqualTo(CommandState.COMPLETED);
+    assertThat(commandDetail.getErrorReason()).isEqualTo(ErrorReason.UNKNOWN_REASON);
+    assertThat(commandDetail.getErrorMessage()).isEqualTo(errorMessage);
+  }
+
+  @Test
+  public void
+      handleResultProcessing_physicalDeviceDisconnectedWithCompletedTradefedModule_toleratedAsCompleted()
+          throws Exception {
+    String errorMessage =
+        "com.android.tradefed.device.DeviceDisconnectedException: Device device_id_1 disconnected";
+
+    HandleResultProcessingResult result =
+        runHandleResultProcessingWithTradefedError(errorMessage, completedTradefedModuleReport());
+
+    CommandDetail commandDetail = result.commandDetails().values().iterator().next();
+    assertThat(commandDetail.getState()).isEqualTo(CommandState.COMPLETED);
+    assertThat(commandDetail.getErrorReason()).isEqualTo(ErrorReason.UNKNOWN_REASON);
+    assertThat(commandDetail.getErrorMessage()).isEqualTo(errorMessage);
+  }
+
+  @Test
+  public void
+      handleResultProcessing_physicalDeviceRuntimeExceptionWithCompletedTradefedModule_toleratedAsCompleted()
+          throws Exception {
+    String errorMessage =
+        "com.android.tradefed.device.DeviceRuntimeException: 'adb -s device_id_1 shell pm list"
+            + " users' failed";
+
+    HandleResultProcessingResult result =
+        runHandleResultProcessingWithTradefedError(errorMessage, completedTradefedModuleReport());
+
+    CommandDetail commandDetail = result.commandDetails().values().iterator().next();
+    assertThat(commandDetail.getState()).isEqualTo(CommandState.COMPLETED);
+    assertThat(commandDetail.getErrorReason()).isEqualTo(ErrorReason.UNKNOWN_REASON);
+    assertThat(commandDetail.getErrorMessage()).isEqualTo(errorMessage);
+  }
+
+  @Test
+  public void
+      handleResultProcessing_physicalDeviceErrorWithOnlyNonTfSkippedOrCheckerModules_errorState()
+          throws Exception {
+    String errorMessage =
+        "com.android.tradefed.device.DeviceNotAvailableException: Could not find device"
+            + " device_id_1";
+    ReportProto.Result report =
+        ReportProto.Result.newBuilder()
+            .setSummary(
+                Summary.newBuilder()
+                    .setPassed(10)
+                    .setFailed(0)
+                    .setModulesTotal(2)
+                    .setModulesDone(1)
+                    .build())
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName("CtsNpuManagerMoblyTestCases")
+                    .setIsNonTfModule(true)
+                    .setDone(true))
+            .addModuleInfo(
+                Module.newBuilder().setName("CtsSkippedModule").setSkipped(true).setDone(true))
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName(SuiteCommon.MODULE_CHECKER_PRE + "_CtsModule")
+                    .setDone(true))
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName(SuiteCommon.MODULE_CHECKER_POST + "_CtsModule")
+                    .setDone(true))
+            .addModuleInfo(Module.newBuilder().setName("CtsIncompleteModule").setDone(false))
+            .build();
+
+    HandleResultProcessingResult result =
+        runHandleResultProcessingWithTradefedError(errorMessage, report);
+
+    CommandDetail commandDetail = result.commandDetails().values().iterator().next();
+    assertThat(commandDetail.getState()).isEqualTo(CommandState.ERROR);
+    assertThat(commandDetail.getErrorReason()).isEqualTo(ErrorReason.TRADEFED_INVOCATION_ERROR);
+    assertThat(commandDetail.getErrorMessage()).isEqualTo(errorMessage);
+  }
+
+  @Test
+  public void handleResultProcessing_physicalDeviceErrorWithZeroModulesDoneInSummary_errorState()
+      throws Exception {
+    String errorMessage =
+        "com.android.tradefed.device.DeviceNotAvailableException: Could not find device"
+            + " device_id_1";
+    ReportProto.Result report =
+        ReportProto.Result.newBuilder()
+            .setSummary(Summary.newBuilder().setModulesTotal(2).setModulesDone(0).build())
+            .addModuleInfo(Module.newBuilder().setName("CtsModule1").setDone(true))
+            .build();
+
+    HandleResultProcessingResult result =
+        runHandleResultProcessingWithTradefedError(errorMessage, report);
+
+    CommandDetail commandDetail = result.commandDetails().values().iterator().next();
+    assertThat(commandDetail.getState()).isEqualTo(CommandState.ERROR);
+    assertThat(commandDetail.getErrorReason()).isEqualTo(ErrorReason.TRADEFED_INVOCATION_ERROR);
+    assertThat(commandDetail.getErrorMessage()).isEqualTo(errorMessage);
+  }
+
+  @Test
+  public void
+      handleResultProcessing_mixedDeviceAndNonDeviceFatalErrorWithCompletedTradefedModule_errorState()
+          throws Exception {
+    String errorMessage =
+        "com.android.tradefed.error.HarnessRuntimeException: Invocation failed\n"
+            + "Caused by: com.android.tradefed.device.DeviceRuntimeException: adb failed";
+
+    HandleResultProcessingResult result =
+        runHandleResultProcessingWithTradefedError(errorMessage, completedTradefedModuleReport());
+
+    CommandDetail commandDetail = result.commandDetails().values().iterator().next();
+    assertThat(commandDetail.getState()).isEqualTo(CommandState.ERROR);
+    assertThat(commandDetail.getErrorReason()).isEqualTo(ErrorReason.TRADEFED_INVOCATION_ERROR);
+    assertThat(commandDetail.getErrorMessage()).isEqualTo(errorMessage);
   }
 
   @Test
@@ -3401,5 +3554,50 @@ public final class NewMultiCommandRequestHandlerTest {
     assertThat(result.sessionRequestInfo()).isPresent();
     assertThat(localFileUtil.isSymbolicLink(Path.of(xtsRootDir))).isTrue();
     assertThat(localFileUtil.isDirExist(xtsRootDir)).isTrue();
+  }
+
+  private static ReportProto.Result completedTradefedModuleReport() {
+    return ReportProto.Result.newBuilder()
+        .setSummary(
+            Summary.newBuilder()
+                .setPassed(10)
+                .setFailed(0)
+                .setModulesTotal(2)
+                .setModulesDone(1)
+                .build())
+        .addModuleInfo(Module.newBuilder().setName("CtsDoneModule").setDone(true))
+        .addModuleInfo(Module.newBuilder().setName("CtsIncompleteModule").setDone(false))
+        .build();
+  }
+
+  private HandleResultProcessingResult runHandleResultProcessingWithTradefedError(
+      String tradefedInvocationErrorMessage, ReportProto.Result report) throws Exception {
+    setUpPassingJobAndTestResults();
+    mockProcessResult(report);
+    when(xtsTradefedRuntimeInfoFileUtil.readInfo(any(), any()))
+        .thenReturn(
+            Optional.of(
+                new XtsTradefedRuntimeInfoFileDetail(
+                    new XtsTradefedRuntimeInfo(
+                        ImmutableList.of(
+                            new TradefedInvocation(
+                                /* isRunning= */ false,
+                                ImmutableList.of(DEVICE_ID_1, DEVICE_ID_2),
+                                "failed",
+                                tradefedInvocationErrorMessage)),
+                        /* timestamp= */ Instant.now()),
+                    /* lastModifiedTime= */ Instant.now())));
+    when(commandExecutor.run(any())).thenReturn("COMMAND_OUTPUT");
+
+    PrepareSessionRequestResult prepareResult =
+        newMultiCommandRequestHandler.prepareSessionRequestInfo(request, sessionInfo);
+    RequestDetail.Builder requestDetail =
+        RequestDetail.newBuilder()
+            .setOriginalRequest(request)
+            .putCommandDetails(
+                prepareResult.commandDetail().get().getId(), prepareResult.commandDetail().get());
+    when(sessionInfo.getAllJobs()).thenReturn(ImmutableList.of(jobInfo));
+
+    return newMultiCommandRequestHandler.handleResultProcessing(sessionInfo, requestDetail);
   }
 }
