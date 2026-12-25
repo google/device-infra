@@ -524,11 +524,127 @@ export declare interface BatchUpdateDeviceDimensionConfigsRequest {
 }
 
 /**
+ * A single device target that failed during BatchUpdateDeviceDimensionConfigs.
+ * Aligns with config_service.proto BatchDimensionFailure.
+ */
+export declare interface BatchDimensionFailure {
+  device?: DeviceTarget;
+  error?: UpdateError;
+}
+
+/**
  * Response for BatchUpdateDeviceDimensionConfigs.
  * Aligns with config_service.proto BatchUpdateDeviceDimensionConfigsResponse.
  */
 export declare interface BatchUpdateDeviceDimensionConfigsResponse {
+  /** Legacy per-device map keyed by deviceId; prefer updatedCount/failures. */
   errors?: Record<string, UpdateError>;
+  updatedCount?: number;
+  failures?: BatchDimensionFailure[];
+}
+
+/**
+ * Request for GetBatchConfigDimensionState.
+ * Aligns with config_service.proto GetBatchConfigDimensionStateRequest.
+ */
+export declare interface GetBatchConfigDimensionStateRequest {
+  devices: DeviceTarget[];
+  dimensionName: string;
+  dimensionList: DimensionList;
+}
+
+/**
+ * Selected devices that share the same current values for a dimension.
+ * Aligns with config_service.proto BatchDimensionValueGroup.
+ */
+export declare interface BatchDimensionValueGroup {
+  /** Current values of the devices (empty when the dimension is not set). */
+  values?: string[];
+  /** Whether the values equal the device config template values (ATS). */
+  matchesTemplate?: boolean;
+  /** Number of distinct hosts the devices connect to. */
+  hostCount?: number;
+  /** Devices in the group. */
+  devices?: DeviceTarget[];
+}
+
+/**
+ * A value-set offered for one-click reuse.
+ * Aligns with config_service.proto DimensionValueSuggestion.
+ */
+export declare interface DimensionValueSuggestion {
+  /** Complete value-set for the dimension. */
+  values?: string[];
+  /** Number of devices outside the selection configured with these values. */
+  usedOnOtherDevicesCount?: number;
+}
+
+/**
+ * Response for GetBatchConfigDimensionState. `read_only_devices` of the proto
+ * is 1P only (always empty in ATS) and is not modelled.
+ * Aligns with config_service.proto GetBatchConfigDimensionStateResponse.
+ */
+export declare interface GetBatchConfigDimensionStateResponse {
+  /**
+   * Selected devices grouped by their current values: groups with values
+   * first (a group matching the device config template first, then larger
+   * groups first), the group without the dimension last.
+   */
+  groups?: BatchDimensionValueGroup[];
+  /**
+   * Device config template values for the dimension. Set only in ATS, when
+   * the template sets the dimension and no group already has those values.
+   */
+  templateSuggestion?: DimensionValueSuggestion;
+  /**
+   * Value-sets used on devices outside the selection, most used first. Never
+   * repeats the values of `groups` or `templateSuggestion`.
+   */
+  otherValueSuggestions?: DimensionValueSuggestion[];
+}
+
+/**
+ * Request for PreviewBatchDeviceDimensionConfigUpdate.
+ * Aligns with config_service.proto PreviewBatchDeviceDimensionConfigUpdateRequest.
+ */
+export declare interface PreviewBatchDeviceDimensionConfigUpdateRequest {
+  devices: DeviceTarget[];
+  dimensionName: string;
+  dimensionList: DimensionList;
+  target: TargetDimensionValues;
+}
+
+/**
+ * Selected devices that share the same current values for a dimension, with
+ * what applying the target changes.
+ * Aligns with config_service.proto BatchDimensionChangeGroup.
+ */
+export declare interface BatchDimensionChangeGroup {
+  /** Current values that the target keeps. */
+  keptValues?: string[];
+  /** Current values that applying the target removes. */
+  removedValues?: string[];
+  /** Target values that applying the target adds. */
+  addedValues?: string[];
+  /** Number of distinct hosts the devices connect to. */
+  hostCount?: number;
+  /** Devices in the group. */
+  devices?: DeviceTarget[];
+}
+
+/**
+ * Response for PreviewBatchDeviceDimensionConfigUpdate. `read_only_devices`
+ * of the proto is 1P only (always empty in ATS) and is not modelled.
+ * Aligns with config_service.proto PreviewBatchDeviceDimensionConfigUpdateResponse.
+ */
+export declare interface PreviewBatchDeviceDimensionConfigUpdateResponse {
+  /**
+   * Selected devices whose values would change, grouped by their current
+   * values, largest group first.
+   */
+  groups?: BatchDimensionChangeGroup[];
+  /** Number of selected devices that already have the target. */
+  alreadyMatchesCount?: number;
 }
 
 /**

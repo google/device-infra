@@ -1003,6 +1003,552 @@ describe('FakeConfigService', () => {
       });
   });
 
+  describe('batch dimensions on the 1P fleet', () => {
+    const request = {
+      devices: [{deviceId: DEVICE_WITH_DIMENSIONS}],
+      dimensionName: 'custom_key',
+      dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+    };
+    let internal: FakeConfigService;
+
+    beforeEach(() => {
+      spyOn(Environment.prototype, 'isGoogleInternal').and.returnValue(true);
+      internal = new FakeConfigService();
+    });
+
+    it('rejects invalid targets without changing values until an explicit clear', async () => {
+      await firstValueFrom(
+        internal.batchUpdateDeviceDimensionConfigs({
+          ...request,
+          target: {valueList: {values: ['original']}},
+        }),
+      );
+      for (const target of [
+        {},
+        {valueList: {values: []}},
+        {valueList: {values: [' ', '\t']}},
+        {valueList: {values: ['exclude']}},
+        {valueList: {values: ['regex:foo']}},
+        {clearValues: {}, valueList: {values: ['other']}},
+      ]) {
+        const invalid = {...request, target};
+        await expectAsync(
+          firstValueFrom(internal.previewBatchDeviceDimensionConfigUpdate(invalid)),
+        ).toBeRejectedWithError();
+        await expectAsync(
+          firstValueFrom(internal.batchUpdateDeviceDimensionConfigs(invalid)),
+        ).toBeRejectedWithError();
+      }
+      const clear = {...request, target: {clearValues: {}}};
+      const preview = await firstValueFrom(
+        internal.previewBatchDeviceDimensionConfigUpdate(clear),
+      );
+      expect(preview.groups?.[0].removedValues).toEqual(['original']);
+      await firstValueFrom(internal.batchUpdateDeviceDimensionConfigs(clear));
+      const state = await firstValueFrom(
+        internal.getBatchConfigDimensionState(request),
+      );
+      expect(state.groups?.[0].values).toEqual([]);
+    });
+
+    it('counts each trimmed host and device pair once, even for a shared UUID', async () => {
+      const deviceId = DEVICE_WITH_DIMENSIONS;
+      const a = {deviceId, hostName: 'host-a'};
+      const b = {deviceId, hostName: 'host-b'};
+      const batch = {
+        ...request,
+        devices: [{deviceId, hostName: ' host-a '}, a, b, b],
+      };
+      const state = await firstValueFrom(
+        internal.getBatchConfigDimensionState(batch),
+      );
+      expect(state.groups?.[0].devices).toEqual([a, b]);
+      expect(state.groups?.[0].hostCount).toBe(2);
+      const update = {...batch, target: {valueList: {values: ['new-value']}}};
+      const preview = await firstValueFrom(
+        internal.previewBatchDeviceDimensionConfigUpdate(update),
+      );
+      expect(preview.groups?.[0].devices).toEqual([a, b]);
+      expect(preview.groups?.[0].hostCount).toBe(2);
+      const result = await firstValueFrom(
+        internal.batchUpdateDeviceDimensionConfigs(update),
+      );
+      expect(result.updatedCount).toBe(1);
+      const after = await firstValueFrom(
+        internal.previewBatchDeviceDimensionConfigUpdate(update),
+      );
+      expect(after.alreadyMatchesCount).toBe(2);
+      expect(after.groups).toEqual([]);
+    });
+
+    it('rejects invalid dimension names, lists, and oversized batches in 1P', async () => {
+      const oversized = Array.from({length: 1001}, (_, i) => ({
+        deviceId: `dev-${i}`,
+      }));
+      for (const req of [
+        {...request, dimensionName: 'INVALID_UPPER'},
+        {
+          ...request,
+          dimensionList: DimensionList.DIMENSION_LIST_UNSPECIFIED,
+        },
+        {...request, devices: oversized},
+      ]) {
+        await expectAsync(
+          firstValueFrom(internal.getBatchConfigDimensionState(req)),
+        ).toBeRejectedWithError();
+        await expectAsync(
+          firstValueFrom(
+            internal.previewBatchDeviceDimensionConfigUpdate({
+              ...req,
+              target: {valueList: {values: ['v']}},
+            }),
+          ),
+        ).toBeRejectedWithError();
+        await expectAsync(
+          firstValueFrom(
+            internal.batchUpdateDeviceDimensionConfigs({
+              ...req,
+              target: {valueList: {values: ['v']}},
+            }),
+          ),
+        ).toBeRejectedWithError();
+      }
+    });
+
+    it('omits hostName on failure when a shared 1P deviceId spans multiple hosts', async () => {
+      const result = await firstValueFrom(
+        internal.batchUpdateDeviceDimensionConfigs({
+          ...request,
+          devices: [
+            {deviceId: 'fail-shared', hostName: 'host-a'},
+            {deviceId: 'fail-shared', hostName: 'host-b'},
+          ],
+          target: {valueList: {values: ['v']}},
+        }),
+      );
+      expect(result.updatedCount).toBe(0);
+      expect(result.failures).toEqual([
+        {
+          device: {deviceId: 'fail-shared'},
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Device offline or unreachable',
+          },
+        },
+      ]);
+    });
+  });
+
+  describe('batch dimension wizard on ATS', () => {
+    const SUPPORTED = DimensionList.DIMENSION_LIST_SUPPORTED;
+    const devices = [
+      'CFG-LAB-01',
+      'CFG-LAB-03',
+      'CFG-LAB-04',
+      'CFG-LAB-07',
+    ].map((deviceId) => ({deviceId}));
+    let ats: FakeConfigService;
+
+    beforeEach(() => {
+      spyOn(Environment.prototype, 'isGoogleInternal').and.returnValue(false);
+      ats = new FakeConfigService();
+    });
+
+    it('counts each configured key once per device and list after set and clear', async () => {
+      const request = {
+        devices: [devices[0], devices[1]],
+        dimensionList: SUPPORTED,
+        dimensionName: 'custom_key',
+      };
+      const suggestions = async (dimensionList: DimensionList) => {
+        const result = await firstValueFrom(
+          ats.getBatchConfigDimensionKeySuggestions({
+            devices: [devices[0], devices[0]],
+            dimensionList,
+          }),
+        );
+        return result.suggestions ?? [];
+      };
+      await firstValueFrom(
+        ats.batchUpdateDeviceDimensionConfigs({
+          ...request,
+          target: {valueList: {values: ['one', 'two']}},
+        }),
+      );
+      const supported = await suggestions(SUPPORTED);
+      expect(supported).toContain({
+        dimensionName: 'custom_key',
+        selectedDeviceCount: 1,
+        fleetDeviceCount: 2,
+      });
+      expect(supported.find((s) => s.dimensionName === 'recovery')).toEqual(
+        jasmine.objectContaining({
+          selectedDeviceCount: 1,
+          fleetDeviceCount: 10,
+        }),
+      );
+      const required = await suggestions(DimensionList.DIMENSION_LIST_REQUIRED);
+      expect(required.map((s) => s.dimensionName)).toContain('pool');
+      expect(required.map((s) => s.dimensionName)).not.toContain('custom_key');
+      await firstValueFrom(
+        ats.batchUpdateDeviceDimensionConfigs({
+          ...request,
+          target: {clearValues: {}},
+        }),
+      );
+      expect(
+        (await suggestions(SUPPORTED)).map((s) => s.dimensionName),
+      ).not.toContain('custom_key');
+    });
+
+    it('counts a selected device whose host name is padded', async () => {
+      const result = await firstValueFrom(
+        ats.getBatchConfigDimensionKeySuggestions({
+          devices: [
+            {deviceId: 'CFG-LAB-01', hostName: ' cfg-lab-host-a.example.com '},
+          ],
+          dimensionList: SUPPORTED,
+        }),
+      );
+      expect(
+        result.suggestions?.find((s) => s.dimensionName === 'recovery')
+          ?.selectedDeviceCount,
+      ).toBe(1);
+    });
+
+    it('reports invalid apply targets without skipping valid devices', async () => {
+      const {errors, updatedCount, failures} = await firstValueFrom(
+        ats.batchUpdateDeviceDimensionConfigs({
+          devices: [
+            devices[0],
+            {...devices[1], hostName: 'wrong-host'},
+            {deviceId: 'missing'},
+          ],
+          dimensionName: 'custom_key',
+          dimensionList: SUPPORTED,
+          target: {valueList: {values: [' One ', 'One', '', ' two ']}},
+        }),
+      );
+      const invalid = jasmine.objectContaining({code: 'VALIDATION_ERROR'});
+      expect(errors).toEqual({'CFG-LAB-03': invalid, 'missing': invalid});
+      expect(updatedCount).toBe(1);
+      expect(failures).toEqual([
+        {device: {deviceId: 'CFG-LAB-03', hostName: 'wrong-host'}, error: invalid},
+        {device: {deviceId: 'missing'}, error: invalid},
+      ]);
+      const updated = await firstValueFrom(
+        ats.getDeviceDimensionConfig(devices[0]),
+      );
+      expect(updated.dimensions).toContain({
+        name: 'custom_key',
+        dimensionList: SUPPORTED,
+        values: ['One', 'two'],
+      });
+      const unchanged = await firstValueFrom(
+        ats.getDeviceDimensionConfig(devices[1]),
+      );
+      expect(unchanged.dimensions?.map((d) => d.name)).not.toContain(
+        'custom_key',
+      );
+    });
+
+    it('rejects malformed targets in preview and apply instead of clearing', async () => {
+      const request = {
+        devices: [devices[1]],
+        dimensionName: 'recovery',
+        dimensionList: SUPPORTED,
+      };
+      for (const target of [
+        {},
+        {valueList: {values: []}},
+        {valueList: {values: [' ']}},
+        {valueList: {values: [' Exclude ']}},
+        {valueList: {values: ['ok', 'REGEX:x']}},
+        {clearValues: {}, valueList: {values: ['set']}},
+      ]) {
+        const batch = {...request, target};
+        await expectAsync(
+          firstValueFrom(ats.previewBatchDeviceDimensionConfigUpdate(batch)),
+        ).toBeRejectedWithError();
+        await expectAsync(
+          firstValueFrom(ats.batchUpdateDeviceDimensionConfigs(batch)),
+        ).toBeRejectedWithError();
+      }
+      const state = await firstValueFrom(
+        ats.getBatchConfigDimensionState(request),
+      );
+      expect(state.groups?.[0].values).toEqual(['wipe']);
+    });
+
+    it('rejects unknown devices and mismatched hosts in state and preview', async () => {
+      for (const invalid of [
+        {deviceId: 'no-such-device'},
+        {deviceId: 'CFG-LAB-03', hostName: 'wrong-host'},
+      ]) {
+        const request = {
+          devices: [devices[0], invalid],
+          dimensionName: 'recovery',
+          dimensionList: SUPPORTED,
+        };
+        const notFound = jasmine.objectContaining({code: 'NOT_FOUND'});
+        await expectAsync(
+          firstValueFrom(ats.getBatchConfigDimensionState(request)),
+        ).toBeRejectedWith(notFound);
+        await expectAsync(
+          firstValueFrom(
+            ats.previewBatchDeviceDimensionConfigUpdate({
+              ...request,
+              target: {clearValues: {}},
+            }),
+          ),
+        ).toBeRejectedWith(notFound);
+      }
+    });
+
+    it('rejects blocked system keys and uppercase dimension names across state, preview, and apply', async () => {
+      for (const badName of [
+        'brand',
+        'manufacturer',
+        'uuid_volatile',
+        'wifi_rssi',
+        'wifi_ssid',
+        'battery_level',
+        'Pool',
+        'subdevice_dimensions',
+      ]) {
+        const base = {
+          devices: [devices[0]],
+          dimensionName: badName,
+          dimensionList: SUPPORTED,
+        };
+        await expectAsync(
+          firstValueFrom(ats.getBatchConfigDimensionState(base)),
+        ).toBeRejectedWithError();
+        await expectAsync(
+          firstValueFrom(
+            ats.previewBatchDeviceDimensionConfigUpdate({
+              ...base,
+              target: {valueList: {values: ['v']}},
+            }),
+          ),
+        ).toBeRejectedWithError();
+        await expectAsync(
+          firstValueFrom(
+            ats.batchUpdateDeviceDimensionConfigs({
+              ...base,
+              target: {valueList: {values: ['v']}},
+            }),
+          ),
+        ).toBeRejectedWithError();
+      }
+      const trimmed = await firstValueFrom(
+        ats.previewBatchDeviceDimensionConfigUpdate({
+          devices: [devices[0]],
+          dimensionName: 'dim:: custom_ok ',
+          dimensionList: SUPPORTED,
+          target: {valueList: {values: ['v']}},
+        }),
+      );
+      expect(trimmed.groups?.length).toBe(1);
+    });
+
+    it('counts resolved devices and nonempty hosts once per group', async () => {
+      const request = {
+        devices: [
+          {deviceId: 'CFG-LAB-03'},
+          {deviceId: 'CFG-LAB-03', hostName: 'cfg-lab-host-a.example.com'},
+          {deviceId: 'CFG-LAB-04'},
+          {deviceId: 'CFG-LAB-05'},
+        ],
+        dimensionName: 'recovery',
+        dimensionList: SUPPORTED,
+      };
+      const state = await firstValueFrom(
+        ats.getBatchConfigDimensionState(request),
+      );
+      expect(state.groups?.[0].devices?.length).toBe(3);
+      expect(state.groups?.[0].hostCount).toBe(2);
+      const preview = await firstValueFrom(
+        ats.previewBatchDeviceDimensionConfigUpdate({
+          ...request,
+          target: {valueList: {values: [' wipe ', '', 'wipe']}},
+        }),
+      );
+      expect(preview).toEqual({groups: [], alreadyMatchesCount: 3});
+    });
+
+    it('allows non-lab selections but excludes them from lab suggestions', async () => {
+      const request = {
+        devices: [{deviceId: DEVICE_WITH_DIMENSIONS}],
+        dimensionName: 'custom_key',
+        dimensionList: SUPPORTED,
+      };
+      await firstValueFrom(
+        ats.batchUpdateDeviceDimensionConfigs({
+          ...request,
+          target: {valueList: {values: ['outside']}},
+        }),
+      );
+      const outside = await firstValueFrom(
+        ats.getBatchConfigDimensionState(request),
+      );
+      expect(outside.groups?.[0].values).toEqual(['outside']);
+      const lab = await firstValueFrom(
+        ats.getBatchConfigDimensionState({...request, devices}),
+      );
+      expect(lab.otherValueSuggestions).toEqual([]);
+    });
+
+    it('normalizes current values and targets before grouping and diffing', async () => {
+      const request = {
+        devices: [{deviceId: 'CFG-LAB-03'}, {deviceId: 'CFG-LAB-05'}],
+        dimensionName: 'recovery',
+        dimensionList: SUPPORTED,
+      };
+      await firstValueFrom(
+        ats.batchUpdateDeviceDimensionConfigs({
+          ...request,
+          devices: [request.devices[0]],
+          target: {valueList: {values: [' wipe ', 'wipe', ' ']}},
+        }),
+      );
+      const state = await firstValueFrom(
+        ats.getBatchConfigDimensionState(request),
+      );
+      expect(state.groups?.map((group) => group.values)).toEqual([['wipe']]);
+      const preview = await firstValueFrom(
+        ats.previewBatchDeviceDimensionConfigUpdate({
+          ...request,
+          target: {valueList: {values: [' wipe', ' new ', 'new', '']}},
+        }),
+      );
+      expect(preview.groups?.length).toBe(1);
+      expect(preview.groups?.[0].hostCount).toBe(2);
+      expect(preview.groups?.[0].keptValues).toEqual(['wipe']);
+      expect(preview.groups?.[0].addedValues).toEqual(['new']);
+      expect(preview.groups?.[0].removedValues).toEqual([]);
+    });
+
+    it('groups the selected devices by their values, the template group first and the unset one last', async () => {
+      const state = await firstValueFrom(
+        ats.getBatchConfigDimensionState({
+          devices,
+          dimensionName: 'recovery',
+          dimensionList: SUPPORTED,
+        }),
+      );
+
+      expect(
+        (state.groups ?? []).map((group) => ({
+          values: group.values,
+          matchesTemplate: group.matchesTemplate,
+          devices: group.devices?.map((device) => device.deviceId),
+        })),
+      ).toEqual([
+        {
+          values: ['wipe', 'test_harness'],
+          matchesTemplate: true,
+          devices: ['CFG-LAB-01'],
+        },
+        {
+          values: ['wipe'],
+          matchesTemplate: false,
+          devices: ['CFG-LAB-03', 'CFG-LAB-04'],
+        },
+        {values: [], matchesTemplate: false, devices: ['CFG-LAB-07']},
+      ]);
+      // A group already has the template values: they are not suggested again.
+      expect(state.templateSuggestion).toBeUndefined();
+      const suggested = (state.otherValueSuggestions ?? []).map(
+        (suggestion) => suggestion.values,
+      );
+      expect(suggested).not.toContain(['wipe']);
+      expect(suggested).not.toContain(['wipe', 'test_harness']);
+    });
+
+    it('suggests the template values when no selected device has them', async () => {
+      const state = await firstValueFrom(
+        ats.getBatchConfigDimensionState({
+          devices: [{deviceId: 'CFG-LAB-07'}],
+          dimensionName: 'recovery',
+          dimensionList: SUPPORTED,
+        }),
+      );
+
+      expect(state.templateSuggestion?.values).toEqual([
+        'wipe',
+        'test_harness',
+      ]);
+      expect(state.templateSuggestion?.usedOnOtherDevicesCount).toBeGreaterThan(
+        0,
+      );
+      expect(
+        (state.otherValueSuggestions ?? []).map(
+          (suggestion) => suggestion.values,
+        ),
+      ).toContain(['wipe']);
+    });
+
+    it('previews the change per group and keeps what the update sets', async () => {
+      const request = {
+        devices,
+        dimensionName: 'recovery',
+        dimensionList: SUPPORTED,
+        target: {valueList: {values: ['wipe']}},
+      };
+
+      const preview = await firstValueFrom(
+        ats.previewBatchDeviceDimensionConfigUpdate(request),
+      );
+
+      expect(
+        (preview.groups ?? []).map((group) => ({
+          ...group,
+          devices: group.devices?.map((device) => device.deviceId),
+        })),
+      ).toEqual([
+        {
+          keptValues: ['wipe'],
+          removedValues: ['test_harness'],
+          addedValues: [],
+          hostCount: 1,
+          devices: ['CFG-LAB-01'],
+        },
+        {
+          keptValues: [],
+          removedValues: [],
+          addedValues: ['wipe'],
+          hostCount: 1,
+          devices: ['CFG-LAB-07'],
+        },
+      ]);
+      expect(preview.alreadyMatchesCount).toBe(2);
+
+      await firstValueFrom(ats.batchUpdateDeviceDimensionConfigs(request));
+      const after = await firstValueFrom(
+        ats.previewBatchDeviceDimensionConfigUpdate(request),
+      );
+
+      expect(after).toEqual({groups: [], alreadyMatchesCount: 4});
+    });
+
+    it('previews a removal', async () => {
+      const preview = await firstValueFrom(
+        ats.previewBatchDeviceDimensionConfigUpdate({
+          devices,
+          dimensionName: 'recovery',
+          dimensionList: SUPPORTED,
+          target: {clearValues: {}},
+        }),
+      );
+
+      expect(
+        (preview.groups ?? []).map((group) => group.removedValues),
+      ).toEqual([['wipe'], ['wipe', 'test_harness']]);
+      expect(preview.alreadyMatchesCount).toBe(1);
+    });
+  });
+
   it('fails to load the dimensions of an unknown device', (done) => {
     service.getDeviceDimensionConfig({deviceId: 'no-such-device'}).subscribe({
       error: (err: Error) => {

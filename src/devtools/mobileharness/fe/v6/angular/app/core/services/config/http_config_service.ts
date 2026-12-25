@@ -23,6 +23,8 @@ import {
   DeviceConfig,
   GetBatchConfigDimensionKeySuggestionsRequest,
   GetBatchConfigDimensionKeySuggestionsResponse,
+  GetBatchConfigDimensionStateRequest,
+  GetBatchConfigDimensionStateResponse,
   GetBatchConfigOptionsRequest,
   GetBatchConfigOptionsResponse,
   GetDeviceConfigResult,
@@ -38,6 +40,8 @@ import {
   GetRecommendedWifiResponse,
   GetWifiSuggestionsRequest,
   GetWifiSuggestionsResponse,
+  PreviewBatchDeviceDimensionConfigUpdateRequest,
+  PreviewBatchDeviceDimensionConfigUpdateResponse,
   PreviewBatchHostWifiConfigUpdateRequest,
   PreviewBatchHostWifiConfigUpdateResponse,
   RecommendedWifi,
@@ -249,6 +253,24 @@ export class HttpConfigService extends ConfigService {
   ): Observable<BatchUpdateDeviceDimensionConfigsResponse> {
     return this.http.post<BatchUpdateDeviceDimensionConfigsResponse>(
       `${this.apiUrl}/devices:batchUpdateDimensionConfigs`,
+      request,
+    );
+  }
+
+  override getBatchConfigDimensionState(
+    request: GetBatchConfigDimensionStateRequest,
+  ): Observable<GetBatchConfigDimensionStateResponse> {
+    return this.http.post<GetBatchConfigDimensionStateResponse>(
+      `${this.apiUrl}/configs/dimensions:batchState`,
+      request,
+    );
+  }
+
+  override previewBatchDeviceDimensionConfigUpdate(
+    request: PreviewBatchDeviceDimensionConfigUpdateRequest,
+  ): Observable<PreviewBatchDeviceDimensionConfigUpdateResponse> {
+    return this.http.post<PreviewBatchDeviceDimensionConfigUpdateResponse>(
+      `${this.apiUrl}/devices:previewBatchDimensionConfigUpdate`,
       request,
     );
   }

@@ -19,6 +19,8 @@ import {
   DeviceConfig,
   GetBatchConfigDimensionKeySuggestionsRequest,
   GetBatchConfigDimensionKeySuggestionsResponse,
+  GetBatchConfigDimensionStateRequest,
+  GetBatchConfigDimensionStateResponse,
   GetBatchConfigOptionsRequest,
   GetBatchConfigOptionsResponse,
   GetDeviceConfigResult,
@@ -33,6 +35,8 @@ import {
   GetHostWifiConfigResponse,
   GetWifiSuggestionsRequest,
   GetWifiSuggestionsResponse,
+  PreviewBatchDeviceDimensionConfigUpdateRequest,
+  PreviewBatchDeviceDimensionConfigUpdateResponse,
   PreviewBatchHostWifiConfigUpdateRequest,
   PreviewBatchHostWifiConfigUpdateResponse,
   RecommendedWifi,
@@ -218,6 +222,24 @@ export abstract class ConfigService {
   abstract batchUpdateDeviceDimensionConfigs(
     request: BatchUpdateDeviceDimensionConfigsRequest,
   ): Observable<BatchUpdateDeviceDimensionConfigsResponse>;
+
+  /**
+   * Retrieves what the Choose action step of the batch dimension wizard shows
+   * for the selected devices and one dimension: the devices grouped by their
+   * current values, and the values to suggest.
+   */
+  abstract getBatchConfigDimensionState(
+    request: GetBatchConfigDimensionStateRequest,
+  ): Observable<GetBatchConfigDimensionStateResponse>;
+
+  /**
+   * Previews setting or removing one dimension on the selected devices: the
+   * devices whose values would change, grouped by what changes, and how many
+   * already match.
+   */
+  abstract previewBatchDeviceDimensionConfigUpdate(
+    request: PreviewBatchDeviceDimensionConfigUpdateRequest,
+  ): Observable<PreviewBatchDeviceDimensionConfigUpdateResponse>;
 
   // ===== Device Config Template Methods (ATS only) =====
 

@@ -4,6 +4,8 @@ import {delay, switchMap} from 'rxjs/operators';
 import {
   ApplyDeviceConfigTemplateRequest,
   ApplyDeviceConfigTemplateResponse,
+  BatchDimensionChangeGroup,
+  BatchDimensionValueGroup,
   BatchGetDeviceDimensionConfigsRequest,
   BatchGetDeviceDimensionConfigsResponse,
   BatchGetDeviceWifiConfigsRequest,
@@ -35,6 +37,8 @@ import {
   DimensionList,
   GetBatchConfigDimensionKeySuggestionsRequest,
   GetBatchConfigDimensionKeySuggestionsResponse,
+  GetBatchConfigDimensionStateRequest,
+  GetBatchConfigDimensionStateResponse,
   GetBatchConfigOptionsRequest,
   GetBatchConfigOptionsResponse,
   GetDeviceConfigResult,
@@ -51,6 +55,8 @@ import {
   GetWifiSuggestionsResponse,
   HostWifiChangeGroup,
   HostWifiGroup,
+  PreviewBatchDeviceDimensionConfigUpdateRequest,
+  PreviewBatchDeviceDimensionConfigUpdateResponse,
   PreviewBatchHostWifiConfigUpdateRequest,
   PreviewBatchHostWifiConfigUpdateResponse,
   RecommendedWifi,
@@ -155,6 +161,21 @@ function getInvalidUserErrorMessage(hostName: string, paths: string[]): string {
   }
 
   return `Failed to update config of host ${hostName}, please make sure the provided user IDs in ${sections} are correct, or try again later.`;
+}
+
+/** Mirrors BatchDeviceConfigUtil.normalizeValues, retaining display order. */
+function normalizeValues(values: readonly string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+/** Identifies a normalized set of dimension values regardless of their order. */
+function valueSetKey(values: readonly string[]): string {
+  return JSON.stringify([...values].sort());
+}
+
+interface DimensionGroup extends BatchDimensionValueGroup {
+  values: string[];
+  devices: DeviceTarget[];
 }
 
 /** Identifies a host Wi-Fi network; empty when no Wi-Fi is set. */
@@ -526,7 +547,15 @@ export class FakeConfigService extends ConfigService {
   override getBatchConfigOptions(
     _request?: GetBatchConfigOptionsRequest,
   ): Observable<GetBatchConfigOptionsResponse> {
-    const dimensions: ConfigurableDimension[] = [
+    return of({
+      enabled: true,
+      dimensions: this.getBatchDimensions(),
+      allowCustomDimensions: true,
+    }).pipe(delay(200));
+  }
+
+  private getBatchDimensions(): ConfigurableDimension[] {
+    return [
       {
         dimensionName: 'recovery',
         dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
@@ -555,18 +584,111 @@ export class FakeConfigService extends ConfigService {
         dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
       },
     ];
-
-    return of({
-      enabled: true,
-      dimensions,
-      allowCustomDimensions: true,
-    }).pipe(delay(200));
   }
+
+  private getLabKeySuggestions({
+    devices,
+    dimensionList,
+  }: GetBatchConfigDimensionKeySuggestionsRequest): DimensionKeySuggestion[] {
+    const selected = new Set<MockDeviceScenario>();
+    for (const device of devices) {
+      const scenario = this.findDeviceScenario(
+        {...device, hostName: device.hostName?.trim()},
+        true,
+      );
+      if (scenario) selected.add(scenario);
+    }
+    const counts = new Map<string, DimensionKeySuggestion>();
+    for (const option of this.getBatchDimensions()) {
+      if (option.dimensionList !== dimensionList) continue;
+      counts.set(option.dimensionName, {
+        dimensionName: option.dimensionName,
+        description: option.description,
+        selectedDeviceCount: 0,
+        fleetDeviceCount: 0,
+      });
+    }
+    // Like ATS, include selected devices outside the lab in the fleet counts.
+    for (const scenario of new Set([...this.labDeviceScenarios, ...selected])) {
+      const dimensions = scenario.config?.dimensions;
+      const entries =
+        dimensionList === DimensionList.DIMENSION_LIST_REQUIRED
+          ? dimensions?.required
+          : dimensions?.supported;
+      const seen = new Set<string>();
+      for (const {name, value} of entries ?? []) {
+        if (
+          !name ||
+          !value?.trim() ||
+          seen.has(name) ||
+          !this.isValidConfigurableDimensionKey(name)
+        ) {
+          continue;
+        }
+        seen.add(name);
+        const count = counts.get(name) ?? {
+          dimensionName: name,
+          selectedDeviceCount: 0,
+          fleetDeviceCount: 0,
+        };
+        count.fleetDeviceCount++;
+        if (selected.has(scenario)) count.selectedDeviceCount++;
+        counts.set(name, count);
+      }
+    }
+    return [...counts.values()].sort(
+      (a, b) =>
+        b.selectedDeviceCount - a.selectedDeviceCount ||
+        b.fleetDeviceCount - a.fleetDeviceCount ||
+        a.dimensionName.localeCompare(b.dimensionName),
+    );
+  }
+
+  private static readonly BLOCKED_DIMENSION_NAMES: readonly string[] = [
+    'model',
+    'brand',
+    'manufacturer',
+    'sdk_version',
+    'battery_level',
+    'device_form',
+    'cpu_architecture',
+    'hardware',
+    'wifi',
+    'wifi_rssi',
+    'wifi_ssid',
+    'sim_state',
+    'oem_unlock',
+    'host_name',
+    'status',
+    'run_target',
+    'uuid',
+    'uuid_volatile',
+    'id',
+    'ip',
+    'port',
+    'driver',
+    'type',
+    'subdevice_dimensions',
+  ];
+
+  private static readonly BLOCKED_DIMENSION_SET = new Set(
+    FakeConfigService.BLOCKED_DIMENSION_NAMES,
+  );
 
   override getBatchConfigDimensionKeySuggestions(
     request: GetBatchConfigDimensionKeySuggestionsRequest,
   ): Observable<GetBatchConfigDimensionKeySuggestionsResponse> {
-    const suggestions: DimensionKeySuggestion[] = [
+    const blockedDimensionNames = this.getBlockedDimensionNames();
+    const suggestions = this.isAts
+      ? this.getLabKeySuggestions(request)
+      : this.getFleetKeySuggestions(request);
+    return of({suggestions, blockedDimensionNames}).pipe(delay(200));
+  }
+
+  private getFleetKeySuggestions(
+    request: GetBatchConfigDimensionKeySuggestionsRequest,
+  ): DimensionKeySuggestion[] {
+    return [
       {
         dimensionName: 'recovery',
         selectedDeviceCount: request.devices.length,
@@ -600,33 +722,6 @@ export class FakeConfigService extends ConfigService {
         fleetDeviceCount: 1940,
       },
     ];
-
-    const blockedDimensionNames = [
-      'model',
-      'sdk_version',
-      'battery_level',
-      'device_form',
-      'cpu_architecture',
-      'hardware',
-      'wifi',
-      'sim_state',
-      'oem_unlock',
-      'host_name',
-      'status',
-      'run_target',
-      'uuid',
-      'id',
-      'ip',
-      'port',
-      'driver',
-      'type',
-      'subdevice_dimensions',
-    ];
-
-    return of({
-      suggestions,
-      blockedDimensionNames,
-    }).pipe(delay(200));
   }
 
   override getDimensionValueSuggestions(
@@ -787,12 +882,153 @@ export class FakeConfigService extends ConfigService {
     return sortedCurrent.every((v, i) => v === sortedTarget[i]);
   }
 
+  private cleanDimensionName(dimensionName: string): string {
+    const trimmed = dimensionName.trim();
+    return trimmed.toLowerCase().startsWith('dim::')
+      ? trimmed.slice('dim::'.length).trim()
+      : trimmed;
+  }
+
+  private isValidConfigurableDimensionKey(name: string): boolean {
+    return (
+      Boolean(name) &&
+      /^[a-z0-9_.-]+$/.test(name) &&
+      !FakeConfigService.BLOCKED_DIMENSION_SET.has(name.toLowerCase())
+    );
+  }
+
+  /** Aligns Fake State/Preview/Apply with BatchUpdateDeviceDimensionConfigsHandler. */
+  private validateBatchDimensionRequest(
+    dimensionName: string,
+    dimensionList: DimensionList,
+    devices: readonly DeviceTarget[],
+  ): string | Error {
+    const cleaned = this.cleanDimensionName(dimensionName);
+    if (!this.isValidConfigurableDimensionKey(cleaned)) {
+      return new Error(`Invalid dimension name: "${dimensionName}".`);
+    }
+    if (
+      dimensionList !== DimensionList.DIMENSION_LIST_SUPPORTED &&
+      dimensionList !== DimensionList.DIMENSION_LIST_REQUIRED
+    ) {
+      return new Error(`Invalid dimension list: ${dimensionList}.`);
+    }
+    const distinctKeys = new Set(
+      devices.map((d) => `${(d.hostName ?? '').trim()}\0${d.deviceId}`),
+    );
+    if (distinctKeys.size > 1000) {
+      return new Error(
+        `A batch request accepts at most 1000 devices, got ${distinctKeys.size}.`,
+      );
+    }
+    return cleaned;
+  }
+
+  /**
+   * Trims host names, resolves unique empty-host aliases against mock scenarios,
+   * deduplicates identical targets, and rejects ambiguous empty-host matches or
+   * duplicate deviceId targets across different hostNames (matching
+   * AtsConfigSupport.resolveAndValidateTargets).
+   */
+  private resolveBatchDeviceTargets(
+    devices: readonly DeviceTarget[],
+  ): DeviceTarget[] | Error {
+    const resolved: DeviceTarget[] = [];
+    const seenKeys = new Set<string>();
+    for (const raw of devices) {
+      let hostName = (raw.hostName ?? '').trim();
+      if (!hostName) {
+        const matches = this.mockDeviceScenarios.filter(
+          (s) => s.id === raw.deviceId,
+        );
+        const hosts = [
+          ...new Set(
+            matches.map((m) => m.overview?.host?.name ?? '').filter(Boolean),
+          ),
+        ].sort();
+        if (hosts.length > 1) {
+          return new Error(
+            `Ambiguous device ID ${raw.deviceId} matches multiple hosts (${hosts.join(', ')}); specify host_name.`,
+          );
+        }
+        if (hosts.length === 1) {
+          hostName = hosts[0];
+        }
+      }
+      const key = `${hostName}\0${raw.deviceId}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      resolved.push(
+        hostName ? {deviceId: raw.deviceId, hostName} : {deviceId: raw.deviceId},
+      );
+    }
+    const hostByDeviceId = new Map<string, string>();
+    for (const target of resolved) {
+      const hostName = target.hostName ?? '';
+      const existingHost = hostByDeviceId.get(target.deviceId);
+      if (existingHost !== undefined && existingHost !== hostName) {
+        return new Error(
+          `Duplicate device ID ${target.deviceId} across different hosts (${existingHost}, ${hostName}) cannot be updated in the same batch.`,
+        );
+      }
+      hostByDeviceId.set(target.deviceId, hostName);
+    }
+    return resolved;
+  }
+
+  /** 1P keeps distinct hosts for one UUID; only ATS resolves and checks aliases. */
+  private dimensionTargets(
+    devices: readonly DeviceTarget[],
+  ): DeviceTarget[] | Error {
+    if (this.isAts) return this.resolveBatchDeviceTargets(devices);
+    const seen = new Set<string>();
+    const targets: DeviceTarget[] = [];
+    for (const {deviceId, hostName} of devices) {
+      const host = hostName?.trim();
+      const key = JSON.stringify([deviceId, host ?? '']);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      targets.push(host ? {deviceId, hostName: host} : {deviceId});
+    }
+    return targets;
+  }
+
+  /** Only an explicit clear can remove a dimension. */
+  private parseDimensionTarget(
+    target: TargetDimensionValues,
+  ): string[] | Error {
+    if (target?.clearValues && !target.valueList) return [];
+    if (!target?.valueList || target.clearValues) {
+      return new Error('Set exactly one of clearValues or valueList.');
+    }
+    const values = normalizeValues(target.valueList.values ?? []);
+    if (!values.length) {
+      return new Error(
+        'Provide a non-blank value or use clearValues to clear.',
+      );
+    }
+    if (values.some((value) => /^(regex:|exclude$)/i.test(value))) {
+      return new Error(
+        'Dimension values cannot be exclude or start with regex:.',
+      );
+    }
+    return values;
+  }
+
   override batchUpdateDeviceDimensionConfigs(
     request: BatchUpdateDeviceDimensionConfigsRequest,
   ): Observable<BatchUpdateDeviceDimensionConfigsResponse> {
-    const targetVals = (request.target.valueList?.values || []).map((v) =>
-      v.toLowerCase(),
+    const dimensionName = this.validateBatchDimensionRequest(
+      request.dimensionName,
+      request.dimensionList,
+      request.devices,
     );
+    if (dimensionName instanceof Error) {
+      return throwError(() => dimensionName);
+    }
+    const values = this.parseDimensionTarget(request.target);
+    if (values instanceof Error) return throwError(() => values);
+    const targetVals = values.map((v) => v.toLowerCase());
     if (
       targetVals.some((v) => v.includes('rpc-error')) ||
       request.dimensionName.toLowerCase().includes('rpc_error') ||
@@ -814,37 +1050,70 @@ export class FakeConfigService extends ConfigService {
       );
     }
 
+    const targets = this.dimensionTargets(request.devices);
+    if (targets instanceof Error) return throwError(() => targets);
+    // Only attach hostName when a deviceId resolves to a single unique host;
+    // never guess the first host when 1P targets span multiple hosts.
+    const targetById = new Map<string, DeviceTarget>();
+    for (const target of targets) {
+      const existing = targetById.get(target.deviceId);
+      if (!existing) {
+        targetById.set(
+          target.deviceId,
+          target.hostName
+            ? {deviceId: target.deviceId, hostName: target.hostName}
+            : {deviceId: target.deviceId},
+        );
+      } else if (existing.hostName !== target.hostName) {
+        targetById.set(target.deviceId, {deviceId: target.deviceId});
+      }
+    }
     const errors: Record<string, UpdateError> = {};
     if (
       targetVals.some((v) => v.includes('partial-error')) &&
-      request.devices.length > 0
+      targets.length > 0
     ) {
-      if (request.devices.length >= 4) {
-        errors[request.devices[0].deviceId] = {
+      if (targets.length >= 4) {
+        errors[targets[0].deviceId] = {
           code: 'UNKNOWN',
           message: 'RPC error while updating device config on LabServer',
         };
-        errors[request.devices[1].deviceId] = {
+        errors[targets[1].deviceId] = {
           code: 'PERMISSION_DENIED',
           message: 'Permission denied to update device config',
         };
-        errors[request.devices[2].deviceId] = {
+        errors[targets[2].deviceId] = {
           code: 'PERMISSION_DENIED',
           message: 'Device locked by system policy on host',
         };
       } else {
-        errors[request.devices[0].deviceId] = {
+        errors[targets[0].deviceId] = {
           code: 'PERMISSION_DENIED',
           message: 'Device locked by system policy on host',
         };
       }
     }
-    for (const target of request.devices) {
+    // Validate all targets by ID before mutating mock state so results never
+    // depend on request ordering (matching AtsConfigSupport).
+    const pendingWrites = new Map<string, MockDeviceScenario>();
+    for (const target of targets) {
       const did = target.deviceId;
-      if (errors[did]) continue;
-      const scenario = this.findDeviceScenario(target);
+      if (errors[did]) {
+        pendingWrites.delete(did);
+        continue;
+      }
+      const scenario = this.findDeviceScenario(target, this.isAts);
+      if (this.isAts && !scenario) {
+        errors[did] = {
+          code: 'VALIDATION_ERROR',
+          message: `Device not found: ${did}`,
+        };
+        pendingWrites.delete(did);
+        continue;
+      }
       if (scenario?.configUpdateError) {
         errors[did] = deepCopy(scenario.configUpdateError);
+        pendingWrites.delete(did);
         continue;
       }
       if (did.includes('fail') || did.includes('error')) {
@@ -852,9 +1121,233 @@ export class FakeConfigService extends ConfigService {
           code: 'VALIDATION_ERROR',
           message: 'Device offline or unreachable',
         };
+        pendingWrites.delete(did);
+        continue;
+      }
+      if (scenario) {
+        pendingWrites.set(did, scenario);
       }
     }
-    return of({errors}).pipe(delay(800));
+    for (const scenario of pendingWrites.values()) {
+      this.setScenarioDimensionValues(
+        scenario,
+        dimensionName,
+        request.dimensionList,
+        values,
+      );
+    }
+    const failures = Object.entries(errors).map(([deviceId, error]) => ({
+      device: targetById.get(deviceId) ?? {deviceId},
+      error,
+    }));
+    const updatedCount = Math.max(0, targetById.size - failures.length);
+    return of({errors, updatedCount, failures}).pipe(delay(800));
+  }
+
+  /** Group distinct targets by their current dimension values. */
+  private getBatchDimensionGroups({
+    devices,
+    dimensionName,
+    dimensionList,
+  }: GetBatchConfigDimensionStateRequest):
+    | {
+        groupsByKey: Map<string, DimensionGroup>;
+        selected: Set<MockDeviceScenario>;
+      }
+    | Error {
+    const resolvedDevices = this.dimensionTargets(devices);
+    if (resolvedDevices instanceof Error) return resolvedDevices;
+    const groups = new Map<string, DimensionGroup>();
+    const selected = new Set<MockDeviceScenario>();
+    for (const device of resolvedDevices) {
+      const scenario = this.findDeviceScenario(device, this.isAts);
+      const hostName = scenario?.overview?.host?.name;
+      if (this.isAts) {
+        if (!scenario) {
+          return Object.assign(
+            new Error(`Device not found: ${device.deviceId}`),
+            {code: 'NOT_FOUND'},
+          );
+        }
+        if (selected.has(scenario)) continue;
+        selected.add(scenario);
+      }
+      const values = scenario
+        ? normalizeValues(
+            this.getScenarioDimensionValues(
+              scenario,
+              dimensionName,
+              dimensionList,
+            ),
+          )
+        : [];
+      const key = valueSetKey(values);
+      const group: DimensionGroup = groups.get(key) ?? {values, devices: []};
+      group.devices.push({
+        deviceId: device.deviceId,
+        hostName: this.isAts ? hostName : (device.hostName ?? hostName),
+      });
+      groups.set(key, group);
+    }
+    for (const group of groups.values()) {
+      group.hostCount = new Set(
+        group.devices.map((d) => d.hostName).filter(Boolean),
+      ).size;
+    }
+    return {groupsByKey: groups, selected};
+  }
+
+  override getBatchConfigDimensionState(
+    request: GetBatchConfigDimensionStateRequest,
+  ): Observable<GetBatchConfigDimensionStateResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const dimensionName = this.validateBatchDimensionRequest(
+      request.dimensionName,
+      request.dimensionList,
+      request.devices,
+    );
+    if (dimensionName instanceof Error) {
+      return throwError(() => dimensionName);
+    }
+    const {dimensionList} = request;
+    const selection = this.getBatchDimensionGroups({
+      ...request,
+      dimensionName,
+    });
+    if (selection instanceof Error) return throwError(() => selection);
+    const {groupsByKey} = selection;
+    const template = this.isAts
+      ? this.mockTemplateDimensions.find(
+          (d) => d.name === dimensionName && d.dimensionList === dimensionList,
+        )
+      : undefined;
+    const templateValues = normalizeValues(template?.values ?? []);
+    const templateKey = valueSetKey(templateValues);
+    for (const [key, group] of groupsByKey) {
+      group.matchesTemplate = templateValues.length > 0 && key === templateKey;
+    }
+    // Groups with values first (the one matching the template first, then
+    // larger groups first), the group without the dimension last.
+    const groups = [...groupsByKey.values()].sort(
+      (a, b) =>
+        Number(a.values.length === 0) - Number(b.values.length === 0) ||
+        Number(b.matchesTemplate) - Number(a.matchesTemplate) ||
+        b.devices.length - a.devices.length,
+    );
+
+    // Value-sets of the devices outside the selection, most used first.
+    const selectedIds = new Set(request.devices.map((d) => d.deviceId));
+    const usageByKey = new Map<string, {values: string[]; count: number}>();
+    const fleet = this.isAts
+      ? this.labDeviceScenarios
+      : this.mockDeviceScenarios;
+    for (const scenario of fleet) {
+      if (
+        this.isAts
+          ? selection.selected.has(scenario)
+          : selectedIds.has(scenario.id)
+      ) {
+        continue;
+      }
+      const values = normalizeValues(
+        this.getScenarioDimensionValues(scenario, dimensionName, dimensionList),
+      );
+      if (values.length === 0) continue;
+      const key = valueSetKey(values);
+      const usage = usageByKey.get(key) ?? {values, count: 0};
+      usage.count++;
+      usageByKey.set(key, usage);
+    }
+    const hasTemplateSuggestion =
+      templateValues.length > 0 && !groupsByKey.has(templateKey);
+    const otherValueSuggestions = [...usageByKey.entries()]
+      .filter(([key]) => !groupsByKey.has(key) && key !== templateKey)
+      .map(([, {values, count}]) => ({
+        values,
+        usedOnOtherDevicesCount: count,
+      }))
+      .sort((a, b) => b.usedOnOtherDevicesCount - a.usedOnOtherDevicesCount);
+
+    return of<GetBatchConfigDimensionStateResponse>({
+      groups,
+      ...(hasTemplateSuggestion
+        ? {
+            templateSuggestion: {
+              values: [...templateValues],
+              usedOnOtherDevicesCount: usageByKey.get(templateKey)?.count ?? 0,
+            },
+          }
+        : {}),
+      otherValueSuggestions,
+    }).pipe(delay(300));
+  }
+
+  override previewBatchDeviceDimensionConfigUpdate(
+    request: PreviewBatchDeviceDimensionConfigUpdateRequest,
+  ): Observable<PreviewBatchDeviceDimensionConfigUpdateResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const dimensionName = this.validateBatchDimensionRequest(
+      request.dimensionName,
+      request.dimensionList,
+      request.devices,
+    );
+    if (dimensionName instanceof Error) {
+      return throwError(() => dimensionName);
+    }
+    const targetValues = this.parseDimensionTarget(request.target);
+    if (targetValues instanceof Error) return throwError(() => targetValues);
+    const selection = this.getBatchDimensionGroups({
+      ...request,
+      dimensionName,
+    });
+    if (selection instanceof Error) return throwError(() => selection);
+    const {groupsByKey} = selection;
+    const targetKey = valueSetKey(targetValues);
+    const alreadyMatchesCount = groupsByKey.get(targetKey)?.devices.length ?? 0;
+    groupsByKey.delete(targetKey);
+    const groups: BatchDimensionChangeGroup[] = [...groupsByKey.values()]
+      .sort((a, b) => b.devices.length - a.devices.length)
+      .map(({values, devices, hostCount}) => ({
+        ...this.diffValues(values, targetValues),
+        devices,
+        hostCount,
+      }));
+    return of<PreviewBatchDeviceDimensionConfigUpdateResponse>({
+      groups,
+      alreadyMatchesCount,
+    }).pipe(delay(300));
+  }
+
+  /** Replaces the configured values of a dimension of a mock device. */
+  private setScenarioDimensionValues(
+    scenario: MockDeviceScenario,
+    name: string,
+    dimensionList: DimensionList,
+    values: readonly string[],
+  ): void {
+    if (!scenario.config) {
+      scenario.config = {
+        permissions: {owners: [CURRENT_USER], executors: []},
+        wifi: {type: 'none', ssid: '', psk: '', scanSsid: false},
+        dimensions: {supported: [], required: []},
+        settings: {maxConsecutiveFail: 5, maxConsecutiveTest: 1000},
+      };
+    }
+    if (!scenario.config.dimensions) {
+      scenario.config.dimensions = {supported: [], required: []};
+    }
+    const dims = scenario.config.dimensions;
+    const isRequired = dimensionList === DimensionList.DIMENSION_LIST_REQUIRED;
+    const list = (isRequired ? dims.required : dims.supported) ?? [];
+    const next = [
+      ...list.filter((item) => item.name !== name),
+      ...values.map((value) => ({name, value})),
+    ];
+    if (isRequired) {
+      dims.required = next;
+    } else {
+      dims.supported = next;
+    }
   }
 
   /** Host-level Wi-Fi by host name, kept in memory for the mock session. */
@@ -1136,6 +1629,7 @@ export class FakeConfigService extends ConfigService {
 
   private findDeviceScenario(
     target: DeviceTarget,
+    requireHostMatch = false,
   ): MockDeviceScenario | undefined {
     if (target.hostName) {
       const exactMatch = this.mockDeviceScenarios.find(
@@ -1143,7 +1637,7 @@ export class FakeConfigService extends ConfigService {
           s.id === target.deviceId &&
           s.overview?.host?.name === target.hostName,
       );
-      if (exactMatch) {
+      if (exactMatch || requireHostMatch) {
         return exactMatch;
       }
     }
@@ -1532,30 +2026,12 @@ export class FakeConfigService extends ConfigService {
             errors[target.deviceId] = deepCopy(scenario.configUpdateError);
             continue;
           }
-          if (!scenario.config) {
-            scenario.config = {
-              permissions: {owners: [CURRENT_USER], executors: []},
-              wifi: {type: 'none', ssid: '', psk: '', scanSsid: false},
-              dimensions: {supported: [], required: []},
-              settings: {maxConsecutiveFail: 5, maxConsecutiveTest: 1000},
-            };
-          }
-          if (!scenario.config.dimensions) {
-            scenario.config.dimensions = {supported: [], required: []};
-          }
-          const dims = scenario.config.dimensions;
-          const isRequired =
-            apply.dimensionList === DimensionList.DIMENSION_LIST_REQUIRED;
-          const list = (isRequired ? dims.required : dims.supported) ?? [];
-          const next = [
-            ...list.filter((item) => item.name !== apply.name),
-            ...apply.values.map((value) => ({name: apply.name, value})),
-          ];
-          if (isRequired) {
-            dims.required = next;
-          } else {
-            dims.supported = next;
-          }
+          this.setScenarioDimensionValues(
+            scenario,
+            apply.name,
+            apply.dimensionList,
+            apply.values,
+          );
           updatedDeviceIds.push(target.deviceId);
         }
         return {
@@ -1733,27 +2209,7 @@ export class FakeConfigService extends ConfigService {
   }
 
   private getBlockedDimensionNames(): string[] {
-    return [
-      'model',
-      'sdk_version',
-      'battery_level',
-      'device_form',
-      'cpu_architecture',
-      'hardware',
-      'wifi',
-      'sim_state',
-      'oem_unlock',
-      'host_name',
-      'status',
-      'run_target',
-      'uuid',
-      'id',
-      'ip',
-      'port',
-      'driver',
-      'type',
-      'subdevice_dimensions',
-    ];
+    return [...FakeConfigService.BLOCKED_DIMENSION_NAMES];
   }
 
   private getScenarioDimensionValues(
@@ -1769,11 +2225,7 @@ export class FakeConfigService extends ConfigService {
   }
 
   private sameValueSet(a: readonly string[], b: readonly string[]): boolean {
-    const norm = (vals: readonly string[]) =>
-      Array.from(new Set(vals.map((v) => v.trim()).filter(Boolean))).sort();
-    const na = norm(a);
-    const nb = norm(b);
-    return na.length === nb.length && na.every((v, i) => v === nb[i]);
+    return valueSetKey(normalizeValues(a)) === valueSetKey(normalizeValues(b));
   }
 
   private buildTemplateDimensionsWithCounts(

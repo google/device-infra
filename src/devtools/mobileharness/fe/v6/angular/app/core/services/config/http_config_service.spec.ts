@@ -574,6 +574,39 @@ describe('HttpConfigService', () => {
     req.flush(mockResponse);
   });
 
+  it('retrieves the batch dimension state and previews an update via POST', () => {
+    const selection = {
+      devices: [{deviceId: 'dev-1', hostName: 'host-1'}],
+      dimensionName: 'recovery',
+      dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+    };
+    const state = {groups: [{values: ['true'], devices: selection.devices}]};
+    const previewRequest = {...selection, target: {clearValues: {}}};
+    const preview = {groups: [], alreadyMatchesCount: 1};
+
+    service.getBatchConfigDimensionState(selection).subscribe((res) => {
+      expect(res).toEqual(state);
+    });
+    service
+      .previewBatchDeviceDimensionConfigUpdate(previewRequest)
+      .subscribe((res) => {
+        expect(res).toEqual(preview);
+      });
+
+    const stateReq = httpMock.expectOne(
+      'http://testdomain.com/v6/configs/dimensions:batchState',
+    );
+    expect(stateReq.request.method).toBe('POST');
+    expect(stateReq.request.body).toEqual(selection);
+    stateReq.flush(state);
+    const previewReq = httpMock.expectOne(
+      'http://testdomain.com/v6/devices:previewBatchDimensionConfigUpdate',
+    );
+    expect(previewReq.request.method).toBe('POST');
+    expect(previewReq.request.body).toEqual(previewRequest);
+    previewReq.flush(preview);
+  });
+
   it('retrieves device config template via GET', () => {
     const mockResponse: GetDeviceConfigTemplateResponse = {
       deviceConfigTemplate: {
