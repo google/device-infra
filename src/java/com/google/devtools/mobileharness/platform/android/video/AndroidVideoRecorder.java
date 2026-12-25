@@ -20,7 +20,9 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidVideoDecoratorSpec;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 /** Interface for video recorders. */
 public interface AndroidVideoRecorder {
@@ -72,4 +74,9 @@ public interface AndroidVideoRecorder {
    * @throws InterruptedException if the current thread is interrupted
    */
   List<Path> stop() throws MobileHarnessException, InterruptedException;
+
+  /** Returns the host timestamp when the recording started, if tracked by the recorder. */
+  default Optional<Instant> getRecordingStartTime() {
+    return Optional.empty();
+  }
 }
