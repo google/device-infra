@@ -49,6 +49,7 @@ import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.wireless.qa.mobileharness.shared.comm.message.TestMessageManager;
 import com.google.wireless.qa.mobileharness.shared.constant.PropertyName.Job;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -175,6 +176,27 @@ public class ClientApi {
    */
   public void killJob(String jobId, boolean isManuallyAborted, @Nullable String abortReason) {
     jobManager.killJob(jobId, isManuallyAborted, abortReason);
+  }
+
+  /**
+   * Kills the given jobs on a best-effort basis and waits up to {@code timeout} for all killed
+   * jobs' runners to stop (as reported by {@link #isJobDone(String)}).
+   *
+   * <p>Like {@link #waitForJob(String)}, this waits for job-runner completion only and does not
+   * wait for any asynchronously unwinding test threads. See {@link
+   * JobManager#killJobsAndWait(Collection, Duration)}.
+   *
+   * @return {@code true} if all requested jobs were killed without {@link RuntimeException} and
+   *     reported done within {@code timeout}; {@code false} if a {@link RuntimeException} occurred
+   *     while killing or waiting, or if {@code timeout} elapsed before all killed jobs reported
+   *     done
+   * @throws InterruptedException if interrupted while killing or waiting for the jobs; all distinct
+   *     job IDs are still attempted before throwing, and the thread's interrupt status is cleared
+   */
+  @CanIgnoreReturnValue
+  public boolean killJobsAndWait(Collection<String> jobIds, Duration timeout)
+      throws InterruptedException {
+    return jobManager.killJobsAndWait(jobIds, timeout);
   }
 
   /**

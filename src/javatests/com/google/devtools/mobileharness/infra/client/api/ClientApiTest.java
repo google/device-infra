@@ -23,6 +23,7 @@ import static com.google.devtools.mobileharness.shared.util.concurrent.MoreFutur
 import static com.google.devtools.mobileharness.shared.util.time.TimeUtils.toJavaInstant;
 import static com.google.devtools.mobileharness.shared.util.time.TimeUtils.toProtoTimestamp;
 import static com.google.devtools.mobileharness.shared.util.truth.Correspondences.containsAll;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -54,6 +55,7 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.proto.Diagnostic.Finding.Severity;
 import com.google.devtools.mobileharness.api.model.proto.Job.Retry;
 import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
+import com.google.devtools.mobileharness.api.testrunner.event.test.LocalDriverEndedEvent;
 import com.google.devtools.mobileharness.api.testrunner.event.test.LocalDriverStartingEvent;
 import com.google.devtools.mobileharness.api.testrunner.event.test.TestStartingEvent;
 import com.google.devtools.mobileharness.infra.client.api.Annotations.GlobalInternalEventBus;
@@ -85,10 +87,12 @@ import com.google.wireless.qa.mobileharness.shared.model.job.JobLocator;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobSetting;
 import com.google.wireless.qa.mobileharness.shared.model.job.TestInfo;
 import com.google.wireless.qa.mobileharness.shared.proto.Job.JobType;
+import com.google.wireless.qa.mobileharness.shared.proto.Job.TestStatus;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.logging.Level;
 import javax.inject.Inject;
 import org.junit.Before;
@@ -227,6 +231,66 @@ public class ClientApiTest {
 
     TestInfo testInfo = jobInfo.tests().getOnly();
     assertThat(testInfo.log().get(0)).contains("Interrupted from sleep");
+  }
+
+  @Test
+  public void killJobsAndWait_killsRunningAndPendingJobs() throws Exception {
+    JobInfo runningJob = createJobInfo(/* sleepTimeSec= */ 60);
+    JobInfo pendingJob = createJobInfo(/* sleepTimeSec= */ 60);
+    CountDownLatch driverStarted = new CountDownLatch(1);
+    CountDownLatch driverEnded = new CountDownLatch(1);
+    CountDownLatch pendingJobStarted = new CountDownLatch(1);
+    Object driverLifecycleListener =
+        new Object() {
+          @Subscribe
+          @SuppressWarnings("unused")
+          private void onLocalDriverStarting(LocalDriverStartingEvent event) {
+            driverStarted.countDown();
+          }
+
+          @Subscribe
+          @SuppressWarnings("unused")
+          private void onLocalDriverEnded(LocalDriverEndedEvent event) {
+            driverEnded.countDown();
+          }
+        };
+    Object pendingJobStartListener =
+        new Object() {
+          @Subscribe
+          @SuppressWarnings("unused")
+          private void onJobStart(JobStartEvent event) {
+            pendingJobStarted.countDown();
+          }
+        };
+
+    clientApi.startJob(
+        runningJob, localModeRule.getLocalMode(), ImmutableList.of(driverLifecycleListener));
+    assertThat(driverStarted.await(15L, SECONDS)).isTrue();
+    clientApi.startJob(
+        pendingJob, localModeRule.getLocalMode(), ImmutableList.of(pendingJobStartListener));
+    assertThat(pendingJobStarted.await(15L, SECONDS)).isTrue();
+
+    boolean finished =
+        clientApi.killJobsAndWait(
+            ImmutableList.of(runningJob.locator().getId(), pendingJob.locator().getId()),
+            Duration.ofSeconds(10L));
+
+    assertThat(finished).isTrue();
+    assertThat(clientApi.isJobDone(runningJob.locator().getId())).isTrue();
+    assertThat(clientApi.isJobDone(pendingJob.locator().getId())).isTrue();
+    assertThat(runningJob.status().get()).isEqualTo(TestStatus.DONE);
+    assertThat(pendingJob.status().get()).isEqualTo(TestStatus.DONE);
+    // killJobsAndWait waits for JobRunner completion (isJobDone); in local mode LocalDeviceRunner
+    // finishes unwinding the interrupted driver asynchronously.
+    assertThat(driverEnded.await(15L, SECONDS)).isTrue();
+    assertThat(runningJob.tests().getOnly().log().get(0)).contains("Interrupted from sleep");
+  }
+
+  @Test
+  public void killJobsAndWait_negativeTimeout_throwsIllegalArgumentException() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> clientApi.killJobsAndWait(ImmutableList.of(), Duration.ofMillis(-1L)));
   }
 
   @Test
