@@ -18,6 +18,7 @@ package com.google.devtools.mobileharness.fe.v6.service.config.ats;
 
 import static com.google.common.base.Strings.isNullOrEmpty;
 import static com.google.common.collect.ImmutableList.toImmutableList;
+import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
@@ -28,6 +29,7 @@ import static java.util.stream.Collectors.groupingBy;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.LinkedHashMultimap;
 import com.google.common.collect.Lists;
 import com.google.common.flogger.FluentLogger;
@@ -43,6 +45,7 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInf
 import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceConfigPolicy;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceConfigUtil;
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchDimensionFailure;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigDimensionKey;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfiguredDimension;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
@@ -64,6 +67,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import javax.inject.Inject;
@@ -140,6 +144,32 @@ public final class AtsConfigSupport {
             String.format(
                 "A batch request accepts at most %d devices, got %d.", MAX_BATCH_DEVICE_IDS, count))
         : Optional.empty();
+  }
+
+  /**
+   * Returns an error message when two resolved targets give one {@code device_id} different hosts.
+   * A target whose host is still empty matched no reported device; it is skipped here so that the
+   * caller reports it as not found.
+   */
+  private static Optional<String> checkNoDuplicateDeviceIdsAcrossHosts(
+      ImmutableList<DeviceTarget> resolvedTargets) {
+    Map<String, String> hostByDeviceId = new LinkedHashMap<>();
+    for (DeviceTarget target : resolvedTargets) {
+      String deviceId = target.getDeviceId();
+      String hostName = target.getHostName();
+      if (hostName.isEmpty()) {
+        continue;
+      }
+      String existingHost = hostByDeviceId.putIfAbsent(deviceId, hostName);
+      if (existingHost != null && !existingHost.equals(hostName)) {
+        return Optional.of(
+            String.format(
+                "Duplicate device ID %s across different hosts (%s, %s) cannot be updated in the"
+                    + " same batch.",
+                deviceId, existingHost, hostName));
+      }
+    }
+    return Optional.empty();
   }
 
   /**
@@ -483,9 +513,18 @@ public final class AtsConfigSupport {
     return result;
   }
 
+  /** Result of committing a batch of ATS device configuration updates. */
+  public record BatchUpdateResult(
+      int updatedCount,
+      ImmutableList<BatchDimensionFailure> failures,
+      ImmutableMap<String, UpdateError> errors) {}
+
   /**
    * Resolves {@code targets} against the controller's live devices and stored configs, commits
    * mutated configs for every valid found target, and returns per-device errors.
+   *
+   * <p>Does not apply the {@code BatchUpdateDeviceDimensionConfigs}-specific duplicate {@code
+   * device_id} rejection so {@code ApplyDeviceConfigTemplate} keeps its existing contract.
    */
   public ListenableFuture<ImmutableMap<String, UpdateError>> commitDeviceConfigUpdates(
       List<DeviceTarget> targets,
@@ -509,53 +548,132 @@ public final class AtsConfigSupport {
     return Futures.whenAllSucceed(controllerDevicesFuture, deviceConfigsFuture)
         .callAsync(
             () ->
-                writeDeviceConfigUpdates(
-                    distinct,
-                    Futures.getDone(controllerDevicesFuture),
-                    Futures.getDone(deviceConfigsFuture),
-                    configMutator,
-                    defaultErrorMessage),
+                Futures.transform(
+                    writeDeviceConfigUpdates(
+                        distinct,
+                        Futures.getDone(controllerDevicesFuture),
+                        Futures.getDone(deviceConfigsFuture),
+                        configMutator,
+                        defaultErrorMessage),
+                    BatchUpdateResult::errors,
+                    directExecutor()),
             executor);
   }
 
-  private ListenableFuture<ImmutableMap<String, UpdateError>> writeDeviceConfigUpdates(
+  /**
+   * Resolves {@code targets} against the controller's live devices and stored configs. Empty-host
+   * aliases are resolved first (rejecting ambiguous multi-host matches with {@code
+   * INVALID_ARGUMENT}), then duplicate {@code device_id}s across different hosts are rejected with
+   * {@code INVALID_ARGUMENT} before writing.
+   *
+   * <p>Note: {@code DeviceConfigService} indexes {@code DeviceConfig} globally by {@code
+   * device_uuid}, so even a single host-qualified target writes the shared config for that UUID.
+   */
+  public ListenableFuture<BatchUpdateResult> commitDeviceConfigUpdatesWithDetails(
+      List<DeviceTarget> targets,
+      UnaryOperator<DeviceConfig> configMutator,
+      String defaultErrorMessage) {
+    ImmutableList<DeviceTarget> distinct = distinctTargets(targets);
+    if (distinct.isEmpty()) {
+      return immediateFuture(new BatchUpdateResult(0, ImmutableList.of(), ImmutableMap.of()));
+    }
+    ImmutableList<String> validIds =
+        distinct.stream()
+            .map(DeviceTarget::getDeviceId)
+            .filter(BatchDeviceConfigUtil::isValidDeviceUuid)
+            .distinct()
+            .collect(toImmutableList());
+
+    ListenableFuture<ImmutableList<DeviceTarget>> controllerDevicesFuture = loadControllerDevices();
+    ListenableFuture<ImmutableMap<String, DeviceConfig>> deviceConfigsFuture =
+        loadDeviceConfigMap(validIds);
+
+    return Futures.whenAllSucceed(controllerDevicesFuture, deviceConfigsFuture)
+        .callAsync(
+            () -> {
+              ImmutableList<DeviceTarget> controllerDevices =
+                  Futures.getDone(controllerDevicesFuture);
+              ImmutableList<DeviceTarget> resolved =
+                  resolveAndValidateTargets(distinct, controllerDevices);
+              return writeDeviceConfigUpdates(
+                  resolved,
+                  controllerDevices,
+                  Futures.getDone(deviceConfigsFuture),
+                  configMutator,
+                  defaultErrorMessage);
+            },
+            executor);
+  }
+
+  /**
+   * Resolves empty-host aliases against {@code controllerDevices}, deduplicates identical resolved
+   * targets, and throws {@code INVALID_ARGUMENT} if an empty-host target matches multiple hosts or
+   * if two resolved targets share a {@code device_id} with different {@code host_name} values.
+   */
+  public static ImmutableList<DeviceTarget> resolveAndValidateTargets(
+      List<DeviceTarget> rawTargets, List<DeviceTarget> controllerDevices) {
+    ImmutableList<DeviceTarget> distinct = distinctTargets(rawTargets);
+    Map<String, Set<String>> hostsById = new LinkedHashMap<>();
+    for (DeviceTarget known : controllerDevices) {
+      hostsById
+          .computeIfAbsent(known.getDeviceId(), ignored -> new TreeSet<>())
+          .add(known.getHostName());
+    }
+    ImmutableList<DeviceTarget> resolved =
+        distinct.stream()
+            .map(target -> resolveTarget(target, hostsById))
+            .distinct()
+            .collect(toImmutableList());
+    Optional<String> conflict = checkNoDuplicateDeviceIdsAcrossHosts(resolved);
+    if (conflict.isPresent()) {
+      throw FeServiceException.invalidArgument(conflict.get());
+    }
+    return resolved;
+  }
+
+  private static DeviceTarget resolveTarget(
+      DeviceTarget target, Map<String, Set<String>> hostsById) {
+    if (!target.getHostName().isEmpty()) {
+      return target;
+    }
+    Set<String> matches = hostsById.getOrDefault(target.getDeviceId(), ImmutableSet.of());
+    if (matches.size() > 1) {
+      throw FeServiceException.invalidArgument(
+          String.format(
+              "Ambiguous device ID %s matches multiple hosts (%s); specify host_name.",
+              target.getDeviceId(), String.join(", ", matches)));
+    }
+    if (matches.size() == 1) {
+      return target.toBuilder().setHostName(matches.iterator().next()).build();
+    }
+    return target;
+  }
+
+  private ListenableFuture<BatchUpdateResult> writeDeviceConfigUpdates(
       ImmutableList<DeviceTarget> targets,
       ImmutableList<DeviceTarget> controllerDevices,
       ImmutableMap<String, DeviceConfig> deviceConfigs,
       UnaryOperator<DeviceConfig> configMutator,
       String defaultErrorMessage) {
-    Map<String, UpdateError> errors = new LinkedHashMap<>();
+    Map<String, BatchDimensionFailure> failuresByDeviceId = new LinkedHashMap<>();
     Map<String, DeviceConfig> configsToUpdate = new LinkedHashMap<>();
+    Map<String, DeviceTarget> targetByDeviceId = new LinkedHashMap<>();
 
     for (DeviceTarget target : targets) {
       String deviceId = target.getDeviceId();
-      if (!BatchDeviceConfigUtil.isValidDeviceUuid(deviceId)) {
-        errors.put(
+      Optional<UpdateError> validationError = validateTargetForWrite(target, controllerDevices);
+      if (validationError.isPresent()) {
+        failuresByDeviceId.put(
             deviceId,
-            UpdateError.newBuilder()
-                .setCode(UpdateError.Code.VALIDATION_ERROR)
-                .setMessage("Invalid device ID")
+            BatchDimensionFailure.newBuilder()
+                .setDevice(target)
+                .setError(validationError.get())
                 .build());
         configsToUpdate.remove(deviceId);
+        targetByDeviceId.remove(deviceId);
         continue;
       }
-      boolean found =
-          controllerDevices.stream()
-              .anyMatch(known ->
-                  known.getDeviceId().equals(deviceId)
-                      && (target.getHostName().isEmpty()
-                          || known.getHostName().equals(target.getHostName())));
-      if (!found) {
-        errors.put(
-            deviceId,
-            UpdateError.newBuilder()
-                .setCode(UpdateError.Code.VALIDATION_ERROR)
-                .setMessage("Device not found")
-                .build());
-        configsToUpdate.remove(deviceId);
-        continue;
-      }
-      if (errors.containsKey(deviceId)) {
+      if (failuresByDeviceId.containsKey(deviceId)) {
         continue;
       }
       DeviceConfig existingConfig =
@@ -563,10 +681,11 @@ public final class AtsConfigSupport {
               .orElseGet(() -> DeviceConfig.newBuilder().setUuid(deviceId).build());
       DeviceConfig mutated = configMutator.apply(existingConfig);
       configsToUpdate.put(deviceId, mutated.toBuilder().setUuid(deviceId).build());
+      targetByDeviceId.put(deviceId, target);
     }
 
     if (configsToUpdate.isEmpty()) {
-      return immediateFuture(ImmutableMap.copyOf(errors));
+      return immediateFuture(toBatchUpdateResult(0, failuresByDeviceId));
     }
 
     return FluentFuture.from(
@@ -574,14 +693,24 @@ public final class AtsConfigSupport {
                 ImmutableMap.copyOf(configsToUpdate), UniverseScope.SELF))
         .transform(
             backendErrors -> {
-              backendErrors.forEach((deviceId, errMsg) ->
-                  errors.put(
-                      deviceId,
-                      UpdateError.newBuilder()
-                          .setCode(UpdateError.Code.UNKNOWN)
-                          .setMessage(isNullOrEmpty(errMsg) ? defaultErrorMessage : errMsg)
-                          .build()));
-              return ImmutableMap.copyOf(errors);
+              int failedWriteCount = 0;
+              for (Map.Entry<String, String> entry : backendErrors.entrySet()) {
+                String deviceId = entry.getKey();
+                UpdateError error =
+                    UpdateError.newBuilder()
+                        .setCode(UpdateError.Code.UNKNOWN)
+                        .setMessage(
+                            isNullOrEmpty(entry.getValue())
+                                ? defaultErrorMessage
+                                : entry.getValue())
+                        .build();
+                recordFailure(failuresByDeviceId, targetByDeviceId, deviceId, error);
+                if (configsToUpdate.containsKey(deviceId)) {
+                  failedWriteCount++;
+                }
+              }
+              return toBatchUpdateResult(
+                  configsToUpdate.size() - failedWriteCount, failuresByDeviceId);
             },
             executor)
         .catching(
@@ -593,18 +722,65 @@ public final class AtsConfigSupport {
                   t.getMessage() != null && !t.getMessage().isEmpty()
                       ? t.getMessage()
                       : defaultErrorMessage;
+              UpdateError error =
+                  UpdateError.newBuilder()
+                      .setCode(UpdateError.Code.UNKNOWN)
+                      .setMessage(fallbackMsg)
+                      .build();
               configsToUpdate
                   .keySet()
                   .forEach(deviceId ->
-                      errors.put(
-                          deviceId,
-                          UpdateError.newBuilder()
-                              .setCode(UpdateError.Code.UNKNOWN)
-                              .setMessage(fallbackMsg)
-                              .build()));
-              return ImmutableMap.copyOf(errors);
+                      recordFailure(failuresByDeviceId, targetByDeviceId, deviceId, error));
+              return toBatchUpdateResult(0, failuresByDeviceId);
             },
             executor);
+  }
+
+  private static Optional<UpdateError> validateTargetForWrite(
+      DeviceTarget target, ImmutableList<DeviceTarget> controllerDevices) {
+    String deviceId = target.getDeviceId();
+    if (!BatchDeviceConfigUtil.isValidDeviceUuid(deviceId)) {
+      return Optional.of(
+          UpdateError.newBuilder()
+              .setCode(UpdateError.Code.VALIDATION_ERROR)
+              .setMessage("Invalid device ID")
+              .build());
+    }
+    boolean found =
+        controllerDevices.stream()
+            .anyMatch(known ->
+                known.getDeviceId().equals(deviceId)
+                    && (target.getHostName().isEmpty()
+                        || known.getHostName().equals(target.getHostName())));
+    if (!found) {
+      return Optional.of(
+          UpdateError.newBuilder()
+              .setCode(UpdateError.Code.VALIDATION_ERROR)
+              .setMessage("Device not found")
+              .build());
+    }
+    return Optional.empty();
+  }
+
+  private static void recordFailure(
+      Map<String, BatchDimensionFailure> failuresByDeviceId,
+      Map<String, DeviceTarget> targetByDeviceId,
+      String deviceId,
+      UpdateError error) {
+    DeviceTarget target =
+        targetByDeviceId.getOrDefault(
+            deviceId, DeviceTarget.newBuilder().setDeviceId(deviceId).build());
+    failuresByDeviceId.put(
+        deviceId, BatchDimensionFailure.newBuilder().setDevice(target).setError(error).build());
+  }
+
+  private static BatchUpdateResult toBatchUpdateResult(
+      int updatedCount, Map<String, BatchDimensionFailure> failuresByDeviceId) {
+    ImmutableMap<String, UpdateError> errors =
+        failuresByDeviceId.entrySet().stream()
+            .collect(toImmutableMap(Map.Entry::getKey, e -> e.getValue().getError()));
+    return new BatchUpdateResult(
+        updatedCount, ImmutableList.copyOf(failuresByDeviceId.values()), errors);
   }
 
   private record CanonicalTarget(

@@ -17,6 +17,8 @@
 package com.google.devtools.mobileharness.fe.v6.service.config.ats;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
+import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.Futures.immediateVoidFuture;
 import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorService;
 import static org.junit.Assert.assertThrows;
@@ -28,6 +30,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
+import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig;
@@ -42,19 +47,23 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabData;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult.LabView;
+import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsConfigSupport.BatchUpdateResult;
 import com.google.devtools.mobileharness.fe.v6.service.config.handlers.FakeBatchFleet;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceConfigPolicy;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapability;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.OssBatchDeviceConfigPolicy;
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchDimensionFailure;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigDimensionKey;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfiguredDimension;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionList;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceDimensionConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceDimensionConfigResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateDeviceDimensionConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateDeviceDimensionConfigResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateError;
 import com.google.devtools.mobileharness.fe.v6.service.shared.auth.IamPermissionChecker;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigurationProvider;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.LabInfoProvider;
@@ -92,6 +101,7 @@ public final class AtsDeviceDimensionConfigHandlerTest {
   @Bind private final ListeningExecutorService executor = newDirectExecutorService();
 
   @Inject private AtsDeviceDimensionConfigHandler handler;
+  @Inject private AtsConfigSupport atsConfigSupport;
 
   private FakeBatchFleet fleet;
 
@@ -438,6 +448,222 @@ public final class AtsDeviceDimensionConfigHandlerTest {
     assertThat(((FeServiceException) emptyId.getCause()).getCode())
         .isEqualTo(Status.Code.INVALID_ARGUMENT);
     assertThat(emptyId).hasCauseThat().hasMessageThat().isEqualTo("device_id must not be empty.");
+  }
+
+  @Test
+  public void commitDeviceConfigUpdatesWithDetails_duplicateDeviceIdAcrossHosts_rejects() {
+    DeviceTarget hostA =
+        DeviceTarget.newBuilder().setDeviceId("dev-1").setHostName("host-a").build();
+    DeviceTarget hostB =
+        DeviceTarget.newBuilder().setDeviceId("dev-1").setHostName("host-b").build();
+    fleet.setFleetQueryResponse(
+        labViewResponse(labData("host-a", "dev-1"), labData("host-b", "dev-1")));
+
+    ExecutionException error =
+        assertThrows(
+            ExecutionException.class,
+            () ->
+                atsConfigSupport
+                    .commitDeviceConfigUpdatesWithDetails(
+                        ImmutableList.of(hostA, hostB), config -> config, "Failed")
+                    .get());
+
+    assertThat(((FeServiceException) error.getCause()).getCode())
+        .isEqualTo(Status.Code.INVALID_ARGUMENT);
+    assertThat(error)
+        .hasCauseThat()
+        .hasMessageThat()
+        .contains("Duplicate device ID dev-1 across different hosts");
+    verify(configurationProvider, never()).updateDeviceConfigs(any(), any());
+  }
+
+  @Test
+  public void commitDeviceConfigUpdatesWithDetails_missingDeviceWithAndWithoutHost_isNotFound()
+      throws Exception {
+    DeviceTarget withoutHost = DeviceTarget.newBuilder().setDeviceId("dev-missing").build();
+    DeviceTarget withHost = withoutHost.toBuilder().setHostName("host-a").build();
+    fleet.setFleetQueryResponse(labViewResponse(labData("host-a", "dev-1")));
+
+    BatchUpdateResult result =
+        atsConfigSupport
+            .commitDeviceConfigUpdatesWithDetails(
+                ImmutableList.of(withoutHost, withHost), config -> config, "Failed")
+            .get();
+
+    UpdateError notFound =
+        UpdateError.newBuilder()
+            .setCode(UpdateError.Code.VALIDATION_ERROR)
+            .setMessage("Device not found")
+            .build();
+    assertThat(result.updatedCount()).isEqualTo(0);
+    assertThat(result.errors()).containsExactly("dev-missing", notFound);
+    assertThat(result.failures())
+        .containsExactly(
+            BatchDimensionFailure.newBuilder().setDevice(withHost).setError(notFound).build());
+    verify(configurationProvider, never()).updateDeviceConfigs(any(), any());
+  }
+
+  @Test
+  public void resolveAndValidateTargets_resolvesUniqueAliasAndRejectsAmbiguousMultiHost() {
+    DeviceTarget knownA =
+        DeviceTarget.newBuilder().setDeviceId("dev-1").setHostName("host-a").build();
+    DeviceTarget emptyAlias = DeviceTarget.newBuilder().setDeviceId("dev-1").build();
+    DeviceTarget knownB =
+        DeviceTarget.newBuilder().setDeviceId("dev-1").setHostName("host-b").build();
+
+    assertThat(
+            AtsConfigSupport.resolveAndValidateTargets(
+                ImmutableList.of(emptyAlias, knownA), ImmutableList.of(knownA)))
+        .containsExactly(knownA);
+
+    FeServiceException ambiguous =
+        assertThrows(
+            FeServiceException.class,
+            () ->
+                AtsConfigSupport.resolveAndValidateTargets(
+                    ImmutableList.of(emptyAlias), ImmutableList.of(knownA, knownB)));
+    assertThat(ambiguous.getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+    assertThat(ambiguous).hasMessageThat().contains("Ambiguous device ID dev-1");
+
+    FeServiceException conflict =
+        assertThrows(
+            FeServiceException.class,
+            () ->
+                AtsConfigSupport.resolveAndValidateTargets(
+                    ImmutableList.of(knownA, knownB), ImmutableList.of(knownA, knownB)));
+    assertThat(conflict.getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+    assertThat(conflict)
+        .hasMessageThat()
+        .contains("Duplicate device ID dev-1 across different hosts");
+  }
+
+  @Test
+  public void commitDeviceConfigUpdatesWithDetails_emptyTargets_returnsZeroResult()
+      throws Exception {
+    ListenableFuture<BatchUpdateResult> future =
+        atsConfigSupport.commitDeviceConfigUpdatesWithDetails(
+            ImmutableList.of(), config -> config, "Failed");
+
+    assertThat(future.isDone()).isTrue();
+    BatchUpdateResult result = future.get();
+    assertThat(result.updatedCount()).isEqualTo(0);
+    assertThat(result.failures()).isEmpty();
+    assertThat(result.errors()).isEmpty();
+    verify(labInfoProvider, never()).getLabInfoAsync(any(), any());
+    verify(configurationProvider, never()).updateDeviceConfigs(any(), any());
+  }
+
+  @Test
+  public void commitDeviceConfigUpdatesWithDetails_failedFuture_reportsAllResolvedTargets()
+      throws Exception {
+    DeviceTarget first = DeviceTarget.newBuilder().setDeviceId("dev-1").build();
+    DeviceTarget second =
+        DeviceTarget.newBuilder().setDeviceId("dev-2").setHostName("host-b").build();
+    fleet.setFleetQueryResponse(
+        labViewResponse(labData("host-a", "dev-1"), labData("host-b", "dev-2")));
+    when(configurationProvider.updateDeviceConfigs(any(), eq(UniverseScope.SELF)))
+        .thenReturn(immediateFailedFuture(new IllegalStateException("Backend unavailable")));
+
+    BatchUpdateResult result =
+        atsConfigSupport
+            .commitDeviceConfigUpdatesWithDetails(
+                ImmutableList.of(first, second), config -> config, "Failed")
+            .get();
+
+    UpdateError error =
+        UpdateError.newBuilder()
+            .setCode(UpdateError.Code.UNKNOWN)
+            .setMessage("Backend unavailable")
+            .build();
+    assertThat(result.updatedCount()).isEqualTo(0);
+    assertThat(result.errors()).containsExactly("dev-1", error, "dev-2", error);
+    assertThat(result.failures())
+        .containsExactly(
+            BatchDimensionFailure.newBuilder()
+                .setDevice(first.toBuilder().setHostName("host-a"))
+                .setError(error)
+                .build(),
+            BatchDimensionFailure.newBuilder().setDevice(second).setError(error).build());
+  }
+
+  @Test
+  public void commitDeviceConfigUpdatesWithDetails_invalidDeviceId_returnsValidationFailure()
+      throws Exception {
+    DeviceTarget invalid =
+        DeviceTarget.newBuilder().setDeviceId("bad id!").setHostName("host-a").build();
+    fleet.setFleetQueryResponse(labViewResponse(labData("host-a", "dev-1")));
+
+    BatchUpdateResult result =
+        atsConfigSupport
+            .commitDeviceConfigUpdatesWithDetails(
+                ImmutableList.of(invalid), config -> config, "Failed")
+            .get();
+
+    UpdateError expectedError =
+        UpdateError.newBuilder()
+            .setCode(UpdateError.Code.VALIDATION_ERROR)
+            .setMessage("Invalid device ID")
+            .build();
+    assertThat(result.updatedCount()).isEqualTo(0);
+    assertThat(result.failures())
+        .containsExactly(
+            BatchDimensionFailure.newBuilder().setDevice(invalid).setError(expectedError).build());
+    assertThat(result.errors()).containsExactly("bad id!", expectedError);
+    verify(configurationProvider, never()).updateDeviceConfigs(any(), any());
+  }
+
+  @Test
+  public void commitDeviceConfigUpdatesWithDetails_allSucceeded_returnsUpdatedCount()
+      throws Exception {
+    DeviceTarget targetA =
+        DeviceTarget.newBuilder().setDeviceId("dev-1").setHostName("host-a").build();
+    DeviceTarget targetB =
+        DeviceTarget.newBuilder().setDeviceId("dev-2").setHostName("host-b").build();
+    fleet.setFleetQueryResponse(
+        labViewResponse(labData("host-a", "dev-1"), labData("host-b", "dev-2")));
+    when(configurationProvider.updateDeviceConfigs(any(), eq(UniverseScope.SELF)))
+        .thenReturn(immediateFuture(ImmutableMap.of()));
+
+    BatchUpdateResult result =
+        atsConfigSupport
+            .commitDeviceConfigUpdatesWithDetails(
+                ImmutableList.of(targetA, targetB), config -> config, "Failed")
+            .get();
+
+    assertThat(result.updatedCount()).isEqualTo(2);
+    assertThat(result.failures()).isEmpty();
+    assertThat(result.errors()).isEmpty();
+  }
+
+  @Test
+  public void
+      commitDeviceConfigUpdatesWithDetails_partialBackendError_recordsHostQualifiedFailureAndCount()
+          throws Exception {
+    DeviceTarget targetA =
+        DeviceTarget.newBuilder().setDeviceId("dev-1").setHostName("host-a").build();
+    DeviceTarget targetB =
+        DeviceTarget.newBuilder().setDeviceId("dev-2").setHostName("host-b").build();
+    fleet.setFleetQueryResponse(
+        labViewResponse(labData("host-a", "dev-1"), labData("host-b", "dev-2")));
+    when(configurationProvider.updateDeviceConfigs(any(), eq(UniverseScope.SELF)))
+        .thenReturn(immediateFuture(ImmutableMap.of("dev-1", "write failed")));
+
+    BatchUpdateResult result =
+        atsConfigSupport
+            .commitDeviceConfigUpdatesWithDetails(
+                ImmutableList.of(targetA, targetB), config -> config, "Failed")
+            .get();
+
+    UpdateError expectedError =
+        UpdateError.newBuilder()
+            .setCode(UpdateError.Code.UNKNOWN)
+            .setMessage("write failed")
+            .build();
+    assertThat(result.updatedCount()).isEqualTo(1);
+    assertThat(result.failures())
+        .containsExactly(
+            BatchDimensionFailure.newBuilder().setDevice(targetA).setError(expectedError).build());
+    assertThat(result.errors()).containsExactly("dev-1", expectedError);
   }
 
   private static DeviceDimension dim(String name, String value) {

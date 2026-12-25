@@ -53,6 +53,7 @@ import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigPusherH
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.FakeBatchDeviceConfigPolicy;
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchDimensionFailure;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchGetDeviceDimensionConfigsResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceDimensionConfigsRequest;
@@ -1282,12 +1283,18 @@ public final class BatchDimensionConfigHandlersTest {
                 poolUpdateRequest("dedicated", "dev1", "dev2"), Optional.of("user1"))
             .get();
 
-    assertThat(response.getErrorsMap())
+    UpdateError expectedError =
+        UpdateError.newBuilder()
+            .setCode(UpdateError.Code.VALIDATION_ERROR)
+            .setMessage("Managed by Config Pusher")
+            .build();
+    assertThat(response.getErrorsMap()).containsExactly("dev2", expectedError);
+    assertThat(response.getUpdatedCount()).isEqualTo(1);
+    assertThat(response.getFailuresList())
         .containsExactly(
-            "dev2",
-            UpdateError.newBuilder()
-                .setCode(UpdateError.Code.VALIDATION_ERROR)
-                .setMessage("Managed by Config Pusher")
+            BatchDimensionFailure.newBuilder()
+                .setDevice(target("dev2", "host2"))
+                .setError(expectedError)
                 .build());
     DeviceConfig written = captureSingleWrite().get("dev1");
     assertThat(written.getBasicConfig().getCompositeDimension().getRequiredDimensionList())
@@ -1477,6 +1484,47 @@ public final class BatchDimensionConfigHandlersTest {
   }
 
   @Test
+  public void batchUpdateDeviceDimensionConfigs_sameDeviceIdOnTwoHosts_countsOnceAndOmitsHost()
+      throws Exception {
+    fleet
+        .install()
+        .addDevice("dup", "host1", Optional.of(poolConfig("dup", "shared")))
+        .addDevice("dup", "host2", Optional.empty())
+        .allowConfig("dup", true);
+    BatchUpdateDeviceDimensionConfigsRequest request =
+        poolUpdateRequest("dedicated").toBuilder()
+            .addDevices(target("dup", "host1"))
+            .addDevices(target("dup", "host2"))
+            .build();
+
+    when(configurationProvider.updateDeviceConfigs(any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateFuture(ImmutableMap.of()));
+    BatchUpdateDeviceDimensionConfigsResponse updated =
+        batchUpdateDeviceDimensionConfigsHandler
+            .batchUpdateDeviceDimensionConfigs(request, Optional.of("user1"))
+            .get();
+
+    assertThat(updated.getUpdatedCount()).isEqualTo(1);
+    assertThat(updated.getFailuresList()).isEmpty();
+
+    when(configurationProvider.updateDeviceConfigs(any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateFuture(ImmutableMap.of("dup", "write failed")));
+    BatchUpdateDeviceDimensionConfigsResponse failed =
+        batchUpdateDeviceDimensionConfigsHandler
+            .batchUpdateDeviceDimensionConfigs(request, Optional.of("user1"))
+            .get();
+
+    assertThat(failed.hasUpdatedCount()).isTrue();
+    assertThat(failed.getUpdatedCount()).isEqualTo(0);
+    assertThat(failed.getFailuresList())
+        .containsExactly(
+            BatchDimensionFailure.newBuilder()
+                .setDevice(target("dup"))
+                .setError(failed.getErrorsMap().get("dup"))
+                .build());
+  }
+
+  @Test
   public void batchUpdateDeviceDimensionConfigs_atsUpdatesDirectlyWithoutLabConfig()
       throws Exception {
     enterAtsMode();
@@ -1516,7 +1564,23 @@ public final class BatchDimensionConfigHandlersTest {
                 .setCode(UpdateError.Code.VALIDATION_ERROR)
                 .setMessage("Device not found")
                 .build());
+    assertThat(response.getUpdatedCount()).isEqualTo(1);
+    assertThat(response.getFailuresList())
+        .containsExactly(
+            BatchDimensionFailure.newBuilder()
+                .setDevice(target("dev-missing"))
+                .setError(response.getErrorsMap().get("dev-missing"))
+                .build());
     assertThat(captureSingleWrite()).containsExactly("dev1", poolConfig("dev1", "dedicated"));
+
+    assertInvalidArgument(
+        batchUpdateDeviceDimensionConfigsHandler.batchUpdateDeviceDimensionConfigs(
+            poolUpdateRequest("dedicated").toBuilder()
+                .addDevices(target("dev1", "host-a"))
+                .addDevices(target("dev1", "host-b"))
+                .build(),
+            Optional.empty()),
+        "Duplicate device ID dev1 across different hosts");
 
     fleet.failLabInfo();
     ExecutionException ex =

@@ -28,6 +28,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
@@ -487,6 +488,45 @@ public final class BatchConfigDimensionStateAndPreviewHandlersTest {
                 .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
                 .build(),
             Optional.empty()));
+  }
+
+  @Test
+  public void atsStateAndPreview_rejectDeviceIdOnSeveralHosts() {
+    enterAtsMode();
+    fleet
+        .install()
+        .addDevice("dev1", "host1", Optional.of(deviceWithRequired("dev1", "pool", "shared")))
+        .setFleetQueryResponse(
+            atsLabView(
+                labData("host1", deviceLocatorInfo("dev1", "host1")),
+                labData("host2", deviceLocatorInfo("dev1", "host2"))));
+    ImmutableList<DeviceTarget> bothHosts =
+        ImmutableList.of(target("dev1", "host1"), target("dev1", "host2"));
+    ImmutableList<DeviceTarget> ambiguousEmptyHost = ImmutableList.of(target("dev1", ""));
+
+    for (ImmutableList<DeviceTarget> devices : ImmutableList.of(bothHosts, ambiguousEmptyHost)) {
+      assertFeStatus(
+          Status.Code.INVALID_ARGUMENT,
+          stateHandler.getBatchConfigDimensionState(
+              GetBatchConfigDimensionStateRequest.newBuilder()
+                  .addAllDevices(devices)
+                  .setDimensionName("pool")
+                  .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
+                  .build(),
+              Optional.empty()));
+      assertFeStatus(
+          Status.Code.INVALID_ARGUMENT,
+          previewHandler.previewBatchDeviceDimensionConfigUpdate(
+              PreviewBatchDeviceDimensionConfigUpdateRequest.newBuilder()
+                  .addAllDevices(devices)
+                  .setDimensionName("pool")
+                  .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
+                  .setTarget(
+                      TargetDimensionValues.newBuilder()
+                          .setClearValues(ClearDimensionValues.getDefaultInstance()))
+                  .build(),
+              Optional.empty()));
+    }
   }
 
   @Test

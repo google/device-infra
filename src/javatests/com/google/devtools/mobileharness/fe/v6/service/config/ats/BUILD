@@ -34,6 +34,7 @@ java_library(
         "//src/devtools/mobileharness/api/query/proto:lab_query_java_proto",
         "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
         "//src/devtools/mobileharness/shared/labinfo/proto:lab_info_service_java_proto",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/ats:ats_config_support",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/ats:ats_device_config_template_handler",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/ats:ats_device_dimension_config_handler",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/ats:ats_host_wifi_handler",

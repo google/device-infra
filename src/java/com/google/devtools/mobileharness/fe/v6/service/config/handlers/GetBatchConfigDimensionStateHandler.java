@@ -236,8 +236,12 @@ public final class GetBatchConfigDimensionStateHandler {
       ImmutableList<String> templateValues,
       String dimensionName,
       DimensionList dimensionList) {
+    ImmutableList<DeviceTarget> snapshotTargets =
+        snapshot.devices().stream()
+            .map(GetBatchConfigDimensionStateHandler::toDeviceTarget)
+            .collect(toImmutableList());
     ImmutableList<AtsDeviceConfigEntry> selectedEntries =
-        targets.stream()
+        AtsConfigSupport.resolveAndValidateTargets(targets, snapshotTargets).stream()
             .map(target ->
                 AtsConfigSupport.findDevice(snapshot, target.getDeviceId(), target.getHostName())
                     .orElseThrow(() ->

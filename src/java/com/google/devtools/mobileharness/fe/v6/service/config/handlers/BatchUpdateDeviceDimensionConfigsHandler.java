@@ -33,13 +33,17 @@ import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceCo
 import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceConfigUtil;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchDimensionFailure;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceDimensionConfigsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchUpdateDeviceDimensionConfigsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionList;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.TargetDimensionValues;
 import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
 import javax.inject.Inject;
@@ -121,10 +125,14 @@ public final class BatchUpdateDeviceDimensionConfigsHandler {
 
     if (environment.isAts()) {
       return Futures.transform(
-          atsConfigSupport.commitDeviceConfigUpdates(
+          atsConfigSupport.commitDeviceConfigUpdatesWithDetails(
               request.getDevicesList(), configMutator, DEFAULT_UPDATE_ERROR_MESSAGE),
-          errors ->
-              BatchUpdateDeviceDimensionConfigsResponse.newBuilder().putAllErrors(errors).build(),
+          result ->
+              BatchUpdateDeviceDimensionConfigsResponse.newBuilder()
+                  .putAllErrors(result.errors())
+                  .setUpdatedCount(result.updatedCount())
+                  .addAllFailures(result.failures())
+                  .build(),
           executor);
     }
 
@@ -136,12 +144,44 @@ public final class BatchUpdateDeviceDimensionConfigsHandler {
 
   private ListenableFuture<BatchUpdateDeviceDimensionConfigsResponse> apply1pDimensionUpdates(
       List<DeviceEvaluation> evaluations, UnaryOperator<DeviceConfig> configMutator) {
+    // Only attach hostName when a deviceId resolves to a single unique host; never guess the
+    // first host when evaluations span multiple hosts for the same ID.
+    Map<String, Optional<String>> uniqueHostByDeviceId = new LinkedHashMap<>();
+    for (DeviceEvaluation evaluation : evaluations) {
+      uniqueHostByDeviceId.merge(
+          evaluation.deviceId(),
+          Optional.of(evaluation.hostName()),
+          (existing, next) -> existing.equals(next) ? existing : Optional.empty());
+    }
     return FluentFuture.from(
             batchDeviceConfigHelper.commitDeviceConfigUpdates(
                 evaluations, configMutator, DEFAULT_UPDATE_ERROR_MESSAGE))
         .transform(
-            errors ->
-                BatchUpdateDeviceDimensionConfigsResponse.newBuilder().putAllErrors(errors).build(),
+            errors -> {
+              ImmutableList.Builder<BatchDimensionFailure> failures = ImmutableList.builder();
+              errors.forEach((deviceId, error) -> {
+                DeviceTarget.Builder target = DeviceTarget.newBuilder().setDeviceId(deviceId);
+                uniqueHostByDeviceId
+                    .getOrDefault(deviceId, Optional.empty())
+                    .filter(host -> !host.isEmpty())
+                    .ifPresent(target::setHostName);
+                failures.add(
+                    BatchDimensionFailure.newBuilder()
+                        .setDevice(target.build())
+                        .setError(error)
+                        .build());
+              });
+              int updatedCount =
+                  (int)
+                      uniqueHostByDeviceId.keySet().stream()
+                          .filter(deviceId -> !errors.containsKey(deviceId))
+                          .count();
+              return BatchUpdateDeviceDimensionConfigsResponse.newBuilder()
+                  .putAllErrors(errors)
+                  .setUpdatedCount(updatedCount)
+                  .addAllFailures(failures.build())
+                  .build();
+            },
             executor);
   }
 

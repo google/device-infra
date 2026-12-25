@@ -174,19 +174,21 @@ public final class PreviewBatchDeviceDimensionConfigUpdateHandler {
       DimensionList dimensionList,
       ImmutableList<String> targetValues,
       ImmutableList<String> targetCanon) {
-    ImmutableList<DeviceValues> selectedDevices =
-        targets.stream()
+    ImmutableList<DeviceTarget> resolvedTargets =
+        AtsConfigSupport.resolveAndValidateTargets(targets, controllerDevices).stream()
             .map(target ->
                 controllerDevices.stream()
                     .filter(known ->
                         known.getDeviceId().equals(target.getDeviceId())
-                            && (target.getHostName().isEmpty()
-                                || known.getHostName().equals(target.getHostName())))
+                            && known.getHostName().equals(target.getHostName()))
                     .findFirst()
                     .orElseThrow(() ->
                         FeServiceException.notFound(
                             String.format("Device not found: %s", target.getDeviceId()))))
             .distinct()
+            .collect(toImmutableList());
+    ImmutableList<DeviceValues> selectedDevices =
+        resolvedTargets.stream()
             .map(resolved -> {
               DeviceConfig config =
                   deviceConfigs.getOrDefault(

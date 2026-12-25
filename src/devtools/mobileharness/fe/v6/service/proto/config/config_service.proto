@@ -765,6 +765,10 @@ message BatchUpdateDeviceDimensionConfigsRequest {
   reserved "universe", "fleet";
 
   // Target devices to update (only the devices with WILL_UPDATE status).
+  // In ATS, an empty host_name is resolved against the reported devices. The
+  // request is rejected with INVALID_ARGUMENT when an empty host_name matches
+  // several hosts, or when one device_id is given with different host_name
+  // values. 1P does not reject such requests.
   repeated DeviceTarget devices = 1;
 
   // Dimension name in DeviceConfig (e.g. "recovery", "skip_suw_app", "pool").
@@ -779,11 +783,34 @@ message BatchUpdateDeviceDimensionConfigsRequest {
   TargetDimensionValues target = 4;
 }
 
+// A single device target that failed during BatchUpdateDeviceDimensionConfigs
+// or ApplyDeviceConfigTemplate.
+message BatchDimensionFailure {
+  // The target device (identified by device_id; host_name is included when
+  // unambiguous — may be omitted in 1P when evaluations span multiple hosts for
+  // the same device_id).
+  DeviceTarget device = 1;
+
+  // Error details for this target.
+  UpdateError error = 2;
+}
+
 // Response for BatchUpdateDeviceDimensionConfigs.
 message BatchUpdateDeviceDimensionConfigsResponse {
   // Per-device error details for devices that failed to update.
   // Key is device_id. An empty map indicates all target devices succeeded.
+  // Legacy field kept for 1P/older callers; prefer `updated_count` and
+  // `failures`.
   map<string, UpdateError> errors = 1;
+
+  // Number of distinct target devices (unique storage device_id values in 1P)
+  // that were successfully updated. Uses explicit presence so JSON
+  // serialization distinguishes 0 from omitted legacy responses.
+  optional int32 updated_count = 2;
+
+  // Targets that failed to update, carrying full (device_id, host_name)
+  // identity when unambiguous.
+  repeated BatchDimensionFailure failures = 3;
 }
 
 // A selected device whose configuration cannot be updated (1P only).
@@ -801,6 +828,10 @@ message ReadOnlyDevice {
 // Request for GetBatchConfigDimensionState.
 message GetBatchConfigDimensionStateRequest {
   // Devices selected by the operator.
+  // In ATS, an empty host_name is resolved against the reported devices. The
+  // request is rejected with INVALID_ARGUMENT when an empty host_name matches
+  // several hosts, or when one device_id is given with different host_name
+  // values. 1P does not reject such requests.
   repeated DeviceTarget devices = 1;
 
   // Dimension name being configured.
@@ -869,6 +900,10 @@ message GetBatchConfigDimensionStateResponse {
 // Request for PreviewBatchDeviceDimensionConfigUpdate.
 message PreviewBatchDeviceDimensionConfigUpdateRequest {
   // Devices selected by the operator.
+  // In ATS, an empty host_name is resolved against the reported devices. The
+  // request is rejected with INVALID_ARGUMENT when an empty host_name matches
+  // several hosts, or when one device_id is given with different host_name
+  // values. 1P does not reject such requests.
   repeated DeviceTarget devices = 1;
 
   // Dimension name being configured.
