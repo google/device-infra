@@ -1,0 +1,131 @@
+@use '@angular/material' as mat;
+@use 'dimension_picker_theme' as *;
+
+:host {
+  display: block;
+}
+
+@include values-box;
+
+.dfm-value-input {
+  flex: 1 1 110px;
+  min-width: 96px;
+  height: 28px;
+  margin: 0;
+  padding: 0 2px;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  color: $on-surface;
+
+  &::placeholder {
+    color: $outline;
+  }
+}
+
+mat-chip-grid {
+  flex: 1;
+  min-width: 0;
+}
+
+.dfm-clear {
+  flex: none;
+  margin-left: auto;
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: $primary;
+  font:
+    500 13px/18px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba($primary, 0.08);
+  }
+}
+
+// The chips are rendered by Material, outside this component's own template.
+:host ::ng-deep {
+  .mat-mdc-chip-set .mdc-evolution-chip-set__chips {
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+  }
+
+  .mat-mdc-chip-set .mdc-evolution-chip {
+    max-width: 100%;
+    margin: 0;
+  }
+
+  // Material sets its chip tokens on the chip itself, so they are overridden
+  // there.
+  .mat-mdc-standard-chip {
+    // GM3 input chips: 28px high, 8px corners, no elevation.
+    @include mat.chips-overrides(
+      (
+        container-height: 28px,
+        container-shape-radius: 8px,
+        elevated-container-color: $chip,
+        outline-width: 0,
+        label-text-color: $on-surface,
+        label-text-font: 'Roboto, sans-serif',
+        label-text-size: 14px,
+        label-text-line-height: 20px,
+        label-text-weight: 400,
+        label-text-tracking: 0.25px,
+        with-trailing-icon-trailing-icon-color: $on-surface-variant,
+        trailing-action-opacity: 1,
+        trailing-action-focus-opacity: 1,
+      )
+    );
+  }
+
+  .mat-mdc-standard-chip .mdc-evolution-chip__action--primary {
+    padding: 0 2px 0 10px;
+  }
+
+  .mat-mdc-standard-chip .mdc-evolution-chip__action--trailing {
+    width: 20px;
+    height: 20px;
+    margin-right: 4px;
+    padding: 0;
+    border-radius: 10px;
+  }
+
+  .mat-mdc-standard-chip .mdc-evolution-chip__icon--trailing {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+  }
+}
+
+@include picker-options;
+
+.dfm-paste-error,
+.dfm-error {
+  color: $error;
+  margin-top: 4px;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+.dfm-bulk-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+
+  mat-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+  }
+}

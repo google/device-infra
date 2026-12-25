@@ -1,0 +1,119 @@
+// Styles that the rows of the dimension editor and the values input share.
+@use '@angular/material' as mat;
+@use '../../../styles/common';
+
+// GM3 light tokens used by the ATS configuration dialogs.
+$on-surface: #1f1f1f;
+$on-surface-variant: #444746;
+$outline: #747775;
+$outline-variant: #c4c7c5;
+$divider: #e0e3e7;
+$primary: #0b57d0;
+$error: #b3261e;
+$chip: #e9eef6;
+
+@mixin values-box {
+  // The values box: an outlined box holding the value chips and the input.
+  .dfm-values {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 7px 11px;
+    border: 1px solid $outline-variant;
+    border-radius: 4px;
+    background: #fff;
+    cursor: text;
+
+    &:hover {
+      border-color: $outline;
+    }
+
+    &:focus-within {
+      padding: 6px 10px;
+      border: 2px solid $primary;
+    }
+
+    &.dfm-invalid {
+      border-color: $error;
+    }
+  }
+}
+
+@mixin picker-options {
+  // Picker option: main text and description on the left, device count on the right.
+  .dfm-option-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .dfm-option-name {
+    font:
+      500 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.1px;
+    color: $on-surface;
+  }
+
+  .dfm-option-text {
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+    color: $on-surface;
+  }
+
+  .dfm-option-note {
+    font:
+      400 12px/16px Roboto,
+      sans-serif;
+    letter-spacing: 0.4px;
+    color: $on-surface-variant;
+  }
+
+  .dfm-option-count {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  // The picker panels are rendered in an overlay outside this component.
+  ::ng-deep .dfm-picker.mat-mdc-autocomplete-panel {
+    @include common.shared-scrollbar-style();
+  }
+
+  ::ng-deep .dfm-picker.mat-mdc-autocomplete-panel {
+    max-height: 336px;
+    margin-top: 4px;
+    padding: 8px 0;
+    border-radius: 4px;
+    background: #f0f4f9;
+    box-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.3),
+      0 2px 6px 2px rgba(0, 0, 0, 0.15);
+
+    .mat-mdc-option {
+      box-sizing: border-box;
+      min-height: 48px;
+      padding: 8px 16px;
+    }
+
+    .mat-mdc-option .mat-icon {
+      flex: none;
+      width: 20px;
+      height: 20px;
+      margin-right: 16px;
+      font-size: 20px;
+      color: $on-surface-variant;
+    }
+
+    .mdc-list-item__primary-text {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      width: 100%;
+    }
+  }
+}

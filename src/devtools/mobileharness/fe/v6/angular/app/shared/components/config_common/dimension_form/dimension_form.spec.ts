@@ -8,6 +8,11 @@ import {
   ConfigService,
 } from '../../../../core/services/config/config_service';
 import {DimensionFormComponent} from './dimension_form';
+import {
+  formatDimensionValues,
+  parseDimensionValues,
+} from './dimension_form_utils';
+import {DimensionValuesInputComponent} from './dimension_values_input';
 
 describe('DimensionFormComponent', () => {
   let fixture: ComponentFixture<DimensionFormComponent>;
@@ -592,6 +597,20 @@ describe('DimensionFormComponent', () => {
       expect(getValues()).toEqual(['a', 'b']);
     });
 
+    it('offers Add only for new values and appends each one once', async () => {
+      await addRecovery();
+      typeInto(getValueInput(), 'wipe');
+      pressKey(getValueInput(), 'Enter', 13);
+      typeInto(getValueInput(), 'wipe, wipe');
+      expect(openPicker(getValueInput())).toEqual([]);
+
+      typeInto(getValueInput(), 'wipe, lab, lab');
+      openPicker(getValueInput())[0].click();
+      await settle();
+      expect(getValues()).toEqual(['wipe', 'lab']);
+      expect(getValueInput().value).toBe('');
+    });
+
     it('adds the typed text as values on Enter, a comma and leaving the input', async () => {
       await addRecovery();
 
@@ -708,5 +727,254 @@ describe('DimensionFormComponent', () => {
         'Add at least one value, or click Remove to delete this dimension.',
       );
     });
+  });
+});
+
+describe('DimensionValuesInputComponent', () => {
+  function paste(text: string) {
+    TestBed.configureTestingModule({
+      providers: [provideZonelessChangeDetection()],
+    });
+    const fixture = TestBed.createComponent(DimensionValuesInputComponent);
+    fixture.componentRef.setInput('values', []);
+    fixture.componentRef.setInput('ariaLabel', 'Values');
+    fixture.componentRef.setInput('mode', 'bulk');
+    fixture.detectChanges();
+    const input: HTMLInputElement =
+      fixture.nativeElement.querySelector('input');
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', text);
+    const event = new ClipboardEvent('paste', {
+      clipboardData,
+      cancelable: true,
+    });
+    input.dispatchEvent(event);
+    fixture.detectChanges();
+    return {event, values: fixture.componentInstance.values(), input, fixture};
+  }
+
+  it('keeps quoted separators and embedded line breaks in all editors', () => {
+    const {event, values} = paste(`it's,"a,b"\nlab;"north\nsouth"`);
+    expect(event.defaultPrevented).toBeTrue();
+    expect(values).toEqual(["it's", 'a,b', 'lab', 'north\nsouth']);
+  });
+
+  it('rejects the entire paste rather than rewriting a quoted newline', () => {
+    const {values, input, fixture} = paste('"north\nsouth",exclude');
+    expect(values).toEqual([]);
+    expect(input.value).toBe('');
+    expect(fixture.nativeElement.textContent).toContain('Nothing pasted');
+    input.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Nothing pasted');
+    input.value = 'corrected';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Nothing pasted');
+  });
+
+  it('shows a rejected multi-line paste on one line for correction', () => {
+    const {values, input, fixture} = paste('lab\nexclude');
+    expect(values).toEqual([]);
+    expect(input.value).toBe('lab, exclude');
+    expect(fixture.componentInstance.rejectedValue()).toBe('exclude');
+    expect(fixture.nativeElement.textContent).not.toContain('Nothing pasted');
+  });
+
+  it('round-trips formatted values containing quotes, backslashes, and newlines', () => {
+    const original = ['a"b,c', 'a\\b,c', 'north\nsouth', "'quoted'"];
+    const formatted = formatDimensionValues(original);
+    expect(parseDimensionValues(formatted).values).toEqual(original);
+    expect(paste(formatted).values).toEqual(original);
+  });
+
+  it('keeps later quoted tokens intact after an unclosed quote', () => {
+    expect(
+      parseDimensionValues('"unfinished, \'red,blue\', green').values,
+    ).toEqual(['"unfinished', 'red,blue', 'green']);
+    expect(
+      parseDimensionValues('"unfinished, "red,blue", green').values,
+    ).toEqual(['"unfinished', 'red,blue', 'green']);
+  });
+
+  it('splits at the caret when typing a separator in the middle of text', () => {
+    const fixture = TestBed.createComponent(DimensionValuesInputComponent);
+    fixture.componentRef.setInput('values', []);
+    fixture.componentRef.setInput('ariaLabel', 'Values');
+    fixture.componentRef.setInput('mode', 'bulk');
+    fixture.componentInstance.setTypedText('redblue');
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector(
+      'input',
+    ) as HTMLInputElement;
+    input.setSelectionRange(3, 3);
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {key: ',', cancelable: true}),
+    );
+    fixture.detectChanges();
+    expect(fixture.componentInstance.values()).toEqual(['red', 'blue']);
+
+    fixture.componentInstance.replaceValues([]);
+    fixture.componentInstance.setTypedText('redblue');
+    fixture.detectChanges();
+    input.setSelectionRange(3, 6);
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {key: ',', cancelable: true}),
+    );
+    fixture.detectChanges();
+    expect(fixture.componentInstance.values()).toEqual(['red', 'e']);
+  });
+
+  it('does not commit on Enter, comma, or semicolon during IME composition, repeat, or modifiers', () => {
+    const fixture = TestBed.createComponent(DimensionValuesInputComponent);
+    fixture.componentRef.setInput('values', []);
+    fixture.componentRef.setInput('ariaLabel', 'Values');
+    fixture.componentRef.setInput('mode', 'bulk');
+    fixture.componentInstance.setTypedText('wip');
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector(
+      'input',
+    ) as HTMLInputElement;
+    for (const init of [
+      {key: 'Enter', isComposing: true, cancelable: true},
+      {key: ',', isComposing: true, cancelable: true},
+      {key: ';', isComposing: true, cancelable: true},
+      {key: 'Enter', repeat: true, cancelable: true},
+      {key: 'Enter', ctrlKey: true, cancelable: true},
+      {key: 'Enter', shiftKey: true, cancelable: true},
+      {key: ',', ctrlKey: true, cancelable: true},
+      {key: ',', metaKey: true, cancelable: true},
+      {key: ';', altKey: true, cancelable: true},
+      {key: ',', repeat: true, cancelable: true},
+    ]) {
+      const event = new KeyboardEvent('keydown', init);
+      input.dispatchEvent(event);
+      fixture.detectChanges();
+      expect(event.defaultPrevented).toBeFalse();
+      expect(fixture.componentInstance.values()).toEqual([]);
+      expect(fixture.componentInstance.typedText()).toBe('wip');
+    }
+  });
+
+  it('commits on Enter without letting the key submit a surrounding form', () => {
+    const fixture = TestBed.createComponent(DimensionValuesInputComponent);
+    fixture.componentRef.setInput('values', []);
+    fixture.componentRef.setInput('ariaLabel', 'Values');
+    fixture.componentRef.setInput('mode', 'bulk');
+    fixture.componentInstance.setTypedText('lab');
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector(
+      'input',
+    ) as HTMLInputElement;
+    const event = new KeyboardEvent('keydown', {key: 'Enter', cancelable: true});
+    input.dispatchEvent(event);
+    expect(event.defaultPrevented).toBeTrue();
+    expect(fixture.componentInstance.values()).toEqual(['lab']);
+  });
+
+  it('keeps a separator typed inside an open quote in the draft', () => {
+    const fixture = TestBed.createComponent(DimensionValuesInputComponent);
+    fixture.componentRef.setInput('values', []);
+    fixture.componentRef.setInput('ariaLabel', 'Values');
+    fixture.componentRef.setInput('mode', 'bulk');
+    fixture.componentInstance.setTypedText('"lab');
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector(
+      'input',
+    ) as HTMLInputElement;
+    const event = new KeyboardEvent('keydown', {key: ',', cancelable: true});
+    input.dispatchEvent(event);
+    fixture.detectChanges();
+    expect(event.defaultPrevented).toBeFalse();
+    expect(fixture.componentInstance.values()).toEqual([]);
+  });
+
+  it('clears the input when text is typed and committed before a render', () => {
+    const fixture = TestBed.createComponent(DimensionValuesInputComponent);
+    fixture.componentRef.setInput('values', []);
+    fixture.componentRef.setInput('ariaLabel', 'Values');
+    fixture.componentRef.setInput('mode', 'bulk');
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector(
+      'input',
+    ) as HTMLInputElement;
+    input.value = 'wipe';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}),
+    );
+    fixture.detectChanges();
+    expect(fixture.componentInstance.values()).toEqual(['wipe']);
+    expect(input.value).toBe('');
+  });
+
+  it('does not commit an extra chip when pressing Enter on a highlighted autocomplete option', async () => {
+    TestBed.configureTestingModule({
+      providers: [provideZonelessChangeDetection()],
+    });
+    const fixture = TestBed.createComponent(DimensionValuesInputComponent);
+    fixture.componentRef.setInput('values', []);
+    fixture.componentRef.setInput('ariaLabel', 'Values');
+    fixture.componentRef.setInput('mode', 'single');
+    fixture.componentRef.setInput('options', [
+      {values: ['wipe', 'test_harness'], usedOnOtherDevicesCount: 90},
+    ]);
+    fixture.componentInstance.setTypedText('draft');
+    fixture.detectChanges();
+
+    const input = fixture.nativeElement.querySelector(
+      'input',
+    ) as HTMLInputElement;
+    input.dispatchEvent(new Event('focus'));
+    input.dispatchEvent(new Event('focusin', {bubbles: true}));
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const panelId = input.getAttribute('aria-controls');
+    const options = panelId
+      ? Array.from(
+          document.querySelectorAll<HTMLElement>(`#${panelId} mat-option`),
+        )
+      : [];
+    expect(options.length).toBe(2);
+
+    // Move past the "Add" option to highlight the suggested value set.
+    // Material's MatAutocompleteTrigger reads keyCode for synthetic events.
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        keyCode: 40,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    fixture.detectChanges();
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        keyCode: 40,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    fixture.detectChanges();
+    expect(options[1].classList.contains('mat-mdc-option-active')).toBeTrue();
+
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        keyCode: 13,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(fixture.componentInstance.values()).toEqual([
+      'wipe',
+      'test_harness',
+    ]);
+    expect(fixture.componentInstance.typedText()).toBe('');
   });
 });

@@ -51,80 +51,20 @@
 }
 
 @if (name()) {
-  <div
-    #valuesBox="matAutocompleteOrigin"
-    matAutocompleteOrigin
-    class="dfm-values"
-    [class.dfm-invalid]="isMissingValues() || rejectedValue()"
-    (click)="valueInput.focus()"
-  >
-    <mat-chip-grid #chipGrid [attr.aria-label]="'Values for ' + name()">
-      @for (value of values(); track value) {
-        <mat-chip-row (removed)="removeValue(value)">
-          {{ value }}
-          <button matChipRemove [attr.aria-label]="'Remove ' + value">
-            <mat-icon class="material-symbols-outlined">close</mat-icon>
-          </button>
-        </mat-chip-row>
-      }
-      <input
-        #valueInput
-        [appAutofocus]="focusesValues()"
-        class="dfm-value-input"
-        placeholder="Add value"
-        autocomplete="off"
-        spellcheck="false"
-        matChipInputAddOnBlur
-        [value]="valueText()"
-        [matChipInputFor]="chipGrid"
-        [matChipInputSeparatorKeyCodes]="valueSeparatorKeyCodes"
-        [matAutocomplete]="valuePicker"
-        [matAutocompleteConnectedTo]="valuesBox"
-        (input)="setValueText(valueInput.value)"
-        (matChipInputTokenEnd)="addTypedValues($event.value)"
-        (focus)="focusValues()"
-        (blur)="valuesFocus.set('left')"
-      />
-    </mat-chip-grid>
-    @if (values().length > 1) {
-      <button type="button" class="dfm-clear" (click)="clearValues()">Clear values</button>
-    }
-    <mat-autocomplete
-      #valuePicker="matAutocomplete"
-      class="dfm-picker"
-      [displayWith]="displayNoValueOption"
-      (optionSelected)="addValues($event.option.value)"
-    >
-      @if (typedValues().length > 0) {
-        <mat-option [value]="typedValues()" (mousedown)="$event.preventDefault()">
-          <mat-icon class="material-symbols-outlined">add</mat-icon>
-          <span class="dfm-option-text">Add &ldquo;{{ typedValueText() }}&rdquo;</span>
-        </mat-option>
-      }
-      @for (option of valueSets(); track $index) {
-        <mat-option [value]="option.values" (mousedown)="$event.preventDefault()">
-          <span class="dfm-option-body">
-            <span class="dfm-option-text">{{ option.values.join(', ') }}</span>
-          </span>
-          <span class="dfm-option-note dfm-option-count">
-            @if (targetDeviceId()) {
-              Used on {{ option.usedOnOtherDevicesCount ?? 0 | plural: 'other device' }}
-            } @else {
-              Used on {{ option.deviceCount ?? 0 | plural: 'device' }}
-            }
-          </span>
-        </mat-option>
-      }
-      @if (isLoadingValueOptions()) {
-        <mat-option disabled>Loading&hellip;</mat-option>
-      }
-    </mat-autocomplete>
-  </div>
-  @if (rejectedValue(); as value) {
-    <div class="dfm-error" role="alert">
-      "{{ value }}" is reserved for job matching and can't be stored as a value.
-    </div>
-  } @else if (isMissingValues()) {
+  <app-dimension-values-input
+    [(values)]="values"
+    [(typedText)]="valueText"
+    [(rejectedValue)]="rejectedValue"
+    [ariaLabel]="'Values for ' + name()"
+    [isInvalid]="isMissingValues()"
+    [options]="valueSets()"
+    [mode]="targetDeviceId() ? 'single' : 'template'"
+    [isLoadingOptions]="isLoadingValueOptions()"
+    [focusesOnShow]="focusesValues()"
+    (focused)="focusValues()"
+    (blurred)="valuesFocus.set('left')"
+  />
+  @if (!rejectedValue() && isMissingValues()) {
     <div class="dfm-error" role="alert">
       Add at least one value, or click Remove to delete this dimension.
     </div>

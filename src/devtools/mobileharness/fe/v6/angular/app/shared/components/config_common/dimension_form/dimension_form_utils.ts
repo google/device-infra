@@ -96,12 +96,88 @@ export function toDimensionKeyOptions(
   return [...options.values()];
 }
 
-/** Splits typed text into values; commas and semicolons separate values. */
-export function parseDimensionValues(text: string): string[] {
-  return text
-    .split(/[,;]/)
-    .map((value) => value.trim())
-    .filter((value) => value !== '');
+const VALUE_SEPARATOR = /[,;\r\n]/;
+
+function isTokenBoundary(text: string, index: number): boolean {
+  let i = index;
+  while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i++;
+  return i === text.length || VALUE_SEPARATOR.test(text[i]);
+}
+
+function findClosingQuote(text: string, openIndex: number, quote: string) {
+  for (let i = openIndex + 1; i < text.length; i++) {
+    if (quote === '"' && text[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (text[i] === quote) {
+      return isTokenBoundary(text, i + 1) ? i : -1;
+    }
+  }
+  return -1;
+}
+
+function unquoteDimensionToken(token: string): string {
+  const trimmed = token.trim();
+  const quote = trimmed[0];
+  const isQuoted =
+    trimmed.length >= 2 &&
+    (quote === '"' || quote === "'") &&
+    trimmed.endsWith(quote) &&
+    findClosingQuote(trimmed, 0, quote) === trimmed.length - 1;
+  if (!isQuoted) return trimmed;
+  if (quote === "'") return trimmed.slice(1, -1).trim();
+
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return typeof parsed === 'string' ? parsed.trim() : trimmed;
+  } catch {
+    return trimmed.slice(1, -1).trim();
+  }
+}
+
+/**
+ * Splits on commas, semicolons and line breaks outside quoted values.
+ * Double-quoted tokens support JSON escapes so formatted values round-trip.
+ * An unfinished quote is literal on commit without breaking later quoted
+ * tokens, and sets `hasOpenQuote` so typing still protects separators.
+ */
+export function parseDimensionValues(text: string): {
+  values: string[];
+  hasOpenQuote: boolean;
+} {
+  const tokens: string[] = [];
+  let start = 0;
+  let hasOpenQuote = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (VALUE_SEPARATOR.test(char)) {
+      tokens.push(text.slice(start, i));
+      start = i + 1;
+    }
+    const isOpeningQuote =
+      (char === '"' || char === "'") && !text.slice(start, i).trim();
+    if (!isOpeningQuote) continue;
+
+    const end = findClosingQuote(text, i, char);
+    if (end === -1) {
+      hasOpenQuote = true;
+      continue;
+    }
+    i = end;
+  }
+  tokens.push(text.slice(start));
+  const values = tokens.map(unquoteDimensionToken).filter(Boolean);
+  return {values, hasOpenQuote};
+}
+
+/** Distinguishes a single value containing separators, quotes, or escapes. */
+export function formatDimensionValues(values: readonly string[]): string {
+  return values
+    .map((value) =>
+      /[,;\r\n"\\]|^['"]/.test(value) ? JSON.stringify(value) : value,
+    )
+    .join(', ');
 }
 
 /**

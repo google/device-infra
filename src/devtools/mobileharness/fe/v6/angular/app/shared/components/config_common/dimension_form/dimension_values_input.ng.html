@@ -1,0 +1,100 @@
+<div
+  #valuesBox="matAutocompleteOrigin"
+  matAutocompleteOrigin
+  class="dfm-values"
+  [class.dfm-invalid]="isInvalid() || rejectedValue()"
+  (click)="valueInput.focus()"
+>
+  <mat-chip-grid #chipGrid [attr.aria-label]="ariaLabel()">
+    @for (value of values(); track value) {
+      <mat-chip-row (removed)="removeValue(value)">
+        {{ value }}
+        <button matChipRemove [attr.aria-label]="'Remove ' + value">
+          <mat-icon class="material-symbols-outlined">close</mat-icon>
+        </button>
+      </mat-chip-row>
+    }
+    <input
+      #valueInput
+      [appAutofocus]="focusesOnShow()"
+      class="dfm-value-input"
+      autocomplete="off"
+      spellcheck="false"
+      matChipInputAddOnBlur
+      [placeholder]="placeholder()"
+      [value]="typedText()"
+      [matChipInputFor]="chipGrid"
+      [matChipInputSeparatorKeyCodes]="separatorKeyCodes"
+      [matAutocomplete]="valuePicker"
+      [matAutocompleteConnectedTo]="valuesBox"
+      (input)="setTypedText(valueInput.value)"
+      (keydown)="onKeydown($event, valueInput)"
+      (paste)="onPaste($event, valueInput)"
+      (matChipInputTokenEnd)="commitTypedText($event.value)"
+      (focus)="focused.emit()"
+      (blur)="blurred.emit()"
+    />
+  </mat-chip-grid>
+  @if (values().length > 1) {
+    <button type="button" class="dfm-clear" (click)="replaceValues([])">Clear values</button>
+  }
+  <!-- Options keep the focus in the input, so that picking one does not count as leaving it. -->
+  <mat-autocomplete
+    #valuePicker="matAutocomplete"
+    class="dfm-picker"
+    [displayWith]="displayNoOption"
+    (optionSelected)="$event.option.value === 'add' ? commitTypedText() : replaceValues($event.option.value)"
+  >
+    @if (canAddTypedValues()) {
+      <mat-option value="add" (mousedown)="$event.preventDefault()">
+        <mat-icon class="material-symbols-outlined">add</mat-icon>
+        <span class="dfm-option-text">Add &ldquo;{{ typedText().trim() }}&rdquo;</span>
+      </mat-option>
+    }
+    @if (templateOption(); as option) {
+      <mat-option [value]="option.values ?? []" (mousedown)="$event.preventDefault()">
+        <mat-icon class="material-symbols-outlined">tune</mat-icon>
+        <span class="dfm-option-body">
+          <span class="dfm-option-text">{{ formatValues(option.values ?? []) }}</span>
+          <span class="dfm-option-note">From device config template</span>
+        </span>
+        <span class="dfm-option-note dfm-option-count">
+          @if (option.usedOnOtherDevicesCount; as count) {
+            Used on {{ count | plural: 'other device' }}
+          } @else {
+            Template default
+          }
+        </span>
+      </mat-option>
+    }
+    @for (option of options(); track $index) {
+      <mat-option [value]="option.values ?? []" (mousedown)="$event.preventDefault()">
+        <span class="dfm-option-body">
+          <span class="dfm-option-text">{{ formatValues(option.values ?? []) }}</span>
+        </span>
+        <span class="dfm-option-note dfm-option-count">
+          @if (mode() !== 'template') {
+            Used on {{ option.usedOnOtherDevicesCount ?? 0 | plural: 'other device' }}
+          } @else {
+            Used on {{ option.deviceCount ?? 0 | plural: 'device' }}
+          }
+        </span>
+      </mat-option>
+    }
+    @if (isLoadingOptions()) {
+      <mat-option disabled>Loading&hellip;</mat-option>
+    }
+  </mat-autocomplete>
+</div>
+@if (pasteError(); as value) {
+  <div role="alert" class="dfm-paste-error">
+    Nothing pasted. Correct the reserved value "{{ value }}" and paste again.
+  </div>
+} @else if (rejectedValue(); as value) {
+  <div role="alert" class="dfm-error" [class.dfm-bulk-error]="mode() === 'bulk'">
+    @if (mode() === 'bulk') {
+      <mat-icon class="material-symbols-outlined">error</mat-icon>
+    }
+    <span>"{{ value }}" is reserved for job matching and can't be stored as a value.</span>
+  </div>
+}

@@ -3,7 +3,6 @@
  * from the recommended keys or typed as a new one, and its values.
  */
 
-import {COMMA, ENTER, SEMICOLON} from '@angular/cdk/keycodes';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -17,7 +16,6 @@ import {
 import {rxResource} from '@angular/core/rxjs-interop';
 import {FormsModule} from '@angular/forms';
 import {MatAutocompleteModule} from '@angular/material/autocomplete';
-import {MatChipsModule} from '@angular/material/chips';
 import {MatIconModule} from '@angular/material/icon';
 import {of} from 'rxjs';
 import {catchError, map} from 'rxjs/operators';
@@ -26,12 +24,9 @@ import {DimensionList} from '../../../../core/models/device_config_models';
 import {CONFIG_SERVICE} from '../../../../core/services/config/config_service';
 import {AutofocusDirective} from '../../../directives/autofocus/autofocus';
 import {PluralPipe} from '../../../pipes/plural_pipe';
-import {
-  DimensionKeyOption,
-  isReservedDimensionValue,
-  parseDimensionValues,
-  VALID_KEY_PATTERN,
-} from './dimension_form_utils';
+
+import {DimensionKeyOption, VALID_KEY_PATTERN} from './dimension_form_utils';
+import {DimensionValuesInputComponent} from './dimension_values_input';
 
 /** A dimension in the dimension editor. */
 @Component({
@@ -44,7 +39,7 @@ import {
     PluralPipe,
     FormsModule,
     MatAutocompleteModule,
-    MatChipsModule,
+    DimensionValuesInputComponent,
     MatIconModule,
   ],
 })
@@ -88,9 +83,6 @@ export class DimensionRowComponent {
   readonly isMissingValues = computed(
     () => this.valuesFocus() === 'left' && this.values().length === 0,
   );
-
-  /** Keys that turn the text typed into the values input into values. */
-  readonly valueSeparatorKeyCodes = [ENTER, COMMA, SEMICOLON];
 
   /** The typed key in the form it is stored in. */
   readonly typedKey = computed(() => this.keyQuery().trim().toLowerCase());
@@ -149,26 +141,12 @@ export class DimensionRowComponent {
     defaultValue: [],
   });
 
-  /** The typed text without surrounding spaces. */
-  readonly typedValueText = computed(() => this.valueText().trim());
-
-  /**
-   * The typed values that the dimension does not have yet; none when one of
-   * them cannot be stored.
-   */
-  readonly typedValues = computed(() => {
-    const values = parseDimensionValues(this.typedValueText());
-    return values.some(isReservedDimensionValue)
-      ? []
-      : this.getNewValues(values);
-  });
-
   /**
    * Whether the value picker offers the value sets used on devices: while
    * the dimension has no values and nothing is typed.
    */
   private readonly offersValueSets = computed(
-    () => !this.typedValueText() && this.values().length === 0,
+    () => !this.valueText().trim() && this.values().length === 0,
   );
 
   /** The value sets used on devices that the value picker offers. */
@@ -184,12 +162,6 @@ export class DimensionRowComponent {
   readonly isLoadingValueOptions = computed(
     () => this.valueSuggestions.isLoading() && this.offersValueSets(),
   );
-
-  /**
-   * Keeps the values input empty when a value option is picked; the
-   * autocomplete would otherwise write the option into the input.
-   */
-  readonly displayNoValueOption = (): string => '';
 
   /**
    * Uses the typed key as the key of the dimension, if it is usable. When the
@@ -217,52 +189,5 @@ export class DimensionRowComponent {
   pickKey(key: string): void {
     this.focusesValues.set(true);
     this.name.set(key);
-  }
-
-  /** Adds values that the dimension does not have yet and clears the input. */
-  addValues(values: readonly string[]): void {
-    const newValues = this.getNewValues(values);
-    if (newValues.length > 0) {
-      this.values.update((current) => [...current, ...newValues]);
-    }
-    this.setValueText('');
-  }
-
-  /** Notes the text typed into the values input, which is not rejected yet. */
-  setValueText(text: string): void {
-    this.valueText.set(text);
-    this.rejectedValue.set('');
-  }
-
-  /**
-   * Adds the typed text to the values; commas and semicolons separate values.
-   * When one of them cannot be stored, none is added and the text stays in
-   * the input to be corrected.
-   */
-  addTypedValues(text: string): void {
-    const values = parseDimensionValues(text);
-    const reservedValue = values.find(isReservedDimensionValue);
-    if (reservedValue === undefined) {
-      this.addValues(values);
-    } else {
-      this.rejectedValue.set(reservedValue);
-    }
-  }
-
-  removeValue(value: string): void {
-    this.values.update((current) =>
-      current.filter((existing) => existing !== value),
-    );
-  }
-
-  clearValues(): void {
-    this.values.set([]);
-    this.setValueText('');
-  }
-
-  /** Returns the given values that the dimension does not have. */
-  private getNewValues(values: readonly string[]): string[] {
-    const current = new Set(this.values());
-    return [...new Set(values)].filter((value) => !current.has(value));
   }
 }

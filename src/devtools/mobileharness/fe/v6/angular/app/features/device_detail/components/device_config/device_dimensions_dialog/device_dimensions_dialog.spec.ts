@@ -121,7 +121,11 @@ describe('DeviceDimensionsDialog', () => {
     mockConfigService = jasmine.createSpyObj<ConfigService>('ConfigService', [
       'getDeviceDimensionConfig',
       'updateDeviceDimensionConfig',
+      'getDimensionValueSuggestions',
     ]);
+    mockConfigService.getDimensionValueSuggestions.and.returnValue(
+      of({candidateValues: []}),
+    );
     confirmResult = new Subject<string>();
     confirmDialogRef = jasmine.createSpyObj<MatDialogRef<ConfirmDialog>>(
       'MatDialogRef',
@@ -263,6 +267,57 @@ describe('DeviceDimensionsDialog', () => {
 
       expect(dialogOpenSpy).toHaveBeenCalledTimes(2);
       expect(dialogRef.close).not.toHaveBeenCalled();
+    });
+  });
+
+  it('saves existing chips, pasted quoted values and the next value committed on blur', async () => {
+    await open();
+    mockConfigService.updateDeviceDimensionConfig.and.returnValue(
+      new Subject<UpdateDeviceDimensionConfigResponse>(),
+    );
+    const input = root.querySelector<HTMLInputElement>('.dfm-value-input')!;
+    input.focus();
+    await settle();
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', `"lab, spare"; '"lab"'\n"'lab'"`);
+    const paste = new ClipboardEvent('paste', {
+      clipboardData,
+      cancelable: true,
+      bubbles: true,
+    });
+    input.dispatchEvent(paste);
+    expect(paste.defaultPrevented).toBeTrue();
+    await settle();
+    expect(input.value).toBe('');
+
+    input.value += "it's ready";
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    await settle();
+    input.blur();
+    await settle();
+    expect(input.value).toBe('');
+
+    getButton('Save')!.click();
+    expect(
+      mockConfigService.updateDeviceDimensionConfig,
+    ).toHaveBeenCalledOnceWith({
+      deviceId: 'device-1',
+      hostName: 'host-1',
+      dimensions: [
+        {
+          name: 'recovery',
+          dimensionList: SUPPORTED,
+          values: [
+            'wipe',
+            'none',
+            'lab, spare',
+            '"lab"',
+            "'lab'",
+            "it's ready",
+          ],
+        },
+        {name: 'pool', dimensionList: REQUIRED, values: ['shared']},
+      ],
     });
   });
 

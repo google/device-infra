@@ -161,7 +161,11 @@ describe('DeviceConfigTemplateDialog', () => {
     mockConfigService = jasmine.createSpyObj<ConfigService>('ConfigService', [
       'getDeviceConfigTemplate',
       'updateDeviceConfigTemplate',
+      'getDimensionValueSuggestions',
     ]);
+    mockConfigService.getDimensionValueSuggestions.and.returnValue(
+      of({candidateValues: []}),
+    );
     confirmResult = new Subject<string>();
     confirmDialogRef = jasmine.createSpyObj<MatDialogRef<ConfirmDialog>>(
       'MatDialogRef',
@@ -507,6 +511,56 @@ describe('DeviceConfigTemplateDialog', () => {
 
       expect(getText()).not.toContain('Request failed (503)');
       expect(getText()).not.toContain("Couldn't save the template.");
+    });
+  });
+
+  it('saves existing chips, pasted quoted values and the next value committed on blur', async () => {
+    await open({
+      ...EMPTY_TEMPLATE,
+      deviceConfigTemplate: {
+        dimensions: [
+          {name: 'recovery', dimensionList: SUPPORTED, values: ['wipe']},
+        ],
+      },
+    });
+    getButton('Edit template')!.click();
+    await settle();
+    mockConfigService.updateDeviceConfigTemplate.and.returnValue(
+      new Subject<UpdateDeviceConfigTemplateResponse>(),
+    );
+    const input = root.querySelector<HTMLInputElement>('.dfm-value-input')!;
+    input.focus();
+    await settle();
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', `"lab, spare"; '"lab"'\n"'lab'"`);
+    const paste = new ClipboardEvent('paste', {
+      clipboardData,
+      cancelable: true,
+      bubbles: true,
+    });
+    input.dispatchEvent(paste);
+    expect(paste.defaultPrevented).toBeTrue();
+    await settle();
+    expect(input.value).toBe('');
+
+    input.value += "it's ready";
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    await settle();
+    input.blur();
+    await settle();
+    expect(input.value).toBe('');
+
+    getButton('Save template')!.click();
+    expect(
+      mockConfigService.updateDeviceConfigTemplate,
+    ).toHaveBeenCalledOnceWith({
+      dimensions: [
+        {
+          name: 'recovery',
+          dimensionList: SUPPORTED,
+          values: ['wipe', 'lab, spare', '"lab"', "'lab'", "it's ready"],
+        },
+      ],
     });
   });
 
