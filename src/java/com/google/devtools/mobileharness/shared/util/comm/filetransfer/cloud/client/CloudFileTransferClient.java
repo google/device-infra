@@ -473,15 +473,20 @@ public class CloudFileTransferClient extends WatchableFileTransferClient {
     boolean isCached;
     long receivedFileSize;
     if (bypassLocalCache) {
-      if (Files.isSymbolicLink(tmpDir)) {
+      Path normalizedTmpDir = tmpDir.normalize();
+      if (Files.isSymbolicLink(tmpDir)
+          || (!normalizedTmpDir.toString().isEmpty() && Files.isSymbolicLink(normalizedTmpDir))) {
         throw new MobileHarnessException(
             InfraErrorId.FT_LOCAL_FILE_NOT_WRITABLE,
             String.format("Temporary directory %s must not be a symbolic link", tmpDir));
       }
       localFileUtil.prepareDir(tmpDir);
+      // Canonicalize tmpDir before createTempDir so dot-segment tmpDir paths satisfy
+      // GcsFileManager.downloadGcsFileTo's validation while keeping workingDir un-dereferenced.
+      Path realTmpDir = localFileUtil.getFileOrDirRealPath(tmpDir);
       // Isolate both the downloaded archive (and its parallel shards) and extracted files inside a
       // fresh per-call 0700 directory so pre-existing permissive tmpDir modes never expose them.
-      Path workingDir = localFileUtil.createTempDir(tmpDir, "gcs_");
+      Path workingDir = localFileUtil.createTempDir(realTmpDir, "gcs_");
       Path receivedFile = workingDir.resolve("archive.zip");
       try {
         gcsFileManager.downloadGcsFileTo(gcsObject, receivedFile);
