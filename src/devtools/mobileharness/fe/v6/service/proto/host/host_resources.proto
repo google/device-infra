@@ -538,3 +538,6 @@ message RemoteControlDeviceConfig {
   // Optional sub-device ID (e.g. for sub-devices belonging to a testbed).
   string sub_device_id = 3;
 }
+
+// LabServerReleaseState is defined in host_action.ts and re-exported from
+// host_overview.ts.

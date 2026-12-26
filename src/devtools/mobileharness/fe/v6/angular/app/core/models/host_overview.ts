@@ -8,6 +8,7 @@
 
 import {DeviceActions, IneligibilityReasonCode} from './device_action';
 import {HealthState, SubDeviceInfo, UiState} from './device_overview';
+import type {LabServerReleaseState} from './host_action';
 import {HostHeaderInfo, LabServerActions} from './host_action';
 
 
@@ -38,19 +39,7 @@ export declare interface HostConnectivityStatus {
   readonly tooltip: string;
 }
 
-/**
- * Semantic state of Lab Server release status.
- * Frontend uses this to determine icon, color, and spinning animation.
- */
-export type LabServerReleaseState =
-  | 'LAB_SERVER_RELEASE_STATE_RUNNING'
-  | 'LAB_SERVER_RELEASE_STATE_STARTING'
-  | 'LAB_SERVER_RELEASE_STATE_ERROR'
-  | 'LAB_SERVER_RELEASE_STATE_DRAINING'
-  | 'LAB_SERVER_RELEASE_STATE_DRAINED'
-  | 'LAB_SERVER_RELEASE_STATE_STOPPING'
-  | 'LAB_SERVER_RELEASE_STATE_STOPPED'
-  | 'LAB_SERVER_RELEASE_STATE_UNKNOWN';
+export type {LabServerReleaseState};
 
 /**
  * Represents the Lab Server release status as reported by the release system.
