@@ -811,10 +811,15 @@ public final class AtsDeviceConfigTemplateHandlerTest {
                 .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
                 .addUpdatedDeviceIds("dev-1")
                 .addUpdatedDeviceIds("dev-2")
+                .setUpdatedCount(2)
                 .build());
     assertThat(response.getResults(1).getName()).isEqualTo("drop_me");
     assertThat(response.getResults(1).getUpdatedDeviceIdsList()).containsExactly("dev-1");
+    assertThat(response.getResults(1).getUpdatedCount()).isEqualTo(1);
     assertThat(response.getResults(1).getErrorsMap()).containsKey("missing");
+    assertThat(response.getResults(1).getFailuresList()).hasSize(1);
+    assertThat(response.getResults(1).getFailures(0).getDevice())
+        .isEqualTo(target("missing", "host-a"));
 
     ArgumentCaptor<Map<String, DeviceConfig>> captor = ArgumentCaptor.forClass(Map.class);
     verify(configurationProvider).updateDeviceConfigs(captor.capture(), eq(UniverseScope.SELF));
@@ -860,6 +865,11 @@ public final class AtsDeviceConfigTemplateHandlerTest {
             .get();
 
     assertThat(response.getResults(0).getUpdatedDeviceIdsList()).isEmpty();
+    assertThat(response.getResults(0).getUpdatedCount()).isEqualTo(0);
+    assertThat(response.getResults(0).hasUpdatedCount()).isTrue();
+    assertThat(response.getResults(0).getFailuresList()).hasSize(1);
+    assertThat(response.getResults(0).getFailures(0).getDevice())
+        .isEqualTo(target("dev-1", "host-a"));
     assertThat(response.getResults(0).getErrorsMap())
         .containsExactly(
             "dev-1",
@@ -875,6 +885,39 @@ public final class AtsDeviceConfigTemplateHandlerTest {
         handler
             .applyDeviceConfigTemplate(ApplyDeviceConfigTemplateRequest.getDefaultInstance())
             .get());
+    assertInvalidArgument(() ->
+        handler
+            .applyDeviceConfigTemplate(
+                ApplyDeviceConfigTemplateRequest.newBuilder()
+                    .addApplies(
+                        TemplateDimensionApply.newBuilder()
+                            .setName("pool")
+                            .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
+                            .addValues("shared")
+                            .addDevices(target("dev-1", "host-a"))
+                            .addDevices(target("dev-1", "host-b")))
+                    .build())
+            .get());
+    assertInvalidArgument(() ->
+        handler
+            .applyDeviceConfigTemplate(
+                ApplyDeviceConfigTemplateRequest.newBuilder()
+                    .addApplies(
+                        TemplateDimensionApply.newBuilder()
+                            .setName("pool")
+                            .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
+                            .addValues("shared")
+                            .addDevices(target("dev-1", "host-a"))
+                            .addDevices(target("dev-2", "host-a")))
+                    .addApplies(
+                        TemplateDimensionApply.newBuilder()
+                            .setName("recovery")
+                            .setDimensionList(DimensionList.DIMENSION_LIST_SUPPORTED)
+                            .addValues("wipe")
+                            .addDevices(target("dev-1", "host-b")))
+                    .build())
+            .get());
+    verify(configurationProvider, never()).updateDeviceConfigs(anyMap(), any());
     assertInvalidArgument(() ->
         handler
             .applyDeviceConfigTemplate(

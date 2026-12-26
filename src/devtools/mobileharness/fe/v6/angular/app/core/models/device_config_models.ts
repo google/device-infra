@@ -894,10 +894,14 @@ export declare interface TemplateDimensionApplyResult {
   name: string;
   /** Which dimension list the key belongs to. */
   dimensionList: DimensionList;
-  /** Devices updated for this dimension. */
+  /** Legacy list of updated device IDs; prefer updatedCount. */
   updatedDeviceIds?: string[];
-  /** Errors keyed by deviceId. Empty when every selected device succeeded. */
+  /** Legacy errors map keyed by deviceId; prefer failures. */
   errors?: Record<string, UpdateError>;
+  /** Number of distinct target devices updated for this dimension. */
+  updatedCount?: number;
+  /** Targets that failed to update, carrying (deviceId, hostName). */
+  failures?: BatchDimensionFailure[];
 }
 
 /**

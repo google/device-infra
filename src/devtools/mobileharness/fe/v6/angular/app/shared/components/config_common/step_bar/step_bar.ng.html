@@ -11,7 +11,10 @@
       <mat-icon class="material-symbols-outlined">check</mat-icon>
     </ng-template>
     @for (label of steps(); track $index) {
-      <mat-step [stepControl]="stepControls()[$index]">
+      <mat-step
+        [stepControl]="stepControls()[$index]"
+        [completed]="$index < reachedIndex()"
+      >
         <ng-template matStepLabel>
           <span class="csb-step-name" [title]="label">{{ label }}</span>
           @if (subLabel(); as subLabel) {

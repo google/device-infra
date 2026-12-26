@@ -412,19 +412,57 @@ describe('DeviceConfigTemplateApplyDialog', () => {
       ).toEqual(['d2', 'Device not found']);
     });
 
-    it('reports every selected device as failed when the request fails', () => {
+    it('stays on selection, preserves selections, and lets the user retry when the apply request fails', () => {
       toggle(1);
       click('Apply to 2 devices');
       applyResponse.error({error: {message: 'Request failed (503)'}});
       detectChanges();
 
-      expect(getText()).toContain('2 devices could not be updated');
-      expect(getText()).toContain('Applied to 0 devices.');
+      expect(getText()).toContain('Could not confirm the update');
+      expect(getText()).toContain('Request failed (503)');
+      expect(queryAll('app-apply-failures-table').length).toBe(0);
       expect(
-        queryAll('app-apply-failures-table td').map((cell) =>
-          cell.textContent?.trim(),
-        ),
-      ).toEqual(['d1', 'Request failed (503)', 'd2', 'Request failed (503)']);
+        queryInputs('app-template-change-step input[type="checkbox"]').filter(
+          (cb) => cb.checked,
+        ).length,
+      ).toBe(1);
+
+      const retryResponse = new Subject<ApplyDeviceConfigTemplateResponse>();
+      mockConfigService.applyDeviceConfigTemplate.and.returnValue(retryResponse);
+      click('Apply to 2 devices');
+      expect(
+        mockConfigService.applyDeviceConfigTemplate,
+      ).toHaveBeenCalledTimes(2);
+      expect(
+        mockConfigService.applyDeviceConfigTemplate.calls.mostRecent().args[0],
+      ).toEqual({
+        applies: [
+          {
+            name: 'recovery',
+            dimensionList: SUPPORTED,
+            values: ['test_harness'],
+            devices: [
+              {deviceId: 'd1', hostName: 'h1'},
+              {deviceId: 'd2', hostName: 'h1'},
+            ],
+          },
+        ],
+      });
+
+      retryResponse.next({
+        results: [
+          {
+            name: 'recovery',
+            dimensionList: SUPPORTED,
+            updatedCount: 2,
+            updatedDeviceIds: ['d1', 'd2'],
+          },
+        ],
+      });
+      retryResponse.complete();
+      detectChanges();
+
+      expect(getText()).toContain('2 devices updated');
     });
   });
 

@@ -5,6 +5,7 @@ import {
   ApplyDeviceConfigTemplateRequest,
   ApplyDeviceConfigTemplateResponse,
   BatchDimensionChangeGroup,
+  BatchDimensionFailure,
   BatchDimensionValueGroup,
   BatchGetDeviceDimensionConfigsRequest,
   BatchGetDeviceDimensionConfigsResponse,
@@ -2009,21 +2010,38 @@ export class FakeConfigService extends ConfigService {
     request: ApplyDeviceConfigTemplateRequest,
   ): Observable<ApplyDeviceConfigTemplateResponse> {
     if (shouldSimulateFailure()) return this.failRpc();
+    const resolvedAll = this.resolveBatchDeviceTargets(
+      request.applies.flatMap((apply) => apply.devices),
+    );
+    if (resolvedAll instanceof Error) return throwError(() => resolvedAll);
+    const resolvedById = new Map(
+      resolvedAll.map((target) => [target.deviceId, target]),
+    );
+
     const results = request.applies.map(
       (apply): TemplateDimensionApplyResult => {
         const updatedDeviceIds: string[] = [];
         const errors: Record<string, UpdateError> = {};
+        const failures: BatchDimensionFailure[] = [];
+        const seenIds = new Set<string>();
         for (const target of apply.devices) {
-          const scenario = this.findDeviceScenario(target);
+          if (seenIds.has(target.deviceId)) continue;
+          seenIds.add(target.deviceId);
+          const canonical = resolvedById.get(target.deviceId)!;
+          const scenario = this.findDeviceScenario(canonical, true);
           if (!scenario) {
-            errors[target.deviceId] = {
-              code: 'UNKNOWN',
-              message: 'Device not found',
+            const error: UpdateError = {
+              code: 'VALIDATION_ERROR',
+              message: `Device not found: ${canonical.deviceId}`,
             };
+            errors[canonical.deviceId] = error;
+            failures.push({device: canonical, error});
             continue;
           }
           if (scenario.configUpdateError) {
-            errors[target.deviceId] = deepCopy(scenario.configUpdateError);
+            const error = deepCopy(scenario.configUpdateError);
+            errors[canonical.deviceId] = error;
+            failures.push({device: canonical, error});
             continue;
           }
           this.setScenarioDimensionValues(
@@ -2032,13 +2050,15 @@ export class FakeConfigService extends ConfigService {
             apply.dimensionList,
             apply.values,
           );
-          updatedDeviceIds.push(target.deviceId);
+          updatedDeviceIds.push(canonical.deviceId);
         }
         return {
           name: apply.name,
           dimensionList: apply.dimensionList,
           updatedDeviceIds,
           errors,
+          updatedCount: updatedDeviceIds.length,
+          failures,
         };
       },
     );

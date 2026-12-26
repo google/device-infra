@@ -520,47 +520,6 @@ public final class AtsConfigSupport {
       ImmutableMap<String, UpdateError> errors) {}
 
   /**
-   * Resolves {@code targets} against the controller's live devices and stored configs, commits
-   * mutated configs for every valid found target, and returns per-device errors.
-   *
-   * <p>Does not apply the {@code BatchUpdateDeviceDimensionConfigs}-specific duplicate {@code
-   * device_id} rejection so {@code ApplyDeviceConfigTemplate} keeps its existing contract.
-   */
-  public ListenableFuture<ImmutableMap<String, UpdateError>> commitDeviceConfigUpdates(
-      List<DeviceTarget> targets,
-      UnaryOperator<DeviceConfig> configMutator,
-      String defaultErrorMessage) {
-    ImmutableList<DeviceTarget> distinct = distinctTargets(targets);
-    if (distinct.isEmpty()) {
-      return immediateFuture(ImmutableMap.of());
-    }
-    ImmutableList<String> validIds =
-        distinct.stream()
-            .map(DeviceTarget::getDeviceId)
-            .filter(BatchDeviceConfigUtil::isValidDeviceUuid)
-            .distinct()
-            .collect(toImmutableList());
-
-    ListenableFuture<ImmutableList<DeviceTarget>> controllerDevicesFuture = loadControllerDevices();
-    ListenableFuture<ImmutableMap<String, DeviceConfig>> deviceConfigsFuture =
-        loadDeviceConfigMap(validIds);
-
-    return Futures.whenAllSucceed(controllerDevicesFuture, deviceConfigsFuture)
-        .callAsync(
-            () ->
-                Futures.transform(
-                    writeDeviceConfigUpdates(
-                        distinct,
-                        Futures.getDone(controllerDevicesFuture),
-                        Futures.getDone(deviceConfigsFuture),
-                        configMutator,
-                        defaultErrorMessage),
-                    BatchUpdateResult::errors,
-                    directExecutor()),
-            executor);
-  }
-
-  /**
    * Resolves {@code targets} against the controller's live devices and stored configs. Empty-host
    * aliases are resolved first (rejecting ambiguous multi-host matches with {@code
    * INVALID_ARGUMENT}), then duplicate {@code device_id}s across different hosts are rejected with

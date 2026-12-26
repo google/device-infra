@@ -19,7 +19,6 @@ import {MAT_DIALOG_DATA, MatDialogRef} from '@angular/material/dialog';
 import {MatIconModule} from '@angular/material/icon';
 import {MatTableModule} from '@angular/material/table';
 import {of} from 'rxjs';
-import {catchError, map} from 'rxjs/operators';
 
 import {
   GetDeviceConfigTemplateDriftResponse,
@@ -46,7 +45,7 @@ import {
   DeviceConfigTemplateApplyDialogResult,
   getSingleApplyNote,
   isSameDimension,
-  toFailedResults,
+  normalizeApplyResult,
 } from './device_config_template_apply_utils';
 import {TemplateChangeStepComponent} from './template_change_step';
 
@@ -119,6 +118,8 @@ export class DeviceConfigTemplateApplyDialog {
   });
 
   private readonly isApplying = signal(false);
+  /** Request-level failure, distinct from per-device outcomes in `results`. */
+  readonly applyError = signal('');
   /** The result of each applied dimension, once the changes are applied. */
   private readonly results = signal<
     readonly TemplateDimensionApplyResult[] | undefined
@@ -126,7 +127,9 @@ export class DeviceConfigTemplateApplyDialog {
 
   /** Whether any device was updated, regardless of how the dialog closes. */
   readonly hasUpdates = computed(() =>
-    (this.results() ?? []).some((result) => result.updatedDeviceIds?.length),
+    (this.results() ?? []).some(
+      (result) => normalizeApplyResult(result).updated > 0,
+    ),
   );
 
   /** What the dialog shows. */
@@ -217,12 +220,12 @@ export class DeviceConfigTemplateApplyDialog {
     const results = this.results() ?? [];
     return this.steps().map(({drift}) => {
       const result = results.find((result) => isSameDimension(result, drift));
-      return (
-        result && {
-          updated: result.updatedDeviceIds?.length ?? 0,
-          failed: Object.keys(result.errors ?? {}).length,
-        }
-      );
+      if (!result) return undefined;
+      const normalized = normalizeApplyResult(result);
+      return {
+        updated: normalized.updated,
+        failed: normalized.failures.length,
+      };
     });
   });
 
@@ -236,12 +239,8 @@ export class DeviceConfigTemplateApplyDialog {
 
   /** The devices that could not be updated, as rows of a table. */
   readonly failures = computed<ApplyFailure[]>(() =>
-    (this.results() ?? []).flatMap(({name, errors = {}}) =>
-      Object.entries(errors).map(([deviceId, error]) => ({
-        id: deviceId,
-        dimensionName: name,
-        reason: error.message || 'Unknown error',
-      })),
+    (this.results() ?? []).flatMap(
+      (result) => normalizeApplyResult(result).failures,
     ),
   );
 
@@ -264,6 +263,7 @@ export class DeviceConfigTemplateApplyDialog {
 
   /** Sets the devices selected in the shown step. */
   setSelection(deviceKeys: ReadonlySet<string>): void {
+    this.applyError.set('');
     const stepIndex = this.stepIndex();
     this.selections.update((selections) =>
       selections.map((keys, index) =>
@@ -274,6 +274,7 @@ export class DeviceConfigTemplateApplyDialog {
 
   /** Shows the step, or the review when given the index after the last step. */
   goToStep(stepIndex: number): void {
+    this.applyError.set('');
     this.stepIndex.set(stepIndex);
     this.reachedStepIndex.update((reached) => Math.max(reached, stepIndex));
   }
@@ -305,17 +306,19 @@ export class DeviceConfigTemplateApplyDialog {
     if (!applies.length) return;
 
     this.isApplying.set(true);
+    this.applyError.set('');
     this.configService
       .applyDeviceConfigTemplate({applies})
-      .pipe(
-        map((response) => response.results ?? []),
-        catchError((err) =>
-          of(toFailedResults(applies, getErrorMessage(err, 'Request failed.'))),
-        ),
-        takeUntilDestroyed(this.destroyRef),
-      )
-      .subscribe((results) => {
-        this.results.set(results);
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (response) => {
+          this.isApplying.set(false);
+          this.results.set(response.results ?? []);
+        },
+        error: (err: unknown) => {
+          this.isApplying.set(false);
+          this.applyError.set(getErrorMessage(err, 'Request failed.'));
+        },
       });
   }
 

@@ -37,6 +37,7 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceCon
 import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCompositeDimension;
 import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsConfigSupport.AtsDeviceConfigEntry;
+import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsConfigSupport.BatchUpdateResult;
 import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsConfigSupport.ControllerDevicesSnapshot;
 import com.google.devtools.mobileharness.fe.v6.service.config.ats.AtsConfigSupport.DimensionKey;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceConfigPolicy;
@@ -45,6 +46,7 @@ import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigService
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ApplyDeviceConfigTemplateRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ApplyDeviceConfigTemplateResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchDimensionFailure;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfiguredDimension;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceConfigTemplate;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
@@ -269,20 +271,26 @@ public final class AtsDeviceConfigTemplateHandler {
             .collect(toImmutableListMultimap(Map.Entry::getKey, Map.Entry::getValue));
 
     return Futures.transform(
-        support.commitDeviceConfigUpdates(
+        support.commitDeviceConfigUpdatesWithDetails(
             devices,
             existingConfig ->
                 withAppliedValues(existingConfig, appliesByDeviceId.get(existingConfig.getUuid())),
             "Failed to apply template values to device."),
-        errors -> buildApplyResponse(applies, errors),
+        result -> buildApplyResponse(applies, result),
         executor);
   }
 
   private static ApplyDeviceConfigTemplateResponse buildApplyResponse(
-      ImmutableList<TemplateDimensionApply> applies, ImmutableMap<String, UpdateError> errors) {
+      ImmutableList<TemplateDimensionApply> applies, BatchUpdateResult result) {
+    ImmutableMap<String, BatchDimensionFailure> failureByDeviceId =
+        result.failures().stream()
+            .collect(
+                toImmutableMap(failure -> failure.getDevice().getDeviceId(), failure -> failure));
     return ApplyDeviceConfigTemplateResponse.newBuilder()
         .addAllResults(
-            applies.stream().map(apply -> toApplyResult(apply, errors)).collect(toImmutableList()))
+            applies.stream()
+                .map(apply -> toApplyResult(apply, result.errors(), failureByDeviceId))
+                .collect(toImmutableList()))
         .build();
   }
 
@@ -423,21 +431,41 @@ public final class AtsDeviceConfigTemplateHandler {
   }
 
   private static TemplateDimensionApplyResult toApplyResult(
-      TemplateDimensionApply apply, ImmutableMap<String, UpdateError> errors) {
-    ImmutableList<String> deviceIds =
-        apply.getDevicesList().stream()
-            .map(DeviceTarget::getDeviceId)
-            .distinct()
-            .collect(toImmutableList());
+      TemplateDimensionApply apply,
+      ImmutableMap<String, UpdateError> errors,
+      ImmutableMap<String, BatchDimensionFailure> failureByDeviceId) {
+    ImmutableList<DeviceTarget> distinctTargets =
+        AtsConfigSupport.distinctTargets(apply.getDevicesList());
+    Map<String, DeviceTarget> firstTargetById = new LinkedHashMap<>();
+    for (DeviceTarget target : distinctTargets) {
+      firstTargetById.putIfAbsent(target.getDeviceId(), target);
+    }
+    ImmutableList.Builder<String> updatedIds = ImmutableList.builder();
+    ImmutableMap.Builder<String, UpdateError> resultErrors = ImmutableMap.builder();
+    ImmutableList.Builder<BatchDimensionFailure> failures = ImmutableList.builder();
+    for (Map.Entry<String, DeviceTarget> entry : firstTargetById.entrySet()) {
+      String id = entry.getKey();
+      UpdateError error = errors.get(id);
+      if (error == null) {
+        updatedIds.add(id);
+        continue;
+      }
+      resultErrors.put(id, error);
+      BatchDimensionFailure failure = failureByDeviceId.get(id);
+      if (failure == null) {
+        failure =
+            BatchDimensionFailure.newBuilder().setDevice(entry.getValue()).setError(error).build();
+      }
+      failures.add(failure);
+    }
+    ImmutableList<String> updatedList = updatedIds.build();
     return TemplateDimensionApplyResult.newBuilder()
         .setName(apply.getName())
         .setDimensionList(apply.getDimensionList())
-        .addAllUpdatedDeviceIds(
-            deviceIds.stream().filter(id -> !errors.containsKey(id)).collect(toImmutableList()))
-        .putAllErrors(
-            deviceIds.stream()
-                .filter(errors::containsKey)
-                .collect(toImmutableMap(id -> id, errors::get)))
+        .addAllUpdatedDeviceIds(updatedList)
+        .putAllErrors(resultErrors.buildOrThrow())
+        .setUpdatedCount(updatedList.size())
+        .addAllFailures(failures.build())
         .build();
   }
 

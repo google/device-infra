@@ -860,12 +860,25 @@ describe('FakeConfigService', () => {
               name: 'recovery',
               dimensionList: SUPPORTED,
               updatedDeviceIds: ['CFG-LAB-03'],
+              updatedCount: 1,
               errors: {
                 'CFG-LAB-11': {
                   code: 'UNKNOWN',
                   message: 'Failed to write the device config (simulated).',
                 },
               },
+              failures: [
+                {
+                  device: {
+                    deviceId: 'CFG-LAB-11',
+                    hostName: 'cfg-lab-host-c.example.com',
+                  },
+                  error: {
+                    code: 'UNKNOWN',
+                    message: 'Failed to write the device config (simulated).',
+                  },
+                },
+              ],
             },
           ]);
           // The template then counts one device less that differs.
@@ -879,6 +892,134 @@ describe('FakeConfigService', () => {
             done();
           });
         });
+    });
+
+    it('deduplicates an empty-host alias and updates a shared device across dimensions', async () => {
+      const hostA = 'cfg-lab-host-a.example.com';
+      const aliasRes = await firstValueFrom(
+        service.applyDeviceConfigTemplate({
+          applies: [
+            {
+              name: 'recovery',
+              dimensionList: SUPPORTED,
+              values: ['wipe'],
+              devices: [
+                {deviceId: 'CFG-LAB-03'},
+                {deviceId: 'CFG-LAB-03', hostName: hostA},
+              ],
+            },
+            {
+              name: 'pool',
+              dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+              values: ['shared_pool'],
+              devices: [{deviceId: 'CFG-LAB-03', hostName: hostA}],
+            },
+          ],
+        }),
+      );
+      expect(aliasRes.results?.map((r) => r.updatedCount)).toEqual([1, 1]);
+      expect(aliasRes.results?.map((r) => r.updatedDeviceIds)).toEqual([
+        ['CFG-LAB-03'],
+        ['CFG-LAB-03'],
+      ]);
+      const updated = await firstValueFrom(
+        service.getDeviceDimensionConfig({
+          deviceId: 'CFG-LAB-03',
+          hostName: hostA,
+        }),
+      );
+      expect(updated.dimensions).toContain(
+        jasmine.objectContaining({name: 'recovery', values: ['wipe']}),
+      );
+      expect(updated.dimensions).toContain(
+        jasmine.objectContaining({name: 'pool', values: ['shared_pool']}),
+      );
+    });
+
+    it('rejects conflicting hosts across dimensions before writing any device', async () => {
+      const hostA = 'cfg-lab-host-a.example.com';
+      const before01 = await firstValueFrom(
+        service.getDeviceDimensionConfig({
+          deviceId: 'CFG-LAB-01',
+          hostName: hostA,
+        }),
+      );
+
+      await expectAsync(
+        firstValueFrom(
+          service.applyDeviceConfigTemplate({
+            applies: [
+              {
+                name: 'recovery',
+                dimensionList: SUPPORTED,
+                values: ['other'],
+                devices: [
+                  {deviceId: 'CFG-LAB-03', hostName: hostA},
+                  {deviceId: 'CFG-LAB-01', hostName: hostA},
+                ],
+              },
+              {
+                name: 'pool',
+                dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+                values: ['other_pool'],
+                devices: [
+                  {
+                    deviceId: 'CFG-LAB-03',
+                    hostName: 'cfg-lab-host-b.example.com',
+                  },
+                ],
+              },
+            ],
+          }),
+        ),
+      ).toBeRejectedWithError(/Duplicate device ID CFG-LAB-03/);
+
+      const after01 = await firstValueFrom(
+        service.getDeviceDimensionConfig({
+          deviceId: 'CFG-LAB-01',
+          hostName: hostA,
+        }),
+      );
+      expect(after01.dimensions).toEqual(before01.dimensions);
+    });
+
+    it('reports VALIDATION_ERROR without modifying a device when host is incorrect', async () => {
+      const hostA = 'cfg-lab-host-a.example.com';
+      const before03 = await firstValueFrom(
+        service.getDeviceDimensionConfig({
+          deviceId: 'CFG-LAB-03',
+          hostName: hostA,
+        }),
+      );
+      const wrongHostRes = await firstValueFrom(
+        service.applyDeviceConfigTemplate({
+          applies: [
+            {
+              name: 'recovery',
+              dimensionList: SUPPORTED,
+              values: ['wrong_host_value'],
+              devices: [{deviceId: 'CFG-LAB-03', hostName: 'wrong-host'}],
+            },
+          ],
+        }),
+      );
+      expect(wrongHostRes.results?.[0].updatedCount).toBe(0);
+      expect(wrongHostRes.results?.[0].failures).toEqual([
+        {
+          device: {deviceId: 'CFG-LAB-03', hostName: 'wrong-host'},
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Device not found: CFG-LAB-03',
+          },
+        },
+      ]);
+      const after03 = await firstValueFrom(
+        service.getDeviceDimensionConfig({
+          deviceId: 'CFG-LAB-03',
+          hostName: hostA,
+        }),
+      );
+      expect(after03.dimensions).toEqual(before03.dimensions);
     });
 
     it('fails when the fake failure rate says so', (done) => {

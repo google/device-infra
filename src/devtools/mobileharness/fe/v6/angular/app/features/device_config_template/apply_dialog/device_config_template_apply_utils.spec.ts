@@ -2,7 +2,7 @@ import {DimensionList} from '../../../core/models/device_config_models';
 import {
   ApplyStep,
   getSingleApplyNote,
-  toFailedResults,
+  normalizeApplyResult,
 } from './device_config_template_apply_utils';
 
 describe('device config template apply utils', () => {
@@ -34,33 +34,6 @@ describe('device config template apply utils', () => {
     },
   };
 
-  describe('toFailedResults', () => {
-    it('fails every device of the requested dimensions', () => {
-      expect(
-        toFailedResults(
-          [
-            {
-              name: 'recovery',
-              dimensionList: SUPPORTED,
-              values: ['wipe'],
-              devices: [{deviceId: 'd1'}, {deviceId: 'd2'}],
-            },
-          ],
-          'Server unavailable',
-        ),
-      ).toEqual([
-        {
-          name: 'recovery',
-          dimensionList: SUPPORTED,
-          errors: {
-            'd1': {code: 'UNKNOWN', message: 'Server unavailable'},
-            'd2': {code: 'UNKNOWN', message: 'Server unavailable'},
-          },
-        },
-      ]);
-    });
-  });
-
   describe('getSingleApplyNote', () => {
     it('tells how many devices already matched and how many were left out', () => {
       expect(getSingleApplyNote(RECOVERY, 2)).toBe(
@@ -72,6 +45,56 @@ describe('device config template apply utils', () => {
       expect(getSingleApplyNote(LABEL, 1)).toBe(
         'Every updated device now matches the template.',
       );
+    });
+  });
+
+  describe('normalizeApplyResult', () => {
+    it('supports new-only, legacy-only, explicit zero, and empty failures with legacy errors', () => {
+      expect(
+        normalizeApplyResult({
+          name: 'recovery',
+          dimensionList: SUPPORTED,
+          updatedCount: 2,
+          failures: [
+            {
+              device: {deviceId: 'd1', hostName: 'h1'},
+              error: {code: 'UNKNOWN', message: 'boom'},
+            },
+          ],
+        }),
+      ).toEqual({
+        updated: 2,
+        failures: [
+          {
+            id: 'd1',
+            hostName: 'h1',
+            dimensionName: 'recovery',
+            reason: 'boom',
+          },
+        ],
+      });
+
+      expect(
+        normalizeApplyResult({
+          name: 'recovery',
+          dimensionList: SUPPORTED,
+          updatedCount: 0,
+          updatedDeviceIds: ['stale'],
+          failures: [],
+          errors: {'d2': {code: 'UNKNOWN', message: 'legacy'}},
+        }),
+      ).toEqual({
+        updated: 0,
+        failures: [{id: 'd2', dimensionName: 'recovery', reason: 'legacy'}],
+      });
+
+      expect(
+        normalizeApplyResult({
+          name: 'recovery',
+          dimensionList: SUPPORTED,
+          updatedDeviceIds: ['d3'],
+        }),
+      ).toEqual({updated: 1, failures: []});
     });
   });
 });

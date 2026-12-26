@@ -45,6 +45,12 @@
           <p class="adt-status">No existing device needs this change.</p>
         }
         @case ('selecting') {
+          @if (applyError(); as error) {
+            <app-config-error-banner>
+              <span headline>Could not confirm the update</span>
+              {{ error }}
+            </app-config-error-banner>
+          }
           @if (step(); as currentStep) {
             <app-template-change-step
               [step]="currentStep"

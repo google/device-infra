@@ -1272,10 +1272,21 @@ message TemplateDimensionApplyResult {
   DimensionList dimension_list = 2;
 
   // Devices updated for this dimension.
+  // Legacy field; prefer `updated_count`.
   repeated string updated_device_ids = 3;
 
   // Errors keyed by device_id. Empty when every selected device succeeded.
+  // Legacy field; prefer `failures`, which carries (device_id, host_name).
   map<string, UpdateError> errors = 4;
+
+  // Number of distinct target devices updated for this dimension.
+  // Uses explicit presence so JSON serialization distinguishes 0 from omitted
+  // legacy responses.
+  optional int32 updated_count = 5;
+
+  // Targets that failed to update, carrying full (device_id, host_name)
+  // identity.
+  repeated BatchDimensionFailure failures = 6;
 }
 
 // Response for ApplyDeviceConfigTemplate.

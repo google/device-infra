@@ -3,12 +3,12 @@
  */
 
 import {
-  TemplateDimensionApply,
   TemplateDimensionApplyResult,
   TemplateDimensionChange,
   TemplateDimensionDrift,
   TemplateDimensionTarget,
 } from '../../../core/models/device_config_models';
+import {ApplyFailure} from '../../../shared/components/config_common/apply_failures_table/apply_failures_table_models';
 import {formatPlural} from '../../../shared/utils/plural_utils';
 
 /**
@@ -56,24 +56,29 @@ export function isSameDimension(
   );
 }
 
-/**
- * Builds the results of a request that failed as a whole: no device of the
- * requested dimensions was updated.
- */
-export function toFailedResults(
-  applies: readonly TemplateDimensionApply[],
-  reason: string,
-): TemplateDimensionApplyResult[] {
-  return applies.map(({name, dimensionList, devices}) => ({
-    name,
-    dimensionList,
-    errors: Object.fromEntries(
-      devices.map(({deviceId}) => [
-        deviceId,
-        {code: 'UNKNOWN' as const, message: reason},
-      ]),
-    ),
-  }));
+/** Normalized per-dimension outcome shared by summary, steps, and table. */
+export function normalizeApplyResult(result: TemplateDimensionApplyResult): {
+  updated: number;
+  failures: ApplyFailure[];
+} {
+  const updated =
+    result.updatedCount !== undefined
+      ? result.updatedCount
+      : (result.updatedDeviceIds?.length ?? 0);
+  const failures: ApplyFailure[] =
+    result.failures && result.failures.length > 0
+      ? result.failures.map((failure) => ({
+          id: failure.device?.deviceId ?? '',
+          hostName: failure.device?.hostName || undefined,
+          dimensionName: result.name,
+          reason: failure.error?.message || 'Unknown error',
+        }))
+      : Object.entries(result.errors ?? {}).map(([deviceId, error]) => ({
+          id: deviceId,
+          dimensionName: result.name,
+          reason: error.message || 'Unknown error',
+        }));
+  return {updated, failures};
 }
 
 /**
