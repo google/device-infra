@@ -17,6 +17,12 @@ enum ForceReadyFeature {
    * action, and the host / device Configuration buttons.
    */
   CONFIG = 'config',
+
+  /**
+   * The batch Lab Server release action on the Google-internal host search
+   * selection toolbar.
+   */
+  BATCH_RELEASE = 'batch_release',
 }
 
 /**
@@ -146,6 +152,18 @@ export class FeatureEnablementService {
     return (
       !this.environment.isGoogleInternal() &&
       this.isForceReady(ForceReadyFeature.CONFIG)
+    );
+  }
+
+  /**
+   * Whether the batch Lab Server release action on the host search selection
+   * toolbar is enabled: Google-internal build only, gated behind
+   * `force_ready=batch_release` (or `force_all_ready`).
+   */
+  isBatchReleaseLabServerEnabled(): boolean {
+    return (
+      this.environment.isGoogleInternal() &&
+      this.isForceReady(ForceReadyFeature.BATCH_RELEASE)
     );
   }
 

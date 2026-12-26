@@ -1,0 +1,1093 @@
+@use '../../shared/styles/common';
+@use '../../shared/styles/config_dialog_theme' as theme;
+
+@include theme.base;
+
+// GM3 light tokens beyond config_dialog_theme for selected surfaces and dots.
+$on-primary-container: #041e49;
+$selected-card-surface: #f4f8fe;
+$card-hover-outline: #c4c7c5;
+$target-icon-surface: #e8f0fe;
+$secondary-container: #c2e7ff;
+$on-secondary-container: #001d35;
+$status-running: #146c2e;
+
+:host {
+  // Top-aligned so the header stays put when the content height changes.
+  --dialog-container-align: flex-start;
+  --dialog-container-padding: 32px 48px;
+}
+
+app-config-step-bar[hidden] {
+  display: none;
+}
+
+app-config-error-banner {
+  flex: none;
+  overflow-wrap: anywhere;
+  user-select: text;
+
+  &:last-child {
+    margin-bottom: 0;
+  }
+}
+
+app-apply-status.br-apply-status {
+  min-height: 184px;
+  padding: 12px 16px 8px;
+}
+
+.br-subtitle {
+  margin-top: 4px;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  color: theme.$on-surface-variant;
+}
+
+.br-body {
+  @include theme.body-text;
+
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  padding: 0 24px 16px;
+}
+
+// Sections, headings, text, and notices.
+.br-section {
+  flex: none;
+  min-width: 0;
+
+  + .br-section {
+    margin-top: 20px;
+  }
+}
+
+.br-section-hosts {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.br-heading {
+  margin: 0 0 8px;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  color: theme.$on-surface;
+}
+
+.br-hint {
+  margin: -4px 0 12px;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: theme.$on-surface-variant;
+}
+
+.br-text-muted {
+  color: theme.$on-surface-variant;
+}
+
+.br-body-text {
+  flex: none;
+  margin: 0;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: theme.$on-surface;
+}
+
+.br-zero-lead {
+  margin: 0 0 12px;
+
+  &:last-child {
+    margin-bottom: 0;
+  }
+}
+
+.br-notice {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+}
+
+.br-notice-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+  line-height: 20px;
+}
+
+.br-notice-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.br-notice-neutral {
+  background: theme.$surface-container;
+  color: theme.$on-surface;
+
+  .br-notice-icon {
+    color: theme.$on-surface-variant;
+  }
+}
+
+.br-notice-caution {
+  background: theme.$caution-container;
+  color: theme.$on-caution-container;
+
+  .br-notice-icon {
+    color: theme.$caution-icon;
+  }
+}
+
+// Tonal role badges (Step 1 cards and Step 2 target card).
+.br-role-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font:
+    500 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+}
+
+.br-role-latest {
+  background: theme.$primary-container;
+  color: $on-primary-container;
+}
+
+.br-role-backup {
+  background: theme.$neutral-container;
+  color: theme.$on-surface-variant;
+}
+
+.br-role-integration {
+  background: theme.$caution-container;
+  color: theme.$on-caution-container;
+}
+
+// Step 1 selectable 56px radio cards.
+.br-ver-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.br-ver-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 156px 184px;
+  column-gap: 16px;
+  align-items: center;
+  height: 56px;
+  box-sizing: border-box;
+  padding: 0 16px;
+  border: 1px solid theme.$outline-variant;
+  border-radius: 12px;
+  background: theme.$surface;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    box-shadow 0.15s;
+
+  &:hover:not(.active) {
+    border-color: $card-hover-outline;
+    background: theme.$surface-container-low;
+  }
+
+  &.active {
+    border-color: theme.$primary;
+    background: $selected-card-surface;
+    box-shadow: inset 0 0 0 1px theme.$primary;
+
+    .br-ver-radio {
+      color: theme.$primary;
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid theme.$primary;
+    outline-offset: 2px;
+  }
+}
+
+.br-ver-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.br-ver-radio {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+  line-height: 20px;
+  color: theme.$on-surface-variant;
+}
+
+.br-ver-num {
+  flex: none;
+  min-width: 56px;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  font-variant-numeric: tabular-nums;
+  color: theme.$on-surface;
+}
+
+.br-ver-slot {
+  min-width: 0;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  font-variant-numeric: tabular-nums;
+  color: theme.$on-surface-variant;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.br-ver-slot-num {
+  font-weight: 500;
+  color: theme.$on-surface;
+
+  &.br-ver-slot-zero {
+    font-weight: 400;
+    color: theme.$on-surface-variant;
+  }
+}
+
+// Skipped-host footnote and shared grouped-reason list.
+.br-nu-wrap {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 12px;
+
+  .br-nu-frame {
+    margin-top: 6px;
+  }
+
+  .br-nu-scroll {
+    max-height: 280px;
+  }
+}
+
+.br-nu-summary {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  font-variant-numeric: tabular-nums;
+  color: theme.$on-surface-variant;
+
+  mat-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+    line-height: 16px;
+    color: theme.$caution-icon;
+  }
+}
+
+.br-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: theme.$primary;
+  font:
+    500 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(theme.$primary, 0.08);
+  }
+
+  &:focus-visible {
+    outline: 2px solid theme.$primary;
+    outline-offset: 1px;
+  }
+}
+
+.br-nu-frame {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid theme.$outline-variant;
+  border-radius: 12px;
+  background: theme.$surface;
+  overflow: hidden;
+}
+
+.br-nu-scroll {
+  @include common.shared-scrollbar-style();
+
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+}
+
+.br-nu-groups {
+  background: theme.$surface-container-low;
+}
+
+.br-nu-group + .br-nu-group {
+  border-top: 1px solid theme.$outline-variant;
+}
+
+.br-nu-ghead {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 16px;
+  background: theme.$surface-container-low;
+}
+
+.br-nu-gtitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  font-variant-numeric: tabular-nums;
+  color: theme.$on-surface;
+
+  mat-icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+    line-height: 18px;
+    color: theme.$on-surface-variant;
+  }
+}
+
+.br-nu-gguidance {
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: theme.$on-surface-variant;
+  overflow-wrap: anywhere;
+}
+
+.br-nu-items {
+  border-top: 1px solid theme.$neutral-container;
+  background: theme.$surface;
+}
+
+.br-nu-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 16px;
+  background: theme.$surface;
+
+  + .br-nu-item {
+    border-top: 1px solid theme.$surface-container;
+  }
+}
+
+.br-nu-item-id {
+  min-width: 0;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: theme.$on-surface;
+  overflow-wrap: anywhere;
+}
+
+.br-nu-item-meta {
+  flex: none;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: theme.$on-surface-variant;
+  white-space: nowrap;
+}
+
+// Subtle bottom scroll shadow overlay for overflowing frames.
+.br-nu-frame,
+.br-table-frame {
+  &::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 2;
+    height: 16px;
+    pointer-events: none;
+    background: linear-gradient(
+      to top,
+      rgba(theme.$on-surface, 0.14),
+      rgba(theme.$on-surface, 0)
+    );
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+
+  &.has-scroll-bottom::after {
+    opacity: 1;
+  }
+}
+
+// Step 2 tonal target version card.
+.br-target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid theme.$outline-variant;
+  border-radius: 12px;
+  background: theme.$surface-container-low;
+
+  + .br-notice-caution {
+    margin-top: 12px;
+  }
+}
+
+.br-target-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  background: $target-icon-surface;
+  color: theme.$primary;
+
+  mat-icon {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+    line-height: 20px;
+  }
+}
+
+.br-target-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.br-target-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.br-target-name {
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  font-variant-numeric: tabular-nums;
+  color: theme.$on-surface;
+  overflow-wrap: anywhere;
+}
+
+.br-target-meta {
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: theme.$on-surface-variant;
+}
+
+// Step 2 bucket switcher row (sits above the table frame).
+.br-switcher-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  margin-bottom: 12px;
+
+  &.br-switcher-search-only {
+    justify-content: flex-end;
+  }
+}
+
+// GM3 single-select equal-width segmented buttons.
+.br-seg-group {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  flex: 0 0 auto;
+  height: 40px;
+  box-sizing: border-box;
+  border: 1px solid theme.$outline;
+  border-radius: 9999px;
+  background: transparent;
+  overflow: hidden;
+}
+
+.br-seg-btn {
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  place-items: center;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: theme.$on-surface-variant;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+
+  + .br-seg-btn {
+    border-inline-start: 1px solid theme.$outline;
+  }
+
+  &:first-child {
+    border-start-start-radius: 9999px;
+    border-end-start-radius: 9999px;
+  }
+
+  &:last-child {
+    border-start-end-radius: 9999px;
+    border-end-end-radius: 9999px;
+  }
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: theme.$on-surface;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+
+  &:hover::before {
+    opacity: 0.08;
+  }
+
+  &.active {
+    background: $secondary-container;
+    color: $on-secondary-container;
+
+    &::before {
+      background: $on-secondary-container;
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid theme.$primary;
+    outline-offset: -2px;
+  }
+}
+
+// Invisible sizer reserves the 18px check icon and 8px gap so toggling never
+// resizes any segment while keeping inactive labels centered.
+.br-seg-sizer {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.br-seg-sizer-icon {
+  display: inline-block;
+  flex: none;
+  width: 18px;
+  height: 1px;
+}
+
+.br-seg-inner {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.br-seg-check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  line-height: 18px;
+  color: $on-secondary-container;
+}
+
+// Inline host search field (shown when selected hosts exceed 10).
+.br-table-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 220px;
+  width: 220px;
+  min-width: 160px;
+
+  input {
+    width: 100%;
+    height: 40px;
+    box-sizing: border-box;
+    padding-block: 0;
+    padding-inline: 38px 36px;
+    border: 0;
+    border-radius: 20px;
+    background: theme.$surface-container;
+    color: theme.$on-surface;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+    outline: none;
+
+    &::-webkit-search-cancel-button,
+    &::-webkit-search-decoration {
+      appearance: none;
+      display: none;
+    }
+
+    &::placeholder {
+      color: theme.$on-surface-variant;
+    }
+
+    &:focus-visible {
+      outline: 2px solid theme.$primary;
+      outline-offset: -2px;
+    }
+  }
+}
+
+.br-table-search-icon {
+  position: absolute;
+  inset-inline-start: 12px;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  line-height: 18px;
+  color: theme.$on-surface-variant;
+  pointer-events: none;
+}
+
+.br-table-search-clear {
+  position: absolute;
+  inset-inline-end: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: theme.$on-surface-variant;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(theme.$on-surface-variant, 0.1);
+    color: theme.$on-surface;
+  }
+
+  &:focus-visible {
+    outline: 2px solid theme.$primary;
+    outline-offset: -1px;
+  }
+
+  mat-icon {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+    line-height: 18px;
+  }
+}
+
+// Step 2 bucket slot (reserves tallest bucket height) and outlined table.
+.br-bucket-slot {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.br-skipped-probe {
+  position: absolute;
+  inset-inline: 1px;
+  top: 0;
+  z-index: -1;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.br-table-frame {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+  border: 1px solid theme.$outline-variant;
+  border-radius: 12px;
+  background: theme.$surface;
+  overflow: hidden;
+
+  &.br-table-frame-empty {
+    flex: 1 1 auto;
+    height: 100%;
+
+    .br-table-scroll {
+      display: flex;
+      flex: 1 1 auto;
+      flex-direction: column;
+    }
+
+    .br-table {
+      flex: none;
+    }
+  }
+}
+
+.br-table-scroll {
+  @include common.shared-scrollbar-style();
+
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  background: theme.$surface;
+}
+
+.br-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  white-space: nowrap;
+
+  .br-col-host {
+    width: 46%;
+  }
+
+  .br-col-running-ver {
+    width: 54%;
+  }
+
+  .br-col-version,
+  .br-col-status,
+  .br-col-change {
+    width: 18%;
+  }
+
+  th,
+  td {
+    box-sizing: border-box;
+    padding: 0 16px;
+    text-align: start;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    height: 48px;
+    background: theme.$surface-container-low;
+    box-shadow: inset 0 -1px theme.$outline-variant;
+    font:
+      500 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.1px;
+    color: theme.$on-surface;
+  }
+
+  tbody tr {
+    height: 44px;
+  }
+
+  tbody td {
+    vertical-align: middle;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+    color: theme.$on-surface;
+    background: theme.$surface;
+    border-bottom: 1px solid theme.$outline-variant;
+  }
+
+  tbody tr:last-child td {
+    border-bottom: none;
+  }
+}
+
+.br-empty-box {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 16px;
+  text-align: center;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: theme.$on-surface-variant;
+  white-space: normal;
+}
+
+.br-empty-text {
+  max-width: 100%;
+}
+
+.br-cur-ver {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.br-cur-ver-num {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  color: theme.$on-surface;
+
+  &.br-text-muted {
+    color: theme.$on-surface-variant;
+  }
+}
+
+.br-release-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  line-height: 20px;
+  color: theme.$on-surface;
+  cursor: help;
+
+  &:focus-visible {
+    border-radius: 2px;
+    outline: 2px solid theme.$primary;
+    outline-offset: 2px;
+  }
+}
+
+.br-release-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.br-status-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: theme.$outline;
+}
+
+.br-status-dot-running {
+  background: $status-running;
+}
+
+.br-status-dot-error {
+  background: theme.$error;
+}
+
+.br-status-dot-stopped {
+  background: theme.$outline;
+}
+
+.br-status-dot-unknown {
+  border: 1.5px solid theme.$outline;
+  background: transparent;
+}
+
+.br-inline-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: theme.$primary;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    border-radius: 2px;
+    outline: 2px solid theme.$primary;
+    outline-offset: 2px;
+  }
+}
+
+.br-change {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 20px;
+  color: theme.$on-surface;
+}
+
+.br-change-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  line-height: 18px;
+  color: theme.$on-surface-variant;
+}
+
+.br-change-downgrade .br-change-icon {
+  color: theme.$caution-icon;
+}
+
+// Loading and Step 3 tracking link.
+.br-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 200px;
+  padding: 24px 16px;
+}
+
+.br-loading-label {
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  color: theme.$on-surface-variant;
+}
+
+.br-link-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 640px;
+  margin: 12px auto;
+}
+
+.br-link-label {
+  font:
+    500 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  color: theme.$on-surface-variant;
+}
+
+.br-rollout-link {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: theme.$surface-container;
+}
+
+.br-rollout-url {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  color: theme.$on-surface;
+  user-select: all;
+}
+
+.br-link-helper {
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: theme.$on-surface-variant;
+}
+
+.br-link-missing {
+  margin: 4px auto 12px;
+  text-align: center;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  color: theme.$on-surface-variant;
+}
+
+.br-footer-start {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-end: auto;
+}

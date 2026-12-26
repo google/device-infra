@@ -1,6 +1,11 @@
 import {signal} from '@angular/core';
-import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {
+  ComponentFixture,
+  DeferBlockState,
+  TestBed,
+} from '@angular/core/testing';
 import {MatDialog, MatDialogRef} from '@angular/material/dialog';
+import {MatTooltip} from '@angular/material/tooltip';
 import {By} from '@angular/platform-browser';
 import {provideNoopAnimations} from '@angular/platform-browser/animations';
 
@@ -20,6 +25,8 @@ import {EnvUniverseService} from '../../../../../core/services/env_universe_serv
 import {FeatureEnablementService} from '../../../../../core/services/feature_enablement_service';
 import {ClipboardService} from '../../../../../shared/services/clipboard_service';
 import {SnackBarService} from '../../../../../shared/services/snackbar_service';
+import {BatchReleaseDialog} from '../../../../batch_release/batch_release_dialog';
+import {BatchReleaseDialogResult} from '../../../../batch_release/batch_release_utils';
 import {BulkConfigDimensionDialog} from '../../../../bulk_config/dimension_dialog/bulk_config_dimension_dialog';
 import {BulkConfigDialogResult} from '../../../../bulk_config/models/bulk_config_models';
 import {BulkConfigWifiDialog} from '../../../../bulk_config/wifi_dialog/bulk_config_wifi_dialog';
@@ -160,6 +167,7 @@ describe('FleetSearchResultsComponent', () => {
           'isBulkDimensionConfigEnabled',
           'isBulkHostWifiConfigEnabled',
           'isDeviceConfigTemplateEnabled',
+          'isBatchReleaseLabServerEnabled',
         ],
       );
     // Host Wi-Fi is an ATS-only action, off unless a spec turns it on.
@@ -171,6 +179,9 @@ describe('FleetSearchResultsComponent', () => {
       true,
     );
     mockFeatureEnablementService.isDeviceConfigTemplateEnabled.and.returnValue(
+      false,
+    );
+    mockFeatureEnablementService.isBatchReleaseLabServerEnabled.and.returnValue(
       false,
     );
     mockClipboardService = jasmine.createSpyObj<ClipboardService>(
@@ -1736,6 +1747,181 @@ describe('FleetSearchResultsComponent', () => {
       expect(mockStore.executeSearch).not.toHaveBeenCalled();
       openSpy.calls.mostRecent().args[0]!();
       expect(mockStore.executeSearch).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('Batch Release Lab Server Toolbar Button', () => {
+    function makeHostSelection(count: number): Map<string, Row> {
+      return new Map(
+        Array.from({length: count}, (_, i) => {
+          const hostName = `host-${i + 1}.example.com`;
+          return [
+            hostName,
+            {
+              id: hostName,
+              cells: [{link: {text: hostName, target: {host: {hostName}}}}],
+            },
+          ];
+        }),
+      );
+    }
+
+    function recreateWithBatchRelease(enabled: boolean): void {
+      mockFeatureEnablementService.isBatchReleaseLabServerEnabled.and.returnValue(
+        enabled,
+      );
+      fixture = TestBed.createComponent(FleetSearchResultsComponent);
+      component = fixture.componentInstance;
+    }
+
+    it('hides the button when the flag is off, on devices, or on the ATS fleet', () => {
+      mockStore.entity.set('hosts');
+      mockStore.fleet.set('internal');
+      mockStore.selectedItems.set(makeHostSelection(2));
+      fixture.detectChanges();
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-batch-release')),
+      ).toBeNull();
+
+      recreateWithBatchRelease(true);
+      mockStore.entity.set('devices');
+      mockStore.selectedItems.set(toSelectedMap(['dev-1']));
+      fixture.detectChanges();
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-batch-release')),
+      ).toBeNull();
+
+      mockStore.entity.set('hosts');
+      mockStore.fleet.set('ats');
+      mockStore.selectedItems.set(makeHostSelection(2));
+      fixture.detectChanges();
+      expect(
+        fixture.debugElement.query(By.css('button.rt-btn-batch-release')),
+      ).toBeNull();
+    });
+
+    async function renderDeferBlocks(): Promise<void> {
+      fixture.detectChanges();
+      for (const block of await fixture.getDeferBlocks()) {
+        await block.render(DeferBlockState.Complete);
+      }
+      fixture.detectChanges();
+    }
+
+    it('shows the button in flat and grouped internal host selection toolbars and refreshes after rollout starts', async () => {
+      const afterClosed$ = new Subject<BatchReleaseDialogResult | undefined>();
+      const dialogRef = jasmine.createSpyObj<
+        MatDialogRef<BatchReleaseDialog, BatchReleaseDialogResult>
+      >('MatDialogRef', {afterClosed: afterClosed$.asObservable()});
+      recreateWithBatchRelease(true);
+      const openSpy = spyOn(
+        fixture.debugElement.injector.get(MatDialog),
+        'open',
+      ).and.returnValue(dialogRef);
+      mockStore.entity.set('hosts');
+      mockStore.fleet.set('internal');
+      mockStore.selectedItems.set(makeHostSelection(2));
+      fixture.detectChanges();
+
+      const flatWrapper = fixture.debugElement.query(
+        By.css('.rt-batch-release-trigger-wrapper'),
+      );
+      const flatBtn = fixture.debugElement.query(
+        By.css('button.rt-btn-batch-release'),
+      );
+      expect(flatBtn).not.toBeNull();
+      expect(flatBtn.nativeElement.disabled).toBeFalse();
+      expect(flatWrapper.injector.get(MatTooltip).disabled).toBeTrue();
+
+      mockStore.groupByKeys.set(['lab_type']);
+      fixture.detectChanges();
+      const groupedBtn = fixture.debugElement.query(
+        By.css('button.rt-btn-batch-release'),
+      );
+      expect(groupedBtn).not.toBeNull();
+
+      groupedBtn.nativeElement.click();
+      groupedBtn.nativeElement.click();
+      await renderDeferBlocks();
+      afterClosed$.next({started: true});
+      afterClosed$.complete();
+      fixture.detectChanges();
+
+      expect(openSpy).toHaveBeenCalledOnceWith(
+        BatchReleaseDialog,
+        jasmine.objectContaining({
+          autoFocus: false,
+          data: jasmine.objectContaining({
+            hostNames: ['host-1.example.com', 'host-2.example.com'],
+          }),
+        }),
+      );
+      expect(mockStore.clearSelection).toHaveBeenCalledTimes(1);
+      expect(mockStore.executeSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps selection when closed without starting a rollout and allows reopening', async () => {
+      const afterClosed$ = new Subject<BatchReleaseDialogResult | undefined>();
+      const dialogRef = jasmine.createSpyObj<
+        MatDialogRef<BatchReleaseDialog, BatchReleaseDialogResult>
+      >('MatDialogRef', {afterClosed: afterClosed$.asObservable()});
+      recreateWithBatchRelease(true);
+      const openSpy = spyOn(
+        fixture.debugElement.injector.get(MatDialog),
+        'open',
+      ).and.returnValue(dialogRef);
+      mockStore.entity.set('hosts');
+      mockStore.fleet.set('internal');
+      mockStore.selectedItems.set(makeHostSelection(2));
+      fixture.detectChanges();
+
+      const btn = fixture.debugElement.query(
+        By.css('button.rt-btn-batch-release'),
+      );
+      btn.nativeElement.click();
+      await renderDeferBlocks();
+      afterClosed$.next({started: false});
+      afterClosed$.complete();
+      fixture.detectChanges();
+
+      expect(mockStore.clearSelection).not.toHaveBeenCalled();
+      expect(mockStore.executeSearch).not.toHaveBeenCalled();
+
+      btn.nativeElement.click();
+      await renderDeferBlocks();
+      expect(openSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('disables the button with a limit tooltip above 200 hosts and does not open the dialog', async () => {
+      recreateWithBatchRelease(true);
+      const openSpy = spyOn(
+        fixture.debugElement.injector.get(MatDialog),
+        'open',
+      );
+      mockStore.entity.set('hosts');
+      mockStore.fleet.set('internal');
+      mockStore.selectedItems.set(makeHostSelection(202));
+      fixture.detectChanges();
+
+      const wrapper = fixture.debugElement.query(
+        By.css('.rt-batch-release-trigger-wrapper'),
+      );
+      const btn = fixture.debugElement.query(
+        By.css('button.rt-btn-batch-release'),
+      ).nativeElement as HTMLButtonElement;
+      const tooltip = wrapper.injector.get(MatTooltip);
+      expect(component.isBatchReleaseOverCap()).toBeTrue();
+      expect(btn.disabled).toBeTrue();
+      expect(btn.title).toBe('');
+      expect(tooltip.disabled).toBeFalse();
+      expect(tooltip.message).toBe(
+        'Batch release is limited to 200 selected hosts',
+      );
+
+      btn.click();
+      component.openBatchReleaseDialog();
+      await renderDeferBlocks();
+      expect(openSpy).not.toHaveBeenCalled();
     });
   });
 });

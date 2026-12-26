@@ -1,0 +1,633 @@
+<app-dialog
+  dialogTitle="Release Lab Server"
+  width="896px"
+  maxWidth="92vw"
+  maxHeight="88vh"
+  [disableClose]="isSubmitting()"
+  [interceptClose]="true"
+  [footerType]="isSubmitting() ? 'none' : 'normal'"
+  (closeRequested)="close()"
+>
+  @if (showTargets()) {
+    <div subtitle>
+      <app-config-selected-targets noun="host" [ids]="hostNames" />
+    </div>
+  } @else if (viewState() === 'disabled') {
+    <div subtitle class="br-subtitle">Unavailable in this fleet</div>
+  }
+
+  <!-- Keep the step bar mounted while submitting so MatStepper preserves the
+       completed checkmark on Step 1 if a rollout error returns to Review. -->
+  @if (showStepBar() || isSubmitting()) {
+    <app-config-step-bar
+      [hidden]="!showStepBar()"
+      [steps]="stepLabels"
+      [activeIndex]="activeStepIndex()"
+      [reachedIndex]="activeStepIndex()"
+      (stepSelected)="onStepSelected($event)"
+    />
+  }
+
+  <div class="adt-body br-body">
+    @switch (viewState()) {
+      @case ('loading') {
+        @if (rolloutError(); as err) {
+          <app-config-error-banner>
+            <span headline>{{ err.headline }}</span>
+            {{ err.detail }}
+          </app-config-error-banner>
+        }
+        <div class="br-loading" role="status" aria-live="polite">
+          <mat-spinner diameter="36"></mat-spinner>
+          <div class="br-loading-label">{{ loadingLabel() }}</div>
+        </div>
+      }
+
+      @case ('preflight_error') {
+        <app-config-error-banner>
+          <span headline>Couldn't check these hosts</span>
+          {{ preflightErrorMessage() }}
+        </app-config-error-banner>
+      }
+
+      @case ('disabled') {
+        <div class="br-notice br-notice-neutral">
+          <mat-icon class="material-symbols-outlined br-notice-icon" aria-hidden="true">
+            info
+          </mat-icon>
+          <div class="br-notice-text">
+            Batch Lab Server release is only supported in the Google Internal 1P fleet.
+          </div>
+        </div>
+      }
+
+      @case ('all_ineligible') {
+        @if (rolloutError(); as err) {
+          <app-config-error-banner>
+            <span headline>{{ err.headline }}</span>
+            {{ err.detail }}
+          </app-config-error-banner>
+        }
+        <p class="br-body-text br-zero-lead">{{ allIneligibleSentence() }}</p>
+        @if (hosts().length > 0) {
+          <div class="br-nu-frame">
+            <div
+              #scrollArea
+              class="br-nu-scroll"
+              (scroll)="onScrollAreaScroll($event)"
+            >
+              <ng-container
+                *ngTemplateOutlet="skippedGroupsList; context: {$implicit: skippedGroups()}"
+              ></ng-container>
+            </div>
+          </div>
+        }
+      }
+
+      @case ('empty_catalog') {
+        <app-config-error-banner>
+          <span headline>No versions available</span>
+          No supported Lab Server versions were returned by Release Server. Try again in a moment.
+        </app-config-error-banner>
+      }
+
+      @case ('step1') {
+        <section class="br-section">
+          <h3 class="br-heading">Target version</h3>
+          <div
+            class="br-ver-cards"
+            role="radiogroup"
+            aria-label="Target version"
+          >
+            @for (row of versionRows(); track row.config.version) {
+              <div
+                #versionRow
+                class="br-ver-card"
+                [class.active]="row.isSelected"
+                role="radio"
+                [attr.aria-checked]="row.isSelected"
+                [attr.tabindex]="row.isSelected ? 0 : -1"
+                (click)="selectVersion(row.index)"
+                (keydown)="onVersionRowKeydown($event, row.index)"
+              >
+                <div class="br-ver-main">
+                  <mat-icon class="material-symbols-outlined br-ver-radio" aria-hidden="true">
+                    {{ row.isSelected ? 'radio_button_checked' : 'radio_button_unchecked' }}
+                  </mat-icon>
+                  <span class="br-ver-num">{{ row.config.version }}</span>
+                  <span
+                    class="br-role-badge"
+                    [class.br-role-latest]="row.roleTone === 'latest'"
+                    [class.br-role-backup]="row.roleTone === 'backup'"
+                    [class.br-role-integration]="row.roleTone === 'integration'"
+                  >{{ row.roleLabel }}</span>
+                </div>
+                <div class="br-ver-slot">
+                  <span
+                    class="br-ver-slot-num"
+                    [class.br-ver-slot-zero]="row.deployCount === 0"
+                  >{{ row.deployCountNumber }}</span><span> {{ row.deployCountSuffix }}</span>
+                </div>
+                <div class="br-ver-slot">
+                  <span
+                    class="br-ver-slot-num"
+                    [class.br-ver-slot-zero]="row.runningCount === 0"
+                  >{{ row.runningCountNumber }}</span><span> {{ row.runningCountSuffix }}</span>
+                </div>
+              </div>
+            }
+          </div>
+        </section>
+
+        @if (ineligibleHosts().length > 0) {
+          @let expanded = ineligibleExpanded();
+          <div class="br-nu-wrap">
+            <p class="br-nu-summary">
+              <mat-icon class="material-symbols-outlined" aria-hidden="true">
+                info
+              </mat-icon>
+              <span>{{ disclosureSummary() }}</span>
+              <button
+                type="button"
+                id="br-ineligible-toggle"
+                class="br-inline-btn"
+                [attr.aria-expanded]="expanded"
+                aria-controls="br-ineligible-panel"
+                (click)="toggleIneligible()"
+              >{{ expanded ? 'Hide details' : 'Show details' }}</button>
+            </p>
+            @if (expanded) {
+              <div id="br-ineligible-panel" class="br-nu-frame">
+                <div
+                  #scrollArea
+                  class="br-nu-scroll"
+                  (scroll)="onScrollAreaScroll($event)"
+                >
+                  <ng-container
+                    *ngTemplateOutlet="skippedGroupsList; context: {$implicit: skippedGroups()}"
+                  ></ng-container>
+                </div>
+              </div>
+            }
+          </div>
+        }
+      }
+
+      @case ('step2') {
+        @if (selectedConfig(); as target) {
+          @if (rolloutError(); as err) {
+            <app-config-error-banner>
+              <span headline>{{ err.headline }}</span>
+              {{ err.detail }}
+            </app-config-error-banner>
+          }
+
+          <section class="br-section">
+            <h3 class="br-heading">Target version</h3>
+            <div class="br-target">
+              <div class="br-target-icon">
+                <mat-icon class="material-symbols-outlined" aria-hidden="true">
+                  deployed_code
+                </mat-icon>
+              </div>
+              <div class="br-target-main">
+                <div class="br-target-title">
+                  <span class="br-target-name">Lab Server {{ target.version }}</span>
+                  @if (selectedRole(); as role) {
+                    <span
+                      class="br-role-badge"
+                      [class.br-role-latest]="role.tone === 'latest'"
+                      [class.br-role-backup]="role.tone === 'backup'"
+                      [class.br-role-integration]="role.tone === 'integration'"
+                    >{{ role.label }}</span>
+                  }
+                </div>
+                @if (willDeployRows().length > 0) {
+                  <div class="br-target-meta">
+                    Running tests drain before each Lab Server restarts. Existing pass-through flags are kept.
+                  </div>
+                  @if (reviewPacingNote(); as pacingNote) {
+                    <div class="br-target-meta">{{ pacingNote }}</div>
+                  }
+                }
+              </div>
+            </div>
+
+            @if (isSelectedIntegration() && willDeployRows().length > 0) {
+              <div class="br-notice br-notice-caution">
+                <mat-icon class="material-symbols-outlined br-notice-icon" aria-hidden="true">
+                  warning
+                </mat-icon>
+                <div class="br-notice-text">
+                  Integration builds are meant for test and validation labs. Check the hosts below before deploying.
+                </div>
+              </div>
+            }
+          </section>
+
+          <section class="br-section br-section-hosts">
+            <h3 class="br-heading">Hosts</h3>
+            @if (willDeployRows().length === 0) {
+              <p class="br-hint">{{ nothingToDeployMessage() }}</p>
+            }
+
+            @if (showSwitcherRow()) {
+              <div
+                class="br-switcher-row"
+                [class.br-switcher-search-only]="!showSwitcher()"
+              >
+                @if (showSwitcher()) {
+                  <div class="br-seg-group" role="tablist" aria-label="Host groups">
+                    @for (tab of reviewTabs(); track tab.id; let index = $index) {
+                      <button
+                        #reviewTabBtn
+                        type="button"
+                        class="br-seg-btn"
+                        [class.active]="tab.active"
+                        role="tab"
+                        [id]="'br-tab-' + tab.id"
+                        aria-controls="br-review-tabpanel"
+                        [attr.data-tab]="tab.id"
+                        [attr.aria-selected]="tab.active"
+                        [attr.tabindex]="tab.active ? 0 : -1"
+                        (click)="setReviewTab(tab.id)"
+                        (keydown)="onReviewTabKeydown($event, index)"
+                      >
+                        <span class="br-seg-sizer" aria-hidden="true">
+                          <span class="br-seg-sizer-icon"></span>
+                          <span>{{ tab.label }}</span>
+                        </span>
+                        <span class="br-seg-inner">
+                          @if (tab.active) {
+                            <mat-icon
+                              class="material-symbols-outlined br-seg-check"
+                              aria-hidden="true"
+                            >check</mat-icon>
+                          }
+                          <span class="br-seg-label">{{ tab.label }}</span>
+                        </span>
+                      </button>
+                    }
+                  </div>
+                }
+                @if (showReviewSearch()) {
+                  <div class="br-table-search">
+                    <mat-icon
+                      class="material-symbols-outlined br-table-search-icon"
+                      aria-hidden="true"
+                    >
+                      search
+                    </mat-icon>
+                    <input
+                      #searchInput
+                      type="search"
+                      placeholder="Search hosts"
+                      aria-label="Search hosts"
+                      [value]="reviewSearch()"
+                      (input)="onSearchInput($event)"
+                      (keydown)="onSearchKeydown($event)"
+                    />
+                    @if (reviewSearch()) {
+                      <button
+                        type="button"
+                        id="br-search-clear"
+                        class="br-table-search-clear"
+                        aria-label="Clear search"
+                        (click)="clearSearch()"
+                      >
+                        <mat-icon class="material-symbols-outlined" aria-hidden="true">
+                          close
+                        </mat-icon>
+                      </button>
+                    }
+                  </div>
+                }
+              </div>
+            }
+
+            <div
+              class="br-bucket-slot"
+              [style.flex-basis.px]="reservedBucketBasisPx()"
+            >
+              <div
+                class="br-table-frame"
+                [class.br-table-frame-empty]="isActiveBucketEmpty()"
+              >
+                <div
+                  #scrollArea
+                  id="br-review-tabpanel"
+                  class="br-table-scroll"
+                  [attr.role]="showSwitcher() ? 'tabpanel' : null"
+                  [attr.aria-labelledby]="showSwitcher() ? 'br-tab-' + reviewTab() : null"
+                  (scroll)="onScrollAreaScroll($event)"
+                >
+                  @switch (reviewTab()) {
+                    @case ('will_deploy') {
+                      <table class="br-table">
+                        <colgroup>
+                          <col class="br-col-host" />
+                          <col class="br-col-version" />
+                          <col class="br-col-status" />
+                          <col class="br-col-change" />
+                        </colgroup>
+                        <thead>
+                          <tr>
+                            <th scope="col">Host</th>
+                            <th scope="col">Current version</th>
+                            <th scope="col">Release status</th>
+                            <th scope="col">Change</th>
+                          </tr>
+                        </thead>
+                        @if (visibleDeployRows().length > 0) {
+                          <tbody>
+                            @for (row of visibleDeployRows(); track row.host.hostName) {
+                              <tr>
+                                <td
+                                  class="br-cell-host"
+                                  (mouseenter)="setTitleIfTruncated($event, row.host.hostName)"
+                                >{{ row.host.hostName }}</td>
+                                <td>
+                                  <div class="br-cur-ver">
+                                    <span
+                                      class="br-cur-ver-num"
+                                      [class.br-text-muted]="row.currentVersionMuted"
+                                      (mouseenter)="setTitleIfTruncated($event, row.currentVersionLabel)"
+                                    >{{ row.currentVersionLabel }}</span>
+                                  </div>
+                                </td>
+                                <td>
+                                  <span
+                                    class="br-release-status"
+                                    [class.br-release-status-error]="row.releaseStatusDot === 'error'"
+                                    [matTooltip]="row.releaseStatusTooltip"
+                                    [attr.tabindex]="row.releaseStatusDot === 'error' ? 0 : null"
+                                  >
+                                    <span
+                                      class="br-status-dot"
+                                      [class.br-status-dot-running]="row.releaseStatusDot === 'running'"
+                                      [class.br-status-dot-error]="row.releaseStatusDot === 'error'"
+                                      [class.br-status-dot-stopped]="row.releaseStatusDot === 'stopped'"
+                                      [class.br-status-dot-unknown]="row.releaseStatusDot === 'unknown'"
+                                      aria-hidden="true"
+                                    ></span>
+                                    <span class="br-release-status-text">{{ row.releaseStatusLabel }}</span>
+                                  </span>
+                                </td>
+                                <td>
+                                  <span
+                                    class="br-change"
+                                    [class.br-change-downgrade]="row.changeKind === 'downgrade'"
+                                    [attr.title]="row.tooltip || null"
+                                  >
+                                    <mat-icon
+                                      class="material-symbols-outlined br-change-icon"
+                                      aria-hidden="true"
+                                    >{{ row.changeIcon }}</mat-icon>
+                                    <span>{{ row.changeLabel }}</span>
+                                  </span>
+                                </td>
+                              </tr>
+                            }
+                          </tbody>
+                        }
+                      </table>
+                      @if (visibleDeployRows().length === 0) {
+                        <ng-container *ngTemplateOutlet="emptyBox"></ng-container>
+                      }
+                    }
+
+                    @case ('already_running') {
+                      <table class="br-table">
+                        <colgroup>
+                          <col class="br-col-host" />
+                          <col class="br-col-running-ver" />
+                        </colgroup>
+                        <thead>
+                          <tr>
+                            <th scope="col">Host</th>
+                            <th scope="col">Current version</th>
+                          </tr>
+                        </thead>
+                        @if (visibleRunningRows().length > 0) {
+                          <tbody>
+                            @for (row of visibleRunningRows(); track row.host.hostName) {
+                              <tr>
+                                <td
+                                  class="br-cell-host"
+                                  (mouseenter)="setTitleIfTruncated($event, row.host.hostName)"
+                                >{{ row.host.hostName }}</td>
+                                <td>
+                                  <div class="br-cur-ver">
+                                    <span
+                                      class="br-cur-ver-num"
+                                      [class.br-text-muted]="row.currentVersionMuted"
+                                      (mouseenter)="setTitleIfTruncated($event, row.currentVersionLabel)"
+                                    >{{ row.currentVersionLabel }}</span>
+                                  </div>
+                                </td>
+                              </tr>
+                            }
+                          </tbody>
+                        }
+                      </table>
+                      @if (visibleRunningRows().length === 0) {
+                        <ng-container *ngTemplateOutlet="emptyBox"></ng-container>
+                      }
+                    }
+
+                    @case ('ineligible') {
+                      @if (visibleSkippedGroups().length > 0) {
+                        <ng-container
+                          *ngTemplateOutlet="skippedGroupsList; context: {$implicit: visibleSkippedGroups()}"
+                        ></ng-container>
+                      } @else {
+                        <ng-container *ngTemplateOutlet="emptyBox"></ng-container>
+                      }
+                    }
+                  }
+                </div>
+              </div>
+
+              @if (shouldMeasureSkipped()) {
+                <div #skippedProbe class="br-skipped-probe" aria-hidden="true">
+                  <ng-container
+                    *ngTemplateOutlet="skippedGroupsList; context: {$implicit: skippedGroups()}"
+                  ></ng-container>
+                </div>
+              }
+            </div>
+          </section>
+        }
+      }
+
+      @case ('submitting') {
+        <app-apply-status
+          class="br-apply-status"
+          kind="applying"
+          role="status"
+          aria-live="polite"
+        >
+          <span headline>{{ submittingHeadline() }}</span>
+          <span support>This usually takes a few seconds.</span>
+        </app-apply-status>
+      }
+
+      @case ('success') {
+        <app-apply-status class="br-apply-status" kind="ok">
+          <span headline>{{ successHeadline() }}</span>
+          <span support>{{ successSupport() }}</span>
+        </app-apply-status>
+        @if (trackingUrl(); as url) {
+          <div class="br-link-group">
+            <div class="br-link-label">Rollout link</div>
+            <div class="br-rollout-link">
+              <span
+                class="br-rollout-url"
+                (mouseenter)="setTitleIfTruncated($event, url)"
+              >{{ url }}</span>
+            </div>
+            <div class="br-link-helper">
+              Per-host steps can take up to a minute to appear in Legislator.
+            </div>
+          </div>
+        } @else {
+          <p class="br-link-missing">
+            Legislator didn't return a tracking link in this environment.
+          </p>
+        }
+      }
+    }
+  </div>
+
+  <ng-template #skippedGroupsList let-groups>
+    <div class="br-nu-groups">
+      @for (group of groups; track group.key) {
+        <div class="br-nu-group">
+          <div class="br-nu-ghead">
+            <div class="br-nu-gtitle">
+              <mat-icon class="material-symbols-outlined" aria-hidden="true">
+                {{ group.icon }}
+              </mat-icon>
+              <span>{{ group.title }} ({{ group.countText }})</span>
+            </div>
+            @if (group.guidance) {
+              <div class="br-nu-gguidance">{{ group.guidance }}</div>
+            }
+          </div>
+          <div class="br-nu-items" role="list">
+            @for (row of group.rows; track row.host.hostName) {
+              <div
+                class="br-nu-item"
+                role="listitem"
+                [attr.title]="row.tooltip || null"
+              >
+                <span class="br-nu-item-id">{{ row.host.hostName }}</span>
+                @if (row.meta) {
+                  <span class="br-nu-item-meta">{{ row.meta }}</span>
+                }
+              </div>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  </ng-template>
+
+  <ng-template #emptyBox>
+    <div class="br-empty-box">
+      <div class="br-empty-text br-empty">
+        <span>{{ emptyRowMessage() }}</span>@for (match of otherTabMatches(); track match.id; let first = $first; let last = $last) {<span>{{ first ? ' ' : ' and ' }}{{ match.countText }} in </span><button
+          type="button"
+          class="br-inline-link"
+          (click)="setReviewTab(match.id)"
+        >{{ match.tabName }}</button>@if (last) {<span>.</span>}}
+      </div>
+    </div>
+  </ng-template>
+
+  <ng-template #actionsTemplate>
+    @switch (viewState()) {
+      @case ('loading') {
+        <button mat-button type="button" (click)="close()">Cancel</button>
+      }
+
+      @case ('preflight_error') {
+        <button mat-button type="button" (click)="close()">Close</button>
+        <button mat-flat-button type="button" (click)="retryPreflight()">
+          Try again
+        </button>
+      }
+
+      @case ('disabled') {
+        <button mat-flat-button type="button" (click)="close()">Close</button>
+      }
+
+      @case ('all_ineligible') {
+        <button mat-flat-button type="button" (click)="close()">Close</button>
+      }
+
+      @case ('empty_catalog') {
+        <button mat-button type="button" (click)="close()">Close</button>
+        <button mat-flat-button type="button" (click)="retryPreflight()">
+          Try again
+        </button>
+      }
+
+      @case ('step1') {
+        <button mat-button type="button" (click)="close()">Cancel</button>
+        <button
+          mat-flat-button
+          type="button"
+          [disabled]="!selectedConfig()"
+          (click)="goToReview()"
+        >
+          Next
+        </button>
+      }
+
+      @case ('step2') {
+        <button
+          mat-button
+          type="button"
+          class="adt-btn-start"
+          (click)="goToStep1()"
+        >
+          Back
+        </button>
+        @if (willDeployRows().length === 0) {
+          <button mat-flat-button type="button" (click)="close()">Close</button>
+        } @else {
+          <button mat-button type="button" (click)="close()">Cancel</button>
+          <button mat-flat-button type="button" (click)="startRollout()">
+            {{ deployButtonLabel() }}
+          </button>
+        }
+      }
+
+      @case ('success') {
+        @if (trackingUrl(); as url) {
+          <div class="br-footer-start">
+            <button mat-button type="button" (click)="copyTrackingLink()">
+              <mat-icon class="material-symbols-outlined" aria-hidden="true">
+                {{ copied() ? 'check' : 'content_copy' }}
+              </mat-icon>
+              {{ copied() ? 'Copied' : 'Copy link' }}
+            </button>
+            <a
+              mat-button
+              [href]="url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <mat-icon class="material-symbols-outlined" aria-hidden="true">
+                open_in_new
+              </mat-icon>
+              Open in Legislator
+            </a>
+          </div>
+        }
+        <button mat-flat-button type="button" (click)="close()">Done</button>
+      }
+    }
+  </ng-template>
+</app-dialog>
