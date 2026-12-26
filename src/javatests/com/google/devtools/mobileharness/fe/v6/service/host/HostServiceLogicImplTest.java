@@ -31,6 +31,7 @@ import com.google.common.util.concurrent.testing.TestingExecutors;
 import com.google.devtools.mobileharness.fe.v6.service.device.provider.DeviceOpsStubProvider;
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.host.builder.RemoteControlUrlBuilder;
+import com.google.devtools.mobileharness.fe.v6.service.host.handlers.BatchPreflightLabServerReleaseActionHelper;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.DeviceSummaryCustomizer;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.PreflightLabServerLifecycleActionHelper;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.PreflightLabServerReleaseActionHelper;
@@ -43,6 +44,7 @@ import com.google.devtools.mobileharness.fe.v6.service.host.handlers.UpdatePassT
 import com.google.devtools.mobileharness.fe.v6.service.host.provider.HostAuxiliaryInfoProvider;
 import com.google.devtools.mobileharness.fe.v6.service.host.provider.HostLatestVersionProvider;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.BatchPreflightLabServerReleaseRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.BatchPreflightLabServerReleaseResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.BatchReleaseLabServersRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.CommandResult;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.DecommissionHostRequest;
@@ -116,6 +118,10 @@ public final class HostServiceLogicImplTest {
   private PreflightLabServerLifecycleActionHelper preflightLabServerLifecycleActionHelper;
 
   @Bind @Mock private PreflightLabServerReleaseActionHelper preflightLabServerReleaseActionHelper;
+
+  @Bind @Mock
+  private BatchPreflightLabServerReleaseActionHelper batchPreflightLabServerReleaseActionHelper;
+
   @Bind @Mock private ReleaseLabServerActionHelper releaseLabServerActionHelper;
   @Bind @Mock private RestartLabServerActionHelper restartLabServerActionHelper;
   @Bind @Mock private StartLabServerActionHelper startLabServerActionHelper;
@@ -338,22 +344,56 @@ public final class HostServiceLogicImplTest {
   }
 
   @Test
-  public void batchLabServerReleaseRpcs_returnUnimplemented() {
-    assertUnimplemented(() ->
+  public void batchPreflightLabServerRelease_delegatesToHelper() throws Exception {
+    BatchPreflightLabServerReleaseRequest request =
+        BatchPreflightLabServerReleaseRequest.newBuilder()
+            .addHostNames("host-1")
+            .setUniverse("google_1p")
+            .build();
+    BatchPreflightLabServerReleaseResponse expected =
+        BatchPreflightLabServerReleaseResponse.newBuilder().setEnabled(true).build();
+    when(batchPreflightLabServerReleaseActionHelper.batchPreflightLabServerRelease(
+            eq(request), any(), eq(Optional.of("user"))))
+        .thenReturn(immediateFuture(expected));
+
+    BatchPreflightLabServerReleaseResponse actual =
+        hostServiceLogicImpl.batchPreflightLabServerRelease(request, Optional.of("user")).get();
+
+    assertThat(actual).isEqualTo(expected);
+  }
+
+  @Test
+  public void batchPreflightLabServerRelease_invalidUniverse_returnsInvalidArgument() {
+    when(universeFactory.create("invalid")).thenThrow(new IllegalArgumentException("invalid"));
+
+    assertInvalidArgument(() ->
         hostServiceLogicImpl
             .batchPreflightLabServerRelease(
-                BatchPreflightLabServerReleaseRequest.getDefaultInstance(), Optional.empty())
-            .get());
-    assertUnimplemented(() ->
-        hostServiceLogicImpl
-            .batchReleaseLabServers(
-                BatchReleaseLabServersRequest.getDefaultInstance(), Optional.empty())
+                BatchPreflightLabServerReleaseRequest.newBuilder().setUniverse("invalid").build(),
+                Optional.empty())
             .get());
   }
 
-  private static void assertUnimplemented(ThrowingRunnable runnable) {
-    ExecutionException ex = assertThrows(ExecutionException.class, runnable);
-    assertThat(ex).hasCauseThat().isInstanceOf(FeServiceException.class);
-    assertThat(((FeServiceException) ex.getCause()).getCode()).isEqualTo(Status.Code.UNIMPLEMENTED);
+  @Test
+  public void batchReleaseLabServers_returnsUnimplemented() {
+    ExecutionException thrown =
+        assertThrows(
+            ExecutionException.class,
+            () ->
+                hostServiceLogicImpl
+                    .batchReleaseLabServers(
+                        BatchReleaseLabServersRequest.getDefaultInstance(), Optional.empty())
+                    .get());
+
+    assertThat(thrown).hasCauseThat().isInstanceOf(FeServiceException.class);
+    assertThat(((FeServiceException) thrown.getCause()).getCode())
+        .isEqualTo(Status.Code.UNIMPLEMENTED);
+  }
+
+  private static void assertInvalidArgument(ThrowingRunnable runnable) {
+    ExecutionException thrown = assertThrows(ExecutionException.class, runnable);
+    assertThat(thrown).hasCauseThat().isInstanceOf(FeServiceException.class);
+    assertThat(((FeServiceException) thrown.getCause()).getCode())
+        .isEqualTo(Status.Code.INVALID_ARGUMENT);
   }
 }

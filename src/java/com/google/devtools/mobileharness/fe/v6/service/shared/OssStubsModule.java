@@ -42,7 +42,9 @@ import com.google.devtools.mobileharness.fe.v6.service.device.provider.RunningTe
 import com.google.devtools.mobileharness.fe.v6.service.host.builder.NoOpRemoteControlUrlBuilder;
 import com.google.devtools.mobileharness.fe.v6.service.host.builder.RemoteControlUrlBuilder;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.AtsDeviceSummaryCustomizer;
+import com.google.devtools.mobileharness.fe.v6.service.host.handlers.BatchPreflightLabServerReleaseActionHelper;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.DeviceSummaryCustomizer;
+import com.google.devtools.mobileharness.fe.v6.service.host.handlers.NoOpBatchPreflightLabServerReleaseActionHelper;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.NoOpPreflightLabServerLifecycleActionHelper;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.NoOpPreflightLabServerReleaseActionHelper;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.NoOpReleaseLabServerActionHelper;
@@ -139,6 +141,9 @@ public final class OssStubsModule extends AbstractModule {
         .in(Singleton.class);
     bind(PreflightLabServerReleaseActionHelper.class)
         .to(NoOpPreflightLabServerReleaseActionHelper.class)
+        .in(Singleton.class);
+    bind(BatchPreflightLabServerReleaseActionHelper.class)
+        .to(NoOpBatchPreflightLabServerReleaseActionHelper.class)
         .in(Singleton.class);
     bind(UpdatePassThroughFlagsActionHelper.class)
         .to(NoOpUpdatePassThroughFlagsActionHelper.class)
