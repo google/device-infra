@@ -20,7 +20,10 @@ import {ApplyFailure} from './apply_failures_table_models';
   styleUrl: './apply_failures_table.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatTableModule],
-  host: {'[class.aft-with-dimension]': 'showsDimension()'},
+  host: {
+    '[class.aft-with-dimension]': 'showsDimension()',
+    '[class.aft-with-host]': 'showsHost()',
+  },
 })
 export class ApplyFailuresTableComponent {
   readonly failures = input.required<readonly ApplyFailure[]>();
@@ -29,9 +32,17 @@ export class ApplyFailuresTableComponent {
   /** Whether the failures name the dimension that could not be applied. */
   readonly showsDimension = input(false);
 
-  readonly columns = computed(() =>
-    this.showsDimension()
-      ? ['id', 'dimensionName', 'reason']
-      : ['id', 'reason'],
+  readonly showsHost = computed(
+    () =>
+      this.noun() !== 'host' &&
+      this.failures().some((failure) => !!failure.hostName),
   );
+
+  readonly columns = computed(() => {
+    const cols = ['id'];
+    if (this.showsHost()) cols.push('hostName');
+    if (this.showsDimension()) cols.push('dimensionName');
+    cols.push('reason');
+    return cols;
+  });
 }

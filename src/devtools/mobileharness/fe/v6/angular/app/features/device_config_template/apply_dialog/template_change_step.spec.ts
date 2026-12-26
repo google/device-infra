@@ -1,7 +1,8 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 
 import {DimensionList} from '../../../core/models/device_config_models';
-import {ApplyStep, getDeviceKey} from './device_config_template_apply_utils';
+import {getDeviceKey} from '../../../shared/utils/device_target_utils';
+import {ApplyStep} from './device_config_template_apply_utils';
 import {TemplateChangeStepComponent} from './template_change_step';
 
 describe('TemplateChangeStepComponent', () => {

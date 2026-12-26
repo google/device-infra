@@ -3,7 +3,6 @@
  */
 
 import {
-  DeviceTarget,
   TemplateDimensionApply,
   TemplateDimensionApplyResult,
   TemplateDimensionChange,
@@ -55,14 +54,6 @@ export function isSameDimension(
   return (
     first.name === second.name && first.dimensionList === second.dimensionList
   );
-}
-
-/**
- * Identifies a device among the devices of the controller. A device ID alone
- * may not be unique, so the host of the device is part of it.
- */
-export function getDeviceKey({deviceId, hostName}: DeviceTarget): string {
-  return JSON.stringify([hostName ?? '', deviceId]);
 }
 
 /**

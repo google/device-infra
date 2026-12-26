@@ -43,10 +43,10 @@ import {Dialog} from '../../../shared/components/dialog/dialog';
 import {useAccidentalCloseGuard} from '../../../shared/composables/unsaved_changes_guard';
 import {PluralPipe} from '../../../shared/pipes/plural_pipe';
 import {getErrorMessage} from '../../../shared/utils/error_utils';
+import {toPanelStatus} from '../common/bulk_panel_status';
 import {
   BulkConfigActionMode,
   BulkConfigDialogResult,
-  BulkInlineTask,
   BulkWifiWizardDialogData,
 } from '../models/bulk_config_models';
 
@@ -125,27 +125,12 @@ export class BulkWifiWizardDialog {
         : {},
   );
 
-  /** Status adapter passed to `BulkPanelStatus`. */
-  readonly currentWifiStatus: Pick<
-    BulkInlineTask,
-    'isLoading' | 'error' | 'retry'
-  > = {
-    isLoading: this.currentWifiResource.isLoading,
-    error: computed(() => {
-      const err = this.currentWifiResource.error();
-      return err
-        ? getErrorMessage(err, 'Failed to load current Wi-Fi on selected hosts')
-        : null;
-    }),
-    retry: () => {
-      this.currentWifiResource.reload();
-    },
-  };
-
+  readonly currentWifiStatus = toPanelStatus(
+    this.currentWifiResource,
+    'Failed to load current Wi-Fi on selected hosts',
+  );
   readonly currentWifiLoaded = computed(
-    () =>
-      !this.currentWifiResource.isLoading() &&
-      !this.currentWifiResource.error(),
+    () => this.currentWifiResource.status() === 'resolved',
   );
 
   /**
@@ -175,9 +160,7 @@ export class BulkWifiWizardDialog {
   /** Whether every selected host already has the network in the form. */
   readonly allMatchTarget = computed(() => {
     const shared = this.sharedWifi();
-    return (
-      shared !== undefined && matchesWifiTarget(shared, this.targetWifi())
-    );
+    return shared !== undefined && matchesWifiTarget(shared, this.targetWifi());
   });
 
   /**
@@ -261,28 +244,14 @@ export class BulkWifiWizardDialog {
     computation: () => false,
   });
 
-  /**
-   * The hosts that would change, grouped as the backend returns them, with
-   * what the backend says the change keeps, removes and adds.
-   */
-  readonly reviewGroups = computed(() =>
-    (this.preview()?.groups ?? []).map((group) => ({
-      ...group,
-      targets: (group.hostNames ?? []).map((id) => ({id})),
-    })),
+  /** Host names of the hosts that would change, in preview order. */
+  private readonly changingHosts = computed(() =>
+    (this.preview()?.groups ?? []).flatMap((group) => group.hostNames ?? []),
   );
-
-  /** Number of hosts that would change. */
-  readonly changingCount = computed(() =>
-    this.reviewGroups().reduce((sum, group) => sum + group.targets.length, 0),
-  );
-
-  /** Names of the hosts to update; every host that would change at first. */
+  readonly changingCount = computed(() => this.changingHosts().length);
+  /** Host names selected on Review; all changing hosts at first. */
   readonly selectedHostNames = linkedSignal<ReadonlySet<string>>(
-    () =>
-      new Set(
-        this.reviewGroups().flatMap((group) => group.targets.map(({id}) => id)),
-      ),
+    () => new Set(this.changingHosts()),
   );
 
   // --- Apply ---
@@ -381,9 +350,10 @@ export class BulkWifiWizardDialog {
     if (!target || !this.canApply()) return;
     this.isApplying.set(true);
     this.applyError.set('');
+    const selected = this.selectedHostNames();
     this.configService
       .batchUpdateHostWifiConfigs({
-        hostNames: [...this.selectedHostNames()],
+        hostNames: this.changingHosts().filter((host) => selected.has(host)),
         target,
       })
       .pipe(takeUntilDestroyed(this.destroyRef))

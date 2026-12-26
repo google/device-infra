@@ -21,9 +21,11 @@ import {MatTableModule} from '@angular/material/table';
 
 import {PluralPipe} from '../../../pipes/plural_pipe';
 import {
+  getTargetHost,
+  getTargetId,
   getTargetKey,
+  getTargets,
   SelectableGroup,
-  SelectableTarget,
 } from './selectable_groups_table_utils';
 
 /**
@@ -59,8 +61,17 @@ export class SelectableGroupsTableComponent<TGroup extends SelectableGroup> {
   readonly changesCell =
     contentChild.required<TemplateRef<{$implicit: TGroup}>>('changesCell');
 
+  protected readonly getTargets = getTargets;
+  protected readonly getTargetId = getTargetId;
+  protected readonly getTargetHost = getTargetHost;
   /** What identifies a device or host in the selection. */
-  readonly getTargetKey = getTargetKey;
+  protected readonly getTargetKey = getTargetKey;
+
+  protected getTargetAriaLabel(target: string | {deviceId: string; hostName?: string}): string {
+    const id = getTargetId(target);
+    const host = getTargetHost(target);
+    return host ? `Update ${id} on ${host}` : `Update ${id}`;
+  }
 
   /** Columns of the row of a group. */
   readonly columns: readonly string[] = ['select', 'targets', 'changes'];
@@ -81,22 +92,18 @@ export class SelectableGroupsTableComponent<TGroup extends SelectableGroup> {
 
   /** Per group, what identifies each of its devices or hosts in the selection. */
   readonly targetKeys = computed(() =>
-    this.groups().map((group) => group.targets.map(getTargetKey)),
+    this.groups().map((group) => getTargets(group).map(getTargetKey)),
   );
 
   /** Per group, how many of its devices or hosts are selected. */
   readonly selectedCounts = computed(() => {
     const selected = this.selectedKeys();
-    return this.groups().map(
-      (group) =>
-        group.targets.filter((target) => selected.has(getTargetKey(target)))
-          .length,
+    return this.targetKeys().map(
+      (keys) => keys.filter((key) => selected.has(key)).length,
     );
   });
 
-  private readonly targets = computed(() =>
-    this.groups().flatMap((group) => group.targets),
-  );
+  private readonly allKeys = computed(() => this.targetKeys().flat());
   /**
    * How many of the listed devices or hosts are selected. Selected keys that
    * are not listed do not count.
@@ -106,22 +113,22 @@ export class SelectableGroupsTableComponent<TGroup extends SelectableGroup> {
   );
   /** Whether there are devices or hosts and all of them are selected. */
   readonly isAllSelected = computed(() => {
-    const targetCount = this.targets().length;
+    const targetCount = this.allKeys().length;
     return targetCount > 0 && this.selectedCount() === targetCount;
   });
 
   toggleAll(isSelected: boolean): void {
-    this.select(this.targets(), isSelected);
+    this.select(this.allKeys(), isSelected);
   }
 
   /** Selects or deselects the given devices or hosts. */
-  select(targets: readonly SelectableTarget[], isSelected: boolean): void {
+  select(keys: readonly string[], isSelected: boolean): void {
     const selected = new Set(this.selectedKeys());
-    for (const target of targets) {
+    for (const key of keys) {
       if (isSelected) {
-        selected.add(getTargetKey(target));
+        selected.add(key);
       } else {
-        selected.delete(getTargetKey(target));
+        selected.delete(key);
       }
     }
     this.selectedKeys.set(selected);

@@ -13,10 +13,10 @@
         {{ noun === 'host' ? 'Hosts' : 'Devices' }}
       </th>
       <td mat-cell *matCellDef="let row" class="cgt-c1">
-        @let targets = row.group.targets;
+        @let targets = row.targets;
         @if (targets.length === 1) {
-          <div class="cgt-target" [title]="targets[0].id">{{ targets[0].id }}</div>
-          @if (targets[0].hostName; as hostName) {
+          <div class="cgt-target" [title]="getTargetId(targets[0])">{{ getTargetId(targets[0]) }}</div>
+          @if (getTargetHost(targets[0]); as hostName) {
             <div class="cgt-sub" [title]="hostName">{{ hostName }}</div>
           }
         } @else {
@@ -80,10 +80,10 @@
       <td mat-cell *matCellDef="let row" [attr.colspan]="columns.length">
         @if (row.isExpanded) {
           <div class="cgt-targets">
-            @for (target of row.group.targets; track $index) {
+            @for (target of row.targets; track $index) {
               <div class="cgt-target-item">
-                <span class="cgt-target" [title]="target.id">{{ target.id }}</span>
-                @if (target.hostName; as hostName) {
+                <span class="cgt-target" [title]="getTargetId(target)">{{ getTargetId(target) }}</span>
+                @if (getTargetHost(target); as hostName) {
                   <span class="cgt-target-host" [title]="hostName">{{ hostName }}</span>
                 }
               </div>

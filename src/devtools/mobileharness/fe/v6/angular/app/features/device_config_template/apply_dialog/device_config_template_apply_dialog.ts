@@ -38,12 +38,12 @@ import {ConfigStepBarComponent} from '../../../shared/components/config_common/s
 import {Dialog} from '../../../shared/components/dialog/dialog';
 import {useAccidentalCloseGuard} from '../../../shared/composables/unsaved_changes_guard';
 import {PluralPipe} from '../../../shared/pipes/plural_pipe';
+import {getDeviceKey} from '../../../shared/utils/device_target_utils';
 import {getErrorMessage} from '../../../shared/utils/error_utils';
 import {
   ApplyStep,
   DeviceConfigTemplateApplyDialogData,
   DeviceConfigTemplateApplyDialogResult,
-  getDeviceKey,
   getSingleApplyNote,
   isSameDimension,
   toFailedResults,

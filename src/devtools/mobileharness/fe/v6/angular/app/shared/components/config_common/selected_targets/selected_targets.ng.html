@@ -20,7 +20,7 @@
   [attr.aria-label]="isHost ? 'Selected hosts' : 'Selected devices'"
   [hidden]="!isOpen"
 >
-  @for (id of ids(); track $index) {
-    <span class="cst-chip" role="listitem" [title]="id">{{ id }}</span>
+  @for (item of items(); track item.key) {
+    <span class="cst-chip" role="listitem" [title]="item.title">{{ item.label }}</span>
   }
 </div>

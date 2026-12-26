@@ -8,6 +8,10 @@
     <th mat-header-cell *matHeaderCellDef scope="col">{{ isHost ? 'Host Name' : 'Device ID' }}</th>
     <td mat-cell *matCellDef="let failure">{{ failure.id }}</td>
   </ng-container>
+  <ng-container matColumnDef="hostName">
+    <th mat-header-cell *matHeaderCellDef scope="col">Host Name</th>
+    <td mat-cell *matCellDef="let failure">{{ failure.hostName || '—' }}</td>
+  </ng-container>
   <ng-container matColumnDef="dimensionName">
     <th mat-header-cell *matHeaderCellDef scope="col">Dimension</th>
     <td mat-cell *matCellDef="let failure">{{ failure.dimensionName }}</td>

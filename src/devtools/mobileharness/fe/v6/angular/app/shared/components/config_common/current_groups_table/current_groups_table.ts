@@ -18,7 +18,12 @@ import {MatIconModule} from '@angular/material/icon';
 import {MatTableModule} from '@angular/material/table';
 
 import {PluralPipe} from '../../../pipes/plural_pipe';
-import {getTargetKey} from '../selectable_groups_table/selectable_groups_table_utils';
+import {
+  getTargetHost,
+  getTargetId,
+  getTargetKey,
+  getTargets,
+} from '../selectable_groups_table/selectable_groups_table_utils';
 
 import {CurrentGroup} from './current_groups_table_models';
 
@@ -55,6 +60,9 @@ export class ConfigCurrentGroupsTableComponent<TGroup extends CurrentGroup> {
   readonly valueCell =
     contentChild.required<TemplateRef<{$implicit: TGroup}>>('valueCell');
 
+  protected readonly getTargetId = getTargetId;
+  protected readonly getTargetHost = getTargetHost;
+
   /** Columns of a group. */
   readonly columns: readonly string[] = ['targets', 'value'];
   /** The only column of the row that lists the devices or hosts of a group. */
@@ -68,6 +76,7 @@ export class ConfigCurrentGroupsTableComponent<TGroup extends CurrentGroup> {
     const expanded = this.expandedGroups();
     return this.groups().map((group) => ({
       group,
+      targets: getTargets(group),
       isExpanded: expanded.has(getGroupKey(group)),
     }));
   });
@@ -89,5 +98,6 @@ export class ConfigCurrentGroupsTableComponent<TGroup extends CurrentGroup> {
 
 /** Identifies a group by its first device or host, which is in no other group. */
 function getGroupKey(group: CurrentGroup): string {
-  return group.targets.length > 0 ? getTargetKey(group.targets[0]) : '';
+  const first = getTargets(group)[0];
+  return first === undefined ? '' : getTargetKey(first);
 }

@@ -10,9 +10,9 @@ interface ValueGroup extends CurrentGroup {
 
 const GROUPS: ValueGroup[] = [
   {
-    targets: [
-      {id: 'dev-1', hostName: 'host-a'},
-      {id: 'dev-2', hostName: 'host-b'},
+    devices: [
+      {deviceId: 'dev-1', hostName: 'host-a'},
+      {deviceId: 'dev-2', hostName: 'host-b'},
     ],
     hostCount: 2,
     isUnset: false,
@@ -21,14 +21,14 @@ const GROUPS: ValueGroup[] = [
     value: 'shared',
   },
   {
-    targets: [{id: 'dev-3', hostName: 'host-a'}],
+    devices: [{deviceId: 'dev-3', hostName: 'host-a'}],
     isUnset: false,
     isActive: true,
     label: 'lab',
     value: 'lab',
   },
   {
-    targets: [{id: 'dev-4'}],
+    devices: [{deviceId: 'dev-4'}],
     isUnset: true,
     isActive: false,
     label: '',

@@ -29,11 +29,8 @@ import {
   EMPTY_WIFI,
   matchesWifiTarget,
 } from '../../../shared/components/config_common/wifi_form/wifi_form_utils';
-import {BulkPanelStatus} from '../common/bulk_panel_status';
-import {
-  BulkConfigActionMode,
-  BulkInlineTask,
-} from '../models/bulk_config_models';
+import {BulkPanelStatus, PanelStatus} from '../common/bulk_panel_status';
+import {BulkConfigActionMode} from '../models/bulk_config_models';
 
 /**
  * Presentational "Choose action" step for the bulk Wi-Fi wizard.
@@ -74,8 +71,7 @@ export class BulkWifiActionStep {
   readonly currentGroups = input.required<readonly HostWifiGroup[]>();
 
   /** Loading, error and retry of the current Wi-Fi of the selected hosts. */
-  readonly currentStatus =
-    input.required<Pick<BulkInlineTask, 'isLoading' | 'error' | 'retry'>>();
+  readonly currentStatus = input.required<PanelStatus>();
 
   /** Whether every selected host already has the network in the form. */
   readonly allMatchTarget = input.required<boolean>();
@@ -100,7 +96,7 @@ export class BulkWifiActionStep {
       const hostNames = group.hostNames ?? [];
       const isUnset = !wifi.ssid;
       return {
-        targets: hostNames.map((id) => ({id})),
+        hostNames,
         label: wifi.ssid,
         wifi,
         /** Whether no Wi-Fi is set on the hosts of the group. */

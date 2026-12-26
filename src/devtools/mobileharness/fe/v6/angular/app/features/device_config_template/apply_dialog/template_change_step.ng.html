@@ -24,7 +24,7 @@
   <h3 class="tcs-heading">Select devices to update</h3>
   <p class="tcs-hint">Devices are grouped by their current {{ name }} values.</p>
   <app-selectable-groups-table
-    [groups]="groups()"
+    [groups]="drift.groups ?? []"
     [(selectedKeys)]="selectedDeviceKeys"
     [changesHeader]="'Changes to current ' + name"
   >

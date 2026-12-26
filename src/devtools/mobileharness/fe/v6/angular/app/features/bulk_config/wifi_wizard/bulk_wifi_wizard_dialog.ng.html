@@ -49,6 +49,7 @@
         />
       }
       @case ('review') {
+        @let groups = preview()?.groups ?? [];
         @let alreadyMatchesCount = preview()?.alreadyMatchesCount ?? 0;
         @if (applyError(); as error) {
           <app-config-error-banner>
@@ -93,12 +94,12 @@
 
         <section class="bw-section">
           <h3 class="bw-heading">Select hosts to update</h3>
-          @if (reviewGroups().length > 0) {
+          @if (groups.length > 0) {
             <p class="bw-hint">Hosts are grouped by what changes.</p>
             <app-selectable-groups-table
               noun="host"
               changesHeader="Changes to current Wi-Fi"
-              [groups]="reviewGroups()"
+              [groups]="groups"
               [(selectedKeys)]="selectedHostNames"
             >
               <ng-template #changesCell let-group>

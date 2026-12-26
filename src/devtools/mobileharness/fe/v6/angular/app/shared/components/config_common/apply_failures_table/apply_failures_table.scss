@@ -16,10 +16,30 @@
   :host(.aft-with-dimension) & {
     width: 30%;
   }
+
+  :host(.aft-with-host) & {
+    width: 24%;
+  }
+
+  :host(.aft-with-host.aft-with-dimension) & {
+    width: 22%;
+  }
+}
+
+.mat-column-hostName {
+  width: 24%;
+
+  :host(.aft-with-dimension) & {
+    width: 22%;
+  }
 }
 
 .mat-column-dimensionName {
   width: 25%;
+
+  :host(.aft-with-host) & {
+    width: 18%;
+  }
 }
 
 .aft-error {

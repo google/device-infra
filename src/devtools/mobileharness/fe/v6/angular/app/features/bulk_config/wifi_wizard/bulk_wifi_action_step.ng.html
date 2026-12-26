@@ -4,7 +4,7 @@
 <!-- What all the selected hosts currently have, when it is the same for all of them. -->
 <ng-template #currentSummary>
   @if (shared) {
-    @let count = shared.targets.length;
+    @let count = shared.hostNames.length;
     @if (!shared.isUnset) {
       @if (count > 1) {
         All {{ count }} selected hosts currently use {{ shared.wifi.ssid }}.

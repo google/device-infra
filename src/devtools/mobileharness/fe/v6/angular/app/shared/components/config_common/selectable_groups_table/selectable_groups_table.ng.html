@@ -11,14 +11,14 @@
       />
     </th>
     <td mat-cell *matCellDef="let group; let groupIndex = dataIndex" class="sgt-check-cell">
-      @let targets = group.targets;
+      @let targets = getTargets(group);
       @let groupSelectedCount = selectedCounts()[groupIndex];
       <mat-checkbox
         class="sgt-check"
-        [aria-label]="'Update ' + (targets.length === 1 ? targets[0].id : (targets.length | plural: noun))"
+        [aria-label]="targets.length === 1 ? getTargetAriaLabel(targets[0]) : ('Update ' + (targets.length | plural: noun))"
         [checked]="targets.length > 0 && groupSelectedCount === targets.length"
         [indeterminate]="groupSelectedCount > 0 && groupSelectedCount < targets.length"
-        (change)="select(targets, $event.checked)"
+        (change)="select(targetKeys()[groupIndex], $event.checked)"
       />
     </td>
   </ng-container>
@@ -28,11 +28,11 @@
       {{ noun === 'host' ? 'Hosts' : 'Devices' }}
     </th>
     <td mat-cell *matCellDef="let group; let groupIndex = dataIndex" class="sgt-targets-cell">
-      @let targets = group.targets;
+      @let targets = getTargets(group);
       @if (targets.length === 1) {
         @let target = targets[0];
-        <div class="sgt-target-id">{{ target.id }}</div>
-        @if (target.hostName; as hostName) {
+        <div class="sgt-target-id">{{ getTargetId(target) }}</div>
+        @if (getTargetHost(target); as hostName) {
           <div class="sgt-sub" [title]="hostName">{{ hostName }}</div>
         }
       } @else {
@@ -75,16 +75,16 @@
     >
       @if (expandedGroups().has(groupIndex)) {
         <div class="sgt-group-targets">
-          @for (target of group.targets; track getTargetKey(target)) {
+          @for (target of getTargets(group); track getTargetKey(target)) {
             <label class="sgt-group-target">
               <mat-checkbox
                 class="sgt-check"
-                [aria-label]="'Update ' + target.id"
+                [aria-label]="getTargetAriaLabel(target)"
                 [checked]="selectedKeys().has(targetKeys()[groupIndex][$index])"
-                (change)="select([target], $event.checked)"
+                (change)="select([targetKeys()[groupIndex][$index]], $event.checked)"
               />
-              <span class="sgt-group-target-id">{{ target.id }}</span>
-              @if (target.hostName; as hostName) {
+              <span class="sgt-group-target-id">{{ getTargetId(target) }}</span>
+              @if (getTargetHost(target); as hostName) {
                 <span class="sgt-sub">{{ hostName }}</span>
               }
             </label>

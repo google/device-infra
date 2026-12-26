@@ -79,4 +79,35 @@ describe('ConfigSelectedTargetsComponent', () => {
 
     expect(drawer.hidden).toBeTrue();
   });
+
+  it('disambiguates repeated device IDs with hostNames and keeps unique IDs concise', () => {
+    fixture = TestBed.createComponent(ConfigSelectedTargetsComponent);
+    fixture.componentRef.setInput('ids', ['d1', 'd1', 'd2']);
+    fixture.componentRef.setInput('hostNames', ['host-a', 'host-b', 'host-c']);
+    fixture.detectChanges();
+    query('.cst-toggle').click();
+    fixture.detectChanges();
+    const chips = Array.from(query('.cst-drawer').querySelectorAll('.cst-chip'));
+    expect(chips.map((c) => c.textContent?.trim())).toEqual([
+      'd1 (host-a)',
+      'd1 (host-b)',
+      'd2',
+    ]);
+    expect(chips[2].getAttribute('title')).toBe('d2 (host-c)');
+  });
+
+  it('does not append hostNames when noun is host', () => {
+    fixture = TestBed.createComponent(ConfigSelectedTargetsComponent);
+    fixture.componentRef.setInput('ids', ['host-a', 'host-a']);
+    fixture.componentRef.setInput('hostNames', ['host-x', 'host-y']);
+    fixture.componentRef.setInput('noun', 'host');
+    fixture.detectChanges();
+    query('.cst-toggle').click();
+    fixture.detectChanges();
+    const chips = Array.from(query('.cst-drawer').querySelectorAll('.cst-chip'));
+    expect(chips.map((c) => c.textContent?.trim())).toEqual([
+      'host-a',
+      'host-a',
+    ]);
+  });
 });

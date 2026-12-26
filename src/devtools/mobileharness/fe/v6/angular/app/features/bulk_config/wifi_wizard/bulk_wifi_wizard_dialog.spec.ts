@@ -643,6 +643,30 @@ describe('BulkWifiWizardDialog', () => {
     expect(mockDialogRef.close).toHaveBeenCalledOnceWith({updated: true});
   });
 
+  it('applies in the order of the preview after a host is selected again', async () => {
+    await open();
+    await review(LAB_A, {
+      groups: [
+        {addedValues: ['lab-a'], hostNames: ['host-2']},
+        {addedValues: ['lab-a'], hostNames: ['host-3']},
+      ],
+    });
+
+    // Deselects, then selects again, the group of host-2.
+    toggle(1);
+    toggle(1);
+
+    click('Apply to 2 hosts');
+    await settle();
+
+    expect(
+      mockConfigService.batchUpdateHostWifiConfigs,
+    ).toHaveBeenCalledOnceWith({
+      hostNames: ['host-2', 'host-3'],
+      target: {wifi: LAB_A},
+    });
+  });
+
   it('tells which network every host uses when all of them were updated', async () => {
     await open();
     await review(LAB_A, {groups: [{addedValues: ['lab-a'], hostNames}]});

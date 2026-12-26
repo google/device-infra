@@ -16,7 +16,7 @@ import {DiffChipsComponent} from '../../../shared/components/config_common/diff_
 import {DimensionTargetSummaryComponent} from '../../../shared/components/config_common/dimension_target_summary/dimension_target_summary';
 import {SelectableGroupsTableComponent} from '../../../shared/components/config_common/selectable_groups_table/selectable_groups_table';
 import {PluralPipe} from '../../../shared/pipes/plural_pipe';
-import {ApplyStep, getDeviceKey} from './device_config_template_apply_utils';
+import {ApplyStep} from './device_config_template_apply_utils';
 
 /**
  * Shows the template change of one dimension and lets the user select the
@@ -45,20 +45,5 @@ export class TemplateChangeStepComponent {
   /** Whether tests must request the dimension to use a device. */
   readonly isRequired = computed(
     () => this.drift().dimensionList === DimensionList.DIMENSION_LIST_REQUIRED,
-  );
-
-  /**
-   * The groups of devices that differ, as the backend returns them, with
-   * their devices as the selectable entries of the table.
-   */
-  readonly groups = computed(() =>
-    (this.drift().groups ?? []).map((group) => ({
-      ...group,
-      targets: (group.devices ?? []).map((device) => ({
-        key: getDeviceKey(device),
-        id: device.deviceId,
-        hostName: device.hostName,
-      })),
-    })),
   );
 }

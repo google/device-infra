@@ -4,6 +4,10 @@ import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {SelectableGroupsTableComponent} from './selectable_groups_table';
 import {SelectableGroup} from './selectable_groups_table_utils';
 
+const D1 = JSON.stringify(['h1', 'd1']);
+const D2 = JSON.stringify(['h2', 'd2']);
+const D3 = JSON.stringify(['h1', 'd3']);
+
 interface TestGroup extends SelectableGroup {
   readonly change: string;
 }
@@ -30,14 +34,14 @@ class TestHost {
     {
       change: 'first change',
       hostCount: 2,
-      targets: [
-        {id: 'd1', hostName: 'h1'},
-        {id: 'd2', hostName: 'h2'},
+      devices: [
+        {deviceId: 'd1', hostName: 'h1'},
+        {deviceId: 'd2', hostName: 'h2'},
       ],
     },
-    {change: 'second change', targets: [{id: 'd3', hostName: 'h1'}]},
+    {change: 'second change', devices: [{deviceId: 'd3', hostName: 'h1'}]},
   ]);
-  readonly selectedIds = signal<ReadonlySet<string>>(new Set(['d1', 'd2']));
+  readonly selectedIds = signal<ReadonlySet<string>>(new Set([D1, D2]));
   readonly noun = signal<'device' | 'host'>('device');
 }
 
@@ -91,7 +95,7 @@ describe('SelectableGroupsTableComponent', () => {
   it('counts hosts and leaves out what hosts do not have', () => {
     fixture.componentInstance.noun.set('host');
     fixture.componentInstance.groups.set([
-      {change: 'c', targets: [{id: 'host-1'}, {id: 'host-2'}]},
+      {change: 'c', hostNames: ['host-1', 'host-2']},
     ]);
     fixture.detectChanges();
 
@@ -113,6 +117,41 @@ describe('SelectableGroupsTableComponent', () => {
     ).toEqual(['host-1', 'host-2']);
   });
 
+  it('keeps devices with the same ID on different hosts independent', () => {
+    fixture.componentInstance.groups.set([
+      {
+        change: 'same id',
+        devices: [
+          {deviceId: 'd1', hostName: 'h1'},
+          {deviceId: 'd1', hostName: 'h2'},
+        ],
+      },
+    ]);
+    fixture.componentInstance.selectedIds.set(new Set([D1]));
+    fixture.detectChanges();
+    queryAll('.sgt-expand')[0].click();
+    fixture.detectChanges();
+    const [first, second] = queryInputs('.sgt-group-target .sgt-check input');
+    expect(first.checked).toBeTrue();
+    expect(second.checked).toBeFalse();
+    expect(first.getAttribute('aria-label')).toBe('Update d1 on h1');
+    expect(second.getAttribute('aria-label')).toBe('Update d1 on h2');
+    second.click();
+    expect(getSelection()).toEqual([D1, JSON.stringify(['h2', 'd1'])]);
+  });
+
+  it('names what each group checkbox updates', () => {
+    const [, firstGroup, secondGroup] = getCheckboxes();
+    expect(firstGroup.getAttribute('aria-label')).toBe('Update 2 devices');
+    expect(secondGroup.getAttribute('aria-label')).toBe('Update d3 on h1');
+
+    fixture.componentInstance.noun.set('host');
+    fixture.componentInstance.groups.set([{change: 'c', hostNames: ['host-1']}]);
+    fixture.detectChanges();
+
+    expect(getCheckboxes()[1].getAttribute('aria-label')).toBe('Update host-1');
+  });
+
   it('shows which devices are selected', () => {
     const [all, firstGroup, secondGroup] = getCheckboxes();
 
@@ -124,7 +163,7 @@ describe('SelectableGroupsTableComponent', () => {
 
   it('does not count selected devices that are not listed', () => {
     // As many keys as listed devices, but only one of them is listed.
-    fixture.componentInstance.selectedIds.set(new Set(['d1', 'gone', 'other']));
+    fixture.componentInstance.selectedIds.set(new Set([D1, 'gone', 'other']));
     fixture.detectChanges();
 
     const [all, firstGroup] = getCheckboxes();
@@ -133,16 +172,14 @@ describe('SelectableGroupsTableComponent', () => {
     expect(firstGroup.checked).toBeFalse();
     expect(firstGroup.indeterminate).toBeTrue();
 
-    fixture.componentInstance.selectedIds.set(
-      new Set(['d1', 'd2', 'd3', 'gone']),
-    );
+    fixture.componentInstance.selectedIds.set(new Set([D1, D2, D3, 'gone']));
     fixture.detectChanges();
 
     expect(getCheckboxes()[0].checked).toBeTrue();
   });
 
   it('selects nothing in a table without devices', () => {
-    fixture.componentInstance.groups.set([{change: 'c', targets: []}]);
+    fixture.componentInstance.groups.set([{change: 'c', devices: []}]);
     fixture.componentInstance.selectedIds.set(new Set());
     fixture.detectChanges();
 
@@ -158,7 +195,7 @@ describe('SelectableGroupsTableComponent', () => {
     expect(queryAll('.sgt-group-target').length).toBe(2);
 
     fixture.componentInstance.groups.set([
-      {change: 'c', targets: [{id: 'd4'}, {id: 'd5'}]},
+      {change: 'c', devices: [{deviceId: 'd4'}, {deviceId: 'd5'}]},
     ]);
     fixture.detectChanges();
 
@@ -169,17 +206,17 @@ describe('SelectableGroupsTableComponent', () => {
     const [, firstGroup, secondGroup] = getCheckboxes();
 
     secondGroup.click();
-    expect(getSelection()).toEqual(['d1', 'd2', 'd3']);
+    expect(getSelection()).toEqual([D1, D3, D2]);
 
     firstGroup.click();
-    expect(getSelection()).toEqual(['d3']);
+    expect(getSelection()).toEqual([D3]);
   });
 
   it('selects and deselects all devices', () => {
     const [all] = getCheckboxes();
 
     all.click();
-    expect(getSelection()).toEqual(['d1', 'd2', 'd3']);
+    expect(getSelection()).toEqual([D1, D3, D2]);
 
     all.click();
     expect(getSelection()).toEqual([]);
@@ -200,7 +237,7 @@ describe('SelectableGroupsTableComponent', () => {
     queryInputs('.sgt-group-target .sgt-check input')[0].click();
     fixture.detectChanges();
 
-    expect(getSelection()).toEqual(['d2']);
+    expect(getSelection()).toEqual([D2]);
     expect(getCheckboxes()[1].indeterminate).toBeTrue();
   });
 });
