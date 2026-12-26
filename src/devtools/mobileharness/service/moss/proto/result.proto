@@ -104,11 +104,11 @@ message TimeDetail {
   repeated Timeline timeline = 5;
 }
 
-// Errors/Warnings of a job/test. We can't directly use
-// mobileharness.api.model.ExceptionDetail because it recursively refers to
-// itself, which is not allowed to be used in Spanner.
+// Deprecated. Unused in MOSS; use FlattenedExceptionDetail or Finding instead.
 // Next ID: 12
 message ErrorInfo {
+  option deprecated = true;
+
   // Required.
   // It does not contain stack traces.
   optional stability.model.ExceptionSummary summary = 9;
@@ -194,14 +194,6 @@ message JobSummary {
   repeated FileDetail gen_file = 15;
   optional int32 total_test_count = 16;
 
-  // Deprecated. Use finding instead. This field can be removed after 1) all
-  // Client >= 4.33.0 and 2) after 2026-10-10.
-  repeated ErrorInfo deprecated_warning = 17 [deprecated = true];
-
-  // Deprecated. Use result_cause instead. This field can be removed after 1)
-  // all Client >= 4.33.0 and 2) after 2026-10-10.
-  optional ErrorInfo deprecated_result_cause = 18 [deprecated = true];
-
   // Deprecated. Use finding instead.
   repeated stability.model.FlattenedExceptionDetail warning = 22
       [deprecated = true];
@@ -215,5 +207,6 @@ message JobSummary {
 
   optional DeviceRequirements device_requirements = 19;
 
-  reserved 9;
+  reserved 9, 17, 18;
+  reserved "deprecated_warning", "deprecated_result_cause";
 }
