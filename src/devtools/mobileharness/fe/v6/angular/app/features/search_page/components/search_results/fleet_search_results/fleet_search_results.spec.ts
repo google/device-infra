@@ -1091,7 +1091,7 @@ describe('FleetSearchResultsComponent', () => {
       expect(component.bulkConfig.dimensionConfig().dimensions.length).toBe(1);
     });
 
-    it('opens the bulk dimension wizard for a dimension where it is enabled, and the dialog for a custom dimension', async () => {
+    it('opens the bulk dimension wizard for a dimension and for a custom dimension where it is enabled', async () => {
       mockFeatureEnablementService.isBulkDimensionWizardEnabled.and.returnValue(
         true,
       );
@@ -1125,7 +1125,15 @@ describe('FleetSearchResultsComponent', () => {
           },
         }),
       ]);
-      expect(openSpy.calls.argsFor(1)[0]).toBe(BulkConfigDimensionDialog);
+      expect(openSpy.calls.argsFor(1)).toEqual([
+        BulkDimensionWizardDialog,
+        jasmine.objectContaining({
+          data: {
+            devices: [{deviceId: 'dev-1', hostName: 'host-for-dev-1'}],
+            customDimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+          },
+        }),
+      ]);
     });
 
     it('opens BulkConfigDimensionDialog with selected devices and dimension', async () => {

@@ -9,7 +9,6 @@ import {
   computed,
   input,
   model,
-  signal,
   viewChild,
 } from '@angular/core';
 import {MatIconModule} from '@angular/material/icon';
@@ -69,8 +68,8 @@ export class BulkDimensionActionStep {
   readonly allMatchTarget = input.required<boolean>();
   /** Whether the dimension can be removed from at least one selected device. */
   readonly canRemove = input.required<boolean>();
-  /** The typed value that the values input refused; empty once the text is edited. */
-  readonly rejectedValue = signal('');
+  /** The typed value that the values input refused; owned by the wizard dialog. */
+  readonly rejectedValue = model('');
   protected readonly valuesInput = viewChild(DimensionValuesInputComponent);
 
   /** Whether the user has edited the initially loaded values. */

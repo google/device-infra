@@ -10,6 +10,7 @@ import {of, Subject, throwError} from 'rxjs';
 
 import {
   DimensionList,
+  GetBatchConfigDimensionKeySuggestionsResponse,
   GetBatchConfigDimensionStateResponse,
   PreviewBatchDeviceDimensionConfigUpdateResponse,
 } from '../../../core/models/device_config_models';
@@ -150,10 +151,26 @@ describe('BulkDimensionWizardDialog', () => {
       },
     };
     mockConfigService = jasmine.createSpyObj('ConfigService', [
+      'getBatchConfigDimensionKeySuggestions',
       'getBatchConfigDimensionState',
       'previewBatchDeviceDimensionConfigUpdate',
       'batchUpdateDeviceDimensionConfigs',
     ]);
+    mockConfigService.getBatchConfigDimensionKeySuggestions.and.returnValue(
+      of({
+        suggestions: [
+          {
+            dimensionName: 'label',
+            selectedDeviceCount: 3,
+            fleetDeviceCount: 5,
+            description: 'Lab label',
+          },
+          {dimensionName: 'team', selectedDeviceCount: 1, fleetDeviceCount: 1},
+          {dimensionName: 'zone', selectedDeviceCount: 0, fleetDeviceCount: 4},
+        ],
+        blockedDimensionNames: ['model'],
+      }),
+    );
     mockConfigService.getBatchConfigDimensionState.and.returnValue(of(MIXED));
     mockConfigService.previewBatchDeviceDimensionConfigUpdate.and.returnValue(
       of({groups: [], alreadyMatchesCount: 0}),
@@ -764,5 +781,298 @@ describe('BulkDimensionWizardDialog', () => {
       'All 3 selected devices already have this pool value.',
     );
     expect(getButton('Close')).toBeDefined();
+  });
+
+  describe('for a custom dimension', () => {
+    beforeEach(() => {
+      dialogData = {
+        devices,
+        customDimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+      };
+    });
+
+    function keyRows(): HTMLElement[] {
+      return Array.from(root.querySelectorAll<HTMLElement>('tr.bk-row'));
+    }
+
+    it('waits for the blocked keys, including after a failed request', async () => {
+      const keys = new Subject<GetBatchConfigDimensionKeySuggestionsResponse>();
+      mockConfigService.getBatchConfigDimensionKeySuggestions.and.returnValues(
+        keys,
+        of({blockedDimensionNames: ['model']}),
+      );
+      startOpening();
+      component.keyText.set('model');
+      detectChanges();
+      expect(getButton('Next')?.disabled).toBeTrue();
+      component.goToActionWithKey();
+      expect(component.state()).toBe('key');
+      keys.error(new Error('Unavailable'));
+      await settle();
+      expect(getButton('Next')?.disabled).toBeTrue();
+      component.keysStatus.retry();
+      await settle();
+      expect(component.keyProblem()).toBe('blocked');
+      component.keyText.set('team');
+      detectChanges();
+      expect(getButton('Next')?.disabled).toBeFalse();
+    });
+
+    for (const outcome of ['success', 'failure']) {
+      it(`ignores late preview ${outcome} after Back and a key change`, async () => {
+        await open();
+        component.keyText.set('team');
+        component.goToActionWithKey();
+        await settle();
+        const preview =
+          new Subject<PreviewBatchDeviceDimensionConfigUpdateResponse>();
+        mockConfigService.previewBatchDeviceDimensionConfigUpdate.and.returnValue(
+          preview,
+        );
+        typeValue('dedicated');
+        click('Next');
+        expect(component.isLoadingPreview()).toBeTrue();
+        click('Back');
+        component.keyText.set('zone');
+        detectChanges();
+        click('Next');
+        if (outcome === 'failure') {
+          preview.error(new Error('Previous key'));
+        } else {
+          preview.next({groups: [{devices: [DEV_1]}]});
+          preview.complete();
+        }
+        await settle();
+        expect(component.state()).toBe('action');
+        expect(component.previewError()).toBe('');
+        expect(component.dimensionName()).toBe('zone');
+        expect(component.canApply()).toBeFalse();
+        expect(component.values()).toEqual([]);
+      });
+    }
+
+    it('opens on Dimension key with the dimensions of the selected devices', async () => {
+      await open();
+
+      expect(component.state()).toBe('key');
+      expect(root.querySelector('.config-title')?.textContent?.trim()).toBe(
+        'Configure supported dimension',
+      );
+      expect(
+        mockConfigService.getBatchConfigDimensionKeySuggestions,
+      ).toHaveBeenCalledOnceWith({
+        devices,
+        dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+      });
+      expect(
+        mockConfigService.getBatchConfigDimensionState,
+      ).not.toHaveBeenCalled();
+      const rows = keyRows();
+      expect(rows.length).toBe(2);
+      expect(rows[0].textContent).toContain('label');
+      expect(rows[0].textContent).toContain('Lab label');
+      expect(rows[0].textContent).toContain('On all 3 selected');
+      expect(rows[1].textContent).toContain('1 of 3 selected');
+      expect(
+        root.querySelector<HTMLInputElement>('.bk-key-input')?.placeholder,
+      ).toBe('Enter or choose a dimension key');
+      expect(getButton('Next')?.disabled).toBeTrue();
+    });
+
+    it('selects the highlighted key before Enter advances the wizard', async () => {
+      await open();
+      const input = root.querySelector<HTMLInputElement>('.bk-key-input')!;
+      input.focus();
+      input.value = 'zo';
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+      await settle();
+      const press = (key: string, keyCode: number) => {
+        input.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key,
+            keyCode,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      };
+      press('ArrowDown', 40);
+      press('Enter', 13);
+      await settle();
+      expect(component.state()).toBe('key');
+      expect(component.keyText()).toBe('zone');
+      expect(
+        mockConfigService.getBatchConfigDimensionState,
+      ).not.toHaveBeenCalled();
+
+      press('Enter', 13);
+      await settle();
+      expect(component.dimensionName()).toBe('zone');
+      expect(component.state()).toBe('action');
+    });
+
+    it('takes a key over on Use and configures it in Choose action', async () => {
+      await open();
+
+      keyRows()[1].querySelector<HTMLButtonElement>('button')!.click();
+      detectChanges();
+
+      expect(component.keyText()).toBe('team');
+      expect(keyRows()[1].classList).toContain('is-selected');
+
+      click('Next');
+      await settle();
+
+      expect(component.state()).toBe('action');
+      expect(root.querySelector('.config-title')?.textContent?.trim()).toBe(
+        'Configure team',
+      );
+      expect(
+        mockConfigService.getBatchConfigDimensionState,
+      ).toHaveBeenCalledOnceWith({
+        devices,
+        dimensionName: 'team',
+        dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+      });
+    });
+
+    it('refuses a key that is detected automatically or has other characters', async () => {
+      await open();
+
+      component.keyText.set('Model');
+      detectChanges();
+
+      expect(root.querySelector('.bk-error')?.textContent).toContain(
+        'model is detected automatically by OmniLab',
+      );
+      expect(getButton('Next')?.disabled).toBeTrue();
+
+      component.keyText.set('my key');
+      detectChanges();
+
+      expect(root.querySelector('.bk-error')?.textContent).toContain(
+        'Use lowercase letters, digits, underscores, dashes, or dots.',
+      );
+      expect(getButton('Next')?.disabled).toBeTrue();
+    });
+
+    it('starts Choose action afresh for another key, and keeps it for the same key', async () => {
+      await open();
+      component.keyText.set('team');
+      detectChanges();
+      click('Next');
+      await settle();
+      component.editedValues.set(['a']);
+      detectChanges();
+
+      click('Back');
+      detectChanges();
+
+      expect(component.state()).toBe('key');
+      expect(component.keyText()).toBe('team');
+
+      click('Next');
+      await settle();
+
+      expect(component.values()).toEqual(['a']);
+
+      click('Back');
+      component.keyText.set('zone');
+      detectChanges();
+      click('Next');
+      await settle();
+
+      expect(component.dimensionName()).toBe('zone');
+      expect(component.editedValues()).toBeUndefined();
+      expect(
+        mockConfigService.getBatchConfigDimensionState,
+      ).toHaveBeenCalledTimes(2);
+    });
+
+    it('preserves a rejected draft error when returning to the same key and clears it on key switch', async () => {
+      await open();
+      component.keyText.set('team');
+      detectChanges();
+      click('Next');
+      await settle();
+
+      const input = valueInput();
+      input.value = 'exclude';
+      input.dispatchEvent(new Event('input'));
+      input.dispatchEvent(new Event('blur'));
+      detectChanges();
+      expect(component.rejectedValue()).toBe('exclude');
+      expect(getText()).toContain('exclude');
+
+      click('Back');
+      detectChanges();
+      expect(component.state()).toBe('key');
+
+      click('Next');
+      await settle();
+      expect(component.rejectedValue()).toBe('exclude');
+      expect(getText()).toContain('exclude');
+
+      click('Back');
+      component.keyText.set('zone');
+      detectChanges();
+      click('Next');
+      await settle();
+      expect(component.rejectedValue()).toBe('');
+    });
+
+    it('keeps excluded devices unchecked after Back and reordered equivalent target values', async () => {
+      await open();
+      component.keyText.set('team');
+      detectChanges();
+      click('Next');
+      await settle();
+
+      mockConfigService.previewBatchDeviceDimensionConfigUpdate.and.returnValue(
+        of({
+          groups: [{devices: [DEV_2]}, {devices: [DEV_3]}],
+          alreadyMatchesCount: 1,
+        }),
+      );
+      mockConfigService.batchUpdateDeviceDimensionConfigs.and.returnValue(
+        of({updatedCount: 1, failures: [], errors: {}}),
+      );
+
+      component.editedValues.set(['a', 'b']);
+      detectChanges();
+      click('Next');
+      await settle();
+      expect(component.state()).toBe('review');
+
+      // Uncheck DEV_3 (host-b) in the review table.
+      const checkboxes = Array.from(
+        root.querySelectorAll<HTMLInputElement>(
+          'app-selectable-groups-table input[type="checkbox"]',
+        ),
+      );
+      checkboxes
+        .find((cb) => cb.checked && cb.getAttribute('aria-label')?.includes('dev-3'))
+        ?.click();
+      detectChanges();
+
+      click('Back');
+      detectChanges();
+      component.editedValues.set(['b', 'a']);
+      detectChanges();
+      click('Next');
+      await settle();
+
+      click('Apply to 1 device');
+      await settle();
+
+      expect(
+        mockConfigService.batchUpdateDeviceDimensionConfigs,
+      ).toHaveBeenCalledOnceWith(
+        jasmine.objectContaining({
+          devices: [DEV_2],
+          target: {valueList: {values: ['b', 'a']}},
+        }),
+      );
+    });
   });
 });

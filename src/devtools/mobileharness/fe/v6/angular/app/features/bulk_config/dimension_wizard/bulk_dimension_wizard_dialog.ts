@@ -1,5 +1,5 @@
 /**
- * @fileoverview Two-step wizard dialog for batch-configuring one dimension of the selected devices (ATS).
+ * @fileoverview Wizard dialog for batch-configuring one dimension of the selected devices (ATS).
  */
 
 import {
@@ -19,9 +19,9 @@ import {
   BatchUpdateDeviceDimensionConfigsResponse,
   DeviceTarget,
   DimensionList,
+  GetBatchConfigDimensionKeySuggestionsResponse,
   GetBatchConfigDimensionStateResponse,
-  PreviewBatchDeviceDimensionConfigUpdateResponse,
-  TargetDimensionValues,
+  PreviewBatchDeviceDimensionConfigUpdateRequest,
 } from '../../../core/models/device_config_models';
 import {CONFIG_SERVICE} from '../../../core/services/config/config_service';
 import {ApplyFailuresTableComponent} from '../../../shared/components/config_common/apply_failures_table/apply_failures_table';
@@ -50,12 +50,14 @@ import {
 } from '../models/bulk_config_models';
 
 import {BulkDimensionActionStep} from './bulk_dimension_action_step';
-import {isSameValueSet} from './dimension_values';
+import {BulkDimensionKeyStep} from './bulk_dimension_key_step';
+import {getDimensionKeyProblem, isSameValueSet} from './dimension_values';
 
 /**
- * Two-step bulk dimension configuration wizard dialog, opened for one
+ * Bulk dimension configuration wizard dialog, opened for one
  * dimension of the devices selected on an ATS page.
  *
+ *   For custom dimensions, choose a key before Step 1.
  *   Step 1: Choose action (set values for the dimension or remove it),
  *     rendered by `BulkDimensionActionStep`; its state lives here so that it
  *     survives while Review is on screen.
@@ -71,6 +73,7 @@ import {isSameValueSet} from './dimension_values';
     ApplyFailuresTableComponent,
     ApplyStatusComponent,
     BulkDimensionActionStep,
+    BulkDimensionKeyStep,
     ConfigErrorBannerComponent,
     ConfigSelectedTargetsComponent,
     ConfigStepBarComponent,
@@ -98,19 +101,81 @@ export class BulkDimensionWizardDialog {
   readonly deviceIds: readonly string[] = this.devices.map(
     (device) => device.deviceId,
   );
-  /** Host names parallel to `deviceIds` for disambiguating repeated IDs. */
+  /** Host names parallel to `deviceIds`, shown when a device ID repeats. */
   readonly deviceHostNames: readonly string[] = this.devices.map(
     (device) => device.hostName ?? '',
   );
-  /** Name of the dimension to configure. */
-  readonly dimensionName = this.data.dimension.dimensionName;
-  private readonly dimensionList = this.data.dimension.dimensionList;
+  /** Whether the user first chooses the key of a custom dimension. */
+  readonly isCustom = this.data.dimension === undefined;
+  private readonly dimensionList = this.data.dimension
+    ? this.data.dimension.dimensionList
+    : this.data.customDimensionList;
+  /** Name of the dimension to configure; empty until its key is chosen. */
+  readonly dimensionName = signal(this.data.dimension?.dimensionName ?? '');
 
   /** Whether tests must request the dimension to use a device. */
   readonly isRequired =
     this.dimensionList === DimensionList.DIMENSION_LIST_REQUIRED;
 
-  readonly stepLabels: readonly string[] = ['Choose action', 'Review'];
+  readonly stepLabels: readonly string[] = this.isCustom
+    ? ['Dimension key', 'Choose action', 'Review']
+    : ['Choose action', 'Review'];
+
+  // --- Dimension key (custom dimension only) ---
+
+  /** Whether the dialog is on the step that chooses the key. */
+  private readonly isOnKeyStep = signal(this.isCustom);
+  /** The typed or chosen key. */
+  readonly keyText = signal('');
+
+  /** The keys that the backend knows for the selected devices. */
+  private readonly keysResource = rxResource<
+    GetBatchConfigDimensionKeySuggestionsResponse,
+    boolean | undefined
+  >({
+    defaultValue: {},
+    params: () => this.isCustom || undefined,
+    stream: () =>
+      this.configService.getBatchConfigDimensionKeySuggestions({
+        devices: [...this.devices],
+        dimensionList: this.dimensionList,
+      }),
+  });
+
+  /** The loaded keys; empty while loading or after a failure. */
+  protected readonly keysResponse =
+    computed<GetBatchConfigDimensionKeySuggestionsResponse>(() =>
+      this.keysResource.hasValue() ? this.keysResource.value() : {},
+    );
+  readonly keysStatus = toPanelStatus(
+    this.keysResource,
+    'Failed to load dimensions on selected devices',
+  );
+
+  /** The typed key in the form it is stored in. */
+  private readonly typedKey = computed(() =>
+    this.keyText().trim().toLowerCase(),
+  );
+
+  private readonly blockedKeys = computed(
+    () =>
+      new Set(
+        (this.keysResponse().blockedDimensionNames ?? []).map((key) =>
+          key.toLowerCase(),
+        ),
+      ),
+  );
+  readonly keyProblem = computed(() =>
+    getDimensionKeyProblem(this.typedKey(), this.blockedKeys()),
+  );
+
+  // A missing policy during loading or after a failure is not an empty one.
+  readonly canProceedFromKey = computed(
+    () =>
+      this.keysResource.status() === 'resolved' &&
+      this.typedKey() !== '' &&
+      this.keyProblem() === '',
+  );
 
   // --- Step 1: Choose action ---
 
@@ -124,13 +189,14 @@ export class BulkDimensionWizardDialog {
    */
   private readonly stateResource = rxResource<
     GetBatchConfigDimensionStateResponse,
-    void
+    string | undefined
   >({
     defaultValue: {},
-    stream: () =>
+    params: () => this.dimensionName() || undefined,
+    stream: ({params: dimensionName}) =>
       this.configService.getBatchConfigDimensionState({
         devices: [...this.devices],
-        dimensionName: this.dimensionName,
+        dimensionName,
         dimensionList: this.dimensionList,
       }),
   });
@@ -162,6 +228,8 @@ export class BulkDimensionWizardDialog {
   readonly editedValues = signal<readonly string[] | undefined>(undefined);
   readonly values = computed(() => this.editedValues() ?? this.sharedValues());
   readonly typedText = signal('');
+  /** Refused draft value, kept here so returning to the same key keeps the error. */
+  readonly rejectedValue = signal('');
 
   /** Freeze the current chips on the first keystroke, before tokenization. */
   editText(text: string): void {
@@ -171,8 +239,8 @@ export class BulkDimensionWizardDialog {
     this.typedText.set(text);
   }
 
-  private readonly draftValues = computed(() =>
-    parseDimensionValues(this.typedText()).values,
+  private readonly draftValues = computed(
+    () => parseDimensionValues(this.typedText()).values,
   );
 
   /** Next includes text not yet committed as chips. */
@@ -220,23 +288,14 @@ export class BulkDimensionWizardDialog {
    * The change to review, set by Next and unset by Back. Review and Apply use
    * the same snapshot. Step 1 is inert while the preview loads.
    */
-  private readonly previewTarget = signal<TargetDimensionValues | undefined>(
-    undefined,
-  );
+  private readonly previewRequest = signal<
+    PreviewBatchDeviceDimensionConfigUpdateRequest | undefined
+  >(undefined);
 
-  /** What `previewTarget` would do to the selected devices. */
-  private readonly previewResource = rxResource<
-    PreviewBatchDeviceDimensionConfigUpdateResponse | undefined,
-    TargetDimensionValues | undefined
-  >({
-    params: () => this.previewTarget(),
-    stream: ({params: target}) =>
-      this.configService.previewBatchDeviceDimensionConfigUpdate({
-        devices: [...this.devices],
-        dimensionName: this.dimensionName,
-        dimensionList: this.dimensionList,
-        target,
-      }),
+  private readonly previewResource = rxResource({
+    params: () => this.previewRequest(),
+    stream: ({params}) =>
+      this.configService.previewBatchDeviceDimensionConfigUpdate(params),
   });
 
   /** Whether the backend is being asked what the change would do. */
@@ -253,10 +312,12 @@ export class BulkDimensionWizardDialog {
 
   /** The values that the change on Review sets; none for a removal. */
   readonly reviewValues = computed(
-    () => this.previewTarget()?.valueList?.values ?? [],
+    () => this.previewRequest()?.target.valueList?.values ?? [],
   );
   /** Whether the change on Review removes the dimension. */
-  readonly isReviewRemove = computed(() => this.reviewValues().length === 0);
+  readonly isReviewRemove = computed(
+    () => this.previewRequest()?.target.clearValues !== undefined,
+  );
 
   /** Original preview targets, in backend order, keyed by host and device ID. */
   private readonly changingDevices = computed(() => {
@@ -269,9 +330,39 @@ export class BulkDimensionWizardDialog {
     return devices;
   });
   readonly changingCount = computed(() => this.changingDevices().size);
-  readonly selectedDeviceKeys = linkedSignal<ReadonlySet<string>>(
-    () => new Set(this.changingDevices().keys()),
-  );
+  /** Signature of the current Review target and candidate device set. */
+  private readonly reviewSignature = computed(() => {
+    const request = this.previewRequest();
+    if (!request || this.changingCount() === 0) return '';
+    return JSON.stringify([
+      request.dimensionName,
+      request.dimensionList,
+      request.target.clearValues !== undefined,
+      [...new Set(request.target.valueList?.values ?? [])].sort(),
+      [...this.changingDevices().keys()].sort(),
+    ]);
+  });
+  private savedReviewSelection:
+    | {signature: string; selectedKeys: ReadonlySet<string>}
+    | undefined;
+  readonly selectedDeviceKeys = linkedSignal<
+    {signature: string; keys: ReadonlySet<string>},
+    ReadonlySet<string>
+  >({
+    source: () => ({
+      signature: this.reviewSignature(),
+      keys: new Set(this.changingDevices().keys()),
+    }),
+    computation: (source) => {
+      const saved = this.savedReviewSelection;
+      if (saved && source.signature && saved.signature === source.signature) {
+        return new Set(
+          [...source.keys].filter((key) => saved.selectedKeys.has(key)),
+        );
+      }
+      return source.keys;
+    },
+  });
 
   // --- Apply ---
 
@@ -292,7 +383,8 @@ export class BulkDimensionWizardDialog {
   readonly state = computed(() => {
     if (this.result()) return 'done';
     if (this.isApplying()) return 'applying';
-    return this.preview() ? 'review' : 'action';
+    if (this.preview()) return 'review';
+    return this.isOnKeyStep() ? 'key' : 'action';
   });
 
   /**
@@ -339,7 +431,9 @@ export class BulkDimensionWizardDialog {
     const state = this.state();
     if (state === 'applying') return true;
     if (state === 'review') return this.changingCount() > 0;
+    if (state === 'key') return this.keyText().trim() !== '';
     if (state !== 'action') return false;
+    if (this.isCustom && this.keyText().trim() !== '') return true;
     if (this.isRemove()) return true;
     return !isSameValueSet(this.sharedValues(), this.targetValues());
   });
@@ -356,22 +450,79 @@ export class BulkDimensionWizardDialog {
     });
   }
 
+  /** Index of the shown step in `stepLabels`. */
+  readonly stepIndex = computed(() => {
+    const actionIndex = this.isCustom ? 1 : 0;
+    switch (this.state()) {
+      case 'key':
+        return 0;
+      case 'review':
+        return actionIndex + 1;
+      default:
+        return actionIndex;
+    }
+  });
+
+  /** Opens an earlier step from the steps of the dialog. */
+  goToStep(index: number): void {
+    if (this.isCustom && index === 0) {
+      this.goToKey();
+    } else {
+      this.goToAction();
+    }
+  }
+
+  /** Both Back and step navigation cancel any in-flight preview. */
+  goToKey(): void {
+    this.goToAction();
+    this.isOnKeyStep.set(true);
+  }
+
+  /**
+   * Takes the typed key as the dimension to configure and shows Choose
+   * action. Another key than before starts Choose action afresh.
+   */
+  goToActionWithKey(): void {
+    if (!this.canProceedFromKey()) return;
+    const key = this.typedKey();
+    if (key !== this.dimensionName()) {
+      this.actionMode.set('set');
+      this.editedValues.set(undefined);
+      this.typedText.set('');
+      this.rejectedValue.set('');
+      this.savedReviewSelection = undefined;
+      this.dimensionName.set(key);
+    }
+    this.keyText.set(key);
+    this.isOnKeyStep.set(false);
+  }
+
   /** Asks the backend what the change would do, then shows Review. */
   goToReview(): void {
     if (!this.canProceed() || this.isLoadingPreview()) return;
     // A new object, so that asking again after a failure loads the preview
     // again.
-    this.previewTarget.set(
-      this.isRemove()
+    this.previewRequest.set({
+      devices: [...this.devices],
+      dimensionName: this.dimensionName(),
+      dimensionList: this.dimensionList,
+      target: this.isRemove()
         ? {clearValues: {}}
         : {valueList: {values: this.targetValues()}},
-    );
+    });
   }
 
   /** Returns to Choose action, which keeps what the user entered. */
   goToAction(): void {
+    const signature = this.reviewSignature();
+    if (signature) {
+      this.savedReviewSelection = {
+        signature,
+        selectedKeys: new Set(this.selectedDeviceKeys()),
+      };
+    }
     this.applyError.set('');
-    this.previewTarget.set(undefined);
+    this.previewRequest.set(undefined);
   }
 
   /**
@@ -379,8 +530,8 @@ export class BulkDimensionWizardDialog {
    * happened to each. A lost response does not establish which writes succeeded.
    */
   apply(): void {
-    const target = this.previewTarget();
-    if (!target || !this.canApply()) return;
+    const request = this.previewRequest();
+    if (!request || !this.canApply()) return;
     const selectedKeys = this.selectedDeviceKeys();
     const devices: DeviceTarget[] = [];
     for (const [key, device] of this.changingDevices()) {
@@ -389,12 +540,7 @@ export class BulkDimensionWizardDialog {
     this.isApplying.set(true);
     this.applyError.set('');
     this.configService
-      .batchUpdateDeviceDimensionConfigs({
-        devices,
-        dimensionName: this.dimensionName,
-        dimensionList: this.dimensionList,
-        target,
-      })
+      .batchUpdateDeviceDimensionConfigs({...request, devices})
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (result) => {

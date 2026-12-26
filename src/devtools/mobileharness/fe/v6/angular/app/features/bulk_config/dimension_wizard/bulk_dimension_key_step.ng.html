@@ -1,0 +1,166 @@
+@let count = deviceCount();
+@let kind = isRequired() ? 'required' : 'supported';
+
+<!-- How many of the selected devices have a dimension. -->
+<ng-template #selectedCount let-key>
+  @if (count === 1) {
+    On selected device
+  } @else if (key.selectedDeviceCount === count) {
+    On all {{ count }} selected
+  } @else {
+    {{ key.selectedDeviceCount }} of {{ count }} selected
+  }
+</ng-template>
+
+<div class="bk-step">
+  <!-- Material consumes Enter on a highlighted option before the event bubbles. -->
+  <section class="bk-section" (keydown)="onKeydown($event)">
+    <label class="bk-label" for="bk-key-input">Dimension key</label>
+    <input
+      id="bk-key-input"
+      class="bk-key-input"
+      [class.bk-invalid]="problem()"
+      [attr.aria-invalid]="problem() ? 'true' : null"
+      aria-describedby="bk-key-message"
+      autocomplete="off"
+      spellcheck="false"
+      [placeholder]="otherKeys().length > 0 ? 'Enter or choose a dimension key' : 'Enter a dimension key'"
+      [ngModel]="keyText()"
+      (ngModelChange)="keyText.set($event)"
+      [matAutocomplete]="keyPicker"
+    />
+    <!-- Options keep the focus in the input, so that picking one does not count as leaving it. -->
+    <mat-autocomplete #keyPicker="matAutocomplete" class="bk-picker">
+      @for (key of options(); track key.dimensionName) {
+        <mat-option [value]="key.dimensionName" (mousedown)="$event.preventDefault()">
+          <span class="bk-option-content">
+            <span class="bk-option-body">
+              <span class="bk-option-name">{{ key.dimensionName }}</span>
+              @if (key.description) {
+                <span class="bk-option-note">{{ key.description }}</span>
+              }
+            </span>
+            <span class="bk-option-note bk-option-count">
+              @if (key.selectedDeviceCount > 0) {
+                <ng-container *ngTemplateOutlet="selectedCount; context: {$implicit: key}" />
+              } @else {
+                Used on {{ key.fleetDeviceCount | plural: 'other device' }}
+              }
+            </span>
+          </span>
+        </mat-option>
+      }
+      @if (hiddenOptionCount() > 0) {
+        <mat-option disabled>
+          <span class="bk-option-note">
+            {{ hiddenOptionCount() | plural: 'more key' }}. Keep typing to narrow the list.
+          </span>
+        </mat-option>
+      }
+    </mat-autocomplete>
+
+    @switch (problem()) {
+      @case ('blocked') {
+        <p id="bk-key-message" class="bk-error" role="alert">
+          <mat-icon class="material-symbols-outlined" aria-hidden="true">error</mat-icon>
+          <span>{{ query() }} is detected automatically by OmniLab and can&rsquo;t be configured manually.</span>
+        </p>
+      }
+      @case ('invalid') {
+        <p id="bk-key-message" class="bk-error" role="alert">
+          <mat-icon class="material-symbols-outlined" aria-hidden="true">error</mat-icon>
+          <span>Use lowercase letters, digits, underscores, dashes, or dots.</span>
+        </p>
+      }
+      @default {
+        <p id="bk-key-message" class="bk-hint">
+          Use lowercase letters, digits, underscores, dashes, or dots. Dimensions detected
+          automatically by OmniLab can&rsquo;t be configured here.
+        </p>
+      }
+    }
+  </section>
+
+  <app-bulk-panel-status
+    loadingText="Checking dimensions on selected devices…"
+    [task]="status()"
+  />
+
+  @if (!status().isLoading() && !status().error()) {
+    @let keys = selectedKeys();
+    @if (keys.length === 0) {
+      <p class="bk-hint">
+        @if (count === 1) {
+          No {{ kind }} dimensions are currently set on the selected device.
+        } @else {
+          None of the {{ count }} selected devices have {{ kind }} dimensions configured.
+        }
+      </p>
+    } @else {
+      <section class="bk-section">
+        <div class="bk-table-head">
+          <h3 class="bk-label">Current {{ kind }} dimensions on selected devices</h3>
+          @if (keys.length > 5) {
+            <span class="bk-hint">{{ keys.length | plural: 'dimension' }}</span>
+          }
+        </div>
+        <div class="bk-table-wrap">
+          <table
+            mat-table
+            class="bk-table"
+            [attr.aria-label]="'Current ' + kind + ' dimensions on selected devices'"
+            [dataSource]="keys"
+            [trackBy]="trackKey"
+          >
+            <ng-container matColumnDef="dimension">
+              <th mat-header-cell *matHeaderCellDef scope="col">Dimension</th>
+              <td mat-cell *matCellDef="let key" class="bk-cell">
+                <button
+                  type="button"
+                  class="bk-pick"
+                  [attr.aria-label]="'Use ' + key.dimensionName"
+                  [attr.aria-pressed]="isSelected(key)"
+                  [attr.aria-describedby]="key.description ? 'bk-desc-' + key.dimensionName : null"
+                >
+                  <span class="bk-option-body">
+                    <span class="bk-key-name">{{ key.dimensionName }}</span>
+                    @if (key.description) {
+                      <span class="bk-option-note" [id]="'bk-desc-' + key.dimensionName">
+                        {{ key.description }}
+                      </span>
+                    }
+                  </span>
+                </button>
+              </td>
+            </ng-container>
+            <ng-container matColumnDef="devices">
+              <th mat-header-cell *matHeaderCellDef scope="col" class="bk-col-devices">
+                Selected devices
+              </th>
+              <td mat-cell *matCellDef="let key" class="bk-cell">
+                <span class="bk-devices">
+                  <span class="bk-option-note">
+                    <ng-container *ngTemplateOutlet="selectedCount; context: {$implicit: key}" />
+                  </span>
+                  @if (isSelected(key)) {
+                    <mat-icon class="bk-check material-symbols-outlined" aria-hidden="true">check</mat-icon>
+                  } @else {
+                    <span class="bk-use" aria-hidden="true">Use</span>
+                  }
+                </span>
+              </td>
+            </ng-container>
+            <tr mat-header-row *matHeaderRowDef="columns; sticky: true"></tr>
+            <tr
+              mat-row
+              *matRowDef="let key; columns: columns"
+              class="bk-row"
+              [class.is-selected]="isSelected(key)"
+              (click)="keyText.set(key.dimensionName)"
+            ></tr>
+          </table>
+        </div>
+      </section>
+    }
+  }
+</div>

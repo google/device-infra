@@ -162,15 +162,17 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
     target: ConfigurableDimension | 'supported' | 'required',
   ): void => {
     if (!isDimensionConfigAvailable()) return;
-    // In ATS, a known dimension is configured in the wizard; custom
-    // dimensions keep the dialog, which lets the user choose the key.
-    if (
-      typeof target === 'object' &&
-      featureEnablementService.isBulkDimensionWizardEnabled()
-    ) {
+    const dimensionList =
+      target === 'required'
+        ? DimensionList.DIMENSION_LIST_REQUIRED
+        : DimensionList.DIMENSION_LIST_SUPPORTED;
+    if (featureEnablementService.isBulkDimensionWizardEnabled()) {
       openDialog<BulkDimensionWizardDialog, BulkDimensionWizardDialogData>(
         BulkDimensionWizardDialog,
-        (devices) => ({devices, dimension: target}),
+        (devices) =>
+          typeof target === 'object'
+            ? {devices, dimension: target}
+            : {devices, customDimensionList: dimensionList},
       );
       return;
     }
@@ -179,13 +181,7 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
       (devices) =>
         typeof target === 'object'
           ? {devices, dimension: target}
-          : {
-              devices,
-              dimensionList:
-                target === 'required'
-                  ? DimensionList.DIMENSION_LIST_REQUIRED
-                  : DimensionList.DIMENSION_LIST_SUPPORTED,
-            },
+          : {devices, dimensionList},
     );
   };
 

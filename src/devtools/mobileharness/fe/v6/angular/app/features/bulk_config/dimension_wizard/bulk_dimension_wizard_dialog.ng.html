@@ -1,10 +1,10 @@
 @let state = this.state();
-@let showsSteps = state === 'action' || state === 'review';
-@let name = dimensionName;
+@let showsSteps = state === 'key' || state === 'action' || state === 'review';
+@let name = dimensionName();
 @let remove = isReviewRemove();
 
 <app-dialog
-  [dialogTitle]="'Configure ' + name"
+  [dialogTitle]="state !== 'key' ? 'Configure ' + name : isRequired ? 'Configure required dimension' : 'Configure supported dimension'"
   width="896px"
   maxWidth="92vw"
   maxHeight="88vh"
@@ -15,7 +15,7 @@
   @if (showsSteps) {
     <div subtitle>
       <app-config-selected-targets
-        [prefix]="isRequired ? 'Required dimension for' : 'Supported dimension for'"
+        [prefix]="state === 'key' ? 'For' : isRequired ? 'Required dimension for' : 'Supported dimension for'"
         [ids]="deviceIds"
         [hostNames]="deviceHostNames"
       />
@@ -25,14 +25,25 @@
   @if (showsSteps) {
     <app-config-step-bar
       [steps]="stepLabels"
-      [activeIndex]="state === 'review' ? 1 : 0"
-      [reachedIndex]="state === 'review' ? 1 : 0"
-      (stepSelected)="goToAction()"
+      [activeIndex]="stepIndex()"
+      [reachedIndex]="stepIndex()"
+      (stepSelected)="goToStep($event)"
     />
   }
 
   <div class="adt-body">
     @switch (state) {
+      @case ('key') {
+        <app-bulk-dimension-key-step
+          [(keyText)]="keyText"
+          [isRequired]="isRequired"
+          [deviceCount]="deviceIds.length"
+          [suggestions]="keysResponse().suggestions ?? []"
+          [status]="keysStatus"
+          [problem]="keyProblem()"
+          (proceed)="goToActionWithKey()"
+        />
+      }
       @case ('action') {
         @if (previewError(); as error) {
           <app-config-error-banner>
@@ -47,6 +58,7 @@
           [hasEditedValues]="editedValues() !== undefined"
           [typedText]="typedText()"
           (typedTextChange)="editText($event)"
+          [(rejectedValue)]="rejectedValue"
           [name]="name"
           [dimensionState]="dimensionState()"
           [currentStatus]="stateStatus"
@@ -164,7 +176,21 @@
 
   <ng-template #actionsTemplate>
     @switch (state) {
+      @case ('key') {
+        <button mat-button type="button" (click)="close()">Cancel</button>
+        <button
+          mat-flat-button
+          type="button"
+          [disabled]="!canProceedFromKey()"
+          (click)="goToActionWithKey()"
+        >
+          Next
+        </button>
+      }
       @case ('action') {
+        @if (isCustom) {
+          <button mat-button type="button" class="adt-btn-start" (click)="goToKey()">Back</button>
+        }
         <button mat-button type="button" (click)="close()">Cancel</button>
         <button
           mat-flat-button
@@ -177,8 +203,8 @@
       }
       @case ('review') {
         <button mat-button type="button" class="adt-btn-start" (click)="goToAction()">Back</button>
-        <button mat-button type="button" (click)="close()">Cancel</button>
         @if (changingCount() > 0) {
+          <button mat-button type="button" (click)="close()">Cancel</button>
           <button
             mat-flat-button
             type="button"

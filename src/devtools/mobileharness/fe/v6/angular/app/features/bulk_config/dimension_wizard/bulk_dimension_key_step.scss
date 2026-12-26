@@ -1,0 +1,263 @@
+@use '@angular/material' as mat;
+@use '../../../shared/styles/common';
+@use '../../../shared/styles/gm3';
+
+:host {
+  display: block;
+}
+
+.bk-step {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.bk-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bk-label {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: gm3.$on-surface;
+}
+
+.bk-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: gm3.$on-surface-variant;
+}
+
+.bk-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: gm3.$error;
+
+  mat-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+  }
+}
+
+// The key: GM3 outlined text field.
+.bk-key-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid gm3.$outline-variant;
+  border-radius: 4px;
+  outline: 2px solid transparent;
+  background: gm3.$surface;
+  color: gm3.$on-surface;
+  font: inherit;
+  font-size: 0.875rem;
+
+  &:hover {
+    border-color: gm3.$outline;
+  }
+
+  &:focus {
+    padding: 0 11px;
+    border: 2px solid gm3.$primary;
+  }
+
+  &.bk-invalid {
+    border-color: gm3.$error;
+  }
+}
+
+// A key in the autocomplete or the table: name and description on the left,
+// device count on the right.
+.bk-option-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bk-option-name,
+.bk-key-name {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: gm3.$on-surface;
+  overflow-wrap: anywhere;
+}
+
+.bk-key-name {
+  font-weight: 500;
+}
+
+.bk-option-note {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: gm3.$on-surface-variant;
+}
+
+.bk-option-count {
+  flex: none;
+  white-space: nowrap;
+}
+
+// The picker panel is rendered in an overlay outside this component.
+::ng-deep .bk-picker.mat-mdc-autocomplete-panel {
+  @include common.shared-scrollbar-style();
+
+  max-height: 336px;
+  margin-top: 4px;
+  padding: 8px 0;
+  border-radius: 4px;
+  background: gm3.$surface-container;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 2px 6px 2px rgba(0, 0, 0, 0.15);
+
+  .mat-mdc-option {
+    box-sizing: border-box;
+    min-height: 48px;
+    padding: 8px 16px;
+
+    > span {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
+  .bk-option-content {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+  }
+}
+
+// --- Dimensions on the selected devices ---
+.bk-table-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+// Only the table scrolls when the selected devices have many dimensions.
+.bk-table-wrap {
+  @include common.shared-scrollbar-style();
+
+  max-height: 248px;
+  overflow-y: auto;
+  border: 1px solid gm3.$outline-variant;
+  border-radius: 12px;
+  background: gm3.$surface;
+}
+
+.bk-table {
+  // The look of the table is set below; Material adds no height, rule or
+  // text style of its own.
+  @include mat.table-overrides(
+    (
+      background-color: transparent,
+      header-container-height: 44px,
+      header-headline-color: gm3.$on-surface,
+      header-headline-size: 0.875rem,
+      header-headline-weight: 500,
+      header-headline-line-height: 1.25rem,
+      header-headline-tracking: 0.25px,
+      row-item-container-height: auto,
+      row-item-label-text-color: gm3.$on-surface,
+      row-item-label-text-size: 0.875rem,
+      row-item-label-text-line-height: 1.25rem,
+      row-item-label-text-tracking: 0.25px,
+      row-item-outline-width: 0,
+    )
+  );
+
+  width: 100%;
+  border-collapse: collapse;
+
+  th {
+    height: 44px;
+    padding: 0 16px;
+    background: gm3.$surface-container-low;
+    box-shadow: inset 0 -1px 0 gm3.$outline-variant;
+    font-weight: 500;
+    text-align: start;
+  }
+}
+
+.bk-col-devices {
+  width: 240px;
+}
+
+.bk-row {
+  border-top: 1px solid gm3.$outline-variant;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(gm3.$on-surface, 0.04);
+  }
+
+  &.is-selected,
+  &.is-selected:hover {
+    background: rgba(gm3.$primary-container, 0.45);
+  }
+}
+
+.bk-cell {
+  padding: 8px 16px;
+  vertical-align: middle;
+}
+
+.bk-pick {
+  display: flex;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid gm3.$primary;
+    outline-offset: 2px;
+  }
+}
+
+.bk-devices {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+
+.bk-use {
+  flex: none;
+  padding: 4px 10px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: gm3.$primary;
+}
+
+.bk-check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  line-height: 18px;
+  color: gm3.$primary;
+}

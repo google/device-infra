@@ -18,11 +18,19 @@ export interface BulkConfigDialogData {
   dimensionList?: DimensionList;
 }
 
-/** A curated dimension is required to open the ATS dimension wizard. */
-export interface BulkDimensionWizardDialogData {
+/**
+ * Input data of the ATS bulk dimension wizard: the dimension to configure,
+ * or the list of the custom dimension whose key the user chooses first.
+ */
+export type BulkDimensionWizardDialogData = {
   readonly devices: readonly DeviceTarget[];
-  readonly dimension: ConfigurableDimension;
-}
+} & (
+  | {
+      readonly dimension: ConfigurableDimension;
+      readonly customDimensionList?: never;
+    }
+  | {readonly customDimensionList: DimensionList; readonly dimension?: never}
+);
 
 /**
  * Input data passed into the bulk Wi-Fi configuration wizard dialog, which
