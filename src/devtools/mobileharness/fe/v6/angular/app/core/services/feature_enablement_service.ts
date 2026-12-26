@@ -72,6 +72,19 @@ export class FeatureEnablementService {
   }
 
   /**
+   * Whether a dimension chosen in the Configure menu of the selected devices
+   * opens the bulk dimension wizard (Choose action and Review) instead of the
+   * bulk dimension dialog of the Google-internal build: in the OSS build
+   * (ATS), with `force_ready=config`.
+   */
+  isBulkDimensionWizardEnabled(): boolean {
+    return (
+      !this.environment.isGoogleInternal() &&
+      this.isForceReady(ForceReadyFeature.CONFIG)
+    );
+  }
+
+  /**
    * Whether the bulk host Wi-Fi configuration action (Configure Wi-Fi for the
    * selected hosts, on the host search page) is enabled. Host-level Wi-Fi is
    * an ATS feature, so it is never enabled in the Google-internal build; in

@@ -163,9 +163,11 @@ describe('HostOverview Component', () => {
       'isBulkWifiConfigEnabled',
       'isBulkDimensionConfigEnabled',
       'isBulkHostWifiConfigEnabled',
+      'isBulkDimensionWizardEnabled',
       'isDeviceConfigEnabled',
     ]);
     featureEnablementSpy.isBulkHostWifiConfigEnabled.and.returnValue(false);
+    featureEnablementSpy.isBulkDimensionWizardEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isDeviceConfigEnabled.and.returnValue(true);

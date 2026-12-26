@@ -9,6 +9,7 @@ import {of} from 'rxjs';
 
 import {
   ConfigurableDimension,
+  DeviceTarget,
   DimensionList,
   GetBatchConfigOptionsResponse,
 } from '../../core/models/device_config_models';
@@ -16,11 +17,13 @@ import {CONFIG_SERVICE} from '../../core/services/config/config_service';
 import {FeatureEnablementService} from '../../core/services/feature_enablement_service';
 import {getErrorMessage} from '../../shared/utils/error_utils';
 import {BulkConfigDimensionDialog} from './dimension_dialog/bulk_config_dimension_dialog';
+import {BulkDimensionWizardDialog} from './dimension_wizard/bulk_dimension_wizard_dialog';
 import {
   BulkConfigActionsOptions,
   BulkConfigDialogData,
   BulkConfigDialogResult,
   BulkDimensionConfigState,
+  BulkDimensionWizardDialogData,
   BulkWifiWizardDialogData,
 } from './models/bulk_config_models';
 import {BulkConfigWifiDialog} from './wifi_dialog/bulk_config_wifi_dialog';
@@ -121,9 +124,9 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
   };
 
   /** Opens a bulk configuration dialog for currently selected devices and refreshes the view if updated. */
-  const openDialog = <T>(
+  const openDialog = <T, D = BulkConfigDialogData>(
     dialogComponent: Type<T>,
-    extraData?: Partial<BulkConfigDialogData>,
+    buildData: (devices: DeviceTarget[]) => D,
   ): void => {
     const dimConfig = dimensionConfig();
     if (!dimConfig.enabled || dimConfig.isLoading || dimConfig.error) {
@@ -133,12 +136,9 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
     if (selected.length === 0) return;
 
     dialog
-      .open<T, BulkConfigDialogData, BulkConfigDialogResult>(dialogComponent, {
+      .open<T, D, BulkConfigDialogResult>(dialogComponent, {
         autoFocus: false,
-        data: {
-          devices: selected,
-          ...extraData,
-        },
+        data: buildData(selected),
       })
       .afterClosed()
       .pipe(takeUntilDestroyed(destroyRef))
@@ -152,7 +152,9 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
   /** Opens the Bulk Wi-Fi configuration dialog for currently selected devices. */
   const openWifiDialog = (): void => {
     if (!isWifiConfigAvailable()) return;
-    openDialog(BulkConfigWifiDialog);
+    openDialog<BulkConfigWifiDialog>(BulkConfigWifiDialog, (devices) => ({
+      devices,
+    }));
   };
 
   /** Opens the Bulk Dimension configuration dialog for a curated dimension or custom dimension scope. */
@@ -160,16 +162,30 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
     target: ConfigurableDimension | 'supported' | 'required',
   ): void => {
     if (!isDimensionConfigAvailable()) return;
-    openDialog(
+    // In ATS, a known dimension is configured in the wizard; custom
+    // dimensions keep the dialog, which lets the user choose the key.
+    if (
+      typeof target === 'object' &&
+      featureEnablementService.isBulkDimensionWizardEnabled()
+    ) {
+      openDialog<BulkDimensionWizardDialog, BulkDimensionWizardDialogData>(
+        BulkDimensionWizardDialog,
+        (devices) => ({devices, dimension: target}),
+      );
+      return;
+    }
+    openDialog<BulkConfigDimensionDialog>(
       BulkConfigDimensionDialog,
-      typeof target === 'object'
-        ? {dimension: target}
-        : {
-            dimensionList:
-              target === 'required'
-                ? DimensionList.DIMENSION_LIST_REQUIRED
-                : DimensionList.DIMENSION_LIST_SUPPORTED,
-          },
+      (devices) =>
+        typeof target === 'object'
+          ? {devices, dimension: target}
+          : {
+              devices,
+              dimensionList:
+                target === 'required'
+                  ? DimensionList.DIMENSION_LIST_REQUIRED
+                  : DimensionList.DIMENSION_LIST_SUPPORTED,
+            },
     );
   };
 

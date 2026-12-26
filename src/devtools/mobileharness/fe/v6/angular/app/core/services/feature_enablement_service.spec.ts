@@ -42,6 +42,7 @@ describe('FeatureEnablementService', () => {
       bulkWifi: service.isBulkWifiConfigEnabled(),
       bulkHostWifi: service.isBulkHostWifiConfigEnabled(),
       bulkDimension: service.isBulkDimensionConfigEnabled(),
+      bulkDimensionWizard: service.isBulkDimensionWizardEnabled(),
       host: service.isHostConfigEnabled(),
       device: service.isDeviceConfigEnabled(),
       deviceConfigTemplate: service.isDeviceConfigTemplateEnabled(),
@@ -53,6 +54,7 @@ describe('FeatureEnablementService', () => {
   const INTERNAL_ENABLED = {
     bulkWifi: true,
     bulkDimension: true,
+    bulkDimensionWizard: false,
     host: true,
     device: true,
     deviceConfigTemplate: false,
@@ -65,6 +67,7 @@ describe('FeatureEnablementService', () => {
   const OSS_ALL_ENABLED = {
     bulkWifi: false,
     bulkDimension: true,
+    bulkDimensionWizard: true,
     host: true,
     device: true,
     deviceConfigTemplate: true,
@@ -76,6 +79,7 @@ describe('FeatureEnablementService', () => {
   const ALL_DISABLED = {
     bulkWifi: false,
     bulkDimension: false,
+    bulkDimensionWizard: false,
     host: false,
     device: false,
     deviceConfigTemplate: false,

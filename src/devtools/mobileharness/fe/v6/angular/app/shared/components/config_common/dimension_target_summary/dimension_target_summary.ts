@@ -37,6 +37,9 @@ export class DimensionTargetSummaryComponent {
   /** Values that the change adds. */
   readonly added = input<readonly string[]>([]);
 
+  /** Shown instead of the values, e.g. "Not set (removed)"; empty to show the values. */
+  readonly unsetText = input('');
+
   /** Whether the change leaves the dimension without values. */
   readonly isRemoval = computed(
     () => this.kept().length === 0 && this.added().length === 0,

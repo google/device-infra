@@ -1,0 +1,34 @@
+@use '../../../shared/styles/bulk_config_theme';
+@use '../../../shared/styles/gm3';
+
+@include bulk_config_theme.action;
+
+// --- The values of a group in the current values table ---
+.bd-cur-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bd-cur-values {
+  font-weight: 500;
+  color: gm3.$on-surface;
+  overflow-wrap: anywhere;
+}
+
+.bd-cur-template {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  letter-spacing: 0.25px;
+  color: gm3.$primary;
+
+  mat-icon {
+    width: 15px;
+    height: 15px;
+    font-size: 15px;
+  }
+}

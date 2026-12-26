@@ -6,7 +6,11 @@
       <span class="dts-key-type">Required dimension</span>
     }
   </div>
-  <app-diff-chips [kept]="kept()" [removed]="removed()" [added]="added()" />
+  @if (unsetText(); as text) {
+    <span class="dts-unset">{{ text }}</span>
+  } @else {
+    <app-diff-chips [kept]="kept()" [removed]="removed()" [added]="added()" />
+  }
   @if (isRequired()) {
     <div class="dts-caution" role="note">
       <mat-icon class="material-symbols-outlined">warning_amber</mat-icon>

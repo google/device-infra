@@ -21,6 +21,7 @@ import {FeatureEnablementService} from '../../../../../core/services/feature_ena
 import {ClipboardService} from '../../../../../shared/services/clipboard_service';
 import {SnackBarService} from '../../../../../shared/services/snackbar_service';
 import {BulkConfigDimensionDialog} from '../../../../bulk_config/dimension_dialog/bulk_config_dimension_dialog';
+import {BulkDimensionWizardDialog} from '../../../../bulk_config/dimension_wizard/bulk_dimension_wizard_dialog';
 import {BulkConfigDialogResult} from '../../../../bulk_config/models/bulk_config_models';
 import {BulkConfigWifiDialog} from '../../../../bulk_config/wifi_dialog/bulk_config_wifi_dialog';
 import {BulkWifiWizardDialog} from '../../../../bulk_config/wifi_wizard/bulk_wifi_wizard_dialog';
@@ -159,10 +160,14 @@ describe('FleetSearchResultsComponent', () => {
           'isBulkWifiConfigEnabled',
           'isBulkDimensionConfigEnabled',
           'isBulkHostWifiConfigEnabled',
+          'isBulkDimensionWizardEnabled',
           'isDeviceConfigTemplateEnabled',
         ],
       );
     // Host Wi-Fi is an ATS-only action, off unless a spec turns it on.
+    mockFeatureEnablementService.isBulkDimensionWizardEnabled.and.returnValue(
+      false,
+    );
     mockFeatureEnablementService.isBulkHostWifiConfigEnabled.and.returnValue(
       false,
     );
@@ -1084,6 +1089,43 @@ describe('FleetSearchResultsComponent', () => {
 
       expect(component.bulkConfig.dimensionConfig().error).toBeNull();
       expect(component.bulkConfig.dimensionConfig().dimensions.length).toBe(1);
+    });
+
+    it('opens the bulk dimension wizard for a dimension where it is enabled, and the dialog for a custom dimension', async () => {
+      mockFeatureEnablementService.isBulkDimensionWizardEnabled.and.returnValue(
+        true,
+      );
+      mockStore.selectedItems.set(toSelectedMap(['dev-1']));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const openSpy = spyOn(
+        (component as unknown as {dialog: MatDialog}).dialog,
+        'open',
+      ).and.returnValue({
+        afterClosed: () => of(undefined),
+      } as unknown as MatDialogRef<
+        BulkDimensionWizardDialog,
+        BulkConfigDialogResult
+      >);
+      const dim: ConfigurableDimension = {
+        dimensionName: 'pool',
+        dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+      };
+
+      component.bulkConfig.openDimensionDialog(dim);
+      component.bulkConfig.openDimensionDialog('supported');
+
+      expect(openSpy.calls.argsFor(0)).toEqual([
+        BulkDimensionWizardDialog,
+        jasmine.objectContaining({
+          data: {
+            devices: [{deviceId: 'dev-1', hostName: 'host-for-dev-1'}],
+            dimension: dim,
+          },
+        }),
+      ]);
+      expect(openSpy.calls.argsFor(1)[0]).toBe(BulkConfigDimensionDialog);
     });
 
     it('opens BulkConfigDimensionDialog with selected devices and dimension', async () => {

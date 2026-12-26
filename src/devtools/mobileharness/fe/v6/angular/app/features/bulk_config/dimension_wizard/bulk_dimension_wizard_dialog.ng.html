@@ -1,0 +1,199 @@
+@let state = this.state();
+@let showsSteps = state === 'action' || state === 'review';
+@let name = dimensionName;
+@let remove = isReviewRemove();
+
+<app-dialog
+  [dialogTitle]="'Configure ' + name"
+  width="896px"
+  maxWidth="92vw"
+  maxHeight="88vh"
+  [disableClose]="state === 'applying'"
+  [interceptClose]="true"
+  (closeRequested)="close()"
+>
+  @if (showsSteps) {
+    <div subtitle>
+      <app-config-selected-targets
+        [prefix]="isRequired ? 'Required dimension for' : 'Supported dimension for'"
+        [ids]="deviceIds"
+        [hostNames]="deviceHostNames"
+      />
+    </div>
+  }
+
+  @if (showsSteps) {
+    <app-config-step-bar
+      [steps]="stepLabels"
+      [activeIndex]="state === 'review' ? 1 : 0"
+      [reachedIndex]="state === 'review' ? 1 : 0"
+      (stepSelected)="goToAction()"
+    />
+  }
+
+  <div class="adt-body">
+    @switch (state) {
+      @case ('action') {
+        @if (previewError(); as error) {
+          <app-config-error-banner>
+            Failed to check device dimension status: {{ error }}
+          </app-config-error-banner>
+        }
+        <app-bulk-dimension-action-step
+          [(actionMode)]="actionMode"
+          [attr.inert]="isLoadingPreview() ? '' : null"
+          [values]="values()"
+          (valuesChange)="editedValues.set($event)"
+          [hasEditedValues]="editedValues() !== undefined"
+          [typedText]="typedText()"
+          (typedTextChange)="editText($event)"
+          [name]="name"
+          [dimensionState]="dimensionState()"
+          [currentStatus]="stateStatus"
+          [allMatchTarget]="allMatchTarget()"
+          [canRemove]="canRemove()"
+        />
+      }
+      @case ('review') {
+        @let groups = preview()?.groups ?? [];
+        @let alreadyMatchesCount = preview()?.alreadyMatchesCount ?? 0;
+        @if (applyError(); as error) {
+          <app-config-error-banner>
+            <span headline>Could not confirm the update</span>
+            {{ error }}
+          </app-config-error-banner>
+        }
+        <section class="bw-section">
+          <h3 class="bw-heading">Target value</h3>
+          <app-dimension-target-summary
+            [name]="name"
+            [isRequired]="isRequired"
+            [kept]="reviewValues()"
+            [unsetText]="remove ? 'Not set (removed)' : ''"
+          />
+        </section>
+
+        <section class="bw-section">
+          <h3 class="bw-heading">Select devices to update</h3>
+          @if (groups.length > 0) {
+            <p class="bw-hint">Devices are grouped by their current {{ name }} values.</p>
+            <app-selectable-groups-table
+              [changesHeader]="'Changes to current ' + name"
+              [groups]="groups"
+              [(selectedKeys)]="selectedDeviceKeys"
+            >
+              <ng-template #changesCell let-group>
+                <app-diff-chips
+                  [kept]="group.keptValues ?? []"
+                  [removed]="group.removedValues ?? []"
+                  [added]="group.addedValues ?? []"
+                />
+              </ng-template>
+            </app-selectable-groups-table>
+            @if (selectedDeviceKeys().size === 0) {
+              <p class="bw-note">
+                No devices are selected, so existing devices keep their current {{ name }}.
+              </p>
+            }
+            @if (alreadyMatchesCount > 0) {
+              <p class="bw-note">
+                {{ alreadyMatchesCount | plural: 'selected device' }} already
+                {{ alreadyMatchesCount === 1 ? 'has' : 'have' }}
+                @if (remove) {
+                  {{ name }} unset.
+                } @else {
+                  {{ reviewValues().length === 1 ? 'this value' : 'these values' }}.
+                }
+              </p>
+            }
+          } @else {
+            <p class="bw-empty">
+              @if (alreadyMatchesCount === 1) {
+                The selected device already has
+              } @else {
+                All {{ alreadyMatchesCount | plural: 'selected device' }} already have
+              }
+              @if (remove) {
+                {{ name }} unset.
+              } @else {
+                {{ reviewValues().length === 1 ? 'this' : 'these' }} {{ name }}
+                {{ reviewValues().length === 1 ? 'value' : 'values' }}.
+              }
+            </p>
+          }
+        </section>
+      }
+      @case ('applying') {
+        <app-apply-status kind="applying">
+          <span headline>Applying to {{ selectedDeviceKeys().size | plural: 'device' }}</span>
+          <span support>This usually takes a few seconds.</span>
+        </app-apply-status>
+      }
+      @case ('done') {
+        @if (failures().length > 0) {
+          <app-config-error-banner>
+            <span headline>{{ failures().length | plural: 'device' }} could not be updated</span>
+            Updated {{ updatedCount() | plural: 'device' }}.
+          </app-config-error-banner>
+          <app-apply-failures-table [failures]="failures()" />
+        } @else {
+          @let alreadyMatchesCount = preview()?.alreadyMatchesCount ?? 0;
+          <app-apply-status kind="ok">
+            <span headline>{{ updatedCount() | plural: 'device' }} updated</span>
+            <span support>
+              @if (alreadyMatchesCount > 0) {
+                {{ alreadyMatchesCount | plural: 'device' }} already matched.
+              }
+              @if (excludedCount() > 0) {
+                {{ excludedCount() | plural: 'device' }}
+                {{ excludedCount() === 1 ? 'was' : 'were' }} excluded.
+              }
+              @if (alreadyMatchesCount + excludedCount() === 0) {
+                @if (remove) {
+                  Removed {{ name }} from every updated device.
+                } @else {
+                  Every updated device now has the new {{ name }} values.
+                }
+              }
+            </span>
+          </app-apply-status>
+        }
+      }
+    }
+  </div>
+
+  <ng-template #actionsTemplate>
+    @switch (state) {
+      @case ('action') {
+        <button mat-button type="button" (click)="close()">Cancel</button>
+        <button
+          mat-flat-button
+          type="button"
+          [disabled]="!canProceed() || isLoadingPreview()"
+          (click)="goToReview()"
+        >
+          Next
+        </button>
+      }
+      @case ('review') {
+        <button mat-button type="button" class="adt-btn-start" (click)="goToAction()">Back</button>
+        <button mat-button type="button" (click)="close()">Cancel</button>
+        @if (changingCount() > 0) {
+          <button
+            mat-flat-button
+            type="button"
+            [disabled]="!canApply()"
+            (click)="apply()"
+          >
+            Apply to {{ selectedDeviceKeys().size | plural: 'device' }}
+          </button>
+        } @else {
+          <button mat-flat-button type="button" (click)="close()">Close</button>
+        }
+      }
+      @case ('done') {
+        <button mat-flat-button type="button" (click)="close()">Done</button>
+      }
+    }
+  </ng-template>
+</app-dialog>

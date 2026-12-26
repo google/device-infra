@@ -1,0 +1,135 @@
+@let name = this.name();
+@let remove = actionMode() === 'remove';
+@let groups = dimensionState().groups ?? [];
+@let shared = groups.length === 1 ? groups[0] : undefined;
+@let unset = shared && !shared.values?.length;
+
+<!-- What all the selected devices currently have, when it is the same for all of them. -->
+<ng-template #currentSummary let-allMatch>
+  @if (shared) {
+    @let count = shared.devices?.length ?? 0;
+    @let values = shared.values ?? [];
+    @let isShortValue = values.length === 1 && values[0].length <= 40;
+    @if (unset) {
+      @if (count === 1) {
+        Not currently set on the selected device.
+      } @else {
+        Not currently set on any of the {{ count }} selected devices.
+      }
+    } @else if (shared.matchesTemplate) {
+      @if (count === 1) {
+        Currently matches the device config template.
+      } @else {
+        All {{ count }} selected devices currently match the device config template.
+      }
+    } @else if (isShortValue) {
+      @if (count === 1) {
+        Currently set to {{ values[0] }}.
+      } @else {
+        All {{ count }} selected devices currently have {{ values[0] }}.
+      }
+    } @else if (allMatch) {
+      @if (count === 1) {
+        Currently set to {{ values.length === 1 ? 'this value' : 'these values' }}.
+      } @else {
+        All {{ count }} selected devices currently have
+        {{ values.length === 1 ? 'this value' : 'these values' }}.
+      }
+    } @else if (count === 1) {
+      Currently set to {{ values.length | plural: 'value' }}.
+    } @else {
+      All {{ count }} selected devices currently share {{ values.length | plural: 'value' }}.
+    }
+  }
+</ng-template>
+
+<div class="bw-action-step">
+  <section class="bw-section">
+    <mat-radio-group
+      class="bw-action-radios"
+      color="primary"
+      aria-label="Dimension action"
+      [value]="actionMode()"
+      (change)="actionMode.set($event.value)"
+    >
+      <mat-radio-button value="set">Set values for {{ name }}</mat-radio-button>
+      <span [matTooltip]="unset ? name + ' is not set on any selected device' : ''">
+        <mat-radio-button value="remove" [disabled]="!canRemove()">
+          Remove {{ name }}
+        </mat-radio-button>
+      </span>
+    </mat-radio-group>
+
+    @if (remove) {
+      <p class="bw-remove-note">
+        Clear {{ name }} from selected devices. You can exclude specific devices on the next step.
+      </p>
+      @if (shared && !unset) {
+        <p class="bw-hint">
+          <ng-container [ngTemplateOutlet]="currentSummary" />
+        </p>
+      }
+    } @else {
+      @let choices = suggestions();
+      @let hasSuggestions = choices.template || choices.others.length > 0;
+      <app-dimension-values-input
+        #editor
+        [(values)]="values"
+        [(typedText)]="typedText"
+        [ariaLabel]="'Values for ' + name"
+        [placeholder]="values().length > 0 ? 'Add value' : hasSuggestions ? 'Enter or choose a value' : 'Enter a value'"
+        [(rejectedValue)]="rejectedValue"
+        [options]="choices.others"
+        [templateOption]="choices.template"
+        mode="bulk"
+      />
+
+      <!-- A value error hides the hint, never the load status and its Retry. -->
+      <app-bulk-panel-status
+        loadingText="Checking current values on selected devices…"
+        [task]="currentStatus()"
+      />
+      @if (shared && !rejectedValue() && !editor.pasteError()) {
+        @let allMatch = allMatchTarget();
+        <p class="bw-hint">
+          <ng-container
+            [ngTemplateOutlet]="currentSummary"
+            [ngTemplateOutletContext]="{$implicit: allMatch}"
+          />
+          @if (allMatch) {
+            @if (hasSuggestions) {
+              Edit or select another value.
+            } @else {
+              {{ values().length === 1 ? 'Edit to update.' : 'Edit values to update.' }}
+            }
+          }
+        </p>
+      }
+    }
+  </section>
+
+  @if (groups.length > 1) {
+    <section class="bw-section">
+      <h3 class="bw-label">Current values on selected devices</h3>
+      <p class="bw-hint">Devices are grouped by their current {{ name }} values.</p>
+      <app-config-current-groups-table
+        [valueHeader]="'Current ' + name"
+        [groups]="currentRows()"
+        [isReadOnly]="remove"
+        (used)="valuesInput()?.replaceValues($event.values)"
+      >
+        <ng-template #valueCell let-group>
+          <span class="bd-cur-main">
+            <span class="bd-cur-values">{{ group.label }}</span>
+            @if (group.matchesTemplate) {
+              <span class="bd-cur-template">
+                <mat-icon class="material-symbols-outlined">tune</mat-icon>
+                Matches device config template
+              </span>
+            }
+          </span>
+        </ng-template>
+      </app-config-current-groups-table>
+    </section>
+  }
+</div>

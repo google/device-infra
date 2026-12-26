@@ -61,3 +61,10 @@ $row-border: 1px solid config_dialog_theme.$outline-variant;
     color: config_dialog_theme.$caution-icon;
   }
 }
+
+// "Not set (removed)", in place of the values.
+.dts-unset {
+  padding-top: 4px;
+  font-style: italic;
+  color: config_dialog_theme.$on-surface-variant;
+}
