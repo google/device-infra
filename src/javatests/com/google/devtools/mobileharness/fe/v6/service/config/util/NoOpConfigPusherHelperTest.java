@@ -70,4 +70,9 @@ public final class NoOpConfigPusherHelperTest {
     assertThat(helper.isSectionRestricted(HostConfigSection.DEVICE_CONFIG, labConfig)).isFalse();
     assertThat(helper.isSectionRestricted(HostConfigSection.DEVICE_DISCOVERY, labConfig)).isFalse();
   }
+
+  @Test
+  public void getConfigSourceUrl_returnsEmpty() {
+    assertThat(helper.getConfigSourceUrl("host-1.example.com")).isEmpty();
+  }
 }
