@@ -5,7 +5,7 @@
     ></app-search-input>
   </div>
   <app-filter-presets></app-filter-presets>
-  @if (store.pickerAnchor()) {
+  @if (store.pickerAnchor() && store.pickerConfig()?.type !== 'custom') {
     <app-filter-value-picker></app-filter-value-picker>
   }
 </div>
