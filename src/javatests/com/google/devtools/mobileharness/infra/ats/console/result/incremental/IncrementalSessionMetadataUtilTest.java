@@ -118,6 +118,35 @@ public final class IncrementalSessionMetadataUtilTest {
   }
 
   @Test
+  public void readFromStoreDirIfPresent_valid_returnsMetadata() throws Exception {
+    Path validStore = tempFolder.newFolder("valid_store").toPath();
+    IncrementalSessionMetadata metadata =
+        IncrementalSessionMetadata.newBuilder().setTestPlan("cts").setHasTfModule(true).build();
+    IncrementalSessionMetadataUtil.writeIfAbsent(
+        metadata, validStore.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME));
+
+    assertThat(IncrementalSessionMetadataUtil.readFromStoreDirIfPresent(validStore))
+        .hasValue(metadata);
+  }
+
+  @Test
+  public void readFromStoreDirIfPresent_absent_returnsEmpty() throws Exception {
+    Path missingStore = tempFolder.newFolder("missing_store").toPath();
+
+    assertThat(IncrementalSessionMetadataUtil.readFromStoreDirIfPresent(missingStore)).isEmpty();
+  }
+
+  @Test
+  public void readFromStoreDirIfPresent_corrupt_returnsEmpty() throws Exception {
+    Path corruptStore = tempFolder.newFolder("corrupt_store").toPath();
+    Files.write(
+        corruptStore.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME),
+        new byte[] {(byte) 0xFF, (byte) 0xFF, 0x01});
+
+    assertThat(IncrementalSessionMetadataUtil.readFromStoreDirIfPresent(corruptStore)).isEmpty();
+  }
+
+  @Test
   public void resolveExpectedTfJobNames_unnamedAndNamedAndDeduplicated() {
     JobInfo unnamedTfJob = mockJobWithProperties();
     JobInfo staticJob =
@@ -176,6 +205,16 @@ public final class IncrementalSessionMetadataUtilTest {
             PlannedModule.newBuilder().setName("CtsHostMoblyMod").build())
         .inOrder();
     assertThat(resolved.get(1).hasAbi()).isFalse();
+  }
+
+  @Test
+  public void plannedModule_missingModuleName_throwsIllegalArgumentException() {
+    JobInfo jobWithoutModuleName =
+        mockJobWithProperties(SessionHandlerHelper.XTS_MODULE_PARAMETER_PROP, "instant");
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> IncrementalSessionMetadataUtil.plannedModule(jobWithoutModuleName));
   }
 
   private static JobInfo mockJobWithProperties(String... keyValues) {

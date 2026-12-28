@@ -299,7 +299,8 @@ public class AtsConsoleSessionPlugin {
 
     if (config.getCommandCase().equals(CommandCase.RUN_COMMAND)) {
       // Processes results.
-      runCommandHandler.handleResultProcessing(config.getRunCommand(), getRunCommandState());
+      runCommandHandler.handleResultProcessing(
+          config.getRunCommand(), getRunCommandState(), orchestrator.isSessionCancelled());
     }
   }
 

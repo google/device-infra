@@ -246,11 +246,13 @@ public class CompatibilityReportMerger {
         Module.newBuilder().setName(modules.get(0).getName()).setAbi(modules.get(0).getAbi());
     long mergedModuleRuntime = 0L;
     boolean mergedModuleDone = true;
+    boolean isNonTfModule = false;
     List<TestCase> testCases = new ArrayList<>();
     Reason moduleNotDoneReason = null;
     for (Module module : modules) {
       mergedModuleRuntime += module.getRuntimeMillis();
       mergedModuleDone &= module.getDone();
+      isNonTfModule |= module.getIsNonTfModule();
       if (module.hasReason()) {
         moduleNotDoneReason = module.getReason();
       }
@@ -261,6 +263,9 @@ public class CompatibilityReportMerger {
         .setRuntimeMillis(mergedModuleRuntime)
         .setDone(mergedModuleDone)
         .addAllTestCase(mergedtestCases);
+    if (isNonTfModule) {
+      mergedModule.setIsNonTfModule(true);
+    }
     CompatibilityReportUtil.populateModuleTestCounts(mergedModule);
     if (moduleNotDoneReason != null) {
       mergedModule.setReason(moduleNotDoneReason);

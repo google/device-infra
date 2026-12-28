@@ -18,6 +18,7 @@ package com.google.devtools.mobileharness.infra.ats.common;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.extensions.proto.ProtoTruth.assertThat;
 import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorService;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -41,6 +42,10 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.job.out.Result.ResultTypeWithCause;
 import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata.PlannedModule;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Attribute;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.BuildInfo;
@@ -55,6 +60,7 @@ import com.google.devtools.mobileharness.infra.ats.console.result.report.Compati
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportMerger.ParseResult;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportMerger.TradefedResultBundle;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.MoblyReportParser.MoblyReportInfo;
+import com.google.devtools.mobileharness.infra.ats.console.result.xml.XmlConstants;
 import com.google.devtools.mobileharness.infra.client.longrunningservice.model.SessionInfo;
 import com.google.devtools.mobileharness.platform.android.xts.config.proto.ConfigurationProto.Configuration;
 import com.google.devtools.mobileharness.platform.android.xts.config.proto.ConfigurationProto.ConfigurationDescriptor;
@@ -96,6 +102,7 @@ import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.MockitoJUnit;
@@ -113,6 +120,7 @@ public final class SessionResultHandlerUtilTest {
   @Bind @Mock RetryReportMerger retryReportMerger;
   @Bind @Mock PreviousResultLoader previousResultLoader;
   @Bind @Mock SessionInfo sessionInfo;
+  @Bind @Mock IncrementalResultConverter incrementalResultConverter;
   @Bind @Spy LocalFileUtil localFileUtil = new LocalFileUtil();
 
   @Mock private JobInfo jobInfo;
@@ -120,6 +128,8 @@ public final class SessionResultHandlerUtilTest {
   @Mock private TestLocator testLocator;
   @Mock private Properties jobProperties;
   @Mock private Properties testProperties;
+  @Captor private ArgumentCaptor<List<Result>> reportListCaptor;
+  @Captor private ArgumentCaptor<Map<String, String>> reportPropsCaptor;
 
   private final JobType jobType =
       JobType.newBuilder().setDevice("AndroidRealDevice").setDriver("TradefedTest").build();
@@ -2025,5 +2035,652 @@ public final class SessionResultHandlerUtilTest {
         .setXtsRootDir("xtsRootDir")
         .setXtsType("cts")
         .build();
+  }
+
+  @Test
+  public void processResult_incrementalStoreWithoutXml_convertsStoreAndCopiesDeviceInfoAndSetsArgs()
+      throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    Path latestResultLink = folder.getRoot().toPath().resolve("latest_1");
+    String rawTfArgs = "cts --incremental-proto-result:store-dir " + dirs.storeDir();
+    Result storeResult =
+        newTfStoreResult("CtsMod1", /* done= */ true).toBuilder()
+            .addAttribute(
+                Attribute.newBuilder()
+                    .setKey(XmlConstants.COMMAND_LINE_ARGS)
+                    .setValue(rawTfArgs)
+                    .build())
+            .build();
+    when(incrementalResultConverter.convert(dirs.storeDir(), /* skipDeviceInfo= */ false))
+        .thenReturn(Optional.of(storeResult));
+    when(compatibilityReportMerger.mergeReports(anyList(), eq(true), eq(false)))
+        .thenReturn(Optional.of(storeResult));
+
+    Path deviceInfoDir = dirs.testGenDir().resolve("device-info-files");
+    Files.createDirectories(deviceInfoDir);
+    Files.createFile(deviceInfoDir.resolve("PackageDeviceInfo.deviceinfo.json"));
+    Path reportLogDir =
+        dirs.testGenDir().resolve("android-cts-gen-files/results/2026.01.01/report-log-files");
+    Files.createDirectories(reportLogDir);
+    Files.createFile(reportLogDir.resolve("Sample.reportlog.json"));
+    setUpTradefedJob(TestResult.PASS, dirs.testGenDir(), "arm64-v8a CtsMod1");
+
+    Optional<Result> result =
+        sessionResultHandlerUtil.processResult(
+            dirs.resultDir(),
+            dirs.logDir(),
+            latestResultLink,
+            /* latestLogLink= */ null,
+            ImmutableList.of(jobInfo),
+            newIncrementalCtsRequest(dirs.storeDir()).toBuilder()
+                .setCommandLineArgs("cts -m CtsMod1")
+                .build());
+
+    assertThat(result).isPresent();
+    assertThat(result.get().getModuleInfoList()).hasSize(1);
+    assertThat(result.get().getModuleInfo(0).getName()).isEqualTo("CtsMod1");
+    assertThat(result.get().getModuleInfo(0).getDone()).isTrue();
+    assertThat(result.get().getAttributeList())
+        .contains(
+            Attribute.newBuilder()
+                .setKey(XmlConstants.COMMAND_LINE_ARGS)
+                .setValue("cts -m CtsMod1")
+                .build());
+    assertThat(result.get().getAttributeList())
+        .doesNotContain(
+            Attribute.newBuilder()
+                .setKey(XmlConstants.COMMAND_LINE_ARGS)
+                .setValue(rawTfArgs)
+                .build());
+    assertThat(
+            Files.exists(
+                dirs.resultDir().resolve("device-info-files/PackageDeviceInfo.deviceinfo.json")))
+        .isTrue();
+    assertThat(Files.exists(dirs.resultDir().resolve("report-log-files/Sample.reportlog.json")))
+        .isTrue();
+    assertThat(Files.readSymbolicLink(latestResultLink)).isEqualTo(dirs.resultDir());
+    verify(incrementalResultConverter).convert(dirs.storeDir(), /* skipDeviceInfo= */ false);
+    verify(compatibilityReportMerger, never()).mergeResultBundles(anyList(), anyBoolean());
+  }
+
+  @Test
+  public void processResult_noIncrementalStoreAndNoReport_stillUpdatesLatestLink()
+      throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    Path prevResultDir = folder.newFolder("prev_result_no_inc").toPath();
+    Path latestResultLink = folder.getRoot().toPath().resolve("latest_no_inc");
+    Files.createSymbolicLink(latestResultLink, prevResultDir);
+
+    Optional<Result> result =
+        sessionResultHandlerUtil.processResult(
+            dirs.resultDir(),
+            dirs.logDir(),
+            latestResultLink,
+            /* latestLogLink= */ null,
+            ImmutableList.of(),
+            newCtsSessionRequestInfo());
+
+    assertThat(result).isEmpty();
+    assertThat(Files.readSymbolicLink(latestResultLink)).isEqualTo(dirs.resultDir());
+  }
+
+  @Test
+  public void processResult_corruptSessionMetadataWithValidStore_stillWritesReportWithoutSynthesis()
+      throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    Result storeResult = newTfStoreResult("CtsMod1", /* done= */ true);
+    when(incrementalResultConverter.convert(dirs.storeDir(), /* skipDeviceInfo= */ false))
+        .thenReturn(Optional.of(storeResult));
+    when(compatibilityReportMerger.mergeReports(anyList(), eq(true), eq(false)))
+        .thenReturn(Optional.of(storeResult));
+    Files.createDirectories(dirs.storeDir());
+    Files.write(
+        dirs.storeDir().resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME),
+        new byte[] {(byte) 0xFF, (byte) 0xFF, 0x01});
+    setUpTradefedJob(TestResult.PASS, dirs.testGenDir(), "arm64-v8a CtsMod1");
+
+    Optional<Result> result =
+        sessionResultHandlerUtil.processResult(
+            dirs.resultDir(),
+            dirs.logDir(),
+            /* latestResultLink= */ null,
+            /* latestLogLink= */ null,
+            ImmutableList.of(jobInfo),
+            newIncrementalCtsRequest(dirs.storeDir()));
+
+    assertThat(result).isPresent();
+    verify(compatibilityReportMerger).mergeReports(reportListCaptor.capture(), eq(true), eq(false));
+    assertThat(reportListCaptor.getValue()).containsExactly(storeResult);
+    verify(reportCreator)
+        .createReport(
+            any(), any(), eq(dirs.resultDir()), any(), anyBoolean(), anyString(), any(), any());
+  }
+
+  @Test
+  public void processResult_dualOutputXmlAndStore_prefersStoreWithoutDoubleCounting()
+      throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    Result storeResult = newTfStoreResult("CtsFromStore", /* done= */ true);
+    when(incrementalResultConverter.convert(dirs.storeDir(), /* skipDeviceInfo= */ false))
+        .thenReturn(Optional.of(storeResult));
+    writeSessionMetadata(
+        dirs.storeDir(),
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts")
+            .setHasTfModule(true)
+            .build());
+    Path xmlDir = dirs.testGenDir().resolve("android-cts-gen-files/results/2026.01.01");
+    Files.createDirectories(xmlDir);
+    Files.writeString(xmlDir.resolve("test_result.xml"), "<Result/>");
+    setUpTradefedJob(TestResult.PASS, dirs.testGenDir(), "arm64-v8a CtsFromStore");
+
+    sessionResultHandlerUtil.processResult(
+        dirs.resultDir(),
+        dirs.logDir(),
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(jobInfo),
+        newIncrementalCtsRequest(dirs.storeDir()));
+
+    verify(compatibilityReportMerger, never()).mergeResultBundles(anyList(), anyBoolean());
+    verify(compatibilityReportMerger)
+        .mergeReports(reportListCaptor.capture(), eq(true), anyBoolean());
+    assertThat(reportListCaptor.getValue()).containsExactly(storeResult);
+  }
+
+  @Test
+  public void processResult_emptyPlanPassTfJobWithoutInvocationPb_skipsUnexecutedModules()
+      throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    Result otherJobResult = newOtherJobStoreResult();
+    when(incrementalResultConverter.convert(dirs.storeDir(), /* skipDeviceInfo= */ false))
+        .thenReturn(Optional.of(otherJobResult));
+    writeSessionMetadata(
+        dirs.storeDir(),
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts")
+            .setHasTfModule(true)
+            .build());
+    setUpTradefedJob(TestResult.PASS, dirs.testGenDir(), "arm64-v8a CtsMod1");
+
+    sessionResultHandlerUtil.processResult(
+        dirs.resultDir(),
+        dirs.logDir(),
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(jobInfo),
+        newIncrementalCtsRequest(dirs.storeDir()));
+
+    verify(compatibilityReportMerger)
+        .mergeReports(reportListCaptor.capture(), eq(true), anyBoolean());
+    assertThat(reportListCaptor.getValue()).containsExactly(otherJobResult);
+  }
+
+  @Test
+  public void processResult_firstRunNonPassTfJobWithoutInvocationPb_includesUnexecutedModules()
+      throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    Result otherJobResult = newOtherJobStoreResult();
+    when(incrementalResultConverter.convert(dirs.storeDir(), /* skipDeviceInfo= */ false))
+        .thenReturn(Optional.of(otherJobResult));
+    writeSessionMetadata(
+        dirs.storeDir(),
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts")
+            .setHasTfModule(true)
+            .build());
+    setUpTradefedJob(TestResult.ERROR, dirs.testGenDir(), "arm64-v8a CtsMod1");
+
+    sessionResultHandlerUtil.processResult(
+        dirs.resultDir(),
+        dirs.logDir(),
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(jobInfo),
+        newIncrementalCtsRequest(dirs.storeDir()));
+
+    verify(compatibilityReportMerger)
+        .mergeReports(reportListCaptor.capture(), eq(true), anyBoolean());
+    assertThat(reportListCaptor.getValue()).hasSize(2);
+    assertThat(reportListCaptor.getValue().get(0)).isEqualTo(otherJobResult);
+    assertThat(reportListCaptor.getValue().get(1).getModuleInfo(0).getName()).isEqualTo("CtsMod1");
+    assertThat(reportListCaptor.getValue().get(1).getModuleInfo(0).getDone()).isFalse();
+  }
+
+  @Test
+  public void processResult_incrementalRetryNonPassWithoutInvocationPb_skipsUnexecutedAndSetsArgs()
+      throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    writeSessionMetadata(
+        dirs.storeDir(),
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts -m CtsOrig")
+            .setHasTfModule(true)
+            .build());
+    setUpTradefedJob(TestResult.ERROR, dirs.testGenDir(), "arm64-v8a CtsMod1");
+
+    Result previousResult =
+        Result.newBuilder()
+            .addAttribute(
+                Attribute.newBuilder()
+                    .setKey(XmlConstants.COMMAND_LINE_ARGS)
+                    .setValue("old_args")
+                    .build())
+            .addAttribute(
+                Attribute.newBuilder().setKey(XmlConstants.SUITE_PLAN_ATTR).setValue("cts").build())
+            .build();
+    when(retryReportMerger.mergeReports(any(), any(), any(), any(), any(), any()))
+        .thenReturn(MergedResult.of(previousResult, previousResult, /* retryResult= */ null));
+
+    Optional<Result> result =
+        sessionResultHandlerUtil.processResult(
+            dirs.resultDir(),
+            dirs.logDir(),
+            /* latestResultLink= */ null,
+            /* latestLogLink= */ null,
+            ImmutableList.of(jobInfo),
+            newIncrementalRetryRequest(dirs.storeDir()));
+
+    verify(incrementalResultConverter).convert(dirs.storeDir(), /* skipDeviceInfo= */ true);
+    verify(compatibilityReportMerger)
+        .mergeReports(reportListCaptor.capture(), eq(true), anyBoolean());
+    assertThat(reportListCaptor.getValue()).isEmpty();
+    assertThat(result).isPresent();
+    assertThat(result.get().getAttributeList())
+        .contains(
+            Attribute.newBuilder()
+                .setKey(XmlConstants.COMMAND_LINE_ARGS)
+                .setValue("cts -m CtsOrig")
+                .build());
+    assertThat(result.get().getAttributeList())
+        .doesNotContain(
+            Attribute.newBuilder()
+                .setKey(XmlConstants.COMMAND_LINE_ARGS)
+                .setValue("old_args")
+                .build());
+  }
+
+  @Test
+  public void
+      processResult_incrementalRetryWithExpectedNonTfModule_doesNotSynthesizeUnexecutedMobly()
+          throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    Result storeResult =
+        newTfStoreResult("CtsMod1", /* done= */ true).toBuilder().clearBuild().build();
+    when(incrementalResultConverter.convert(dirs.storeDir(), /* skipDeviceInfo= */ true))
+        .thenReturn(Optional.of(storeResult));
+    when(compatibilityReportMerger.mergeReports(anyList(), eq(true), eq(false)))
+        .thenReturn(Optional.of(storeResult));
+    writeSessionMetadata(
+        dirs.storeDir(),
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts")
+            .setHasTfModule(true)
+            .setHasNonTfModule(true)
+            .addExpectedNonTfModules(
+                PlannedModule.newBuilder().setAbi("arm64-v8a").setName("MoblyFailedInPrev"))
+            .build());
+    setUpTradefedJob(TestResult.PASS, dirs.testGenDir(), "arm64-v8a CtsMod1");
+
+    Result previousResult =
+        Result.newBuilder()
+            .addAttribute(
+                Attribute.newBuilder().setKey(XmlConstants.SUITE_PLAN_ATTR).setValue("cts").build())
+            .build();
+    when(retryReportMerger.mergeReports(any(), any(), any(), any(), any(), any()))
+        .thenReturn(MergedResult.of(previousResult, previousResult, /* retryResult= */ null));
+
+    sessionResultHandlerUtil.processResult(
+        dirs.resultDir(),
+        dirs.logDir(),
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(jobInfo),
+        newIncrementalRetryRequest(dirs.storeDir()));
+
+    verify(incrementalResultConverter).convert(dirs.storeDir(), /* skipDeviceInfo= */ true);
+    verify(compatibilityReportMerger).mergeReports(reportListCaptor.capture(), eq(true), eq(false));
+    assertThat(reportListCaptor.getValue()).containsExactly(storeResult);
+    verify(retryReportMerger).mergeReports(any(), any(), any(), any(), eq(storeResult), any());
+  }
+
+  @Test
+  public void processResult_killedTfWithPartialStore_writesIncompleteReport() throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    Path latestResultLink = folder.getRoot().toPath().resolve("latest_killed");
+    Path jobStoreDir = dirs.storeDir().resolve(XtsConstants.STATIC_XTS_JOB_NAME);
+    Files.createDirectories(jobStoreDir);
+    Files.createFile(jobStoreDir.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME));
+    Result incompleteResult = newTfStoreResult("CtsMod1", /* done= */ false);
+    when(incrementalResultConverter.convert(dirs.storeDir(), /* skipDeviceInfo= */ false))
+        .thenReturn(Optional.of(incompleteResult));
+    when(compatibilityReportMerger.mergeReports(anyList(), eq(true), eq(false)))
+        .thenReturn(Optional.of(incompleteResult));
+    writeSessionMetadata(
+        dirs.storeDir(),
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts")
+            .setHasTfModule(true)
+            .build());
+    setUpTradefedJob(TestResult.ERROR, dirs.testGenDir(), "arm64-v8a CtsMod1");
+
+    Optional<Result> result =
+        sessionResultHandlerUtil.processResult(
+            dirs.resultDir(),
+            dirs.logDir(),
+            latestResultLink,
+            /* latestLogLink= */ null,
+            ImmutableList.of(jobInfo),
+            newIncrementalCtsRequest(dirs.storeDir()));
+
+    assertThat(result).isPresent();
+    assertThat(result.get().getModuleInfoList()).hasSize(1);
+    assertThat(result.get().getModuleInfo(0).getDone()).isFalse();
+    verify(compatibilityReportMerger).mergeReports(reportListCaptor.capture(), eq(true), eq(false));
+    assertThat(reportListCaptor.getValue()).containsExactly(incompleteResult);
+    verify(reportCreator)
+        .createReport(
+            any(), any(), eq(dirs.resultDir()), any(), anyBoolean(), anyString(), any(), any());
+    assertThat(Files.readSymbolicLink(latestResultLink)).isEqualTo(dirs.resultDir());
+  }
+
+  @Test
+  public void
+      processResult_gracefulCancelDuringStaticXts_synthesizesMoblyModulesAndSetsReportProperties()
+          throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    Result storeResult = newTfStoreResult("CtsMod1", /* done= */ true);
+    when(incrementalResultConverter.convert(dirs.storeDir(), /* skipDeviceInfo= */ false))
+        .thenReturn(Optional.of(storeResult));
+    when(compatibilityReportMerger.mergeReports(anyList(), eq(true), eq(false)))
+        .thenReturn(Optional.of(storeResult));
+    writeSessionMetadata(
+        dirs.storeDir(),
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts")
+            .setHasTfModule(true)
+            .setHasNonTfModule(true)
+            .addExpectedNonTfModules(
+                PlannedModule.newBuilder().setAbi("arm64-v8a").setName("MoblyWithAbi"))
+            .addExpectedNonTfModules(PlannedModule.newBuilder().setName("MoblyHost[instant]"))
+            .build());
+    setUpTradefedJob(TestResult.PASS, dirs.testGenDir(), "arm64-v8a CtsMod1");
+
+    sessionResultHandlerUtil.processResult(
+        dirs.resultDir(),
+        dirs.logDir(),
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(jobInfo),
+        newIncrementalCtsRequest(dirs.storeDir()));
+
+    verify(compatibilityReportMerger).mergeReports(reportListCaptor.capture(), eq(true), eq(false));
+    assertThat(reportListCaptor.getValue()).hasSize(2);
+    assertThat(reportListCaptor.getValue().get(0)).isEqualTo(storeResult);
+    assertThat(reportListCaptor.getValue().get(1).getModuleInfoList())
+        .containsExactly(
+            Module.newBuilder()
+                .setName("MoblyWithAbi")
+                .setAbi("arm64-v8a")
+                .setDone(false)
+                .setIsNonTfModule(true)
+                .setPassed(0)
+                .setTotalTests(0)
+                .build(),
+            Module.newBuilder()
+                .setName("MoblyHost[instant]")
+                .setDone(false)
+                .setIsNonTfModule(true)
+                .setPassed(0)
+                .setTotalTests(0)
+                .build())
+        .inOrder();
+
+    verify(reportCreator)
+        .createReport(
+            any(),
+            any(),
+            eq(dirs.resultDir()),
+            any(),
+            anyBoolean(),
+            anyString(),
+            reportPropsCaptor.capture(),
+            any());
+    assertThat(reportPropsCaptor.getValue())
+        .containsEntry(SuiteCommon.TEST_REPORT_PROPERTY_HAS_NON_TF_MODULE, "true");
+    assertThat(reportPropsCaptor.getValue())
+        .containsEntry(SuiteCommon.TEST_REPORT_PROPERTY_HAS_TF_MODULE, "true");
+  }
+
+  @Test
+  public void processResult_earlyKillMissingBuildInfo_leavesReportNullAndLatestUntouched()
+      throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    Path prevResultDir = folder.newFolder("prev_result_dir").toPath();
+    Path latestResultLink = folder.getRoot().toPath().resolve("latest_preserved");
+    Files.createSymbolicLink(latestResultLink, prevResultDir);
+    Path jobStoreDir = dirs.storeDir().resolve(XtsConstants.STATIC_XTS_JOB_NAME);
+    Files.createDirectories(jobStoreDir);
+    Files.createFile(jobStoreDir.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME));
+    // The converter drops stores without a device build fingerprint when skipDeviceInfo is false
+    // (see IncrementalResultConverter#convert).
+    when(incrementalResultConverter.convert(dirs.storeDir(), /* skipDeviceInfo= */ false))
+        .thenReturn(Optional.empty());
+    writeSessionMetadata(
+        dirs.storeDir(),
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts")
+            .setHasTfModule(true)
+            .setHasNonTfModule(true)
+            .addExpectedNonTfModules(
+                PlannedModule.newBuilder().setAbi("arm64-v8a").setName("MoblyMod1"))
+            .build());
+    setUpTradefedJob(TestResult.PASS, dirs.testGenDir(), "arm64-v8a CtsMod1");
+
+    Optional<Result> result =
+        sessionResultHandlerUtil.processResult(
+            dirs.resultDir(),
+            dirs.logDir(),
+            latestResultLink,
+            /* latestLogLink= */ null,
+            ImmutableList.of(jobInfo),
+            newIncrementalCtsRequest(dirs.storeDir()));
+
+    verify(compatibilityReportMerger).mergeReports(reportListCaptor.capture(), eq(true), eq(false));
+    assertThat(reportListCaptor.getValue()).isEmpty();
+    assertThat(result).isEmpty();
+    verify(reportCreator, never())
+        .createReport(any(), any(), any(), any(), anyBoolean(), anyString(), any(), any());
+    assertThat(Files.readSymbolicLink(latestResultLink)).isEqualTo(prevResultDir);
+  }
+
+  @Test
+  public void processResult_skipDeviceInfoWithExpectedMobly_synthesizesMoblyModules()
+      throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    writeSessionMetadata(
+        dirs.storeDir(),
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts")
+            .setHasNonTfModule(true)
+            .addExpectedNonTfModules(PlannedModule.newBuilder().setName("MoblySkipDev"))
+            .build());
+
+    sessionResultHandlerUtil.processResult(
+        dirs.resultDir(),
+        dirs.logDir(),
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(),
+        newIncrementalCtsRequest(dirs.storeDir()).toBuilder().setSkipDeviceInfo(true).build());
+
+    verify(compatibilityReportMerger).mergeReports(reportListCaptor.capture(), eq(true), eq(true));
+    assertThat(reportListCaptor.getValue()).hasSize(1);
+    Result synthesizedReport = reportListCaptor.getValue().get(0);
+    assertThat(synthesizedReport.getModuleInfoList())
+        .containsExactly(
+            Module.newBuilder()
+                .setName("MoblySkipDev")
+                .setDone(false)
+                .setIsNonTfModule(true)
+                .setPassed(0)
+                .setTotalTests(0)
+                .build());
+    assertThat(synthesizedReport.getSummary().getModulesTotal()).isEqualTo(1);
+    assertThat(synthesizedReport.getSummary().getModulesDone()).isEqualTo(0);
+  }
+
+  @Test
+  public void processResult_expectedMoblyAlreadyReported_synthesizesOnlyMissingMoblyModule()
+      throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    writeSessionMetadata(
+        dirs.storeDir(),
+        IncrementalSessionMetadata.newBuilder()
+            .setHasNonTfModule(true)
+            .addExpectedNonTfModules(
+                PlannedModule.newBuilder().setAbi("arm64-v8a").setName("MoblySkipped"))
+            .addExpectedNonTfModules(
+                PlannedModule.newBuilder().setAbi("arm64-v8a").setName("MoblyNotStarted"))
+            .build());
+    setUpNonTradefedJob(
+        /* xtsJobName= */ null,
+        TestResult.SKIP,
+        new MobileHarnessException(
+            InfraErrorId.DM_RESERVE_BUSY_DEVICE, "Module is skipped by feature checker."),
+        dirs.testGenDir().toString());
+    when(jobProperties.getOptional(SessionHandlerHelper.XTS_MODULE_NAME_PROP))
+        .thenReturn(Optional.of("MoblySkipped"));
+    when(jobProperties.get(SessionHandlerHelper.XTS_MODULE_NAME_PROP)).thenReturn("MoblySkipped");
+    when(jobProperties.get(SessionHandlerHelper.XTS_MODULE_ABI_PROP)).thenReturn("arm64-v8a");
+
+    sessionResultHandlerUtil.processResult(
+        dirs.resultDir(),
+        dirs.logDir(),
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(jobInfo),
+        newIncrementalCtsRequest(dirs.storeDir()).toBuilder().setSkipDeviceInfo(true).build());
+
+    verify(compatibilityReportMerger).mergeReports(reportListCaptor.capture(), eq(true), eq(true));
+    assertThat(
+            reportListCaptor.getValue().stream()
+                .flatMap(report -> report.getModuleInfoList().stream())
+                .map(Module::getName))
+        .containsExactly("MoblySkipped", "MoblyNotStarted");
+  }
+
+  @Test
+  public void processResult_moblyOnlySessionWithoutStore_reportsNoTfModule() throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    setUpNonTradefedJob(
+        /* xtsJobName= */ null, TestResult.PASS, /* cause= */ null, dirs.testGenDir().toString());
+    when(compatibilityReportMerger.mergeReports(anyList(), eq(true), anyBoolean()))
+        .thenReturn(Optional.of(Result.getDefaultInstance()));
+
+    sessionResultHandlerUtil.processResult(
+        dirs.resultDir(),
+        dirs.logDir(),
+        /* latestResultLink= */ null,
+        /* latestLogLink= */ null,
+        ImmutableList.of(jobInfo),
+        newCtsSessionRequestInfo());
+
+    verify(reportCreator)
+        .createReport(
+            any(),
+            any(),
+            any(),
+            any(),
+            anyBoolean(),
+            anyString(),
+            reportPropsCaptor.capture(),
+            any());
+    assertThat(reportPropsCaptor.getValue())
+        .containsAtLeast(
+            SuiteCommon.TEST_REPORT_PROPERTY_HAS_NON_TF_MODULE, "true",
+            SuiteCommon.TEST_REPORT_PROPERTY_HAS_TF_MODULE, "false");
+  }
+
+  private record IncrementalDirs(Path resultDir, Path logDir, Path storeDir, Path testGenDir) {}
+
+  private IncrementalDirs newIncrementalDirs() throws Exception {
+    flags.set("tmp_dir_root", folder.newFolder("tmp").toString());
+    Path resultDir = folder.newFolder("result").toPath();
+    Path logDir = folder.newFolder("log").toPath();
+    Path testGenDir = folder.newFolder("tf_gen").toPath();
+    return new IncrementalDirs(
+        resultDir, logDir, resultDir.resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME), testGenDir);
+  }
+
+  private static SessionRequestInfo newIncrementalCtsRequest(Path storeDir) {
+    return newCtsSessionRequestInfo().toBuilder()
+        .setIncrementalResultStoreDir(storeDir.toString())
+        .build();
+  }
+
+  private static SessionRequestInfo newIncrementalRetryRequest(Path storeDir) {
+    return SessionRequestInfo.newBuilder()
+        .setTestPlan("retry")
+        .setRetrySessionIndex(0)
+        .setCommandLineArgs("retry --retry 0")
+        .setXtsRootDir("xtsRootDir")
+        .setXtsType("cts")
+        .setIncrementalResultStoreDir(storeDir.toString())
+        .build();
+  }
+
+  private static void writeSessionMetadata(Path storeDir, IncrementalSessionMetadata metadata)
+      throws Exception {
+    IncrementalSessionMetadataUtil.writeIfAbsent(
+        metadata, storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME));
+  }
+
+  /**
+   * Returns a report from another job's store. Unexecuted modules are only added next to a real
+   * report with {@code <Result>} attributes.
+   */
+  private static Result newOtherJobStoreResult() {
+    return newTfStoreResult("MctsMod1", /* done= */ true).toBuilder()
+        .addAttribute(Attribute.newBuilder().setKey(XmlConstants.SUITE_PLAN_ATTR).setValue("cts"))
+        .build();
+  }
+
+  private static Result newTfStoreResult(String moduleName, boolean done) {
+    return Result.newBuilder()
+        .setBuild(
+            BuildInfo.newBuilder()
+                .setBuildFingerprint("google/husky/husky:16/test:user/release-keys")
+                .build())
+        .addModuleInfo(
+            Module.newBuilder().setName(moduleName).setAbi("arm64-v8a").setDone(done).build())
+        .build();
+  }
+
+  private void setUpTradefedJob(
+      TestResult testResult, Path genFileDir, String filteredExpandedModules)
+      throws MobileHarnessException {
+    TestInfos testInfos = mock(TestInfos.class);
+    com.google.devtools.mobileharness.api.model.job.out.Result result =
+        mock(com.google.devtools.mobileharness.api.model.job.out.Result.class);
+    when(jobProperties.getBoolean(Job.IS_XTS_TF_JOB)).thenReturn(Optional.of(true));
+    when(jobProperties.getOptional(XtsConstants.XTS_JOB_NAME))
+        .thenReturn(Optional.of(XtsConstants.STATIC_XTS_JOB_NAME));
+    when(jobInfo.tests()).thenReturn(testInfos);
+    when(testInfos.getAll()).thenReturn(ImmutableListMultimap.of("test_id", testInfo));
+    when(testInfo.resultWithCause()).thenReturn(result);
+    when(jobInfo.resultWithCause()).thenReturn(result);
+    when(result.get())
+        .thenReturn(
+            ResultTypeWithCause.create(
+                testResult,
+                testResult == TestResult.PASS
+                    ? null
+                    : new MobileHarnessException(InfraErrorId.DM_RESERVE_BUSY_DEVICE, "Error")));
+    when(testProperties.getOptional(
+            XtsConstants.TRADEFED_FILTERED_EXPANDED_MODULES_FOR_TEST_PROPERTY_KEY))
+        .thenReturn(Optional.of(filteredExpandedModules));
+    when(testInfo.getGenFileDir()).thenReturn(genFileDir.toString());
+    when(sessionInfo.getSessionId()).thenReturn("session_id");
   }
 }

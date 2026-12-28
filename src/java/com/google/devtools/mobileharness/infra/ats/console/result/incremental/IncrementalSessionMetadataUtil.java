@@ -16,8 +16,11 @@
 
 package com.google.devtools.mobileharness.infra.ats.console.result.incremental;
 
+import static com.google.common.base.Preconditions.checkArgument;
+
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
+import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.infra.ats.common.SessionHandlerHelper;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata.PlannedModule;
@@ -35,10 +38,13 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /** Utilities for reading, writing, and constructing {@link IncrementalSessionMetadata}. */
 public final class IncrementalSessionMetadataUtil {
+
+  private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   private IncrementalSessionMetadataUtil() {}
 
@@ -83,19 +89,66 @@ public final class IncrementalSessionMetadataUtil {
   }
 
   /**
+   * Reads {@link IncrementalSessionMetadata} from {@code <storeDir>/session_metadata.pb} if present
+   * and readable, returning empty without throwing if absent, non-regular, or unreadable.
+   */
+  public static Optional<IncrementalSessionMetadata> readFromStoreDirIfPresent(Path storeDir) {
+    Path metadataPath = storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME);
+    if (!Files.isRegularFile(metadataPath, LinkOption.NOFOLLOW_LINKS)) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(readFromFile(metadataPath));
+    } catch (IOException e) {
+      logger.atWarning().withCause(e).log(
+          "Failed to read incremental session metadata from [%s], ignoring it.", metadataPath);
+      return Optional.empty();
+    }
+  }
+
+  /**
+   * Returns the incremental store subdirectory name for {@code tradefedJob}, falling back to {@link
+   * XtsConstants#STATIC_XTS_JOB_NAME} when {@link XtsConstants#XTS_JOB_NAME} is unset or empty.
+   */
+  public static String tfJobStoreName(JobInfo tradefedJob) {
+    return tradefedJob
+        .properties()
+        .getOptional(XtsConstants.XTS_JOB_NAME)
+        .filter(name -> !name.isEmpty())
+        .orElse(XtsConstants.STATIC_XTS_JOB_NAME);
+  }
+
+  /**
+   * Builds the {@link PlannedModule} for {@code nonTradefedJob}, including {@code [parameter]} in
+   * {@code name} and omitting empty {@code abi}.
+   */
+  public static PlannedModule plannedModule(JobInfo nonTradefedJob) {
+    String moduleName = nonTradefedJob.properties().get(SessionHandlerHelper.XTS_MODULE_NAME_PROP);
+    checkArgument(
+        !Strings.isNullOrEmpty(moduleName),
+        "Missing %s property on non-Tradefed job",
+        SessionHandlerHelper.XTS_MODULE_NAME_PROP);
+    String parameter =
+        nonTradefedJob.properties().get(SessionHandlerHelper.XTS_MODULE_PARAMETER_PROP);
+    if (!Strings.isNullOrEmpty(parameter)) {
+      moduleName = String.format("%s[%s]", moduleName, parameter);
+    }
+    PlannedModule.Builder moduleBuilder = PlannedModule.newBuilder().setName(moduleName);
+    String abi = nonTradefedJob.properties().get(SessionHandlerHelper.XTS_MODULE_ABI_PROP);
+    if (!Strings.isNullOrEmpty(abi)) {
+      moduleBuilder.setAbi(abi);
+    }
+    return moduleBuilder.build();
+  }
+
+  /**
    * Resolves scheduled Tradefed job store names from {@code tradefedJobs}, recording an unnamed job
    * as {@link XtsConstants#STATIC_XTS_JOB_NAME} and deduplicating while preserving order.
    */
   public static ImmutableList<String> resolveExpectedTfJobNames(List<JobInfo> tradefedJobs) {
     Set<String> jobNames = new LinkedHashSet<>();
     for (JobInfo jobInfo : tradefedJobs) {
-      String jobName =
-          jobInfo
-              .properties()
-              .getOptional(XtsConstants.XTS_JOB_NAME)
-              .filter(name -> !name.isEmpty())
-              .orElse(XtsConstants.STATIC_XTS_JOB_NAME);
-      jobNames.add(jobName);
+      jobNames.add(tfJobStoreName(jobInfo));
     }
     return ImmutableList.copyOf(jobNames);
   }
@@ -109,17 +162,7 @@ public final class IncrementalSessionMetadataUtil {
       List<JobInfo> nonTradefedJobs) {
     Set<PlannedModule> modules = new LinkedHashSet<>();
     for (JobInfo jobInfo : nonTradefedJobs) {
-      String moduleName = jobInfo.properties().get(SessionHandlerHelper.XTS_MODULE_NAME_PROP);
-      String parameter = jobInfo.properties().get(SessionHandlerHelper.XTS_MODULE_PARAMETER_PROP);
-      if (!Strings.isNullOrEmpty(parameter)) {
-        moduleName = String.format("%s[%s]", moduleName, parameter);
-      }
-      PlannedModule.Builder moduleBuilder = PlannedModule.newBuilder().setName(moduleName);
-      String abi = jobInfo.properties().get(SessionHandlerHelper.XTS_MODULE_ABI_PROP);
-      if (!Strings.isNullOrEmpty(abi)) {
-        moduleBuilder.setAbi(abi);
-      }
-      modules.add(moduleBuilder.build());
+      modules.add(plannedModule(jobInfo));
     }
     return ImmutableList.copyOf(modules);
   }

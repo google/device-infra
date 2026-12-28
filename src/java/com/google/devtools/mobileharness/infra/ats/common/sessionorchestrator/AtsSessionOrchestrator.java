@@ -168,6 +168,13 @@ public class AtsSessionOrchestrator {
     releaseReservedSetupDevices();
   }
 
+  /** Returns whether {@link #onSessionCancellation} has been called for this session. */
+  public boolean isSessionCancelled() {
+    synchronized (addingJobLock) {
+      return sessionCancelReason != null;
+    }
+  }
+
   /**
    * Handles the completion of a job for the given {@link SessionRequestInfo} and advances the
    * session state machine to the next phase when all jobs in the current phase have completed.
