@@ -20,6 +20,7 @@ import static com.google.common.base.Strings.isNullOrEmpty;
 import static java.util.Comparator.comparing;
 
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
+import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.path.PathValidator;
@@ -40,13 +41,19 @@ import java.util.regex.PatternSyntaxException;
 /**
  * Resolves and validates artifact files from plain files, directories, or zip archives.
  *
- * <p>Instances are not thread-safe and cache zip extractions per source archive for their lifetime
- * (the first {@code tmpFileDir} used wins).
+ * <p>Instances are not thread-safe and cache both full-archive extractions and selective per-entry
+ * zip extractions per source archive for their lifetime (the first {@code tmpFileDir} used wins).
  */
 public final class GkiArtifactResolver {
 
+  /** Returns whether {@code sourceFile} has a {@code .zip} filename suffix (case-insensitive). */
+  private static boolean isZipFile(File sourceFile) {
+    return sourceFile.getName().toLowerCase(Locale.ROOT).endsWith(".zip");
+  }
+
   private final LocalFileUtil localFileUtil;
   private final Map<Path, Path> extractedZipDirs = new HashMap<>();
+  private final Map<Path, Path> selectiveZipExtractDirs = new HashMap<>();
 
   public GkiArtifactResolver(LocalFileUtil localFileUtil) {
     this.localFileUtil = localFileUtil;
@@ -91,12 +98,62 @@ public final class GkiArtifactResolver {
     }
     validateRequestedFileName(requestedFileName, sourceFile);
     Path baseDir = isZip ? extractZipToCachedDir(tmpFileDir, sourceFile) : sourceFile.toPath();
+    return findFileInDir(
+        baseDir, requestedFileName, isZip ? "zip archive" : "directory", sourceFile);
+  }
+
+  /**
+   * Resolves a single entry from a {@code .zip} archive or directory without treating a plain
+   * regular file as a match.
+   *
+   * <p>For {@code .zip} archives, extracts only {@code requestedFileName} into a per-archive cached
+   * directory under {@code tmpFileDir} (the first {@code tmpFileDir} used wins) and returns empty
+   * if the entry is not in the archive. For directories, falls back to exact-then-regex lookup. For
+   * regular non-zip files or missing paths, returns empty.
+   */
+  public Optional<File> findFileInArchiveOrDir(
+      Path tmpFileDir, String requestedFileName, File sourceFile)
+      throws MobileHarnessException, InterruptedException {
+    if (isZipFile(sourceFile)) {
+      validateExactZipEntryName(requestedFileName, sourceFile);
+      Path normalizedZip = sourceFile.toPath().toAbsolutePath().normalize();
+      Path destDirPath = selectiveZipExtractDirs.get(normalizedZip);
+      if (destDirPath == null) {
+        destDirPath = localFileUtil.createTempDir(tmpFileDir, sourceFile.getName() + "_");
+        selectiveZipExtractDirs.put(normalizedZip, destDirPath);
+      }
+      Optional<Path> existing =
+          resolveValidatedExactFileInDir(destDirPath, requestedFileName, sourceFile);
+      if (existing.isPresent()) {
+        return Optional.of(existing.get().toFile());
+      }
+      try {
+        localFileUtil.unzipFile(
+            normalizedZip.toString(), requestedFileName, destDirPath.toString());
+      } catch (MobileHarnessException e) {
+        if (e.getErrorId() != BasicErrorId.LOCAL_FILE_UNZIP_FILENAME_NOT_MATCHED) {
+          throw e;
+        }
+        return Optional.empty();
+      }
+      return resolveValidatedExactFileInDir(destDirPath, requestedFileName, sourceFile)
+          .map(Path::toFile);
+    }
+    if (!localFileUtil.isDirExist(sourceFile.getAbsolutePath())) {
+      return Optional.empty();
+    }
+    validateRequestedFileName(requestedFileName, sourceFile);
+    return findFileInDir(sourceFile.toPath(), requestedFileName, "directory", sourceFile);
+  }
+
+  private Optional<File> findFileInDir(
+      Path baseDir, String requestedFileName, String sourceType, File sourceFile)
+      throws MobileHarnessException {
     Optional<Path> exact = resolveValidatedExactFileInDir(baseDir, requestedFileName, sourceFile);
     if (exact.isPresent()) {
       return Optional.of(exact.get().toFile());
     }
-    return findMatchingFileInDir(
-            baseDir, requestedFileName, isZip ? "zip archive" : "directory", sourceFile)
+    return findMatchingFileInDir(baseDir, requestedFileName, sourceType, sourceFile)
         .map(Path::toFile);
   }
 
@@ -136,6 +193,29 @@ public final class GkiArtifactResolver {
     Path exactPath = baseDir.resolve(requestedFileName).normalize();
     validatePathWithinBaseDir(baseDir, exactPath, sourceFile);
     return localFileUtil.isFileExist(exactPath) ? Optional.of(exactPath) : Optional.empty();
+  }
+
+  private static void validateExactZipEntryName(String requestedFileName, File sourceFile)
+      throws MobileHarnessException {
+    validateRequestedFileName(requestedFileName, sourceFile);
+    boolean hasDisallowedChar =
+        requestedFileName.startsWith("-")
+            || requestedFileName
+                .chars()
+                .anyMatch(ch ->
+                    ch == '*'
+                        || ch == '?'
+                        || ch == '['
+                        || ch == ']'
+                        || ch == '\\'
+                        || Character.isISOControl(ch));
+    if (hasDisallowedChar) {
+      throw new MobileHarnessException(
+          AndroidErrorId.ANDROID_GKI_ARTIFACT_INVALID_NAME,
+          String.format(
+              "Invalid zip entry name '%s' for source '%s'.",
+              requestedFileName, sourceFile.getPath()));
+    }
   }
 
   private static void validateRequestedFileName(String requestedFileName, File sourceFile)
@@ -186,10 +266,6 @@ public final class GkiArtifactResolver {
               candidate, baseDir, sourceFile.getPath()),
           e);
     }
-  }
-
-  private static boolean isZipFile(File sourceFile) {
-    return sourceFile.getName().toLowerCase(Locale.ROOT).endsWith(".zip");
   }
 
   private Path extractZipToCachedDir(Path tmpFileDir, File sourceFile)
