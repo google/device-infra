@@ -41,6 +41,16 @@ java_library(
 )
 
 java_library(
+    name = "config_blocked_groups",
+    srcs = ["ConfigBlockedGroups.java"],
+    deps = [
+        ":config_util",
+        "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
+        "@maven//:com_google_guava_guava",
+    ],
+)
+
+java_library(
     name = "config_service_capability",
     srcs = [
         "ConfigServiceCapability.java",
