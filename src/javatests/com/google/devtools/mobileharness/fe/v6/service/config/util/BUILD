@@ -68,6 +68,7 @@ java_library(
         "@maven//:com_google_protobuf_protobuf_java",
         "@maven//:junit_junit",
         "@maven//:org_mockito_mockito_core",
+        "@protobuf//:protobuf_java",
     ],
 )
 
