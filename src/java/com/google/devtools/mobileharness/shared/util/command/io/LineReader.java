@@ -16,6 +16,8 @@
 
 package com.google.devtools.mobileharness.shared.util.command.io;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import com.google.common.io.ByteSink;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.io.IOException;
@@ -25,7 +27,6 @@ import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.io.Reader;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import javax.annotation.concurrent.NotThreadSafe;
 
 /**
@@ -67,18 +68,18 @@ public class LineReader extends ByteSink {
   /** Whether to stop handling new lines. Line reading will not be affected. */
   private boolean stopHandling;
 
-  private final PipedOutputStream outputStream;
+  private final OutputStream outputStream;
   private final Reader reader;
   private final char[] readBuffer = new char[READ_BUFFER_SIZE];
 
   public LineReader() {
-    this.outputStream = new PipedOutputStream();
+    PipedOutputStream pipedOutputStream = new PipedOutputStream();
     try {
-      this.reader =
-          new InputStreamReader(new PipedInputStream(this.outputStream), StandardCharsets.UTF_8);
+      this.reader = new InputStreamReader(new PipedInputStream(pipedOutputStream), UTF_8);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+    this.outputStream = new ImmediateFlushOutputStream(pipedOutputStream);
   }
 
   @Override
@@ -168,6 +169,43 @@ public class LineReader extends ByteSink {
   private void finish(LineHandler lineHandler) {
     if (sawReturn || line.length() > 0) {
       finishLine(false, lineHandler);
+    }
+  }
+
+  /**
+   * Flushes after each write because {@link PipedInputStream#read()} waits up to 1s unless notified
+   * or the pipe buffer fills, delaying sparse lines and host-side timestamps.
+   */
+  private static final class ImmediateFlushOutputStream extends OutputStream {
+
+    private final PipedOutputStream delegate;
+
+    ImmediateFlushOutputStream(PipedOutputStream delegate) {
+      this.delegate = delegate;
+    }
+
+    @Override
+    public void write(int b) throws IOException {
+      delegate.write(b);
+      delegate.flush();
+    }
+
+    @Override
+    public void write(byte[] b, int off, int len) throws IOException {
+      delegate.write(b, off, len);
+      if (len > 0) {
+        delegate.flush();
+      }
+    }
+
+    @Override
+    public void flush() throws IOException {
+      delegate.flush();
+    }
+
+    @Override
+    public void close() throws IOException {
+      delegate.close();
     }
   }
 }
