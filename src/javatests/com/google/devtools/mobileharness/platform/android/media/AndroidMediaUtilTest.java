@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -66,6 +67,9 @@ public final class AndroidMediaUtilTest {
   @Mock private ScreenResolutionUtil screenResolutionUtil;
 
   private static final String SERIAL = "363005dc750400ec";
+  private static final String VALID_PNG_HEADER_OD_OUTPUT =
+      " 89 50 4e 47 0d 0a 1a 0a 00 00 00 0d 49 48 44 52";
+  private static final String VALID_PNG_TRAILER_OD_OUTPUT = " 00 00 00 00 49 45 4e 44 ae 42 60 82";
   private AndroidMediaUtil androidMediaUtil;
 
   @Before
@@ -419,6 +423,7 @@ public final class AndroidMediaUtilTest {
         .thenReturn("warning");
 
     androidMediaUtil.takeScreenshot(SERIAL, outputFileOnDevice);
+    verify(adb, never()).runShellWithRetry(eq(SERIAL), argThat(cmd -> cmd.startsWith("od ")));
 
     assertThat(
             assertThrows(
@@ -426,6 +431,7 @@ public final class AndroidMediaUtilTest {
                     () -> androidMediaUtil.takeScreenshot(SERIAL, outputFileOnDevice))
                 .getErrorId())
         .isEqualTo(AndroidErrorId.ANDROID_MEDIA_UTIL_TAKE_SCREEN_SHOT_ERROR);
+    verify(adb, never()).runShellWithRetry(eq(SERIAL), argThat(cmd -> cmd.startsWith("od ")));
     assertThat(
             assertThrows(
                     MobileHarnessException.class,
@@ -451,6 +457,176 @@ public final class AndroidMediaUtilTest {
 
     androidMediaUtil.takeScreenshot(SERIAL, outputFileOnDevice);
     verify(adb).runShellWithRetry(SERIAL, args);
+    verify(adb, never()).runShellWithRetry(eq(SERIAL), argThat(cmd -> cmd.startsWith("od ")));
     // No exceptions are thrown.
+  }
+
+  @Test
+  public void takeScreenshot_noisyOutputWithValidPng_succeeds() throws Exception {
+    String outputFileOnDevice = "/data/local/tmp/screenshot.png";
+    String screenshotArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_SCREEN_SHOT, outputFileOnDevice);
+    String verifyArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_VERIFY_PNG, outputFileOnDevice);
+    when(adb.runShellWithRetry(SERIAL, screenshotArgs))
+        .thenReturn("FORTIFY: pthread_mutex_lock called on a destroyed mutex");
+    when(adb.runShellWithRetry(SERIAL, verifyArgs))
+        .thenReturn(
+            """
+             89 50 4E 47 0d 0A 1a 0a 00 00 00 0d 49 48 44 52\r
+             00 00 00 00 49 45 4e 44 AE 42 60 82
+            """);
+
+    androidMediaUtil.takeScreenshot(SERIAL, outputFileOnDevice);
+
+    verify(adb).runShellWithRetry(SERIAL, verifyArgs);
+  }
+
+  @Test
+  public void takeScreenshot_noisyOutputWithInvalidHeader_throwsException() throws Exception {
+    String outputFileOnDevice = "/data/local/tmp/screenshot.png";
+    String screenshotArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_SCREEN_SHOT, outputFileOnDevice);
+    String verifyArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_VERIFY_PNG, outputFileOnDevice);
+    when(adb.runShellWithRetry(SERIAL, screenshotArgs)).thenReturn("warning");
+    when(adb.runShellWithRetry(SERIAL, verifyArgs))
+        .thenReturn(
+            " 00 50 4e 47 0d 0a 1a 0a 00 00 00 0d 49 48 44 52\n" + VALID_PNG_TRAILER_OD_OUTPUT);
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> androidMediaUtil.takeScreenshot(SERIAL, outputFileOnDevice));
+    assertThat(thrown.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_MEDIA_UTIL_TAKE_SCREEN_SHOT_ERROR);
+  }
+
+  @Test
+  public void takeScreenshot_noisyOutputWithTruncatedTrailer_throwsException() throws Exception {
+    String outputFileOnDevice = "/data/local/tmp/screenshot.png";
+    String screenshotArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_SCREEN_SHOT, outputFileOnDevice);
+    String verifyArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_VERIFY_PNG, outputFileOnDevice);
+    when(adb.runShellWithRetry(SERIAL, screenshotArgs)).thenReturn("warning");
+    when(adb.runShellWithRetry(SERIAL, verifyArgs))
+        .thenReturn(VALID_PNG_HEADER_OD_OUTPUT + "\n 00 00 00 00 49 45 4e 44 ae 42 60");
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> androidMediaUtil.takeScreenshot(SERIAL, outputFileOnDevice));
+    assertThat(thrown.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_MEDIA_UTIL_TAKE_SCREEN_SHOT_ERROR);
+  }
+
+  @Test
+  public void takeScreenshot_noisyOutputWithTrailingOutput_throwsException() throws Exception {
+    String outputFileOnDevice = "/data/local/tmp/screenshot.png";
+    String screenshotArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_SCREEN_SHOT, outputFileOnDevice);
+    String verifyArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_VERIFY_PNG, outputFileOnDevice);
+    when(adb.runShellWithRetry(SERIAL, screenshotArgs)).thenReturn("warning");
+    when(adb.runShellWithRetry(SERIAL, verifyArgs))
+        .thenReturn(VALID_PNG_HEADER_OD_OUTPUT + "\n" + VALID_PNG_TRAILER_OD_OUTPUT + "\n00");
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> androidMediaUtil.takeScreenshot(SERIAL, outputFileOnDevice));
+    assertThat(thrown.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_MEDIA_UTIL_TAKE_SCREEN_SHOT_ERROR);
+  }
+
+  @Test
+  public void takeScreenshot_noisyOutputWithEmptyVerifyOutput_throwsException() throws Exception {
+    String outputFileOnDevice = "/data/local/tmp/screenshot.png";
+    String screenshotArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_SCREEN_SHOT, outputFileOnDevice);
+    String verifyArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_VERIFY_PNG, outputFileOnDevice);
+    when(adb.runShellWithRetry(SERIAL, screenshotArgs)).thenReturn("warning");
+    when(adb.runShellWithRetry(SERIAL, verifyArgs)).thenReturn("");
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> androidMediaUtil.takeScreenshot(SERIAL, outputFileOnDevice));
+    assertThat(thrown.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_MEDIA_UTIL_TAKE_SCREEN_SHOT_ERROR);
+  }
+
+  @Test
+  public void takeScreenshot_noisyOutputWhenVerifyFails_throwsException() throws Exception {
+    String outputFileOnDevice = "/data/local/tmp/screenshot.png";
+    String screenshotArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_SCREEN_SHOT, outputFileOnDevice);
+    String verifyArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_VERIFY_PNG, outputFileOnDevice);
+    when(adb.runShellWithRetry(SERIAL, screenshotArgs)).thenReturn("FORTIFY: mutex warning");
+    when(adb.runShellWithRetry(SERIAL, verifyArgs))
+        .thenThrow(
+            new MobileHarnessException(
+                AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_ERROR, "od failed"));
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> androidMediaUtil.takeScreenshot(SERIAL, outputFileOnDevice));
+    assertThat(thrown.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_MEDIA_UTIL_TAKE_SCREEN_SHOT_ERROR);
+    assertThat(thrown).hasMessageThat().contains("FORTIFY: mutex warning");
+  }
+
+  @Test
+  public void takeScreenshot_noisyOutputWithSpecialPath_quotesPathForVerification()
+      throws Exception {
+    String outputFileOnDevice = "-shot's 1.png";
+    String screenshotArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_SCREEN_SHOT, outputFileOnDevice);
+    String expectedVerifyArgs =
+        "od -An -tx1 -N 16 -- './-shot'\\''s 1.png' && tail -c 12 -- './-shot'\\''s 1.png' | od"
+            + " -An -tx1";
+    when(adb.runShellWithRetry(SERIAL, screenshotArgs)).thenReturn("warning");
+    when(adb.runShellWithRetry(SERIAL, expectedVerifyArgs))
+        .thenReturn(VALID_PNG_HEADER_OD_OUTPUT + "\n" + VALID_PNG_TRAILER_OD_OUTPUT);
+
+    androidMediaUtil.takeScreenshot(SERIAL, outputFileOnDevice);
+
+    verify(adb).runShellWithRetry(SERIAL, expectedVerifyArgs);
+  }
+
+  @Test
+  public void takeScreenshot_noisyOutputWithDashPath_prefixesDotSlash() throws Exception {
+    String outputFileOnDevice = "-";
+    String screenshotArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_SCREEN_SHOT, outputFileOnDevice);
+    String expectedVerifyArgs = "od -An -tx1 -N 16 -- ./- && tail -c 12 -- ./- | od -An -tx1";
+    when(adb.runShellWithRetry(SERIAL, screenshotArgs)).thenReturn("warning");
+    when(adb.runShellWithRetry(SERIAL, expectedVerifyArgs))
+        .thenReturn(VALID_PNG_HEADER_OD_OUTPUT + "\n" + VALID_PNG_TRAILER_OD_OUTPUT);
+
+    androidMediaUtil.takeScreenshot(SERIAL, outputFileOnDevice);
+
+    verify(adb).runShellWithRetry(SERIAL, expectedVerifyArgs);
+  }
+
+  @Test
+  public void takeScreenshot_noisyOutputWhenVerifyInterrupted_propagatesInterruptedException()
+      throws Exception {
+    String outputFileOnDevice = "/data/local/tmp/screenshot.png";
+    String screenshotArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_SCREEN_SHOT, outputFileOnDevice);
+    String verifyArgs =
+        String.format(AndroidMediaUtil.ADB_SHELL_TEMPLATE_VERIFY_PNG, outputFileOnDevice);
+    when(adb.runShellWithRetry(SERIAL, screenshotArgs)).thenReturn("warning");
+    when(adb.runShellWithRetry(SERIAL, verifyArgs))
+        .thenThrow(new InterruptedException("interrupted"));
+
+    assertThrows(
+        InterruptedException.class,
+        () -> androidMediaUtil.takeScreenshot(SERIAL, outputFileOnDevice));
   }
 }

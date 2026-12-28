@@ -17,6 +17,8 @@
 package com.google.devtools.mobileharness.platform.android.media;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Ascii;
+import com.google.common.base.CharMatcher;
 import com.google.common.base.Strings;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
@@ -31,6 +33,7 @@ import com.google.devtools.mobileharness.platform.android.shared.autovalue.UtilA
 import com.google.devtools.mobileharness.platform.android.systemsetting.ScreenResolutionUtil;
 import com.google.devtools.mobileharness.shared.util.base.StrUtil;
 import com.google.devtools.mobileharness.shared.util.command.CommandProcess;
+import com.google.devtools.mobileharness.shared.util.shell.ShellUtils;
 import com.google.devtools.mobileharness.shared.util.system.SystemUtil.KillSignal;
 import com.google.devtools.mobileharness.shared.util.time.Sleeper;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
@@ -68,14 +71,31 @@ public class AndroidMediaUtil {
   /** ADB shell template to catch screenshot. Should fill with output path. */
   @VisibleForTesting static final String ADB_SHELL_TEMPLATE_SCREEN_SHOT = "screencap -p %s";
 
+  /**
+   * ADB shell template to dump the first 16 bytes and last 12 bytes of a screenshot file as hex.
+   * Should fill with a shell-escaped output path.
+   */
+  @VisibleForTesting
+  static final String ADB_SHELL_TEMPLATE_VERIFY_PNG =
+      "od -An -tx1 -N 16 -- %1$s && tail -c 12 -- %1$s | od -An -tx1";
+
   /** ADB shell command to launch vrcore RecorderService intent. */
   @VisibleForTesting
   static final String ADB_SHELL_VR_RECORDER_SERVICE =
       "am startservice -n com.google.vr.vrcore/.capture.record.RecorderService ";
 
+  /** Maximum number of characters of unexpected PNG verification output to log. */
+  private static final int MAX_LOGGED_VERIFY_OUTPUT_LENGTH = 200;
+
   /** The pattern of screen orientation. */
   private static final Pattern PATTERN_SCREEN_ORIENTATION =
       Pattern.compile("SurfaceOrientation: (\\d+)");
+
+  /** Hex-encoded 8-byte PNG signature followed by the 8-byte IHDR chunk length and type. */
+  private static final String PNG_IHDR_HEADER_HEX = "89504e470d0a1a0a0000000d49484452";
+
+  /** Hex-encoded 12-byte PNG IEND chunk (zero length, type, and CRC-32). */
+  private static final String PNG_IEND_TRAILER_HEX = "0000000049454e44ae426082";
 
   @VisibleForTesting
   static final String ANDROID_CONTENT_PROVIDER_SETTING = "content://settings/system";
@@ -476,9 +496,19 @@ public class AndroidMediaUtil {
     // "
     // The screenshot is still stored in outputFilePathOnDevice, for this case, we should not
     // throw exception for such cases. (b/277879807)
-    if (exception != null
-        || (!Strings.isNullOrEmpty(output)
-            && !output.contains("Defaulting to the first display found"))) {
+    if (exception == null && !Strings.isNullOrEmpty(output)) {
+      if (output.contains("Defaulting to the first display found")) {
+        return;
+      }
+      if (hasValidPngHeaderAndTrailerOnDevice(serial, outputFilePathOnDevice)) {
+        logger.atWarning().log(
+            "screencap to [%s] on device %s produced non-empty output but wrote a file with a"
+                + " valid PNG header and IEND trailer; ignoring output: %s",
+            outputFilePathOnDevice, serial, output);
+        return;
+      }
+    }
+    if (exception != null || !Strings.isNullOrEmpty(output)) {
       throw new MobileHarnessException(
           AndroidErrorId.ANDROID_MEDIA_UTIL_TAKE_SCREEN_SHOT_ERROR,
           String.format(
@@ -486,5 +516,43 @@ public class AndroidMediaUtil {
               outputFilePathOnDevice, exception == null ? output : exception.getMessage()),
           exception);
     }
+  }
+
+  private boolean hasValidPngHeaderAndTrailerOnDevice(String serial, String outputFilePathOnDevice)
+      throws InterruptedException {
+    String escapedPath =
+        ShellUtils.shellEscape(
+            outputFilePathOnDevice.startsWith("-")
+                ? "./" + outputFilePathOnDevice
+                : outputFilePathOnDevice);
+    String hexOutput;
+    try {
+      hexOutput =
+          adb.runShellWithRetry(serial, String.format(ADB_SHELL_TEMPLATE_VERIFY_PNG, escapedPath));
+    } catch (MobileHarnessException e) {
+      logger.atWarning().withCause(e).log(
+          "Failed to verify PNG header and trailer of [%s] on device %s",
+          outputFilePathOnDevice, serial);
+      return false;
+    }
+    if (Strings.isNullOrEmpty(hexOutput)) {
+      logger.atWarning().log(
+          "PNG header and trailer verification of [%s] on device %s returned empty output",
+          outputFilePathOnDevice, serial);
+      return false;
+    }
+    boolean matches =
+        Ascii.equalsIgnoreCase(
+            CharMatcher.whitespace().removeFrom(hexOutput),
+            PNG_IHDR_HEADER_HEX + PNG_IEND_TRAILER_HEX);
+    if (!matches) {
+      logger.atWarning().log(
+          "PNG header and trailer verification of [%s] on device %s did not match; output: %s",
+          outputFilePathOnDevice,
+          serial,
+          StrUtil.truncateAtMaxLength(
+              hexOutput, MAX_LOGGED_VERIFY_OUTPUT_LENGTH, /* addEllipsis= */ true));
+    }
+    return matches;
   }
 }
