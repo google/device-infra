@@ -35,7 +35,12 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import javax.inject.Singleton;
 
-/** The Guice module to provide the gRPC stubs used for calling device config service APIs. */
+/**
+ * Guice module to provide the gRPC stubs for calling an external/OSS device config service.
+ *
+ * <p>Uses {@code --config_service_grpc_target} to create a shared plaintext gRPC channel without
+ * Google-internal authentication interceptors.
+ */
 public final class DeviceConfigGrpcStubModule extends AbstractModule {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
@@ -47,7 +52,6 @@ public final class DeviceConfigGrpcStubModule extends AbstractModule {
 
   public DeviceConfigGrpcStubModule() {
     configDnsName = Flags.configServiceGrpcTarget.getNonNull();
-
     logger.atInfo().log("ConfigDnsName: %s", configDnsName);
   }
 

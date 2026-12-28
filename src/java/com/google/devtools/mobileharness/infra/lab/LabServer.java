@@ -110,6 +110,7 @@ import com.google.inject.AbstractModule;
 import com.google.inject.Guice;
 import com.google.inject.Injector;
 import com.google.inject.Key;
+import com.google.inject.Module;
 import com.google.inject.Provides;
 import com.google.inject.util.Providers;
 import com.google.wireless.qa.mobileharness.shared.MobileHarnessLogger;
@@ -221,13 +222,14 @@ public class LabServer {
         } else if (!DeviceUtil.inSharedLab()
             && !hostName.contains(".borg.")
             && !hostName.contains(".prod.")) {
+          Module deviceConfigGrpcStubModule = new DeviceConfigGrpcStubModule();
           deviceConfigManager =
               new ConfigServiceBasedDeviceConfigManager(
                   deviceManager,
                   deviceIdManager,
                   apiConfig,
                   hostName,
-                  Guice.createInjector(new DeviceConfigGrpcStubModule())
+                  Guice.createInjector(deviceConfigGrpcStubModule)
                       .getInstance(Key.get(DeviceConfigStub.class, DeviceConfigGrpcStub.class)));
         }
       }
