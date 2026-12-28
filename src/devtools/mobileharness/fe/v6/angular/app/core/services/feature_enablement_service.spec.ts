@@ -49,6 +49,7 @@ describe('FeatureEnablementService', () => {
       deviceDimensions: service.isDeviceDimensionsConfigEnabled(),
       hostWifi: service.isHostWifiConfigEnabled(),
       internalConfigV2: service.isInternalConfigV2Enabled(),
+      batchRelease: service.isBatchReleaseLabServerEnabled(),
     };
   }
 
@@ -63,6 +64,7 @@ describe('FeatureEnablementService', () => {
     hostWifi: false,
     bulkHostWifi: false,
     internalConfigV2: false,
+    batchRelease: false,
   };
 
   // Bulk Wi-Fi stays off: in ATS, Wi-Fi is configured per host.
@@ -77,6 +79,7 @@ describe('FeatureEnablementService', () => {
     hostWifi: true,
     bulkHostWifi: true,
     internalConfigV2: false,
+    batchRelease: false,
   };
 
   const ALL_DISABLED = {
@@ -90,6 +93,7 @@ describe('FeatureEnablementService', () => {
     hostWifi: false,
     bulkHostWifi: false,
     internalConfigV2: false,
+    batchRelease: false,
   };
 
   describe('in the Google-internal build', () => {
@@ -129,12 +133,27 @@ describe('FeatureEnablementService', () => {
       ).toEqual({...INTERNAL_ENABLED, internalConfigV2: true});
     });
 
-    it('should turn on internal config v2 and keep ATS features off with force_all_ready', () => {
+    it('turns on batch release with force_ready=batch_release, ignoring whitespace and case', () => {
+      expect(
+        featuresOf(
+          createService(
+            {'force_ready': 'config, Batch_Release '},
+            {isGoogleInternal: true},
+          ),
+        ),
+      ).toEqual({...INTERNAL_ENABLED, batchRelease: true});
+    });
+
+    it('should turn on internal config v2 and batch release and keep ATS features off with force_all_ready', () => {
       expect(
         featuresOf(
           createService({'force_all_ready': 'true'}, {isGoogleInternal: true}),
         ),
-      ).toEqual({...INTERNAL_ENABLED, internalConfigV2: true});
+      ).toEqual({
+        ...INTERNAL_ENABLED,
+        internalConfigV2: true,
+        batchRelease: true,
+      });
     });
   });
 
@@ -174,6 +193,12 @@ describe('FeatureEnablementService', () => {
       expect(featuresOf(createService({'force_all_ready': 'true'}))).toEqual(
         OSS_ALL_ENABLED,
       );
+    });
+
+    it('keeps batch release off with force_ready=batch_release', () => {
+      expect(
+        featuresOf(createService({'force_ready': 'batch_release'})),
+      ).toEqual(ALL_DISABLED);
     });
 
     it('should ignore the removed force_bulk_config_ready flag', () => {
