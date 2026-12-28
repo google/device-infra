@@ -23,6 +23,7 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDevic
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.DetectorSpecs;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.DetectorSpecs.ManekiDetectorSpecs;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.OverSshDevice;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCompositeDimension;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceDimension;
 import com.google.devtools.mobileharness.fe.v6.service.proto.common.PermissionInfo;
@@ -43,8 +44,32 @@ public final class ConfigConverter {
 
   private ConfigConverter() {}
 
+  /** Returns whether {@code basicConfig} stores a non-empty Wi-Fi password. */
+  // BasicDeviceConfig.default_wifi is the active storage field for device Wi-Fi configuration.
+  @SuppressWarnings("deprecation")
+  public static boolean hasStoredPassword(BasicDeviceConfig basicConfig) {
+    return basicConfig.hasDefaultWifi() && !basicConfig.getDefaultWifi().getPsk().isEmpty();
+  }
+
+  /** Returns whether {@code labConfig} stores a non-empty default Wi-Fi or SSH password. */
+  public static boolean hasStoredPassword(LabConfig labConfig) {
+    return hasStoredPassword(labConfig.getDefaultDeviceConfig())
+        || labConfig.getOverSshList().stream().anyMatch(d -> !d.getPassword().isEmpty());
+  }
+
   /** Converts internal {@link BasicDeviceConfig} to FE {@link DeviceConfig}. */
   public static DeviceConfig toFeDeviceConfig(BasicDeviceConfig basicConfig) {
+    return toFeDeviceConfig(basicConfig, /* includePasswords= */ true);
+  }
+
+  /**
+   * Converts internal {@link BasicDeviceConfig} to FE {@link DeviceConfig}, omitting the stored
+   * Wi-Fi password when {@code includePasswords} is false while keeping {@code has_psk}.
+   */
+  // BasicDeviceConfig.default_wifi is the active storage field for device Wi-Fi configuration.
+  @SuppressWarnings("deprecation")
+  public static DeviceConfig toFeDeviceConfig(
+      BasicDeviceConfig basicConfig, boolean includePasswords) {
     DeviceConfig.Builder builder = DeviceConfig.newBuilder();
 
     // Permissions
@@ -58,13 +83,16 @@ public final class ConfigConverter {
     if (basicConfig.hasDefaultWifi()) {
       com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig internalWifi =
           basicConfig.getDefaultWifi();
-      builder.setWifi(
+      WifiConfig.Builder wifiBuilder =
           WifiConfig.newBuilder()
               .setSsid(internalWifi.getSsid())
-              .setPsk(internalWifi.getPsk())
               .setScanSsid(internalWifi.getScanSsid())
               .setType(internalWifi.getSsid().isEmpty() ? "none" : "custom")
-              .build());
+              .setHasPsk(!internalWifi.getPsk().isEmpty());
+      if (includePasswords) {
+        wifiBuilder.setPsk(internalWifi.getPsk());
+      }
+      builder.setWifi(wifiBuilder.build());
     }
 
     // Dimensions
@@ -164,6 +192,15 @@ public final class ConfigConverter {
 
   /** Converts internal {@link LabConfig} to FE {@link HostConfig}. */
   public static HostConfig toFeHostConfig(LabConfig labConfig) {
+    return toFeHostConfig(labConfig, /* includePasswords= */ true);
+  }
+
+  /**
+   * Converts internal {@link LabConfig} to FE {@link HostConfig}, omitting stored Wi-Fi and SSH
+   * passwords when {@code includePasswords} is false while keeping {@code has_psk} and {@code
+   * has_password}.
+   */
+  public static HostConfig toFeHostConfig(LabConfig labConfig, boolean includePasswords) {
     HostConfig.Builder builder = HostConfig.newBuilder();
 
     // Permissions
@@ -183,7 +220,8 @@ public final class ConfigConverter {
 
     // Device Config
     if (labConfig.hasDefaultDeviceConfig()) {
-      builder.setDeviceConfig(toFeDeviceConfig(labConfig.getDefaultDeviceConfig()));
+      builder.setDeviceConfig(
+          toFeDeviceConfig(labConfig.getDefaultDeviceConfig(), includePasswords));
     }
 
     // Host Properties
@@ -202,18 +240,29 @@ public final class ConfigConverter {
             .addAllOverTcpIps(labConfig.getOverTcpIpList())
             .addAllOverSshDevices(
                 labConfig.getOverSshList().stream()
-                    .map(d ->
-                        DeviceDiscoverySettings.OverSshDevice.newBuilder()
-                            .setIpAddress(d.getIpAddress())
-                            .setUsername(d.getUsername())
-                            .setPassword(d.getPassword())
-                            .setSshDeviceType(d.getSshDeviceType())
-                            .build())
+                    .map(d -> toFeOverSshDevice(d, includePasswords))
                     .collect(toImmutableList()));
     if (labConfig.hasDetectorSpecs()) {
       discoveryBuilder.addAllManekiSpecs(toFeManekiSpecs(labConfig.getDetectorSpecs()));
     }
     return builder.setDeviceDiscovery(discoveryBuilder.build()).build();
+  }
+
+  private static DeviceDiscoverySettings.OverSshDevice toFeOverSshDevice(
+      OverSshDevice d, boolean includePasswords) {
+    DeviceDiscoverySettings.OverSshDevice.Builder sshBuilder =
+        DeviceDiscoverySettings.OverSshDevice.newBuilder()
+            .setIpAddress(d.getIpAddress())
+            .setUsername(d.getUsername())
+            .setSshDeviceType(d.getSshDeviceType())
+            .setHasPassword(!d.getPassword().isEmpty());
+    if (includePasswords) {
+      sshBuilder.setPassword(d.getPassword());
+    }
+    if (d.hasPort()) {
+      sshBuilder.setPort(d.getPort());
+    }
+    return sshBuilder.build();
   }
 
   private static ImmutableList<ManekiSpec> toFeManekiSpecs(DetectorSpecs detectorSpecs) {
@@ -286,7 +335,25 @@ public final class ConfigConverter {
   }
 
   public static DetectorSpecs toInternalDetectorSpecs(List<ManekiSpec> feSpecs) {
-    ManekiDetectorSpecs.Builder manekiBuilder = ManekiDetectorSpecs.newBuilder();
+    return toInternalDetectorSpecs(DetectorSpecs.getDefaultInstance(), feSpecs);
+  }
+
+  /**
+   * Converts FE {@link ManekiSpec} entries into {@link DetectorSpecs}, starting from {@code
+   * existing} so detector fields not represented by {@link ManekiSpec} are preserved.
+   */
+  public static DetectorSpecs toInternalDetectorSpecs(
+      DetectorSpecs existing, List<ManekiSpec> feSpecs) {
+    ManekiDetectorSpecs.Builder manekiBuilder =
+        existing.getManekiDetectorSpecs().toBuilder()
+            .clearManekiAndroidDeviceDiscoverySpec()
+            .clearManekiRokuDeviceDiscoverySpec()
+            .clearManekiRdkDeviceDiscoverySpec()
+            .clearManekiRaspberryPiDeviceDiscoverySpec()
+            .clearManekiPs4DeviceDiscoverySpec()
+            .clearManekiPs5DeviceDiscoverySpec()
+            .clearManekiGenericDeviceDiscoverySpec()
+            .clearManekiXboxDeviceDiscoverySpec();
     for (ManekiSpec spec : feSpecs) {
       switch (spec.getType()) {
         case "android" ->
@@ -334,6 +401,13 @@ public final class ConfigConverter {
         }
       }
     }
-    return DetectorSpecs.newBuilder().setManekiDetectorSpecs(manekiBuilder.build()).build();
+    DetectorSpecs.Builder detectorBuilder = existing.toBuilder();
+    ManekiDetectorSpecs manekiSpecs = manekiBuilder.build();
+    if (manekiSpecs.equals(ManekiDetectorSpecs.getDefaultInstance())) {
+      detectorBuilder.clearManekiDetectorSpecs();
+    } else {
+      detectorBuilder.setManekiDetectorSpecs(manekiSpecs);
+    }
+    return detectorBuilder.build();
   }
 }
