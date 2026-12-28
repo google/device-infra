@@ -57,7 +57,6 @@ import com.google.devtools.mobileharness.infra.ats.console.command.parser.Comman
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ServiceProto.CommandDetail;
-import com.google.devtools.mobileharness.infra.ats.server.proto.ServiceProto.CommandDetailOrBuilder;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ServiceProto.CommandInfo;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ServiceProto.CommandInfo.DeviceDimension;
 import com.google.devtools.mobileharness.infra.ats.server.proto.ServiceProto.CommandState;
@@ -122,7 +121,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
 
@@ -155,15 +153,7 @@ final class NewMultiCommandRequestHandler {
           BasicErrorId.LOCAL_FILE_UNZIP_ERROR,
           InfraErrorId.ATS_SERVER_INVALID_TEST_RESOURCE);
 
-  // Matches Cloud Orchestrator JIT emulator ADB serials (e.g. "127.0.0.1:6520" or "host:6548")
-  // in the Cuttlefish ADB port range 6520..6619.
-  private static final Pattern CLOUD_ORCHESTRATOR_JIT_EMULATOR_SERIAL_PATTERN =
-      Pattern.compile("^[^:\\s]+:(?:65[2-9]\\d|66[01]\\d)$");
-
-  private static final ImmutableSet<String> CLOUD_ORCHESTRATOR_JIT_EMULATOR_RESOURCE_NAMES =
-      ImmutableSet.of("cvd_host_package", "cvd_device_image");
-
-  private static final ImmutableSet<String> TOLERATED_JIT_EMULATOR_DEVICE_ERROR_KEYWORDS =
+  private static final ImmutableSet<String> TOLERATED_TRADEFED_DEVICE_ERROR_KEYWORDS =
       ImmutableSet.of(
           "DeviceNotAvailableException",
           "DeviceUnresponsiveException",
@@ -834,6 +824,7 @@ final class NewMultiCommandRequestHandler {
 
       MobileHarnessException resultProcessingException = null; // Store result processing error
       ImmutableList<JobInfo> jobs = commandToJobsMap.get(commandId);
+      boolean hasCompletedTradefedModule = false;
       if (commandDetail.getState() == CommandState.ERROR && jobs.isEmpty()) {
         // Skip result processing when the command already failed before any job was created,
         // avoiding a redundant session request rebuild and device readiness wait.
@@ -845,17 +836,18 @@ final class NewMultiCommandRequestHandler {
           if (!jobs.isEmpty() && jobs.get(0).properties().has(SLATE_JOB_PROP)) {
             handleSlateResultProcessing(sessionInfo, jobs, logDir, commandDetailBuilder);
           } else {
-            handleXtsResultProcessing(
-                sessionInfo,
-                request,
-                commandDetail,
-                jobs,
-                logDir,
-                outputUrl,
-                outputDirPath,
-                commandId,
-                commandDetailBuilder,
-                testContextMapBuilder);
+            hasCompletedTradefedModule =
+                handleXtsResultProcessing(
+                    sessionInfo,
+                    request,
+                    commandDetail,
+                    jobs,
+                    logDir,
+                    outputUrl,
+                    outputDirPath,
+                    commandId,
+                    commandDetailBuilder,
+                    testContextMapBuilder);
           }
 
           createOutputManifestFile(outputDirPath);
@@ -868,8 +860,9 @@ final class NewMultiCommandRequestHandler {
       }
 
       // CommandState Resolution Precedence:
-      // 1. Fatal Infra Error:   Forces ERROR (e.g. TargetSetupError overrides partial module
-      // success)
+      // 1. Fatal Infra Error:   Forces ERROR (non-device fatal errors always override partial
+      //                         success; device errors are tolerated as COMPLETED when at least one
+      //                         Tradefed module completed)
       // 2. Modules present:     Forces COMPLETED (Valid results)
       // 3. Test/Job crashed:    Forces ERROR (Internal driver halt detected)
       // 4. General TF error:    Forces ERROR (Non-catastrophic crash string)
@@ -880,11 +873,11 @@ final class NewMultiCommandRequestHandler {
             getTradefedInvocationErrorMessage(jobs, logDir);
         if (tradefedInvocationErrorMessage.isPresent()
             && isFatalTradefedError(tradefedInvocationErrorMessage.get())) {
-          if (shouldTolerateTradefedDeviceErrorForCloudOrchestratorJitEmulator(
-              request, commandDetailBuilder, tradefedInvocationErrorMessage.get())) {
+          if (shouldTolerateTradefedDeviceError(
+              hasCompletedTradefedModule, tradefedInvocationErrorMessage.get())) {
             logger.atInfo().log(
-                "Tolerating Tradefed device error for Cloud Orchestrator JIT emulator on session"
-                    + " %s, command %s because %d/%d modules completed: %s",
+                "Tolerating Tradefed device error on session %s, command %s because %d/%d modules"
+                    + " completed: %s",
                 sessionInfo.getSessionId(),
                 commandId,
                 commandDetailBuilder.getTotalModuleCount()
@@ -999,7 +992,11 @@ final class NewMultiCommandRequestHandler {
         testContextMapBuilder.buildKeepingLast());
   }
 
-  private void handleXtsResultProcessing(
+  /**
+   * Processes xTS job results and returns whether at least one Tradefed module completed in the
+   * resulting report.
+   */
+  private boolean handleXtsResultProcessing(
       SessionInfo sessionInfo,
       NewMultiCommandRequest request,
       CommandDetail commandDetail,
@@ -1023,23 +1020,29 @@ final class NewMultiCommandRequestHandler {
             /* latestLogLink= */ null,
             jobs,
             sessionRequestInfo);
+    boolean hasCompletedTradefedModule = false;
     if (processResult.isPresent() && processResult.get().hasSummary()) {
+      Result finalReport = processResult.get();
       long failedModuleCount =
-          (long) processResult.get().getSummary().getModulesTotal()
-              - processResult.get().getSummary().getModulesDone();
+          (long) finalReport.getSummary().getModulesTotal()
+              - finalReport.getSummary().getModulesDone();
       // Sum total_tests across non-skipped modules rather than passed + failed from Summary, which
       // omits non-pass/non-fail statuses (e.g., ASSUMPTION_FAILURE and IGNORED).
       long totalTestCount =
-          processResult.get().getModuleInfoList().stream()
+          finalReport.getModuleInfoList().stream()
               .filter(not(Module::getSkipped))
               .mapToLong(Module::getTotalTests)
               .sum();
       commandDetailBuilder
-          .setPassedTestCount(processResult.get().getSummary().getPassed())
-          .setFailedTestCount(processResult.get().getSummary().getFailed())
-          .setTotalModuleCount(processResult.get().getSummary().getModulesTotal())
+          .setPassedTestCount(finalReport.getSummary().getPassed())
+          .setFailedTestCount(finalReport.getSummary().getFailed())
+          .setTotalModuleCount(finalReport.getSummary().getModulesTotal())
           .setFailedModuleCount(failedModuleCount)
           .setTotalTestCount(totalTestCount);
+      hasCompletedTradefedModule =
+          finalReport.getSummary().getModulesTotal() > 0
+              && finalReport.getSummary().getModulesDone() > 0
+              && hasCompletedTradefedModule(finalReport);
     }
     Path resultZip = outputDirPath.resolve(resultDirectoryName + ".zip");
     if (localFileUtil.isFileExist(resultZip)) {
@@ -1078,6 +1081,7 @@ final class NewMultiCommandRequestHandler {
       // After copying the retry files, regenerate the screenshots metadata file if needed.
       sessionResultHandlerUtil.generateScreenshotsMetadataFile(sessionRequestInfo, outputDirPath);
     }
+    return hasCompletedTradefedModule;
   }
 
   private void handleSlateResultProcessing(
@@ -1370,37 +1374,37 @@ final class NewMultiCommandRequestHandler {
   }
 
   /**
-   * Returns true if a Tradefed device error on a Cloud Orchestrator JIT emulator should be
-   * tolerated so that partial results are preserved and remaining incomplete/failed modules can be
-   * retried.
+   * Returns true if a Tradefed device error should be tolerated so that partial results are
+   * preserved and remaining incomplete/failed modules can be retried.
+   *
+   * <p>Requires at least one completed Tradefed module (excluding non-Tradefed modules, skipped
+   * modules, and Tradefed module checkers) so early invocation aborts still fail with {@link
+   * CommandState#ERROR}.
    */
-  private static boolean shouldTolerateTradefedDeviceErrorForCloudOrchestratorJitEmulator(
-      NewMultiCommandRequest request, CommandDetailOrBuilder commandDetail, String errorMessage) {
-    long completedModuleCount =
-        commandDetail.getTotalModuleCount() - commandDetail.getFailedModuleCount();
-    return completedModuleCount > 0
-        && isCloudOrchestratorJitEmulator(request, commandDetail)
-        && isToleratedJitEmulatorDeviceError(errorMessage);
+  private static boolean shouldTolerateTradefedDeviceError(
+      boolean hasCompletedTradefedModule, String errorMessage) {
+    return hasCompletedTradefedModule && isToleratedTradefedDeviceError(errorMessage);
   }
 
-  private static boolean isCloudOrchestratorJitEmulator(
-      NewMultiCommandRequest request, CommandDetailOrBuilder commandDetail) {
-    if (!commandDetail.getDeviceSerialsList().isEmpty()
-        && commandDetail.getDeviceSerialsList().stream()
-            .allMatch(serial ->
-                CLOUD_ORCHESTRATOR_JIT_EMULATOR_SERIAL_PATTERN.matcher(serial).matches())) {
-      return true;
-    }
-    return request.getTestResourcesList().stream()
-        .map(TestResource::getName)
-        .anyMatch(CLOUD_ORCHESTRATOR_JIT_EMULATOR_RESOURCE_NAMES::contains);
+  private static boolean hasCompletedTradefedModule(Result finalReport) {
+    return finalReport.getModuleInfoList().stream()
+        .filter(not(Module::getIsNonTfModule))
+        .filter(not(Module::getSkipped))
+        .filter(not(NewMultiCommandRequestHandler::isModuleChecker))
+        .anyMatch(Module::getDone);
   }
 
-  private static boolean isToleratedJitEmulatorDeviceError(String errorMessage) {
+  private static boolean isModuleChecker(Module module) {
+    String moduleName = module.getName();
+    return moduleName.startsWith(SuiteCommon.MODULE_CHECKER_PRE)
+        || moduleName.startsWith(SuiteCommon.MODULE_CHECKER_POST);
+  }
+
+  private static boolean isToleratedTradefedDeviceError(String errorMessage) {
     return errorMessage != null
-        && TOLERATED_JIT_EMULATOR_DEVICE_ERROR_KEYWORDS.stream().anyMatch(errorMessage::contains)
+        && TOLERATED_TRADEFED_DEVICE_ERROR_KEYWORDS.stream().anyMatch(errorMessage::contains)
         && XtsConstants.FATAL_TRADEFED_ERROR_KEYWORDS.stream()
-            .filter(not(TOLERATED_JIT_EMULATOR_DEVICE_ERROR_KEYWORDS::contains))
+            .filter(not(TOLERATED_TRADEFED_DEVICE_ERROR_KEYWORDS::contains))
             .noneMatch(errorMessage::contains);
   }
 
