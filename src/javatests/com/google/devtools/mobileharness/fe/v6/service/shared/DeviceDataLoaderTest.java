@@ -145,6 +145,7 @@ public final class DeviceDataLoaderTest {
     assertThat(deviceData.managementMode()).isEqualTo(ManagementMode.PER_DEVICE);
     assertThat(deviceData.effectiveDeviceConfig()).isEqualTo(individualConfig);
     assertThat(deviceData.isConfigSupported()).isTrue();
+    assertThat(deviceData.configLoadFailed()).isFalse();
   }
 
   @Test
@@ -185,6 +186,7 @@ public final class DeviceDataLoaderTest {
 
     assertThat(deviceData.managementMode()).isEqualTo(ManagementMode.NOT_SUPPORTED);
     assertThat(deviceData.isConfigSupported()).isFalse();
+    assertThat(deviceData.configLoadFailed()).isTrue();
   }
 
   @Test
@@ -197,6 +199,7 @@ public final class DeviceDataLoaderTest {
 
     assertThat(deviceData.managementMode()).isEqualTo(ManagementMode.PER_DEVICE);
     assertThat(deviceData.isConfigSupported()).isTrue();
+    assertThat(deviceData.configLoadFailed()).isFalse();
   }
 
   @Test
@@ -218,6 +221,30 @@ public final class DeviceDataLoaderTest {
     assertThat(deviceData.effectiveDeviceConfig().getBasicConfig().getOwner(0))
         .isEqualTo("host_owner");
     assertThat(deviceData.isHostManaged()).isTrue();
+    assertThat(deviceData.configLoadFailed()).isFalse();
+  }
+
+  @Test
+  public void loadDeviceData_hostManaged_ignoresDeviceConfigFetchFailure() throws Exception {
+    LabConfig labConfig =
+        LabConfig.newBuilder()
+            .setHostProperties(
+                HostProperties.newBuilder()
+                    .addHostProperty(
+                        HostProperty.newBuilder().setKey("device_config_mode").setValue("host")))
+            .setDefaultDeviceConfig(BasicDeviceConfig.newBuilder().addOwner("host_owner"))
+            .build();
+    when(configurationProvider.getLabConfig(HOST_NAME, UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(labConfig))));
+    when(configurationProvider.getDeviceConfig(DEVICE_ID, UNIVERSE))
+        .thenReturn(immediateFailedFuture(new RuntimeException("Config service error")));
+
+    DeviceData deviceData = deviceDataLoader.loadDeviceData(DEVICE_ID, UNIVERSE).get();
+
+    assertThat(deviceData.managementMode()).isEqualTo(ManagementMode.HOST_MANAGED);
+    assertThat(deviceData.configLoadFailed()).isFalse();
+    assertThat(deviceData.effectiveDeviceConfig().getBasicConfig().getOwnerList())
+        .containsExactly("host_owner");
   }
 
   @Test
@@ -229,6 +256,7 @@ public final class DeviceDataLoaderTest {
 
     assertThat(deviceData.managementMode()).isEqualTo(ManagementMode.PER_DEVICE);
     assertThat(deviceData.effectiveDeviceConfig()).isEqualTo(DeviceConfig.getDefaultInstance());
+    assertThat(deviceData.configLoadFailed()).isTrue();
   }
 
   @Test
@@ -240,6 +268,7 @@ public final class DeviceDataLoaderTest {
 
     assertThat(deviceData.managementMode()).isEqualTo(ManagementMode.NOT_SUPPORTED);
     assertThat(deviceData.isConfigSupported()).isFalse();
+    assertThat(deviceData.configLoadFailed()).isTrue();
   }
 
   @Test

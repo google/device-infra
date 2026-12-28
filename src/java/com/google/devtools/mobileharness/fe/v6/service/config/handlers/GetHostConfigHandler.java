@@ -27,6 +27,7 @@ import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigConvert
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigPusherHelper;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapability;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
+import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostConfigResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfigUiStatus;
@@ -71,6 +72,11 @@ public final class GetHostConfigHandler {
     return Futures.transform(
         configurationProvider.getLabConfig(request.getHostName(), universe),
         labConfigResult -> {
+          if (!labConfigResult.isAvailable()) {
+            throw FeServiceException.unavailable(
+                String.format(
+                    "Configuration for host %s is currently unavailable.", request.getHostName()));
+          }
           HostConfigUiStatus uiStatus = configServiceCapability.calculateHostUiStatus();
           GetHostConfigResponse.Builder responseBuilder = GetHostConfigResponse.newBuilder();
           if (labConfigResult.config().isPresent()) {

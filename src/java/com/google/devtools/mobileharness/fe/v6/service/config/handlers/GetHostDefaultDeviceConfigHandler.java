@@ -25,6 +25,7 @@ import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigConverter;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
+import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceConfig;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostDefaultDeviceConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostDefaultDeviceConfigResponse;
@@ -64,7 +65,12 @@ public final class GetHostDefaultDeviceConfigHandler {
     return Futures.transform(
         configurationProvider.getLabConfig(request.getHostName(), universe),
         labConfigResult -> {
-          if (!labConfigResult.isAvailable() || labConfigResult.config().isEmpty()) {
+          if (!labConfigResult.isAvailable()) {
+            throw FeServiceException.unavailable(
+                String.format(
+                    "Configuration for host %s is currently unavailable.", request.getHostName()));
+          }
+          if (labConfigResult.config().isEmpty()) {
             return GetHostDefaultDeviceConfigResponse.getDefaultInstance();
           }
           LabConfig labConfig = labConfigResult.config().get();

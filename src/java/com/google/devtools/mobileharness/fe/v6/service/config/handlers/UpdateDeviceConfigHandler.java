@@ -16,6 +16,7 @@
 
 package com.google.devtools.mobileharness.fe.v6.service.config.handlers;
 
+import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 
 import com.google.common.flogger.FluentLogger;
@@ -91,7 +92,7 @@ public final class UpdateDeviceConfigHandler {
     BasicDeviceConfig incoming = ConfigConverter.toBasicDeviceConfig(request.getConfig());
 
     return FluentFuture.from(deviceDataLoader.loadDeviceData(request.getId(), universe))
-        .transformAsync(this::checkHostManaged, executor)
+        .transformAsync(deviceData -> checkHostManaged(request.getId(), deviceData), executor)
         .transformAsync(
             optResponse ->
                 optResponse.isPresent()
@@ -122,7 +123,12 @@ public final class UpdateDeviceConfigHandler {
   }
 
   private ListenableFuture<Optional<UpdateDeviceConfigResponse>> checkHostManaged(
-      DeviceData deviceData) {
+      String deviceId, DeviceData deviceData) {
+    if (deviceData.configLoadFailed() || !deviceData.isConfigSupported()) {
+      return immediateFailedFuture(
+          FeServiceException.unavailable(
+              String.format("Configuration for device %s is currently unavailable.", deviceId)));
+    }
     if (deviceData.isHostManaged()) {
       return immediateFuture(
           Optional.of(
@@ -167,6 +173,13 @@ public final class UpdateDeviceConfigHandler {
     return FluentFuture.from(configurationProvider.getDeviceConfig(request.getId(), universe))
         .transformAsync(
             deviceConfigResult -> {
+              if (!deviceConfigResult.isAvailable()) {
+                return immediateFailedFuture(
+                    FeServiceException.unavailable(
+                        String.format(
+                            "Configuration for device %s is currently unavailable.",
+                            request.getId())));
+              }
               Optional<DeviceConfig> existingConfigOpt = deviceConfigResult.config();
               DeviceConfig.Builder configToUpdate =
                   existingConfigOpt.isPresent()
@@ -187,6 +200,9 @@ public final class UpdateDeviceConfigHandler {
         .catching(
             Exception.class,
             e -> {
+              if (e instanceof FeServiceException feServiceException) {
+                throw feServiceException;
+              }
               UpdateDeviceConfigRequest sanitizedRequest = sanitizeRequest(request);
               logger.atWarning().log(
                   "Failed to save device configuration for %s. Request: %s",

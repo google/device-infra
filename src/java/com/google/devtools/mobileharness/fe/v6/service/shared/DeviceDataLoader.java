@@ -86,6 +86,9 @@ public class DeviceDataLoader {
     /** The raw individual DeviceConfig if successfully fetched and relevant. */
     public abstract Optional<DeviceConfig> rawIndividualConfig();
 
+    /** Whether loading a required configuration for this device failed or was unavailable. */
+    public abstract boolean configLoadFailed();
+
     public boolean isHostManaged() {
       return managementMode() == ManagementMode.HOST_MANAGED;
     }
@@ -100,8 +103,29 @@ public class DeviceDataLoader {
         ManagementMode managementMode,
         Optional<LabConfig> rawLabConfig,
         Optional<DeviceConfig> rawIndividualConfig) {
+      return create(
+          deviceInfo,
+          effectiveDeviceConfig,
+          managementMode,
+          rawLabConfig,
+          rawIndividualConfig,
+          /* configLoadFailed= */ false);
+    }
+
+    public static DeviceData create(
+        DeviceInfo deviceInfo,
+        DeviceConfig effectiveDeviceConfig,
+        ManagementMode managementMode,
+        Optional<LabConfig> rawLabConfig,
+        Optional<DeviceConfig> rawIndividualConfig,
+        boolean configLoadFailed) {
       return new AutoValue_DeviceDataLoader_DeviceData(
-          deviceInfo, effectiveDeviceConfig, managementMode, rawLabConfig, rawIndividualConfig);
+          deviceInfo,
+          effectiveDeviceConfig,
+          managementMode,
+          rawLabConfig,
+          rawIndividualConfig,
+          configLoadFailed);
     }
   }
 
@@ -163,15 +187,23 @@ public class DeviceDataLoader {
       ConfigResult<LabConfig> labConfigResult,
       ConfigResult<DeviceConfig> individualConfigResult) {
 
-    // If config service is not supported for the universe, or the result is unavailable
-    if (!configServiceCapabilityFactory.create(universe).isConfigServiceAvailable()
-        || !labConfigResult.isAvailable()) {
+    if (!configServiceCapabilityFactory.create(universe).isConfigServiceAvailable()) {
       return DeviceData.create(
           deviceInfo,
           DeviceConfig.getDefaultInstance(),
           ManagementMode.NOT_SUPPORTED,
           Optional.empty(),
           Optional.empty());
+    }
+
+    if (!labConfigResult.isAvailable()) {
+      return DeviceData.create(
+          deviceInfo,
+          DeviceConfig.getDefaultInstance(),
+          ManagementMode.NOT_SUPPORTED,
+          Optional.empty(),
+          Optional.empty(),
+          /* configLoadFailed= */ true);
     }
 
     Optional<LabConfig> labConfigOpt = labConfigResult.config();
@@ -200,7 +232,8 @@ public class DeviceDataLoader {
         effectiveConfig,
         ManagementMode.PER_DEVICE,
         labConfigOpt,
-        individualConfigResult.config());
+        individualConfigResult.config(),
+        !individualConfigResult.isAvailable());
   }
 
   private ListenableFuture<ConfigResult<DeviceConfig>> getSafeDeviceConfigAsync(

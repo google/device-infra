@@ -17,9 +17,11 @@
 package com.google.devtools.mobileharness.fe.v6.service.config.handlers;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
+import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.util.concurrent.FluentFuture;
 import com.google.common.util.concurrent.Futures;
@@ -45,7 +47,6 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateError;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateHostConfigResponse;
 import com.google.devtools.mobileharness.fe.v6.service.shared.auth.GroupMembershipProvider;
-import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigResult;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigurationProvider;
 import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
@@ -59,6 +60,15 @@ import javax.inject.Singleton;
 @Singleton
 public final class UpdateHostConfigHandler {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
+
+  private static final FieldMask FULL_UPDATE_MASK =
+      FieldMask.newBuilder()
+          .addPaths("permissions")
+          .addPaths("device_config_mode")
+          .addPaths("device_config")
+          .addPaths("host_properties")
+          .addPaths("device_discovery")
+          .build();
 
   private final ConfigurationProvider configurationProvider;
   private final ConfigServiceCapabilityFactory configServiceCapabilityFactory;
@@ -100,19 +110,25 @@ public final class UpdateHostConfigHandler {
               .build());
     }
 
-    ListenableFuture<Optional<UpdateHostConfigResponse>> lockoutCheckFuture =
-        performSelfLockoutCheck(request, username);
-    ListenableFuture<ConfigResult<LabConfig>> existingConfigFuture =
-        configurationProvider.getLabConfig(request.getHostName(), universe);
-
-    return Futures.whenAllComplete(lockoutCheckFuture, existingConfigFuture)
-        .callAsync(
-            () -> {
-              Optional<UpdateHostConfigResponse> lockoutResponse = lockoutCheckFuture.get();
-              if (lockoutResponse.isPresent()) {
-                return immediateFuture(lockoutResponse.get());
+    return FluentFuture.from(configurationProvider.getLabConfig(request.getHostName(), universe))
+        .transformAsync(
+            labConfigResult -> {
+              if (!labConfigResult.isAvailable()) {
+                return immediateFailedFuture(
+                    FeServiceException.unavailable(
+                        String.format(
+                            "Configuration for host %s is currently unavailable.",
+                            request.getHostName())));
               }
-              return saveUpdatedConfig(request, existingConfigFuture.get(), universe);
+              Optional<LabConfig> existingConfigOpt = labConfigResult.config();
+              return FluentFuture.from(
+                      performSelfLockoutCheck(request, existingConfigOpt, username))
+                  .transformAsync(
+                      lockoutResponse ->
+                          lockoutResponse.isPresent()
+                              ? immediateFuture(lockoutResponse.get())
+                              : saveUpdatedConfig(request, existingConfigOpt, universe),
+                      executor);
             },
             executor);
   }
@@ -134,9 +150,11 @@ public final class UpdateHostConfigHandler {
   }
 
   private ListenableFuture<Optional<UpdateHostConfigResponse>> performSelfLockoutCheck(
-      UpdateHostConfigRequest request, Optional<String> username) {
+      UpdateHostConfigRequest request,
+      Optional<LabConfig> existingConfigOpt,
+      Optional<String> username) {
     return Futures.transform(
-        isSelfLockout(request, username),
+        isSelfLockout(request, existingConfigOpt, username),
         isSelfLockout -> {
           if (isSelfLockout) {
             return Optional.of(
@@ -157,9 +175,8 @@ public final class UpdateHostConfigHandler {
 
   private ListenableFuture<UpdateHostConfigResponse> saveUpdatedConfig(
       UpdateHostConfigRequest request,
-      ConfigResult<LabConfig> labConfigResult,
+      Optional<LabConfig> existingConfigOpt,
       UniverseScope universe) {
-    Optional<LabConfig> existingConfigOpt = labConfigResult.config();
     LabConfig.Builder builder =
         existingConfigOpt.isPresent()
             ? existingConfigOpt.get().toBuilder()
@@ -225,16 +242,27 @@ public final class UpdateHostConfigHandler {
   }
 
   private ListenableFuture<Boolean> isSelfLockout(
-      UpdateHostConfigRequest request, Optional<String> username) {
+      UpdateHostConfigRequest request,
+      Optional<LabConfig> existingConfigOpt,
+      Optional<String> username) {
     if (request.getOptions().getOverrideSelfLockout() || username.isEmpty()) {
       return immediateFuture(false);
     }
 
-    if (!needsSelfLockoutCheck(request.getScope())) {
+    Optional<List<String>> candidateNewOwners = getCandidateNewOwners(request);
+    if (candidateNewOwners.isEmpty()) {
       return immediateFuture(false);
     }
 
-    List<String> newHostAdmins = request.getConfig().getPermissions().getHostAdminsList();
+    List<String> newHostAdmins = candidateNewOwners.get();
+    ImmutableSet<String> existingOwners =
+        existingConfigOpt
+            .map(config -> ImmutableSet.copyOf(config.getDefaultDeviceConfig().getOwnerList()))
+            .orElse(ImmutableSet.of());
+    if (ImmutableSet.copyOf(newHostAdmins).equals(existingOwners)) {
+      return immediateFuture(false);
+    }
+
     String user = username.get();
 
     if (newHostAdmins.contains(user)) {
@@ -248,14 +276,20 @@ public final class UpdateHostConfigHandler {
   }
 
   /**
-   * Identifies whether the requested configuration scope changes could potentially lock out the
-   * current user by modifying permissions.
-   *
-   * @param scope the update scope specifying which host configuration sections are changing.
-   * @return true if a self-lockout check is required; false otherwise.
+   * Returns the owner list that {@code request} writes to {@code default_device_config.owner}, or
+   * empty when the request does not write owners.
    */
-  private boolean needsSelfLockoutCheck(HostConfigUpdateScope scope) {
-    return !scope.hasUpdateMask() || isPathInFieldMask("permissions", scope.getUpdateMask());
+  private Optional<List<String>> getCandidateNewOwners(UpdateHostConfigRequest request) {
+    HostConfigUpdateScope scope = request.getScope();
+    FieldMask mask = scope.hasUpdateMask() ? scope.getUpdateMask() : FULL_UPDATE_MASK;
+    HostConfig config = request.getConfig();
+    if (isPathInFieldMask("permissions.host_admins", mask) && config.hasPermissions()) {
+      return Optional.of(config.getPermissions().getHostAdminsList());
+    }
+    if (!environment.isAts() && isPathInFieldMask("device_config.permissions.owners", mask)) {
+      return Optional.of(config.getDeviceConfig().getPermissions().getOwnersList());
+    }
+    return Optional.empty();
   }
 
   /**
@@ -278,17 +312,7 @@ public final class UpdateHostConfigHandler {
       LabConfig.Builder builder, HostConfig incoming, HostConfigUpdateScope scope) {
     LabConfig existingConfig = builder.build();
 
-    FieldMask mask =
-        scope.hasUpdateMask()
-            ? scope.getUpdateMask()
-            : FieldMask.newBuilder()
-                .addPaths("permissions")
-                .addPaths("device_config_mode")
-                .addPaths("device_config")
-                .addPaths("host_properties")
-                .addPaths("device_discovery")
-                // Sub-paths under device_config are implicitly matched by the parent path
-                .build();
+    FieldMask mask = scope.hasUpdateMask() ? scope.getUpdateMask() : FULL_UPDATE_MASK;
 
     if (isPathInFieldMask("device_config_mode", mask)
         && !configPusherHelper.isSectionRestricted(
@@ -296,10 +320,11 @@ public final class UpdateHostConfigHandler {
       updateDeviceConfigMode(builder, incoming.getDeviceConfigMode());
     }
 
-    if (isPathInFieldMask("permissions", mask)
+    boolean hostAdminsUpdated = false;
+    if (isPathInFieldMask("permissions.host_admins", mask)
         && !configPusherHelper.isSectionRestricted(
             HostConfigSection.HOST_PERMISSIONS, existingConfig)) {
-      updateHostPermissions(builder, incoming);
+      hostAdminsUpdated = updateHostPermissions(builder, incoming);
     }
 
     if (isPathInFieldMask("host_properties", mask)
@@ -315,7 +340,8 @@ public final class UpdateHostConfigHandler {
           updateBasicConfig(
               builder.getDefaultDeviceConfig(),
               ConfigConverter.toBasicDeviceConfig(incoming.getDeviceConfig()),
-              mask));
+              mask,
+              hostAdminsUpdated));
     }
 
     if (isPathInFieldMask("device_discovery", mask)
@@ -329,7 +355,7 @@ public final class UpdateHostConfigHandler {
   private static HostConfigSection getSectionFromPath(String path) {
     if (path.equals("device_config_mode")) {
       return HostConfigSection.DEVICE_CONFIG_MODE;
-    } else if (path.equals("permissions")) {
+    } else if (path.equals("permissions") || path.startsWith("permissions.")) {
       return HostConfigSection.HOST_PERMISSIONS;
     } else if (path.equals("host_properties")) {
       return HostConfigSection.HOST_PROPERTIES;
@@ -377,9 +403,9 @@ public final class UpdateHostConfigHandler {
     builder.setHostProperties(propertiesBuilder.build());
   }
 
-  private void updateHostPermissions(LabConfig.Builder builder, HostConfig incoming) {
+  private boolean updateHostPermissions(LabConfig.Builder builder, HostConfig incoming) {
     if (!incoming.hasPermissions()) {
-      return;
+      return false;
     }
 
     // Sync host admins to default_device_config.owner
@@ -387,6 +413,7 @@ public final class UpdateHostConfigHandler {
         .getDefaultDeviceConfigBuilder()
         .clearOwner()
         .addAllOwner(incoming.getPermissions().getHostAdminsList());
+    return true;
   }
 
   private void updateHostProperties(LabConfig.Builder builder, HostConfig incoming) {
@@ -436,15 +463,19 @@ public final class UpdateHostConfigHandler {
   }
 
   private BasicDeviceConfig updateBasicConfig(
-      BasicDeviceConfig current, BasicDeviceConfig incoming, FieldMask mask) {
+      BasicDeviceConfig current,
+      BasicDeviceConfig incoming,
+      FieldMask mask,
+      boolean hostAdminsUpdated) {
     BasicDeviceConfig.Builder builder = current.toBuilder();
 
-    if (!environment.isAts() && isPathInFieldMask("device_config.permissions", mask)) {
-      builder
-          .clearOwner()
-          .addAllOwner(incoming.getOwnerList())
-          .clearExecutor()
-          .addAllExecutor(incoming.getExecutorList());
+    if (!environment.isAts()) {
+      if (!hostAdminsUpdated && isPathInFieldMask("device_config.permissions.owners", mask)) {
+        builder.clearOwner().addAllOwner(incoming.getOwnerList());
+      }
+      if (isPathInFieldMask("device_config.permissions.executors", mask)) {
+        builder.clearExecutor().addAllExecutor(incoming.getExecutorList());
+      }
     }
 
     if (!environment.isAts() && isPathInFieldMask("device_config.settings", mask)) {

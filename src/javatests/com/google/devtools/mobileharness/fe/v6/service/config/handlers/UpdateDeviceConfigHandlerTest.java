@@ -25,6 +25,7 @@ import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -914,5 +915,113 @@ public final class UpdateDeviceConfigHandlerTest {
     FeServiceException fe = (FeServiceException) e.getCause();
     assertThat(fe.getCode()).isEqualTo(Status.Code.INTERNAL);
     assertThat(fe.getMessage()).contains("Unexpected backend failure");
+  }
+
+  @Test
+  public void updateDeviceConfig_configLoadFailed_throwsUnavailable() {
+    String deviceId = "test_device";
+    UpdateDeviceConfigRequest request =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .setConfig(
+                DeviceConfig.newBuilder().setWifi(WifiConfig.newBuilder().setSsid("new_ssid")))
+            .setSection(DeviceConfigSection.WIFI)
+            .build();
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                DeviceData.create(
+                    DeviceInfo.getDefaultInstance(),
+                    Device.DeviceConfig.getDefaultInstance(),
+                    ManagementMode.PER_DEVICE,
+                    Optional.empty(),
+                    Optional.empty(),
+                    /* configLoadFailed= */ true)));
+
+    ExecutionException thrown =
+        assertThrows(
+            ExecutionException.class,
+            () ->
+                updateDeviceConfigHandler
+                    .updateDeviceConfig(request, SELF_UNIVERSE, Optional.empty())
+                    .get());
+
+    assertThat(thrown).hasCauseThat().isInstanceOf(FeServiceException.class);
+    FeServiceException cause = (FeServiceException) thrown.getCause();
+    assertThat(cause.getCode()).isEqualTo(Status.Code.UNAVAILABLE);
+    assertThat(cause).hasMessageThat().contains(deviceId);
+    verify(configurationProvider, never()).updateDeviceConfig(any(), any(), any());
+  }
+
+  @Test
+  public void updateDeviceConfig_configNotSupported_throwsUnavailable() {
+    String deviceId = "test_device";
+    UpdateDeviceConfigRequest request =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .setConfig(
+                DeviceConfig.newBuilder().setWifi(WifiConfig.newBuilder().setSsid("new_ssid")))
+            .setSection(DeviceConfigSection.WIFI)
+            .build();
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                DeviceData.create(
+                    DeviceInfo.getDefaultInstance(),
+                    Device.DeviceConfig.getDefaultInstance(),
+                    ManagementMode.NOT_SUPPORTED,
+                    Optional.empty(),
+                    Optional.empty())));
+
+    ExecutionException thrown =
+        assertThrows(
+            ExecutionException.class,
+            () ->
+                updateDeviceConfigHandler
+                    .updateDeviceConfig(request, SELF_UNIVERSE, Optional.empty())
+                    .get());
+
+    assertThat(thrown).hasCauseThat().isInstanceOf(FeServiceException.class);
+    FeServiceException cause = (FeServiceException) thrown.getCause();
+    assertThat(cause.getCode()).isEqualTo(Status.Code.UNAVAILABLE);
+    assertThat(cause).hasMessageThat().contains(deviceId);
+    verify(configurationProvider, never()).updateDeviceConfig(any(), any(), any());
+  }
+
+  @Test
+  public void updateDeviceConfig_saveConfigUnavailable_throwsUnavailable() {
+    String deviceId = "test_device";
+    UpdateDeviceConfigRequest request =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .setConfig(
+                DeviceConfig.newBuilder().setWifi(WifiConfig.newBuilder().setSsid("new_ssid")))
+            .setSection(DeviceConfigSection.WIFI)
+            .build();
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                DeviceData.create(
+                    DeviceInfo.getDefaultInstance(),
+                    Device.DeviceConfig.getDefaultInstance(),
+                    ManagementMode.PER_DEVICE,
+                    Optional.empty(),
+                    Optional.empty())));
+    when(configurationProvider.getDeviceConfig(deviceId, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.unavailable()));
+
+    ExecutionException thrown =
+        assertThrows(
+            ExecutionException.class,
+            () ->
+                updateDeviceConfigHandler
+                    .updateDeviceConfig(request, SELF_UNIVERSE, Optional.empty())
+                    .get());
+
+    assertThat(thrown).hasCauseThat().isInstanceOf(FeServiceException.class);
+    FeServiceException cause = (FeServiceException) thrown.getCause();
+    assertThat(cause.getCode()).isEqualTo(Status.Code.UNAVAILABLE);
+    assertThat(cause).hasMessageThat().contains(deviceId);
+    verify(configurationProvider, never()).updateDeviceConfig(any(), any(), any());
   }
 }
