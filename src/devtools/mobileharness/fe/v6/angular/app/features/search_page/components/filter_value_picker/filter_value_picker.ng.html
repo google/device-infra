@@ -286,9 +286,13 @@
                 <div class="vp-pinned-divider"></div>
               }
 
-              @if (!state().loading && displayList().length === 0) {
+              @if (
+                !state().loading &&
+                displayList().length === 0 &&
+                exclusiveList().length === 0
+              ) {
                 <div class="vp-empty">No matching values</div>
-              } @else {
+              } @else if (displayList().length > 0 || state().loading) {
                 <cdk-virtual-scroll-viewport
                   [itemSize]="itemSize"
                   [minBufferPx]="180"
@@ -304,6 +308,23 @@
                     />
                   </ng-container>
                 </cdk-virtual-scroll-viewport>
+              }
+
+              @if (exclusiveList().length > 0) {
+                @if (config()?.exclusiveLabel; as label) {
+                  <div class="vp-exclusive-label" role="separator">
+                    <span>{{ label }}</span>
+                  </div>
+                } @else if (displayList().length > 0) {
+                  <div class="vp-exclusive-divider"></div>
+                }
+                <div class="vp-exclusive-section">
+                  @for (item of exclusiveList(); track item.value) {
+                    <ng-container
+                      *ngTemplateOutlet="valueItem; context: {item: item, isPinned: false}"
+                    />
+                  }
+                </div>
               }
 
               <ng-template #valueItem let-item="item" let-isPinned="isPinned">

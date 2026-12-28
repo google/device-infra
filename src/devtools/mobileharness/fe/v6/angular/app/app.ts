@@ -383,6 +383,8 @@ export class App implements OnDestroy {
     const params = route.params;
 
     if (
+      // Routes added outside this list, such as extension routes, opt in.
+      route.data?.['showContent'] === true ||
       !path ||
       path === 'home' ||
       path === 'summary' ||
