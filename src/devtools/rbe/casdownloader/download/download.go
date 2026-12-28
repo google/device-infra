@@ -58,9 +58,24 @@ type DownloadJob struct {
 	// Blobs that large are rare, and each one can displace thousands of the
 	// small blobs that make up most of the cache's hits.
 	CacheMaxBlobSize int64
-	// Filters applied to files to download
+	// IncludeFilters and ExcludeFilters are regular expressions on paths
+	// relative to Dir that select the files to download: a file is
+	// downloaded if it matches an include filter, or there are none, and
+	// matches no exclude filter.
+	//
+	// For a chunked artifact, they select the files restored from it, as
+	// listed in its chunks index, and only the chunks those files need are
+	// downloaded; see LegacyChunkedFilters. A chunked artifact uploaded from
+	// a single archive holds just that archive, which the filters can only
+	// keep or drop as a whole; that is logged as an error and noted with
+	// NoteFiltersOnArchive.
 	IncludeFilters []string
 	ExcludeFilters []string
+	// LegacyChunkedFilters applies IncludeFilters and ExcludeFilters to the
+	// paths of a chunked artifact's chunk data, _chunks/<sha256> and the
+	// chunks index, as casdownloader did before it filtered the files of
+	// chunked artifacts, instead of to the files restored from it.
+	LegacyChunkedFilters bool
 	// CopyFilters are regular expressions on paths relative to Dir. Downloaded
 	// files that match are left as private copies rather than hardlinks, so
 	// callers can modify them in place without corrupting the cache.
@@ -293,6 +308,11 @@ const (
 	// default or the nearest legal value instead. Not a failure; counted so
 	// that misconfigured hosts can be found.
 	NoteCacheWatermarksAdjusted NoteReason = "cache_watermarks_adjusted"
+	// NoteFiltersOnArchive means include or exclude filters were applied to a
+	// chunked artifact that holds a single compressed archive, such as the
+	// _chunked_ variant of a zip, so they could only keep or drop the archive
+	// as a whole rather than select files inside it.
+	NoteFiltersOnArchive NoteReason = "filters_on_archive"
 )
 
 // Note is a remark about a run, with the reason that classifies it.
@@ -550,25 +570,54 @@ func dumpStats(path string, stats *Stats) error {
 	return nil
 }
 
-func (d *DownloadJob) filterFiles(fullSet map[string]*client.TreeOutput) (map[string]*client.TreeOutput, error) {
-	var includePatterns []*regexp.Regexp
-	var excludePatterns []*regexp.Regexp
+// pathFilter is the compiled IncludeFilters and ExcludeFilters of a job.
+type pathFilter struct {
+	include []*regexp.Regexp
+	exclude []*regexp.Regexp
+}
 
-	for _, filter := range d.IncludeFilters {
+func compilePathFilter(include, exclude []string) (*pathFilter, error) {
+	f := &pathFilter{}
+	for _, filter := range include {
 		p, err := regexp.Compile(filter)
 		if err != nil {
 			return nil, fmt.Errorf("fail to compile filter %s: %w", filter, err)
 		}
-		includePatterns = append(includePatterns, p)
+		f.include = append(f.include, p)
 	}
-	for _, filter := range d.ExcludeFilters {
+	for _, filter := range exclude {
 		p, err := regexp.Compile(filter)
 		if err != nil {
 			return nil, fmt.Errorf("fail to compile filter %s: %w", filter, err)
 		}
-		excludePatterns = append(excludePatterns, p)
+		f.exclude = append(f.exclude, p)
 	}
+	return f, nil
+}
 
+// match reports whether the file at relativePath, relative to Dir, is to be
+// downloaded: it matches an include filter, or there are none, and matches no
+// exclude filter.
+func (f *pathFilter) match(relativePath string) bool {
+	matched := len(f.include) == 0
+	for _, ip := range f.include {
+		if ip.MatchString(relativePath) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return false
+	}
+	for _, ep := range f.exclude {
+		if ep.MatchString(relativePath) {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *DownloadJob) filterFiles(fullSet map[string]*client.TreeOutput, f *pathFilter) map[string]*client.TreeOutput {
 	matchedSet := make(map[string]*client.TreeOutput)
 	for path, output := range fullSet {
 		relativePath, err := filepath.Rel(d.Dir, path)
@@ -576,32 +625,155 @@ func (d *DownloadJob) filterFiles(fullSet map[string]*client.TreeOutput) (map[st
 			log.Warningf("failed to get relative path of %s, skip", path)
 			continue
 		}
-
-		// If no includeFilters is specified, the element is considered as MATCHED by default,
-		// and will check excludeFilters only.
-		matched := len(includePatterns) == 0
-		for _, ip := range includePatterns {
-			if ip.MatchString(relativePath) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			continue
-		}
-		for _, ep := range excludePatterns {
-			if ep.MatchString(relativePath) {
-				matched = false
-				break
-			}
-		}
-		if matched {
+		if f.match(relativePath) {
 			matchedSet[path] = output
 		}
 	}
 	log.Infof("applied include/exclude-filters on %d files, will partially download %d files",
 		len(fullSet), len(matchedSet))
-	return matchedSet, nil
+	return matchedSet
+}
+
+// chunksIndexOutput returns the chunks index in fullSet, the flattened tree,
+// or nil if the tree is not a chunked artifact. Like
+// chunkerutil.FindChunksIndex, it prefers _chunks/_chunks_index.json to the
+// legacy _chunks_index.json at the root.
+func (d *DownloadJob) chunksIndexOutput(fullSet map[string]*client.TreeOutput) *client.TreeOutput {
+	for _, path := range []string{
+		filepath.Join(d.Dir, chunkerutil.ChunksDirName, chunkerutil.ChunksIndexFileName),
+		filepath.Join(d.Dir, chunkerutil.ChunksIndexFileName),
+	} {
+		if o := fullSet[path]; o != nil && !o.IsEmptyDirectory && o.SymlinkTarget == "" {
+			return o
+		}
+	}
+	return nil
+}
+
+// filterChunkedFiles applies f to the files of a chunked artifact, as listed
+// in index, its chunks index, rather than to its chunk data, which is all
+// fullSet, the flattened tree, otherwise holds.
+//
+// It returns the outputs to download: the chunks the matching files need,
+// and whatever else is in the tree, filtered by filterFiles. The chunks index
+// is not among them. Instead, filteredIndex is the chunks index of the
+// matching files alone, which the caller writes in place of the original, so
+// that restoring, or mounting the chunk data of a -chunks-only download, does
+// not look for chunks that were not downloaded. If no file matches,
+// filteredIndex is nil, and there is nothing to restore, unless the job is
+// ChunksOnly, whose chunk data is then an index of no files.
+func (d *DownloadJob) filterChunkedFiles(ctx context.Context, fullSet map[string]*client.TreeOutput, index *client.TreeOutput, f *pathFilter) (outputs map[string]*client.TreeOutput, filteredIndex []byte, err error) {
+	// The index is needed before anything is downloaded, to know which
+	// chunks to download. It is small, and read straight from the remote. It
+	// is not one of the files the stats account for, so casproxy serving it
+	// is not counted either.
+	var data []byte
+	err = d.Tracker.Exclude(func() error {
+		var err error
+		data, _, err = d.Client.ReadBlob(ctx, index.Digest)
+		return err
+	})
+	if err != nil {
+		d.remoteFailed = true
+		return nil, nil, fmt.Errorf("failed to read the chunks index %s: %w", index.Digest, err)
+	}
+	var entries []chunkerutil.ChunksIndex
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil, nil, fmt.Errorf("failed to parse the chunks index %s: %w", index.Digest, err)
+	}
+	d.checkFiltersOnArchive(ctx, entries)
+
+	// Not nil, so that an index of no files is written as [].
+	kept := []chunkerutil.ChunksIndex{}
+	needed := make(map[string]bool)
+	for _, entry := range entries {
+		if !f.match(filepath.Clean(entry.Path)) {
+			continue
+		}
+		kept = append(kept, entry)
+		for _, chunk := range entry.Chunks {
+			needed[chunk.SHA256] = true
+		}
+	}
+
+	chunksDir := filepath.Join(d.Dir, chunkerutil.ChunksDirName)
+	legacyIndex := filepath.Join(d.Dir, chunkerutil.ChunksIndexFileName)
+	outputs = make(map[string]*client.TreeOutput)
+	rest := make(map[string]*client.TreeOutput)
+	chunks := 0
+	for path, o := range fullSet {
+		switch {
+		case path == legacyIndex || path == index.Path:
+			// Replaced by filteredIndex.
+		case path == chunksDir || strings.HasPrefix(path, chunksDir+string(filepath.Separator)):
+			if filepath.Dir(path) != chunksDir {
+				continue
+			}
+			chunks++
+			if needed[filepath.Base(path)] {
+				outputs[path] = o
+			}
+		default:
+			rest[path] = o
+		}
+	}
+	neededChunks := len(outputs)
+	if len(rest) > 0 {
+		for path, o := range d.filterFiles(rest, f) {
+			outputs[path] = o
+		}
+	}
+	log.InfoContextf(ctx, "applied include/exclude-filters on %d files of the chunked artifact, will restore %d files from %d of %d chunks",
+		len(entries), len(kept), neededChunks, chunks)
+	// With -chunks-only, the chunk data is the output, and is expected to
+	// have a chunks index even if it lists no files.
+	if len(kept) == 0 && !d.ChunksOnly {
+		return outputs, nil, nil
+	}
+	if index.Path == legacyIndex {
+		d.addNote(NoteLegacyChunksIndexMoved, "Chunks index found at its legacy location %s; the filtered index is written to %s.",
+			legacyIndex, filepath.Join(chunksDir, chunkerutil.ChunksIndexFileName))
+	}
+	filteredIndex, err = json.MarshalIndent(kept, "", "  ")
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to marshal the filtered chunks index: %w", err)
+	}
+	return outputs, filteredIndex, nil
+}
+
+// archiveExtensions are the file name extensions, in lower case, of the
+// compressed archives checkFiltersOnArchive recognizes.
+var archiveExtensions = []string{".zip", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".zst", ".7z"}
+
+// checkFiltersOnArchive logs an error, and notes it with NoteFiltersOnArchive,
+// if entries, the chunks index of a chunked artifact that is being filtered,
+// holds a single compressed archive, as casuploader -file-path -chunk writes
+// for the _chunked_ variant of a zip. The filters can then only keep or drop
+// the archive as a whole, which is unlikely to be what the caller meant. The
+// _chunked_dir_ variant, from casuploader -zip-path -chunk, lists the files
+// inside the zip instead, which the filters can select.
+//
+// The artifact's name is not known here, so it is recognized by its index:
+// one entry, at the root, with an archive's extension. The download goes on
+// with the filters applied to the archive's name, so a filter that names the
+// archive still works.
+func (d *DownloadJob) checkFiltersOnArchive(ctx context.Context, entries []chunkerutil.ChunksIndex) {
+	if len(entries) != 1 {
+		return
+	}
+	name := entries[0].Path
+	if strings.ContainsRune(filepath.ToSlash(name), '/') {
+		return
+	}
+	lower := strings.ToLower(name)
+	if !slices.ContainsFunc(archiveExtensions, func(ext string) bool { return strings.HasSuffix(lower, ext) }) {
+		return
+	}
+	msg := fmt.Sprintf("-include-filters and -exclude-filters apply to %s as a whole: this chunked artifact is a single compressed archive, so files inside it cannot be selected. Download its uncompressed (_chunked_dir_) variant to filter its files.", name)
+	log.ErrorContextf(ctx, "%s", msg)
+	if d.DownloadStats != nil {
+		d.DownloadStats.appendNote(Note{Reason: NoteFiltersOnArchive, Message: msg})
+	}
 }
 
 func compileCopyFilters(filters []string) ([]*regexp.Regexp, error) {
@@ -1193,10 +1365,21 @@ func (d *DownloadJob) doDownloadInternal(ctx context.Context) error {
 	}
 	log.InfoContextf(ctx, "Finished FlattenTree")
 
+	// filteredIndex is the chunks index of the files of a chunked artifact
+	// that the filters matched, written in place of the original.
+	var filteredIndex []byte
 	if len(d.IncludeFilters) > 0 || len(d.ExcludeFilters) > 0 {
-		flattenTreeOutputs, err = d.filterFiles(flattenTreeOutputs)
+		f, err := compilePathFilter(d.IncludeFilters, d.ExcludeFilters)
 		if err != nil {
 			return fmt.Errorf("failed to filter files/directories: %v", err)
+		}
+		if index := d.chunksIndexOutput(flattenTreeOutputs); index != nil && !d.LegacyChunkedFilters {
+			flattenTreeOutputs, filteredIndex, err = d.filterChunkedFiles(ctx, flattenTreeOutputs, index, f)
+			if err != nil {
+				return fmt.Errorf("failed to filter the files of the chunked artifact: %w", err)
+			}
+		} else {
+			flattenTreeOutputs = d.filterFiles(flattenTreeOutputs, f)
 		}
 	}
 
@@ -1233,9 +1416,18 @@ func (d *DownloadJob) doDownloadInternal(ctx context.Context) error {
 			return err
 		}
 	}
-	if hasChunkData {
+	// A filtered index whose files are all empty needs no chunks, but is
+	// still chunk data to claim and restore from.
+	if hasChunkData || filteredIndex != nil {
 		if err := s.claimChunkData(); err != nil {
 			return err
+		}
+	}
+	if filteredIndex != nil {
+		indexPath := filepath.Join(d.Dir, chunkerutil.ChunksDirName, chunkerutil.ChunksIndexFileName)
+		if err := writeChunksIndex(indexPath, filteredIndex, 0o644); err != nil {
+			cache.HandleOutOfSpace(d.Cache, err)
+			return fmt.Errorf("failed to write the filtered chunks index: %w", err)
 		}
 	}
 	// The tree's own files, before restored files are added.
@@ -1404,6 +1596,11 @@ func (d *DownloadJob) removeChunkTrash(trashed string) {
 // restoreFilesTo is chunkerutil.RestoreFilesTo. It is a variable so that tests
 // can make the restore fail as a full disk would.
 var restoreFilesTo = chunkerutil.RestoreFilesTo
+
+// writeChunksIndex is how a filtered download writes the chunks index of the
+// files it restores. It is a variable so that tests can make it fail as a
+// full disk would.
+var writeChunksIndex = os.WriteFile
 
 // restoredFileMode is the mode of a file restored from a chunked artifact
 // whose chunks index gives it the mode m: the canonical mode of every other

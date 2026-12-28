@@ -60,6 +60,24 @@ func (t *ProxyHitTracker) Reset() {
 	t.hitCount = 0
 }
 
+// Exclude runs f and drops the hits recorded while it ran, so that a read that
+// is not part of the files a download accounts for, such as the chunks index
+// read to filter a chunked artifact, does not count as casproxy serving them.
+// Hits that other goroutines record while f runs are dropped too, so it is
+// only meant for a read made while nothing else is being downloaded.
+func (t *ProxyHitTracker) Exclude(f func() error) error {
+	if t == nil {
+		return f()
+	}
+	bytes, count := t.HitBytes(), t.HitCount()
+	err := f()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.hitBytes = bytes
+	t.hitCount = count
+	return err
+}
+
 // HitBytes returns the total bytes casproxy served from its disk cache.
 func (t *ProxyHitTracker) HitBytes() int64 {
 	if t == nil {

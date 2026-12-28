@@ -1,6 +1,7 @@
 package download
 
 import (
+	"errors"
 	"testing"
 
 	"google.golang.org/grpc/metadata"
@@ -86,5 +87,38 @@ func TestProxyHitTracker_NilIsInert(t *testing.T) {
 	tracker.record(metadata.Pairs(TrailerProxyHitBytes, "100"))
 	if got := tracker.HitBytes(); got != 0 {
 		t.Errorf("HitBytes() on a nil tracker = %d, want 0", got)
+	}
+}
+
+// Exclude drops the hits recorded while f runs, keeps those recorded before,
+// and returns f's error.
+func TestProxyHitTracker_Exclude(t *testing.T) {
+	tracker := NewProxyHitTracker()
+	tracker.AddHit(100, 1)
+	wantErr := errors.New("read failed")
+
+	err := tracker.Exclude(func() error {
+		tracker.AddHit(40, 2)
+		return wantErr
+	})
+
+	if !errors.Is(err, wantErr) {
+		t.Errorf("Exclude() = %v, want %v", err, wantErr)
+	}
+	if got, gotCount := tracker.HitBytes(), tracker.HitCount(); got != 100 || gotCount != 1 {
+		t.Errorf("after Exclude, HitBytes()=%d HitCount()=%d, want 100 and 1", got, gotCount)
+	}
+	tracker.AddHit(10, 1)
+	if got := tracker.HitBytes(); got != 110 {
+		t.Errorf("HitBytes() after a later hit = %d, want 110", got)
+	}
+}
+
+// Exclude on a nil tracker still runs f.
+func TestProxyHitTracker_ExcludeNil(t *testing.T) {
+	var tracker *ProxyHitTracker
+	ran := false
+	if err := tracker.Exclude(func() error { ran = true; return nil }); err != nil || !ran {
+		t.Errorf("Exclude() on a nil tracker = %v, ran f: %v; want nil and true", err, ran)
 	}
 }

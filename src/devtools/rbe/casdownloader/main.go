@@ -137,6 +137,8 @@ var (
 	chunksOnly           = flag.Bool("chunks-only", false, "Only download chunk files and the index file (skip file restoration) for chunked version of artifacts.")
 	verifyRestoredChunks = flag.Bool("verify-restored-chunks", false,
 		"When restoring files from the chunked version of an artifact, check each chunk against its SHA-256 as it is copied. A chunk that does not match fails the download and is removed from the local cache, so that the next download fetches it again. This reads every restored byte into user space instead of letting the kernel copy it with copy_file_range. Small blobs the server may have sent with BatchReadBlobs are verified either way.")
+	filterChunked = flag.Bool("filter-chunked", true,
+		"Apply -include-filters and -exclude-filters to the files of the chunked version of an artifact, as listed in its chunks index, and download only the chunks of the files that match. With -chunks-only, the downloaded chunks index lists only those files. A chunked artifact that holds a single compressed archive (the _chunked_ variant) can only be kept or dropped as a whole, which is logged as an error. If false, the filters apply to the paths of the chunk data instead, as they did before this flag existed.")
 
 	// Flags for concurrency (affects peak memory), specify 0 for default.
 	casConcurrency = flag.Int("cas-concurrency", RBECASConcurrency, "the maximum number of concurrent download operations.")
@@ -360,8 +362,8 @@ func main() {
 }
 
 func runMain() int {
-	flag.Var(&excludeFilters, "exclude-filters", "Regular expression of paths to be excluded from uploading.")
-	flag.Var(&includeFilters, "include-filters", "Regular expression of paths to be excluded from uploading.")
+	flag.Var(&excludeFilters, "exclude-filters", "Regular expression of paths, relative to -dir, of files not to download. Repeatable. A file is downloaded if it matches an -include-filters expression, or there are none, and matches no -exclude-filters expression. See -filter-chunked for chunked artifacts.")
+	flag.Var(&includeFilters, "include-filters", "Regular expression of paths, relative to -dir, of files to download. Repeatable. If none is given, every file not excluded by -exclude-filters is downloaded. See -filter-chunked for chunked artifacts.")
 	flag.Var(&copyFilters, "copy-filters", "Regular expression of paths, relative to -dir, that must be materialized as private copies instead of hardlinks to the local cache or to other files, so they can safely be modified in place and their mtime does not change when other downloads use the cache. Repeatable. Needed even with -use-hardlink=false or no cache: files of one download with the same content and mode are hardlinked to each other regardless.")
 
 	flag.Set("silent_init", "true")
@@ -543,6 +545,7 @@ func run(ctx context.Context) error {
 		CASProxyStatus:       proxyStatus,
 		IncludeFilters:       includeFilters,
 		ExcludeFilters:       excludeFilters,
+		LegacyChunkedFilters: !*filterChunked,
 		CopyFilters:          copyFilters,
 		ChunksOnly:           *chunksOnly,
 		VerifyRestoredChunks: *verifyRestoredChunks,
