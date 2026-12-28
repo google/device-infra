@@ -854,29 +854,12 @@ public abstract class AndroidRealDeviceDelegate {
       lockWithDeviceAdmin();
     }
 
-    // Disables airplane mode, enables unknown source. Only works with SDK version >= 17.
+    // Disables package verifier, enables unknown source. Only works with SDK version >= 17.
+    // Airplane mode is already synced by checkOnlineModeDevice() earlier in setup.
     Integer sdkVersion = device.getSdkVersion();
     if (Flags.enableDeviceSystemSettingsChange.getNonNull()
         && sdkVersion != null
         && sdkVersion >= 17) {
-      logger.atInfo().log("Checking device %s airplane mode...", deviceId);
-      try {
-        boolean currentAirplaneMode = systemSettingUtil.getAirplaneMode(deviceId);
-        boolean targetAirplaneMode = Flags.enableDeviceAirplaneMode.getNonNull();
-        if (currentAirplaneMode ^ targetAirplaneMode) {
-          logger.atInfo().log(
-              "Device %s current airplane mode is [%s], set its airplane mode to [%s].",
-              deviceId, currentAirplaneMode, targetAirplaneMode);
-          systemSettingUtil.setAirplaneMode(deviceId, targetAirplaneMode);
-        } else {
-          logger.atInfo().log(
-              "Device %s current airplane mode is [%s], which is same as the target.",
-              deviceId, currentAirplaneMode);
-        }
-      } catch (MobileHarnessException e) {
-        logger.atInfo().log("%s", e.getMessage());
-      }
-
       logger.atInfo().log("Disable device %s package verifier", deviceId);
       androidPkgManagerUtil.disablePackageVerifier(deviceId, sdkVersion);
 
@@ -924,6 +907,36 @@ public abstract class AndroidRealDeviceDelegate {
         && !features.contains(AndroidRealDeviceConstants.FEATURE_AUTOMOTIVE)) {
       logger.atInfo().log("Disable device %s screen lock", deviceId);
       systemSettingUtil.disableScreenLock(deviceId, sdkVersion);
+    }
+  }
+
+  /**
+   * Sets the device airplane mode to the value of --enable_device_airplane_mode if they differ.
+   * Does nothing if --enable_device_system_settings_change=false.
+   *
+   * <p>It runs during device checks (including the one in setup) and after tests, so airplane mode
+   * that a test or a user changed is set back to the flag value before the next test.
+   */
+  private void syncAirplaneModeWithFlag() throws InterruptedException {
+    if (!Flags.enableDeviceSystemSettingsChange.getNonNull()) {
+      return;
+    }
+    logger.atInfo().log("Checking device %s airplane mode...", deviceId);
+    try {
+      boolean currentAirplaneMode = systemSettingUtil.getAirplaneMode(deviceId);
+      boolean targetAirplaneMode = Flags.enableDeviceAirplaneMode.getNonNull();
+      if (currentAirplaneMode ^ targetAirplaneMode) {
+        logger.atInfo().log(
+            "Device %s current airplane mode is [%s], set its airplane mode to [%s].",
+            deviceId, currentAirplaneMode, targetAirplaneMode);
+        systemSettingUtil.setAirplaneMode(deviceId, targetAirplaneMode);
+      } else {
+        logger.atInfo().log(
+            "Device %s current airplane mode is [%s], which is same as the target.",
+            deviceId, currentAirplaneMode);
+      }
+    } catch (MobileHarnessException e) {
+      logger.atInfo().log("%s", e.getMessage());
     }
   }
 
@@ -1070,6 +1083,10 @@ public abstract class AndroidRealDeviceDelegate {
   @SuppressWarnings("ShortCircuitBoolean")
   boolean checkOnlineModeDevice() throws MobileHarnessException, InterruptedException {
     boolean isDimensionChanged = androidDeviceDelegate.checkDevice();
+    // Syncs airplane mode before the network check, so the network check sees the final state.
+    if (!onlyCheckNetworkWhenCheckOnlineModeDevice()) {
+      syncAirplaneModeWithFlag();
+    }
     boolean isNetworkChanged =
         alwaysCheckNetwork() ? checkNetwork() : !Flags.skipNetwork.getNonNull() && checkNetwork();
     boolean isUsbReverseTetheringChanged = checkUsbReverseTethering();
@@ -1407,6 +1424,11 @@ public abstract class AndroidRealDeviceDelegate {
     }
 
     if (!skipRealDeviceDefaultAfterTestProcess()) {
+      // Syncs airplane mode with the flag right after the test. Airplane mode is stored in
+      // Settings.Global and survives a reboot, so if the test changed it and the device reboots
+      // below, the radio would come up in the wrong state until setup fixes it.
+      syncAirplaneModeWithFlag();
+
       // Reboot the device if system build changed.
       ImmutableSet<String> builds =
           device.getDimension(Ascii.toLowerCase(AndroidProperty.BUILD.name())).stream()

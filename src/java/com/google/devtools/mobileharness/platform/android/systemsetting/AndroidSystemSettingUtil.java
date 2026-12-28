@@ -783,9 +783,8 @@ public class AndroidSystemSettingUtil {
   }
 
   /**
-   * Reads the airplane mode. Only works with API level >= 17. Supports production build with API
-   * level < 24. For production build with API level >= 24, airplane mode may not be broadcasted
-   * properly.
+   * Reads the airplane mode setting. Only works with API level >= 17. It is read-only and does not
+   * broadcast the airplane mode change.
    *
    * @return true if airplane mode is enable, false if disabled
    * @throws MobileHarnessException if some error occurs in executing system commands
@@ -804,47 +803,14 @@ public class AndroidSystemSettingUtil {
         adbUtil
             .settings(UtilArgs.builder().setSerial(serial).build(), spec, SHORT_COMMAND_TIMEOUT)
             .trim();
-    boolean airplaneMode =
-        switch (output) {
-          case "0" -> false;
-          case "1" -> true;
-          default ->
-              throw new MobileHarnessException(
-                  AndroidErrorId.ANDROID_SYSTEM_SETTING_PARSE_AIRPLANE_MODE_ERROR,
-                  "Failed to read airplane mode: " + output);
-        };
-    try {
-      output =
-          adbUtil.broadcast(
-              UtilArgs.builder().setSerial(serial).build(),
-              IntentArgs.builder()
-                  .setAction(ADB_SHELL_BROADCAST_AIRPLANE_MODE)
-                  .setExtrasBoolean(ImmutableMap.of("state", airplaneMode))
-                  .build(),
-              /* checkCmdOutput= */ false,
-              BROADCAST_AIRPLANE_MODE_TIMEOUT);
-    } catch (MobileHarnessException e) {
-      // In case the airplane mode is not broadcasted properly due to permission denial,
-      // no exception is thrown.
-      Matcher exceptionMatcher =
-          OUTPUT_PROTECTED_BROADCAST_PERMISSION_DENIAL_PATTERN.matcher(e.getMessage());
-      if (exceptionMatcher.lookingAt()) {
-        logger.atInfo().log(
-            "Failed to broadcast %s because the caller is not system.", exceptionMatcher.group(1));
-        return airplaneMode;
-      }
-      // handle exception e in the next if block.
-      output = e.getMessage();
-    }
-    // Example output:
-    // Broadcasting: Intent { act=android.intent.action.AIRPLANE_MODE }
-    // Broadcast completed: result=0
-    if (!output.contains(AndroidAdbUtil.OUTPUT_BROADCAST_SUCCESS)) {
-      throw new MobileHarnessException(
-          AndroidErrorId.ANDROID_SYSTEM_SETTING_BROADCAST_AIRPLANE_MODE_ERROR,
-          "Failed to broadcast airplane change to device " + serial);
-    }
-    return airplaneMode;
+    return switch (output) {
+      case "0" -> false;
+      case "1" -> true;
+      default ->
+          throw new MobileHarnessException(
+              AndroidErrorId.ANDROID_SYSTEM_SETTING_PARSE_AIRPLANE_MODE_ERROR,
+              "Failed to read airplane mode: " + output);
+    };
   }
 
   /**
