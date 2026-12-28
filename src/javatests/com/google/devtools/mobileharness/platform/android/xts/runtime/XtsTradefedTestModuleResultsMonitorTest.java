@@ -276,4 +276,208 @@ public class XtsTradefedTestModuleResultsMonitorTest {
     assertThat(mergedModule.testsPassed()).isEqualTo(1); // test-1 passed
     assertThat(mergedModule.duration()).isEqualTo(Duration.ofSeconds(5)); // 2s + 3s
   }
+
+  @Test
+  public void monitor_ignoresBypassedModuleWithoutTestRunStarted() throws Exception {
+    XtsTradefedTestModuleResultsMonitor monitor = XtsTradefedTestModuleResultsMonitor.getInstance();
+    Path resultsFile = tempFolder.getRoot().toPath().resolve("results_bypassed.txt");
+
+    // Bypassed module: testModuleStarted -> testModuleEnded with no testRunStarted.
+    MockInvocationContext bypassedContext = new MockInvocationContext("inv-1");
+    bypassedContext.addAttribute("module-id", "arm64-v8a CtsCarHostTestCases");
+    monitor.onModuleStart(bypassedContext, "inv-1");
+    monitor.onModuleEnd("inv-1");
+
+    invokeDoUpdate(monitor, resultsFile);
+    assertThat(Files.exists(resultsFile)).isFalse();
+
+    // Normal module with a real test run.
+    MockInvocationContext normalContext = new MockInvocationContext("inv-1");
+    normalContext.addAttribute("module-id", "arm64-v8a CtsUsbTests");
+    monitor.onModuleStart(normalContext, "inv-1");
+    monitor.onTestRunStarted("inv-1", "arm64-v8a CtsUsbTests", 1);
+    monitor.onTestEvent("inv-1", "testStarted", "test-1");
+    monitor.onTestEvent("inv-1", "testEnded", "test-1");
+    monitor.onTestRunEnded("inv-1", Duration.ofSeconds(2));
+    monitor.onModuleEnd("inv-1");
+
+    invokeDoUpdate(monitor, resultsFile);
+
+    XtsTradefedTestModuleResults results =
+        XtsTradefedTestModuleResults.decodeFromString(Files.readString(resultsFile));
+    assertThat(results.runningModules().keySet()).containsExactly("arm64-v8a CtsUsbTests");
+    ModuleInfo normalModule = results.runningModules().get("arm64-v8a CtsUsbTests");
+    assertThat(normalModule.isRunning()).isFalse();
+    assertThat(normalModule.testsExpected()).isEqualTo(1);
+    assertThat(normalModule.testsPassed()).isEqualTo(1);
+    assertThat(normalModule.duration()).isEqualTo(Duration.ofSeconds(2));
+  }
+
+  @Test
+  public void monitor_doesNotReportRunningModuleBeforeTestRunStarted() throws Exception {
+    XtsTradefedTestModuleResultsMonitor monitor = XtsTradefedTestModuleResultsMonitor.getInstance();
+    Path resultsFile = tempFolder.getRoot().toPath().resolve("results_before_run.txt");
+
+    // Invocation 1 starts a module that has not yet called testRunStarted (e.g., evaluating
+    // ModuleController or preflight check).
+    MockInvocationContext pendingContext = new MockInvocationContext("inv-1");
+    pendingContext.addAttribute("module-id", "arm64-v8a CtsPendingModule");
+    monitor.onModuleStart(pendingContext, "inv-1");
+
+    invokeDoUpdate(monitor, resultsFile);
+    assertThat(Files.exists(resultsFile)).isFalse();
+
+    // Invocation 2 starts a real module and calls testRunStarted.
+    MockInvocationContext runningContext = new MockInvocationContext("inv-2");
+    runningContext.addAttribute("module-id", "arm64-v8a CtsRunningModule");
+    monitor.onModuleStart(runningContext, "inv-2");
+    monitor.onTestRunStarted("inv-2", "arm64-v8a CtsRunningModule", 3);
+
+    invokeDoUpdate(monitor, resultsFile);
+
+    XtsTradefedTestModuleResults results =
+        XtsTradefedTestModuleResults.decodeFromString(Files.readString(resultsFile));
+    assertThat(results.runningModules().keySet()).containsExactly("arm64-v8a CtsRunningModule");
+    assertThat(results.runningModules().get("arm64-v8a CtsRunningModule").isRunning()).isTrue();
+    assertThat(results.runningModules().get("arm64-v8a CtsRunningModule").testsExpected())
+        .isEqualTo(3);
+
+    // Pending module ends without starting a test run and stays omitted.
+    monitor.onModuleEnd("inv-1");
+    invokeDoUpdate(monitor, resultsFile);
+
+    results = XtsTradefedTestModuleResults.decodeFromString(Files.readString(resultsFile));
+    assertThat(results.runningModules().keySet()).containsExactly("arm64-v8a CtsRunningModule");
+  }
+
+  @Test
+  public void monitor_tracksZeroTestModuleWithTestRunStarted() throws Exception {
+    XtsTradefedTestModuleResultsMonitor monitor = XtsTradefedTestModuleResultsMonitor.getInstance();
+    Path resultsFile = tempFolder.getRoot().toPath().resolve("results_zero_tests.txt");
+
+    MockInvocationContext emptyRunContext = new MockInvocationContext("inv-1");
+    emptyRunContext.addAttribute("module-id", "arm64-v8a CtsEmptyTestCases");
+    monitor.onModuleStart(emptyRunContext, "inv-1");
+    monitor.onTestRunStarted("inv-1", "arm64-v8a CtsEmptyTestCases", 0);
+
+    invokeDoUpdate(monitor, resultsFile);
+
+    XtsTradefedTestModuleResults results =
+        XtsTradefedTestModuleResults.decodeFromString(Files.readString(resultsFile));
+    assertThat(results.runningModules().keySet()).containsExactly("arm64-v8a CtsEmptyTestCases");
+    ModuleInfo module = results.runningModules().get("arm64-v8a CtsEmptyTestCases");
+    assertThat(module.isRunning()).isTrue();
+    assertThat(module.testsExpected()).isEqualTo(0);
+
+    monitor.onTestRunEnded("inv-1", Duration.ofMillis(100L));
+    monitor.onModuleEnd("inv-1");
+
+    invokeDoUpdate(monitor, resultsFile);
+
+    results = XtsTradefedTestModuleResults.decodeFromString(Files.readString(resultsFile));
+    assertThat(results.runningModules().keySet()).containsExactly("arm64-v8a CtsEmptyTestCases");
+    module = results.runningModules().get("arm64-v8a CtsEmptyTestCases");
+    assertThat(module.isRunning()).isFalse();
+    assertThat(module.testsExpected()).isEqualTo(0);
+    assertThat(module.testsCompleted()).isEqualTo(0);
+    assertThat(module.duration()).isEqualTo(Duration.ofMillis(100L));
+  }
+
+  @Test
+  public void monitor_ignoresBypassedShardForSameModuleId() throws Exception {
+    XtsTradefedTestModuleResultsMonitor monitor = XtsTradefedTestModuleResultsMonitor.getInstance();
+    Path resultsFile = tempFolder.newFile("results_sharded_bypass.txt").toPath();
+
+    // Invocation 1 completes the module normally.
+    MockInvocationContext completedContext = new MockInvocationContext("inv-1");
+    completedContext.addAttribute("module-id", "arm64-v8a CtsShardedModule");
+    monitor.onModuleStart(completedContext, "inv-1");
+    monitor.onTestRunStarted("inv-1", "arm64-v8a CtsShardedModule", 2);
+    monitor.onTestEvent("inv-1", "testStarted", "test-1");
+    monitor.onTestEvent("inv-1", "testEnded", "test-1");
+    monitor.onTestEvent("inv-1", "testStarted", "test-2");
+    monitor.onTestEvent("inv-1", "testEnded", "test-2");
+    monitor.onTestRunEnded("inv-1", Duration.ofSeconds(4));
+    monitor.onModuleEnd("inv-1");
+
+    // Invocation 2 starts the same module but never calls testRunStarted (e.g., bypassed or
+    // preflight-skipped shard). Even if doUpdate runs mid-module, it must not flip isRunning back
+    // to true.
+    MockInvocationContext bypassedShardContext = new MockInvocationContext("inv-2");
+    bypassedShardContext.addAttribute("module-id", "arm64-v8a CtsShardedModule");
+    monitor.onModuleStart(bypassedShardContext, "inv-2");
+
+    invokeDoUpdate(monitor, resultsFile);
+
+    XtsTradefedTestModuleResults results =
+        XtsTradefedTestModuleResults.decodeFromString(Files.readString(resultsFile));
+    assertThat(results.runningModules().keySet()).containsExactly("arm64-v8a CtsShardedModule");
+    ModuleInfo module = results.runningModules().get("arm64-v8a CtsShardedModule");
+    assertThat(module.isRunning()).isFalse();
+    assertThat(module.testsExpected()).isEqualTo(2);
+    assertThat(module.testsPassed()).isEqualTo(2);
+    assertThat(module.duration()).isEqualTo(Duration.ofSeconds(4));
+
+    monitor.onModuleEnd("inv-2");
+    invokeDoUpdate(monitor, resultsFile);
+
+    results = XtsTradefedTestModuleResults.decodeFromString(Files.readString(resultsFile));
+    module = results.runningModules().get("arm64-v8a CtsShardedModule");
+    assertThat(module.isRunning()).isFalse();
+    assertThat(module.testsExpected()).isEqualTo(2);
+    assertThat(module.testsPassed()).isEqualTo(2);
+    assertThat(module.duration()).isEqualTo(Duration.ofSeconds(4));
+  }
+
+  @Test
+  public void monitor_ignoresNullRunName() throws Exception {
+    XtsTradefedTestModuleResultsMonitor monitor = XtsTradefedTestModuleResultsMonitor.getInstance();
+    Path resultsFile = tempFolder.getRoot().toPath().resolve("results_null_run.txt");
+
+    // Null runName as the only run: module stays omitted both while running and after ending.
+    MockInvocationContext bypassedContext = new MockInvocationContext("inv-1");
+    bypassedContext.addAttribute("module-id", "arm64-v8a CtsNullRunModule");
+    monitor.onModuleStart(bypassedContext, "inv-1");
+    monitor.onTestRunStarted("inv-1", null, 5);
+
+    invokeDoUpdate(monitor, resultsFile);
+    assertThat(Files.exists(resultsFile)).isFalse();
+
+    monitor.onModuleEnd("inv-1");
+
+    invokeDoUpdate(monitor, resultsFile);
+    assertThat(Files.exists(resultsFile)).isFalse();
+
+    // Null runName after a real run is ignored without throwing or changing expected test count.
+    MockInvocationContext mixedContext = new MockInvocationContext("inv-1");
+    mixedContext.addAttribute("module-id", "arm64-v8a CtsMixedNullRunModule");
+    monitor.onModuleStart(mixedContext, "inv-1");
+    monitor.onTestRunStarted("inv-1", "arm64-v8a CtsMixedNullRunModule", 1);
+    monitor.onTestEvent("inv-1", "testStarted", "test-1");
+    monitor.onTestEvent("inv-1", "testEnded", "test-1");
+    monitor.onTestRunEnded("inv-1", Duration.ofMillis(200L));
+    monitor.onTestRunStarted("inv-1", null, 2);
+    monitor.onModuleEnd("inv-1");
+
+    invokeDoUpdate(monitor, resultsFile);
+
+    XtsTradefedTestModuleResults results =
+        XtsTradefedTestModuleResults.decodeFromString(Files.readString(resultsFile));
+    assertThat(results.runningModules().keySet())
+        .containsExactly("arm64-v8a CtsMixedNullRunModule");
+    ModuleInfo module = results.runningModules().get("arm64-v8a CtsMixedNullRunModule");
+    assertThat(module.isRunning()).isFalse();
+    assertThat(module.testsExpected()).isEqualTo(1);
+    assertThat(module.testsCompleted()).isEqualTo(1);
+    assertThat(module.testsPassed()).isEqualTo(1);
+    assertThat(module.duration()).isEqualTo(Duration.ofMillis(200L));
+  }
+
+  private static void invokeDoUpdate(XtsTradefedTestModuleResultsMonitor monitor, Path resultsFile)
+      throws Exception {
+    Method doUpdateMethod =
+        XtsTradefedTestModuleResultsMonitor.class.getDeclaredMethod("doUpdate", Path.class);
+    doUpdateMethod.setAccessible(true);
+    doUpdateMethod.invoke(monitor, resultsFile);
+  }
 }

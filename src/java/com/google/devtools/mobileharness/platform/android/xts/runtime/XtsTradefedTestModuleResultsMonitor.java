@@ -197,6 +197,10 @@ public class XtsTradefedTestModuleResultsMonitor {
       }
     }
 
+    if (mergedModules.isEmpty()) {
+      return;
+    }
+
     XtsTradefedTestModuleResults moduleResults = new XtsTradefedTestModuleResults(mergedModules);
 
     if (moduleResults.equals(previousModuleResults)) {
@@ -249,11 +253,18 @@ public class XtsTradefedTestModuleResultsMonitor {
       ModuleProgress lastModule = threadModules.remove(currentThreadId());
       if (lastModule != null && lastModule.isRunning.get()) {
         lastModule.isRunning.set(false);
-        completedModules.add(lastModule.toModuleInfo());
+        // Only record modules that actually started a test run, matching Tradefed's
+        // CollectingTestListener/SuiteResultReporter which omit bypassed or skipped modules.
+        if (lastModule.hasStartedTestRun()) {
+          completedModules.add(lastModule.toModuleInfo());
+        }
       }
     }
 
     private void onTestRunStarted(String runName, int testCount) {
+      if (runName == null) {
+        return;
+      }
       ModuleProgress lastModule = threadModules.get(currentThreadId());
       if (lastModule != null && lastModule.isRunning.get()) {
         if (lastModule.startedRuns.add(runName)) {
@@ -296,7 +307,9 @@ public class XtsTradefedTestModuleResultsMonitor {
       List<ModuleInfo> currentModules =
           new ArrayList<>(threadModules.size() + completedModules.size());
       for (ModuleProgress module : threadModules.values()) {
-        currentModules.add(module.toModuleInfo());
+        if (module.hasStartedTestRun()) {
+          currentModules.add(module.toModuleInfo());
+        }
       }
       currentModules.addAll(completedModules);
       return currentModules;
@@ -322,6 +335,11 @@ public class XtsTradefedTestModuleResultsMonitor {
     private ModuleProgress(String id, boolean isRunning) {
       this.id = id;
       this.isRunning = new AtomicBoolean(isRunning);
+    }
+
+    /** Returns whether this module has started at least one test run. */
+    private boolean hasStartedTestRun() {
+      return !startedRuns.isEmpty();
     }
 
     private ModuleInfo toModuleInfo() {
