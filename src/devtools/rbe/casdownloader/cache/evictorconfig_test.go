@@ -389,8 +389,12 @@ func TestNewEvictorConfig_CasdownloaderDefaults(t *testing.T) {
 	want.EmergencyLargeBlobFirst = false
 	want.SampleBuckets = 64
 	want.BatchSize = 200
+	want.Workers = 1
 	if got != want {
 		t.Errorf("newEvictorConfig() = %+v, want %+v", got, want)
+	}
+	if got.Workers != 1 {
+		t.Errorf("newEvictorConfig().Workers = %d, want 1", got.Workers)
 	}
 }
 

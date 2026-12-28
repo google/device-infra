@@ -2268,3 +2268,476 @@ func TestStorage_CheckAndEvict_ReapsStaleTempWhenAllBlobsPinned(t *testing.T) {
 		t.Errorf("os.Stat(%q) = %v, want nil (pinned blob must stay)", blobPath, err)
 	}
 }
+
+func TestEvictor_WorkersClampingAndSnapshot(t *testing.T) {
+	tests := []struct {
+		name string
+		in   int
+		want int
+	}{
+		{name: "negative", in: -3, want: 1},
+		{name: "zero", in: 0, want: 1},
+		{name: "min", in: 1, want: 1},
+		{name: "xfs_default", in: DefaultXFSEvictionWorkers, want: 4},
+		{name: "max", in: 16, want: 16},
+		{name: "above_max", in: 64, want: 16},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultEvictorConfig()
+			cfg.Workers = tc.in
+			ev, err := NewEvictor(t.TempDir(), cfg, func(string) (DiskStats, error) {
+				return DiskStats{TotalBytes: 1000 << 30, FreeBytes: 500 << 30}, nil
+			})
+			if err != nil {
+				t.Fatalf("NewEvictor(Workers=%d) failed: %v", tc.in, err)
+			}
+			if got := ev.Config().Workers; got != tc.want {
+				t.Errorf("NewEvictor(Workers=%d).Config().Workers = %d, want %d", tc.in, got, tc.want)
+			}
+			if got := ev.snapshot().workers; got != tc.want {
+				t.Errorf("ev.snapshot().workers = %d, want %d", got, tc.want)
+			}
+
+			upd := ev.Config()
+			upd.Workers = tc.in
+			if err := ev.UpdateConfig(upd); err != nil {
+				t.Fatalf("UpdateConfig(Workers=%d) failed: %v", tc.in, err)
+			}
+			if got := ev.Config().Workers; got != tc.want {
+				t.Errorf("UpdateConfig(Workers=%d).Config().Workers = %d, want %d", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIsXFS_NonExistentPath(t *testing.T) {
+	if got := IsXFS(filepath.Join(t.TempDir(), "does-not-exist")); got {
+		t.Errorf("IsXFS(nonexistent) = %v, want false", got)
+	}
+	// Calling IsXFS on an existing directory must succeed without panicking on
+	// any host filesystem.
+	_ = IsXFS(t.TempDir())
+}
+
+func TestReadBucketEntries(t *testing.T) {
+	dir := t.TempDir()
+	wantNames := map[string]bool{
+		"bbbb": true,
+		"aaaa": true,
+		"cccc": true,
+		"sub":  true,
+	}
+	for name := range wantNames {
+		p := filepath.Join(dir, name)
+		if name == "sub" {
+			if err := os.Mkdir(p, 0755); err != nil {
+				t.Fatalf("os.Mkdir(%q) failed: %v", p, err)
+			}
+		} else if err := os.WriteFile(p, []byte(name), 0644); err != nil {
+			t.Fatalf("os.WriteFile(%q) failed: %v", p, err)
+		}
+	}
+
+	entries, err := readBucketEntries(dir)
+	if err != nil {
+		t.Fatalf("readBucketEntries(%q) failed: %v", dir, err)
+	}
+	if len(entries) != len(wantNames) {
+		t.Fatalf("len(readBucketEntries(%q)) = %d, want %d", dir, len(entries), len(wantNames))
+	}
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		seen[entry.Name()] = true
+		if entry.Name() == "sub" && !entry.IsDir() {
+			t.Errorf("entry %q IsDir() = false, want true", entry.Name())
+		}
+	}
+	for name := range wantNames {
+		if !seen[name] {
+			t.Errorf("readBucketEntries(%q) missing entry %q", dir, name)
+		}
+	}
+
+	if _, err := readBucketEntries(filepath.Join(dir, "missing")); err == nil {
+		t.Errorf("readBucketEntries(missing) = nil error, want non-nil error")
+	}
+}
+
+func TestEvictStream_ParallelWorkers(t *testing.T) {
+	tempDir := t.TempDir()
+	store, err := New(tempDir, WithLayout(Layout256))
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+
+	now := time.Now()
+	oldTime := now.Add(-5 * time.Hour)
+	youngTime := now.Add(-2 * time.Minute)
+
+	const numBuckets = 64
+	var wantReclaimed int64
+	var wantDeleted int
+	var wantReapedTemp int64
+	var wantReapedTempBytes int64
+	var wantSkippedLinked int64
+	var wantSkippedLinkedBytes int64
+	var keepPaths []string
+	var removePaths []string
+
+	for b := 0; b < numBuckets; b++ {
+		prefix := fmt.Sprintf("%02x", b)
+		// 2 eligible old blobs per bucket.
+		for j := 0; j < 2; j++ {
+			hash := fmt.Sprintf("%s%062x", prefix, j+1)
+			data := make([]byte, 512)
+			if err := store.Write(hash, data); err != nil {
+				t.Fatalf("store.Write(%q) failed: %v", hash, err)
+			}
+			p := store.blobPath(hash)
+			if err := os.Chtimes(p, oldTime, oldTime); err != nil {
+				t.Fatalf("os.Chtimes(%q) failed: %v", p, err)
+			}
+			removePaths = append(removePaths, p)
+			wantDeleted++
+			wantReclaimed += int64(len(data))
+		}
+
+		// 1 young blob per bucket (must remain).
+		youngHash := fmt.Sprintf("%s%062x", prefix, 100)
+		if err := store.Write(youngHash, make([]byte, 256)); err != nil {
+			t.Fatalf("store.Write(%q) failed: %v", youngHash, err)
+		}
+		youngPath := store.blobPath(youngHash)
+		if err := os.Chtimes(youngPath, youngTime, youngTime); err != nil {
+			t.Fatalf("os.Chtimes(%q) failed: %v", youngPath, err)
+		}
+		keepPaths = append(keepPaths, youngPath)
+
+		// 1 stale temp file in every even bucket (must be reaped).
+		if b%2 == 0 {
+			tmpPath := filepath.Join(filepath.Dir(youngPath), ".tmp."+youngHash+".1.1")
+			if err := os.WriteFile(tmpPath, make([]byte, 128), 0644); err != nil {
+				t.Fatalf("os.WriteFile(%q) failed: %v", tmpPath, err)
+			}
+			if err := os.Chtimes(tmpPath, oldTime, oldTime); err != nil {
+				t.Fatalf("os.Chtimes(%q) failed: %v", tmpPath, err)
+			}
+			removePaths = append(removePaths, tmpPath)
+			wantDeleted++
+			wantReclaimed += 128
+			wantReapedTemp++
+			wantReapedTempBytes += 128
+		}
+
+		// 1 linked old blob in every 4th bucket (must be skipped).
+		if b%4 == 0 {
+			linkedHash := fmt.Sprintf("%s%062x", prefix, 200)
+			if err := store.Write(linkedHash, make([]byte, 300)); err != nil {
+				t.Fatalf("store.Write(%q) failed: %v", linkedHash, err)
+			}
+			linkedPath := store.blobPath(linkedHash)
+			if err := os.Chtimes(linkedPath, oldTime, oldTime); err != nil {
+				t.Fatalf("os.Chtimes(%q) failed: %v", linkedPath, err)
+			}
+			linkOutside(t, linkedPath)
+			keepPaths = append(keepPaths, linkedPath)
+			wantSkippedLinked++
+			wantSkippedLinkedBytes += 300
+		}
+	}
+
+	cfg := DefaultEvictorConfig()
+	cfg.ReservedSpaceGB = 0
+	cfg.Workers = 4
+	ev, err := NewEvictor(tempDir, cfg, func(string) (DiskStats, error) {
+		return DiskStats{TotalBytes: 1 << 30, FreeBytes: 0}, nil
+	})
+	if err != nil {
+		t.Fatalf("NewEvictor() failed: %v", err)
+	}
+	store.SetEvictor(ev)
+
+	flight := ev.newFlight(ev.snapshot())
+	reclaimed, deleted, err := flight.evictStream(t.Context(), now.Add(-1*time.Hour), 500<<20, false)
+	if err != nil {
+		t.Fatalf("evictStream(workers=4) failed: %v", err)
+	}
+	if deleted != wantDeleted || reclaimed != wantReclaimed {
+		t.Errorf("evictStream(workers=4) = (reclaimed %d, deleted %d), want (%d, %d)", reclaimed, deleted, wantReclaimed, wantDeleted)
+	}
+	if flight.reapedTempFiles != wantReapedTemp || flight.reapedTempBytes != wantReapedTempBytes {
+		t.Errorf("reaped temps = (%d files, %d bytes), want (%d, %d)", flight.reapedTempFiles, flight.reapedTempBytes, wantReapedTemp, wantReapedTempBytes)
+	}
+	if flight.skippedLinkedFiles != wantSkippedLinked || flight.skippedLinkedBytes != wantSkippedLinkedBytes {
+		t.Errorf("skipped linked = (%d files, %d bytes), want (%d, %d)", flight.skippedLinkedFiles, flight.skippedLinkedBytes, wantSkippedLinked, wantSkippedLinkedBytes)
+	}
+	for _, p := range removePaths {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("os.Stat(%q) = %v, want os.ErrNotExist", p, err)
+		}
+	}
+	for _, p := range keepPaths {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("os.Stat(%q) = %v, want nil", p, err)
+		}
+	}
+}
+
+func TestEvictStream_ParallelWorkers_EarlyStopReclaimGoal(t *testing.T) {
+	tempDir := t.TempDir()
+	store, err := New(tempDir, WithLayout(Layout256))
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+
+	now := time.Now()
+	oldTime := now.Add(-5 * time.Hour)
+	const totalFiles = 128
+	const fileSize = 1024
+	for i := 0; i < totalFiles; i++ {
+		hash := fmt.Sprintf("%02x%062x", i, i+1)
+		if err := store.Write(hash, make([]byte, fileSize)); err != nil {
+			t.Fatalf("store.Write(%q) failed: %v", hash, err)
+		}
+		if err := os.Chtimes(store.blobPath(hash), oldTime, oldTime); err != nil {
+			t.Fatalf("os.Chtimes() failed: %v", err)
+		}
+	}
+
+	cfg := DefaultEvictorConfig()
+	cfg.ReservedSpaceGB = 0
+	cfg.Workers = 4
+	ev, err := NewEvictor(tempDir, cfg, func(string) (DiskStats, error) {
+		return DiskStats{TotalBytes: 1 << 30, FreeBytes: 0}, nil
+	})
+	if err != nil {
+		t.Fatalf("NewEvictor() failed: %v", err)
+	}
+	store.SetEvictor(ev)
+
+	flight := ev.newFlight(ev.snapshot())
+	flight.reclaimGoal = 10 * fileSize
+
+	reclaimed, deleted, err := flight.evictStream(t.Context(), now.Add(-1*time.Hour), 500<<20, false)
+	if err != nil {
+		t.Fatalf("evictStream(workers=4, reclaimGoal) failed: %v", err)
+	}
+	if reclaimed < flight.reclaimGoal {
+		t.Errorf("reclaimed = %d, want >= %d", reclaimed, flight.reclaimGoal)
+	}
+	// Workers stop immediately once reclaimGoal is crossed, so at most
+	// workers-1 extra files can be in-flight at the same instant.
+	if deleted >= totalFiles {
+		t.Errorf("deleted = %d, want early stop well below %d total files", deleted, totalFiles)
+	}
+}
+
+func TestEvictStream_ParallelWorkers_EarlyStopTargetFree(t *testing.T) {
+	tempDir := t.TempDir()
+	store, err := New(tempDir, WithLayout(Layout256))
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+
+	now := time.Now()
+	oldTime := now.Add(-5 * time.Hour)
+	const totalFiles = 128
+	for i := 0; i < totalFiles; i++ {
+		hash := fmt.Sprintf("%02x%062x", i, i+1)
+		if err := store.Write(hash, make([]byte, 512)); err != nil {
+			t.Fatalf("store.Write(%q) failed: %v", hash, err)
+		}
+		if err := os.Chtimes(store.blobPath(hash), oldTime, oldTime); err != nil {
+			t.Fatalf("os.Chtimes() failed: %v", err)
+		}
+	}
+
+	cfg := DefaultEvictorConfig()
+	cfg.ReservedSpaceGB = 0
+	cfg.Workers = 4
+	var statfsCalls atomic.Int32
+	ev, err := NewEvictor(tempDir, cfg, func(string) (DiskStats, error) {
+		statfsCalls.Add(1)
+		return DiskStats{TotalBytes: 1000, FreeBytes: 900}, nil
+	})
+	if err != nil {
+		t.Fatalf("NewEvictor() failed: %v", err)
+	}
+	store.SetEvictor(ev)
+
+	snap := ev.snapshot()
+	statfsCalls.Store(0) // Reset count after snapshot().
+	snap.batchSize = 10
+	snap.batchDelay = 0
+	snap.reservedBytes = 0
+	flight := ev.newFlight(snap)
+
+	_, deleted, err := flight.evictStream(t.Context(), now.Add(-1*time.Hour), 800, false)
+	if err != nil {
+		t.Fatalf("evictStream(workers=4, targetFree) failed: %v", err)
+	}
+	// statfs fires on aggregate unlink #10 (not waiting for all 4 workers to
+	// each unlink 10 files), so overshoot stays well below workers*batchSize.
+	if deleted < 10 || deleted >= 40 {
+		t.Errorf("deleted = %d, want in [10, 40) (aggregate statfs at batchSize=10)", deleted)
+	}
+	if calls := statfsCalls.Load(); calls < 1 {
+		t.Errorf("statfsCalls = %d, want >= 1", calls)
+	}
+}
+
+func TestEvictStream_ParallelWorkers_CancelAndStop(t *testing.T) {
+	const (
+		numBuckets = 64
+		perBucket  = 4
+		totalFiles = numBuckets * perBucket
+		blobSize   = 512
+	)
+	populate := func(t *testing.T) (*Storage, time.Time) {
+		t.Helper()
+		store, err := New(t.TempDir(), WithLayout(Layout256))
+		if err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+		now := time.Now()
+		oldTime := now.Add(-5 * time.Hour)
+		for b := 0; b < numBuckets; b++ {
+			prefix := fmt.Sprintf("%02x", b)
+			for j := 0; j < perBucket; j++ {
+				hash := fmt.Sprintf("%s%062x", prefix, j+1)
+				if err := store.Write(hash, make([]byte, blobSize)); err != nil {
+					t.Fatalf("store.Write(%q) failed: %v", hash, err)
+				}
+				if err := os.Chtimes(store.blobPath(hash), oldTime, oldTime); err != nil {
+					t.Fatalf("os.Chtimes() failed: %v", err)
+				}
+			}
+		}
+		return store, now
+	}
+
+	t.Run("context_canceled_before_start", func(t *testing.T) {
+		cfg := DefaultEvictorConfig()
+		cfg.Workers = 4
+		ev, err := NewEvictor(t.TempDir(), cfg, func(string) (DiskStats, error) {
+			return DiskStats{TotalBytes: 1000, FreeBytes: 0}, nil
+		})
+		if err != nil {
+			t.Fatalf("NewEvictor() failed: %v", err)
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		flight := ev.newFlight(ev.snapshot())
+		_, _, err = flight.evictStream(ctx, time.Now(), 500, false)
+		if err != context.Canceled {
+			t.Errorf("evictStream(canceled ctx) err = %v, want context.Canceled", err)
+		}
+	})
+
+	t.Run("stop_chan_closed_before_start", func(t *testing.T) {
+		cfg := DefaultEvictorConfig()
+		cfg.Workers = 4
+		ev, err := NewEvictor(t.TempDir(), cfg, func(string) (DiskStats, error) {
+			return DiskStats{TotalBytes: 1000, FreeBytes: 0}, nil
+		})
+		if err != nil {
+			t.Fatalf("NewEvictor() failed: %v", err)
+		}
+		close(ev.stopChan)
+
+		flight := ev.newFlight(ev.snapshot())
+		reclaimed, deleted, err := flight.evictStream(t.Context(), time.Now(), 500, false)
+		if err != nil {
+			t.Errorf("evictStream(stopped) err = %v, want nil", err)
+		}
+		if reclaimed != 0 || deleted != 0 {
+			t.Errorf("evictStream(stopped) = (reclaimed %d, deleted %d), want (0, 0)", reclaimed, deleted)
+		}
+	})
+
+	t.Run("mid_flight_context_canceled", func(t *testing.T) {
+		store, now := populate(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		var armed atomic.Bool
+		var triggerOnce sync.Once
+		cfg := DefaultEvictorConfig()
+		cfg.ReservedSpaceGB = 0
+		cfg.Workers = 4
+		ev, err := NewEvictor(store.RootDir(), cfg, func(string) (DiskStats, error) {
+			if armed.Load() {
+				triggerOnce.Do(cancel)
+			}
+			return DiskStats{TotalBytes: 1 << 30, FreeBytes: 0}, nil
+		})
+		if err != nil {
+			t.Fatalf("NewEvictor() failed: %v", err)
+		}
+		store.SetEvictor(ev)
+
+		snap := ev.snapshot()
+		snap.batchSize = 2
+		snap.batchDelay = 0
+		snap.reservedBytes = 0
+		armed.Store(true)
+
+		flight := ev.newFlight(snap)
+		reclaimed, deleted, err := flight.evictStream(ctx, now.Add(-1*time.Hour), 500<<20, false)
+		if err != context.Canceled {
+			t.Errorf("evictStream(mid-flight cancel) err = %v, want context.Canceled", err)
+		}
+		if deleted < 2 || deleted >= totalFiles {
+			t.Errorf("evictStream(mid-flight cancel) deleted = %d, want in [2, %d)", deleted, totalFiles)
+		}
+		if wantReclaimed := int64(deleted) * blobSize; reclaimed != wantReclaimed {
+			t.Errorf("evictStream(mid-flight cancel) reclaimed = %d, want %d", reclaimed, wantReclaimed)
+		}
+	})
+
+	t.Run("mid_flight_stop_chan_closed", func(t *testing.T) {
+		store, now := populate(t)
+
+		var armed atomic.Bool
+		var triggerOnce sync.Once
+		var ev *Evictor
+		cfg := DefaultEvictorConfig()
+		cfg.ReservedSpaceGB = 0
+		cfg.Workers = 4
+		var err error
+		ev, err = NewEvictor(store.RootDir(), cfg, func(string) (DiskStats, error) {
+			if armed.Load() {
+				triggerOnce.Do(func() {
+					ev.stopOnce.Do(func() { close(ev.stopChan) })
+				})
+			}
+			return DiskStats{TotalBytes: 1 << 30, FreeBytes: 0}, nil
+		})
+		if err != nil {
+			t.Fatalf("NewEvictor() failed: %v", err)
+		}
+		store.SetEvictor(ev)
+
+		snap := ev.snapshot()
+		snap.batchSize = 2
+		snap.batchDelay = 0
+		snap.reservedBytes = 0
+		armed.Store(true)
+
+		flight := ev.newFlight(snap)
+		reclaimed, deleted, err := flight.evictStream(t.Context(), now.Add(-1*time.Hour), 500<<20, false)
+		if err != nil {
+			t.Errorf("evictStream(mid-flight stop) err = %v, want nil", err)
+		}
+		if deleted < 2 || deleted >= totalFiles {
+			t.Errorf("evictStream(mid-flight stop) deleted = %d, want in [2, %d)", deleted, totalFiles)
+		}
+		if wantReclaimed := int64(deleted) * blobSize; reclaimed != wantReclaimed {
+			t.Errorf("evictStream(mid-flight stop) reclaimed = %d, want %d", reclaimed, wantReclaimed)
+		}
+	})
+}

@@ -19,6 +19,7 @@ const fullConfigJSON = `{
 	"sample_buckets": 32,
 	"batch_size": 800,
 	"batch_delay": "1500us",
+	"eviction_workers": 4,
 	"lazy_touch_interval": "2h",
 	"min_blob_age": "15m"
 }`
@@ -60,6 +61,9 @@ func TestLoadConfigFile(t *testing.T) {
 	}
 	if cfg.BatchDelay != 1500*time.Microsecond {
 		t.Errorf("BatchDelay = %v, want 1500us", cfg.BatchDelay)
+	}
+	if cfg.Workers != 4 {
+		t.Errorf("Workers = %d, want 4", cfg.Workers)
 	}
 	if cfg.LazyTouchInterval != 2*time.Hour {
 		t.Errorf("LazyTouchInterval = %v, want 2h", cfg.LazyTouchInterval)
@@ -279,6 +283,7 @@ func TestResolveConfig_EveryExplicitFlagBeatsTheConfigFile(t *testing.T) {
 		{FlagSampleBuckets, ConfigFields{SampleBuckets: true}, func(c *EvictorConfig) { c.SampleBuckets = 7 }},
 		{FlagBatchSize, ConfigFields{BatchSize: true}, func(c *EvictorConfig) { c.BatchSize = 7 }},
 		{FlagBatchDelay, ConfigFields{BatchDelay: true}, func(c *EvictorConfig) { c.BatchDelay = 7 * time.Millisecond }},
+		{FlagWorkers, ConfigFields{Workers: true}, func(c *EvictorConfig) { c.Workers = 7 }},
 		{FlagLazyTouchInterval, ConfigFields{LazyTouchInterval: true}, func(c *EvictorConfig) { c.LazyTouchInterval = 7 * time.Hour }},
 		{FlagMinBlobAge, ConfigFields{MinBlobAge: true}, func(c *EvictorConfig) { c.MinBlobAge = 7 * time.Minute }},
 	}
@@ -503,11 +508,12 @@ func TestConfigFieldsFromFlagNames(t *testing.T) {
 	got := ConfigFieldsFromFlagNames(map[string]bool{
 		FlagMinFreeSpace:      true,
 		FlagBatchDelay:        true,
+		FlagWorkers:           true,
 		"some-unrelated-flag": true,
 		FlagMinBlobAge:        false,
 	})
 
-	want := ConfigFields{MinFreeSpace: true, BatchDelay: true}
+	want := ConfigFields{MinFreeSpace: true, BatchDelay: true, Workers: true}
 	if got != want {
 		t.Errorf("ConfigFieldsFromFlagNames = %+v, want %+v", got, want)
 	}

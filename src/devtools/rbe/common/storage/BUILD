@@ -25,6 +25,8 @@ go_library(
     srcs = [
         "config.go",
         "evictor.go",
+        "fs_linux.go",
+        "fs_other.go",
         "hardlink.go",
         "layout.go",
         "oneshot.go",
