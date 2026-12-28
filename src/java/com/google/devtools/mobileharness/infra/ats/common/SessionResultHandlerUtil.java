@@ -37,9 +37,9 @@ import com.google.devtools.mobileharness.api.model.job.out.Result.ResultTypeWith
 import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataJobUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
-import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata.PlannedModule;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Attribute;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
@@ -80,12 +80,10 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Function;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
@@ -685,7 +683,9 @@ public class SessionResultHandlerUtil {
       }
       if (finalReport != null) {
         if (sessionMetadata.isPresent()) {
-          finalReport = applySessionMetadataCommandLineArgs(finalReport, sessionMetadata.get());
+          finalReport =
+              IncrementalSessionMetadataUtil.applyCommandLineArgs(
+                  finalReport, sessionMetadata.get());
         }
         // For console, before creating the report and zipping result folder, copy previous session
         // result files into final result folder.
@@ -1423,7 +1423,7 @@ public class SessionResultHandlerUtil {
     if (test.resultWithCause().get().type() == TestResult.PASS) {
       return false;
     }
-    String tfJobName = IncrementalSessionMetadataUtil.tfJobStoreName(test.jobInfo());
+    String tfJobName = IncrementalSessionMetadataJobUtil.tfJobStoreName(test.jobInfo());
     return !Files.isRegularFile(
         storeDir.resolve(tfJobName).resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME),
         LinkOption.NOFOLLOW_LINKS);
@@ -1438,31 +1438,12 @@ public class SessionResultHandlerUtil {
         && reportList.stream().noneMatch(SessionResultHandlerUtil::reportHasBuildInfo)) {
       return;
     }
-    Set<ModuleKey> existingModules = new HashSet<>();
+    List<Module> existingModules = new ArrayList<>();
     for (Result report : reportList) {
-      for (Module module : report.getModuleInfoList()) {
-        existingModules.add(new ModuleKey(module.getAbi(), module.getName()));
-      }
+      existingModules.addAll(report.getModuleInfoList());
     }
-    ImmutableList.Builder<Module> unexecutedModulesBuilder = ImmutableList.builder();
-    for (PlannedModule plannedModule : metadata.getExpectedNonTfModulesList()) {
-      ModuleKey key = new ModuleKey(plannedModule.getAbi(), plannedModule.getName());
-      if (!existingModules.add(key)) {
-        continue;
-      }
-      Module.Builder moduleBuilder =
-          Module.newBuilder()
-              .setName(plannedModule.getName())
-              .setDone(false)
-              .setIsNonTfModule(true)
-              .setPassed(0)
-              .setTotalTests(0);
-      if (!plannedModule.getAbi().isEmpty()) {
-        moduleBuilder.setAbi(plannedModule.getAbi());
-      }
-      unexecutedModulesBuilder.add(moduleBuilder.build());
-    }
-    ImmutableList<Module> unexecutedModules = unexecutedModulesBuilder.build();
+    ImmutableList<Module> unexecutedModules =
+        IncrementalSessionMetadataUtil.createUnexecutedNonTfModules(existingModules, metadata);
     if (!unexecutedModules.isEmpty()) {
       reportList.add(
           Result.newBuilder()
@@ -1476,23 +1457,6 @@ public class SessionResultHandlerUtil {
     return report.hasBuild()
         && (!report.getBuild().getBuildFingerprint().isEmpty()
             || !report.getBuild().getBuildFingerprintUnaltered().isEmpty());
-  }
-
-  private static Result applySessionMetadataCommandLineArgs(
-      Result report, IncrementalSessionMetadata metadata) {
-    Result.Builder builder = report.toBuilder();
-    List<Attribute> attributes =
-        builder.getAttributeList().stream()
-            .filter(attribute -> !attribute.getKey().equals(XmlConstants.COMMAND_LINE_ARGS))
-            .collect(toCollection(ArrayList::new));
-    if (!metadata.getCommandLineArgs().isEmpty()) {
-      attributes.add(
-          Attribute.newBuilder()
-              .setKey(XmlConstants.COMMAND_LINE_ARGS)
-              .setValue(metadata.getCommandLineArgs())
-              .build());
-    }
-    return builder.clearAttribute().addAllAttribute(attributes).build();
   }
 
   /** Copy the previous attempts' result files to current session's result directory */
@@ -1755,7 +1719,4 @@ public class SessionResultHandlerUtil {
 
     return resultBuilder.build();
   }
-
-  /** Key identifying a module by ABI and name for deduplication. */
-  private record ModuleKey(String abi, String name) {}
 }

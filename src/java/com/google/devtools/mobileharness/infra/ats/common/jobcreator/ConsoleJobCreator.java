@@ -27,6 +27,7 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.common.SessionRequestHandlerUtil;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
 import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.RetryType;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.platform.android.xts.common.util.XtsDirUtil;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteTestFilter;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.PreviousResultLoader;
@@ -103,6 +104,20 @@ public class ConsoleJobCreator extends XtsJobCreator {
   protected Optional<Path> getPrevSessionTestReportProperties(SessionRequestInfo sessionRequestInfo)
       throws MobileHarnessException {
     return previousResultLoader.getPrevSessionTestReportProperties(
+        XtsDirUtil.getXtsResultsDir(
+            Path.of(sessionRequestInfo.getXtsRootDir()), sessionRequestInfo.getXtsType()),
+        sessionRequestInfo.hasRetrySessionIndex()
+            ? sessionRequestInfo.getRetrySessionIndex()
+            : null,
+        sessionRequestInfo.hasRetrySessionResultDirName()
+            ? sessionRequestInfo.getRetrySessionResultDirName()
+            : null);
+  }
+
+  @Override
+  protected Optional<IncrementalSessionMetadata> getPrevSessionMetadata(
+      SessionRequestInfo sessionRequestInfo) throws MobileHarnessException {
+    return previousResultLoader.getPrevSessionIncrementalMetadata(
         XtsDirUtil.getXtsResultsDir(
             Path.of(sessionRequestInfo.getXtsRootDir()), sessionRequestInfo.getXtsType()),
         sessionRequestInfo.hasRetrySessionIndex()

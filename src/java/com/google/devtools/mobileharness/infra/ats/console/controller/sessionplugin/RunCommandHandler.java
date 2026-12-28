@@ -47,6 +47,7 @@ import com.google.devtools.mobileharness.infra.ats.console.controller.proto.Sess
 import com.google.devtools.mobileharness.infra.ats.console.controller.proto.SessionPluginProto.DeviceType;
 import com.google.devtools.mobileharness.infra.ats.console.controller.proto.SessionPluginProto.RunCommand;
 import com.google.devtools.mobileharness.infra.ats.console.controller.proto.SessionPluginProto.RunCommandState;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataJobUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata.PlannedModule;
@@ -254,10 +255,10 @@ class RunCommandHandler {
     ListMultimap<PlannedModule, JobInfo> nonTfJobsByModule = ArrayListMultimap.create();
     for (JobInfo jobInfo : allJobs) {
       if (jobInfo.properties().getBoolean(Job.IS_XTS_TF_JOB).orElse(false)) {
-        tfJobsByName.put(IncrementalSessionMetadataUtil.tfJobStoreName(jobInfo), jobInfo);
+        tfJobsByName.put(IncrementalSessionMetadataJobUtil.tfJobStoreName(jobInfo), jobInfo);
       } else if (jobInfo.properties().getBoolean(Job.IS_XTS_NON_TF_JOB).orElse(false)
           && jobInfo.properties().has(SessionHandlerHelper.XTS_MODULE_NAME_PROP)) {
-        nonTfJobsByModule.put(IncrementalSessionMetadataUtil.plannedModule(jobInfo), jobInfo);
+        nonTfJobsByModule.put(IncrementalSessionMetadataJobUtil.plannedModule(jobInfo), jobInfo);
       }
     }
 

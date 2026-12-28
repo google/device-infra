@@ -21,6 +21,7 @@ import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.common.SessionHandlerHelper;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataJobUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata.PlannedModule;
@@ -66,9 +67,9 @@ final class ConsoleSessionMetadataRecorder {
       ImmutableList<JobInfo> nonTradefedJobs)
       throws MobileHarnessException {
     ImmutableList<String> expectedTfJobNames =
-        IncrementalSessionMetadataUtil.resolveExpectedTfJobNames(tradefedJobs);
+        IncrementalSessionMetadataJobUtil.resolveExpectedTfJobNames(tradefedJobs);
     ImmutableList<PlannedModule> expectedNonTfModules =
-        IncrementalSessionMetadataUtil.resolveExpectedNonTfModules(nonTradefedJobs);
+        IncrementalSessionMetadataJobUtil.resolveExpectedNonTfModules(nonTradefedJobs);
     boolean thisHasTfModule = !expectedTfJobNames.isEmpty();
     boolean thisHasNonTfModule = !expectedNonTfModules.isEmpty();
 

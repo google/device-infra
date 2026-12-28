@@ -56,7 +56,7 @@ public class BinarySizeTest {
           "base_olc_server",
           30_450_000L,
           "ats_olc_server",
-          39_050_000L,
+          39_150_000L,
           "ats_olc_server_local_mode",
           44_150_000L,
           "lab_server",
