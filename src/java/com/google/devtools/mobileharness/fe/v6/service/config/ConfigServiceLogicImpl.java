@@ -195,14 +195,15 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
   }
 
   @Override
-  public ListenableFuture<GetDeviceConfigResponse> getDeviceConfig(GetDeviceConfigRequest request) {
+  public ListenableFuture<GetDeviceConfigResponse> getDeviceConfig(
+      GetDeviceConfigRequest request, Optional<String> username) {
     UniverseScope universe;
     try {
       universe = universeFactory.create(request.getUniverse());
     } catch (IllegalArgumentException e) {
       return immediateFailedFuture(e);
     }
-    return getDeviceConfigHandler.getDeviceConfig(request, universe);
+    return getDeviceConfigHandler.getDeviceConfig(request, universe, username);
   }
 
   @Override
@@ -244,25 +245,27 @@ public final class ConfigServiceLogicImpl implements ConfigServiceLogic {
 
   @Override
   public ListenableFuture<GetHostDefaultDeviceConfigResponse> getHostDefaultDeviceConfig(
-      GetHostDefaultDeviceConfigRequest request) {
+      GetHostDefaultDeviceConfigRequest request, Optional<String> username) {
     UniverseScope universe;
     try {
       universe = universeFactory.create(request.getUniverse());
     } catch (IllegalArgumentException e) {
       return immediateFailedFuture(e);
     }
-    return getHostDefaultDeviceConfigHandler.getHostDefaultDeviceConfig(request, universe);
+    return getHostDefaultDeviceConfigHandler.getHostDefaultDeviceConfig(
+        request, universe, username);
   }
 
   @Override
-  public ListenableFuture<GetHostConfigResponse> getHostConfig(GetHostConfigRequest request) {
+  public ListenableFuture<GetHostConfigResponse> getHostConfig(
+      GetHostConfigRequest request, Optional<String> username) {
     UniverseScope universe;
     try {
       universe = universeFactory.create(request.getUniverse());
     } catch (IllegalArgumentException e) {
       return immediateFailedFuture(e);
     }
-    return getHostConfigHandler.getHostConfig(request, universe);
+    return getHostConfigHandler.getHostConfig(request, universe, username);
   }
 
   @Override
