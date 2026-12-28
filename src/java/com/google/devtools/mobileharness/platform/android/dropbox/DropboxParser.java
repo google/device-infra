@@ -39,8 +39,11 @@ class DropboxParser implements LineCallback {
   // https://cs.android.com/android/platform/superproject/+/master:frameworks/base/services/core/java/com/android/server/DropBoxManagerService.java
   private static final Pattern DROPBOX_ENTRY_SEPARATOR = Pattern.compile("^={40}$");
   private static final Pattern DROPBOX_ENTRY_PROCESS_LINE = Pattern.compile("^Process: (.+)");
-  private static final Pattern DROPBOX_ENTRY_TOMBSTONE_PROCESS =
-      Pattern.compile("^pid: \\d+, (?:ppid: \\d+, )?tid: \\d+, name: .+ {2}>>> (.+) <<<");
+  private static final Pattern DROPBOX_ENTRY_TOMBSTONE_PID_PREFIX =
+      Pattern.compile("^pid: \\d+, (?:ppid: \\d+, )?tid: \\d+, name: ");
+  private static final String TOMBSTONE_PROCESS_START = " >>> ";
+  private static final String TOMBSTONE_PROCESS_END = " <<<";
+  private static final String TOMBSTONE_CMDLINE_PREFIX = "Cmdline:";
 
   private final List<DropboxEntry> entries = new ArrayList<>();
 
@@ -49,7 +52,10 @@ class DropboxParser implements LineCallback {
   private boolean entryDetected = false;
   private boolean entrySeparatorDetected = false;
   private List<String> entryLines = new ArrayList<>();
-  private Optional<String> entryPackageName = Optional.empty();
+  private Optional<String> entryProcessName = Optional.empty();
+  // Process name from the "Cmdline:" line of a tombstone. Used only when the tombstone has no
+  // matching "pid:" line.
+  private Optional<String> entryCmdlineProcessName = Optional.empty();
   private Optional<LocalDateTime> entryTimestamp = Optional.empty();
 
   private final DropboxTag tag;
@@ -65,20 +71,24 @@ class DropboxParser implements LineCallback {
   }
 
   private void addEntryAndResetState() {
-    if (entryTimestamp.isEmpty() || entryPackageName.isEmpty() || entryLines.isEmpty()) {
+    Optional<String> processName = entryProcessName.or(() -> entryCmdlineProcessName);
+    if (entryTimestamp.isEmpty() || processName.isEmpty() || entryLines.isEmpty()) {
       logger.atWarning().log(
           "Parsing entry failed. Ignoring entry."
-              + "\nTimestamp: %s\npackageName: %s\nentrySize=%d",
+              + "\nTimestamp: %s\nprocessName: %s\nentrySize=%d",
           entryTimestamp.orElse(LocalDateTime.MIN),
-          entryPackageName.orElse("Absent package name"),
+          processName.orElse("Absent process name"),
           entryLines.size());
     } else {
-      entries.add(new DropboxEntry(entryTimestamp.get(), entryPackageName.get(), tag, entryLines));
+      entries.add(
+          new DropboxEntry(
+              entryTimestamp.get(), processName.get(), tag, ImmutableList.copyOf(entryLines)));
     }
     entryDetected = false;
     entryTimestamp = Optional.empty();
     entryLines = new ArrayList<>();
-    entryPackageName = Optional.empty();
+    entryProcessName = Optional.empty();
+    entryCmdlineProcessName = Optional.empty();
   }
 
   @Override
@@ -106,22 +116,22 @@ class DropboxParser implements LineCallback {
       return Response.empty();
     }
     if (entryDetected) {
-      // Tombstone entries do not have an explicit "Process: <package ID>" line.
-      // They are in a different line.
+      // Tombstone entries do not have an explicit "Process: <process name>" line. The process name
+      // is in the first "pid:" line, or else in the first "Cmdline:" line.
       if (tag == SYSTEM_TOMBSTONE) {
-        var tombstoneMatcher = DROPBOX_ENTRY_TOMBSTONE_PROCESS.matcher(line);
-        if (tombstoneMatcher.matches()) {
-          String pkgName = tombstoneMatcher.group(1);
-          entryPackageName = Optional.of(pkgName);
+        if (entryProcessName.isEmpty()) {
+          entryProcessName = parseTombstoneProcess(line);
+          if (entryProcessName.isEmpty() && entryCmdlineProcessName.isEmpty()) {
+            entryCmdlineProcessName = parseTombstoneCmdline(line);
+          }
         }
       } else {
-        // data_app_anr, data_app_crash, data_app_native_crash,
-        // system_app_anr, system_app_crash, system_app_native_crash
-        // all have a "Process: <package ID>" line in their entry.
+        // All other tags, such as data_app_crash and data_app_native_recoverable_crash, have a
+        // "Process: <process name>" line in their entry. Only the first match counts, so a later
+        // line in the entry body cannot replace it.
         var matcher = DROPBOX_ENTRY_PROCESS_LINE.matcher(line);
-        if (matcher.matches()) {
-          var pkgName = matcher.group(1);
-          entryPackageName = Optional.of(pkgName);
+        if (matcher.matches() && entryProcessName.isEmpty()) {
+          entryProcessName = Optional.of(matcher.group(1));
         }
       }
       entryLines.add(line);
@@ -137,6 +147,28 @@ class DropboxParser implements LineCallback {
     return ImmutableList.copyOf(entries);
   }
 
-  record DropboxEntry(
-      LocalDateTime timestamp, String packageName, DropboxTag tag, List<String> data) {}
+  private static Optional<String> parseTombstoneProcess(String line) {
+    if (!line.endsWith(TOMBSTONE_PROCESS_END)) {
+      return Optional.empty();
+    }
+    var prefixMatcher = DROPBOX_ENTRY_TOMBSTONE_PID_PREFIX.matcher(line);
+    if (!prefixMatcher.lookingAt()) {
+      return Optional.empty();
+    }
+    int processEnd = line.length() - TOMBSTONE_PROCESS_END.length();
+    int maxArrowStart = processEnd - TOMBSTONE_PROCESS_START.length() - 1;
+    int arrowStart = line.lastIndexOf(TOMBSTONE_PROCESS_START, maxArrowStart);
+    if (arrowStart <= prefixMatcher.end()) {
+      return Optional.empty();
+    }
+    return Optional.of(line.substring(arrowStart + TOMBSTONE_PROCESS_START.length(), processEnd));
+  }
+
+  private static Optional<String> parseTombstoneCmdline(String line) {
+    if (!line.startsWith(TOMBSTONE_CMDLINE_PREFIX)) {
+      return Optional.empty();
+    }
+    String cmdline = line.substring(TOMBSTONE_CMDLINE_PREFIX.length()).strip();
+    return cmdline.isEmpty() ? Optional.empty() : Optional.of(cmdline);
+  }
 }

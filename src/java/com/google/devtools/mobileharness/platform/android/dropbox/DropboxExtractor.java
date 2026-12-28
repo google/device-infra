@@ -22,7 +22,6 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
-import com.google.devtools.mobileharness.platform.android.dropbox.DropboxParser.DropboxEntry;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -66,17 +65,9 @@ public class DropboxExtractor {
     if (maxEntries <= 0 || packagestoMonitor.isEmpty()) {
       return;
     }
-    // Dropbox entry headers only carry second-level precision (yyyy-MM-dd HH:mm:ss), so truncate
-    // `minimumTimestamp` to whole seconds to avoid dropping crashes from the starting second.
-    LocalDateTime minimumTimestampSeconds = minimumTimestamp.truncatedTo(ChronoUnit.SECONDS);
-    var entriesBuilder = ImmutableList.<DropboxEntry>builder();
-    for (var tag : tags) {
-      entriesBuilder.addAll(extractForTag(deviceId, tag));
-    }
     var filteredEntries =
-        entriesBuilder.build().stream()
-            .filter(entry -> !entry.timestamp().isBefore(minimumTimestampSeconds))
-            .filter(entry -> packagestoMonitor.contains(entry.packageName()))
+        extractEntries(deviceId, tags, minimumTimestamp).stream()
+            .filter(entry -> packagestoMonitor.contains(entry.processName()))
             .limit(maxEntries)
             .collect(toImmutableList());
 
@@ -88,10 +79,38 @@ public class DropboxExtractor {
               "%s_%d_%s.txt",
               entry.tag(),
               i,
-              entry.packageName().replace('.', '_'));
+              entry.processName().replace('.', '_'));
       var fullPath = outputDir.resolve(fileName);
       fileUtil.writeToFile(fullPath.toString(), String.join(System.lineSeparator(), entry.data()));
     }
+  }
+
+  /**
+   * Returns the dropbox entries generated on the device at or after {@code minimumTimestamp}.
+   *
+   * <p>Unlike {@link #extract}, this method keeps entries from all processes and writes no files.
+   * It runs one {@code dumpsys dropbox --print <tag>} command for each tag. The entries are grouped
+   * by tag in the iteration order of {@code tags}, and keep the dumpsys order within each tag.
+   *
+   * @param deviceId UDID of the device
+   * @param tags list of dropbox tags to scan for
+   * @param minimumTimestamp look for entries generated at or after this time
+   */
+  public ImmutableList<DropboxEntry> extractEntries(
+      String deviceId, ImmutableSet<DropboxTag> tags, LocalDateTime minimumTimestamp)
+      throws InterruptedException, MobileHarnessException {
+    // Dropbox entry headers only carry second-level precision (yyyy-MM-dd HH:mm:ss), so truncate
+    // `minimumTimestamp` to whole seconds to avoid dropping crashes from the starting second.
+    LocalDateTime minimumTimestampSeconds = minimumTimestamp.truncatedTo(ChronoUnit.SECONDS);
+    var entries = ImmutableList.<DropboxEntry>builder();
+    for (DropboxTag tag : tags) {
+      for (DropboxEntry entry : extractForTag(deviceId, tag)) {
+        if (!entry.timestamp().isBefore(minimumTimestampSeconds)) {
+          entries.add(entry);
+        }
+      }
+    }
+    return entries.build();
   }
 
   private ImmutableList<DropboxEntry> extractForTag(String deviceId, DropboxTag tag)
