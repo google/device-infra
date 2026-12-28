@@ -141,7 +141,9 @@ public class ProxyTestManager extends TestManager<ProxyTestRunner>
             .filter(runner -> runner instanceof ProxyToDirectTestRunner)
             .map(runner -> (ProxyToDirectTestRunner) runner)
             .filter(runner ->
-                runner.getDevices().stream().anyMatch(d -> d.getDeviceId().equals(deviceId)))
+                runner.getDevices().stream()
+                    .anyMatch(d ->
+                        deviceId.equals(d.getDeviceId()) || deviceId.equals(d.getDeviceUuid())))
             .findFirst();
 
     if (runnerOptional.isEmpty()) {
