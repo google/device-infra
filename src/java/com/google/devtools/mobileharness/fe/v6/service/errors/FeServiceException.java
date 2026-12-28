@@ -94,6 +94,11 @@ public final class FeServiceException extends RuntimeException {
     return new FeServiceException(Status.Code.UNIMPLEMENTED, message);
   }
 
+  /** Creates an exception with the {@code UNAVAILABLE} code (service temporarily unavailable). */
+  public static FeServiceException unavailable(String message) {
+    return new FeServiceException(Status.Code.UNAVAILABLE, message);
+  }
+
   /** Creates an exception with the {@code INTERNAL} code (unexpected server error). */
   public static FeServiceException internal(String message) {
     return new FeServiceException(Status.Code.INTERNAL, message);

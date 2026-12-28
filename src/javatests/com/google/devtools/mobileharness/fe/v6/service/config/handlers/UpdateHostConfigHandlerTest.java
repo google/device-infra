@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -1296,5 +1297,35 @@ public final class UpdateHostConfigHandlerTest {
         .contains(
             "please make sure the provided user IDs in Host Permissions or Device Executors are"
                 + " correct");
+  }
+
+  @Test
+  public void updateHostConfig_labConfigUnavailable_throwsUnavailable() {
+    String hostName = "test_host";
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(createScope("host_properties"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .addHostProperties(
+                        HostProperty.newBuilder().setKey("new_key").setValue("new_value")))
+            .build();
+    when(configurationProvider.getLabConfig(hostName, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.unavailable()));
+
+    ExecutionException thrown =
+        assertThrows(
+            ExecutionException.class,
+            () ->
+                updateHostConfigHandler
+                    .updateHostConfig(request, SELF_UNIVERSE, Optional.empty())
+                    .get());
+
+    assertThat(thrown).hasCauseThat().isInstanceOf(FeServiceException.class);
+    FeServiceException cause = (FeServiceException) thrown.getCause();
+    assertThat(cause.getCode()).isEqualTo(Status.Code.UNAVAILABLE);
+    assertThat(cause).hasMessageThat().contains(hostName);
+    verify(configurationProvider, never()).updateLabConfig(any(), any(), any());
   }
 }
