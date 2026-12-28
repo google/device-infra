@@ -36,6 +36,7 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.ManekiSpec;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.StabilitySettings;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.WifiConfig;
 import com.google.protobuf.Int32Value;
+import com.google.protobuf.UnknownFieldSet;
 import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -419,5 +420,126 @@ public final class ConfigConverterTest {
     assertThat(feConfig.hasDeviceConfig()).isTrue();
     assertThat(feConfig.getDeviceConfig().getPermissions().getOwnersList())
         .containsExactly("owner1");
+  }
+
+  @Test
+  public void toFeHostConfig_overSshPort_copiesWhenSetAndLeavesUnset() {
+    LabConfig labConfig =
+        LabConfig.newBuilder()
+            .addOverSsh(
+                OverSshDevice.newBuilder()
+                    .setIpAddress("10.0.0.1")
+                    .setUsername("user1")
+                    .setSshDeviceType("EmbeddedLinuxDevice")
+                    .setPort(2222))
+            .addOverSsh(
+                OverSshDevice.newBuilder()
+                    .setIpAddress("10.0.0.2")
+                    .setUsername("user2")
+                    .setSshDeviceType("EmbeddedLinuxDevice"))
+            .build();
+
+    HostConfig feConfig = ConfigConverter.toFeHostConfig(labConfig);
+
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevicesCount()).isEqualTo(2);
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevices(0).hasPort()).isTrue();
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevices(0).getPort()).isEqualTo(2222);
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevices(1).hasPort()).isFalse();
+  }
+
+  @Test
+  public void toInternalDetectorSpecs_withExisting_preservesUnknownFieldsWhenUpdating() {
+    UnknownFieldSet detectorUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(98, UnknownFieldSet.Field.newBuilder().addVarint(11).build())
+            .build();
+    UnknownFieldSet manekiUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(99, UnknownFieldSet.Field.newBuilder().addVarint(22).build())
+            .build();
+    DetectorSpecs existing =
+        DetectorSpecs.newBuilder()
+            .setUnknownFields(detectorUnknown)
+            .setManekiDetectorSpecs(
+                ManekiDetectorSpecs.newBuilder()
+                    .setUnknownFields(manekiUnknown)
+                    .addManekiAndroidDeviceDiscoverySpec(
+                        ManekiDetectorSpecs.ManekiAndroidDeviceDiscoverySpec.newBuilder()
+                            .setMacAddress("old-mac")))
+            .build();
+
+    DetectorSpecs updated =
+        ConfigConverter.toInternalDetectorSpecs(
+            existing,
+            ImmutableList.of(
+                ManekiSpec.newBuilder().setType("roku").setMacAddress("new-mac").build()));
+
+    assertThat(updated.getUnknownFields()).isEqualTo(detectorUnknown);
+    assertThat(updated.getManekiDetectorSpecs().getUnknownFields()).isEqualTo(manekiUnknown);
+    assertThat(updated.getManekiDetectorSpecs().getManekiAndroidDeviceDiscoverySpecList())
+        .isEmpty();
+    assertThat(updated.getManekiDetectorSpecs().getManekiRokuDeviceDiscoverySpecList())
+        .containsExactly(
+            ManekiDetectorSpecs.ManekiRokuDeviceDiscoverySpec.newBuilder()
+                .setMacAddress("new-mac")
+                .build());
+  }
+
+  @Test
+  public void toInternalDetectorSpecs_withExisting_clearsManekiOnlyWhenEmptyOfUnknownFields() {
+    UnknownFieldSet detectorUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(98, UnknownFieldSet.Field.newBuilder().addVarint(11).build())
+            .build();
+    UnknownFieldSet manekiUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(99, UnknownFieldSet.Field.newBuilder().addVarint(22).build())
+            .build();
+    DetectorSpecs withBothUnknown =
+        DetectorSpecs.newBuilder()
+            .setUnknownFields(detectorUnknown)
+            .setManekiDetectorSpecs(
+                ManekiDetectorSpecs.newBuilder()
+                    .setUnknownFields(manekiUnknown)
+                    .addManekiAndroidDeviceDiscoverySpec(
+                        ManekiDetectorSpecs.ManekiAndroidDeviceDiscoverySpec.newBuilder()
+                            .setMacAddress("old-mac")))
+            .build();
+    DetectorSpecs withOnlyDetectorUnknown =
+        DetectorSpecs.newBuilder()
+            .setUnknownFields(detectorUnknown)
+            .setManekiDetectorSpecs(
+                ManekiDetectorSpecs.newBuilder()
+                    .addManekiAndroidDeviceDiscoverySpec(
+                        ManekiDetectorSpecs.ManekiAndroidDeviceDiscoverySpec.newBuilder()
+                            .setMacAddress("old-mac")))
+            .build();
+    DetectorSpecs withNoUnknown =
+        DetectorSpecs.newBuilder()
+            .setManekiDetectorSpecs(
+                ManekiDetectorSpecs.newBuilder()
+                    .addManekiAndroidDeviceDiscoverySpec(
+                        ManekiDetectorSpecs.ManekiAndroidDeviceDiscoverySpec.newBuilder()
+                            .setMacAddress("old-mac")))
+            .build();
+
+    DetectorSpecs clearedBoth =
+        ConfigConverter.toInternalDetectorSpecs(withBothUnknown, ImmutableList.of());
+    DetectorSpecs clearedOnlyDetector =
+        ConfigConverter.toInternalDetectorSpecs(withOnlyDetectorUnknown, ImmutableList.of());
+    DetectorSpecs clearedNone =
+        ConfigConverter.toInternalDetectorSpecs(withNoUnknown, ImmutableList.of());
+
+    assertThat(clearedBoth.getUnknownFields()).isEqualTo(detectorUnknown);
+    assertThat(clearedBoth.hasManekiDetectorSpecs()).isTrue();
+    assertThat(clearedBoth.getManekiDetectorSpecs().getUnknownFields()).isEqualTo(manekiUnknown);
+    assertThat(clearedBoth.getManekiDetectorSpecs().getManekiAndroidDeviceDiscoverySpecList())
+        .isEmpty();
+
+    assertThat(clearedOnlyDetector.getUnknownFields()).isEqualTo(detectorUnknown);
+    assertThat(clearedOnlyDetector.hasManekiDetectorSpecs()).isFalse();
+
+    assertThat(clearedNone).isEqualTo(DetectorSpecs.getDefaultInstance());
+    assertThat(clearedNone.hasManekiDetectorSpecs()).isFalse();
   }
 }
