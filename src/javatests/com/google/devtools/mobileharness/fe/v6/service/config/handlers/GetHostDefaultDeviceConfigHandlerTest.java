@@ -30,6 +30,7 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDevic
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapability;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
+import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceConfig;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostDefaultDeviceConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostDefaultDeviceConfigResponse;
@@ -39,6 +40,7 @@ import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.inject.Guice;
 import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
+import io.grpc.Status;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import javax.inject.Inject;
@@ -84,6 +86,27 @@ public final class GetHostDefaultDeviceConfigHandlerTest {
                 .getHostDefaultDeviceConfig(request, SELF_UNIVERSE)
                 .get())
         .isEqualTo(GetHostDefaultDeviceConfigResponse.getDefaultInstance());
+  }
+
+  @Test
+  public void getHostDefaultDeviceConfig_unavailable_throwsUnavailable() {
+    when(configurationProvider.getLabConfig(anyString(), any(UniverseScope.class)))
+        .thenReturn(immediateFuture(ConfigResult.unavailable()));
+
+    GetHostDefaultDeviceConfigRequest request =
+        GetHostDefaultDeviceConfigRequest.newBuilder().setHostName("host").build();
+    ExecutionException thrown =
+        assertThrows(
+            ExecutionException.class,
+            () ->
+                getHostDefaultDeviceConfigHandler
+                    .getHostDefaultDeviceConfig(request, SELF_UNIVERSE)
+                    .get());
+
+    assertThat(thrown).hasCauseThat().isInstanceOf(FeServiceException.class);
+    FeServiceException cause = (FeServiceException) thrown.getCause();
+    assertThat(cause.getCode()).isEqualTo(Status.Code.UNAVAILABLE);
+    assertThat(cause).hasMessageThat().contains("host");
   }
 
   @Test

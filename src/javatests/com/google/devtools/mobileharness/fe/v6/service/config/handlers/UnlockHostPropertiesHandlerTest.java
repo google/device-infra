@@ -20,6 +20,7 @@ import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.Futures.immediateVoidFuture;
 import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorService;
+import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -32,6 +33,7 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.api.model.proto.Lab.HostProperties;
 import com.google.devtools.mobileharness.api.model.proto.Lab.HostProperty;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigPusherHelper;
+import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UnlockHostPropertiesRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UnlockHostPropertiesResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateError;
@@ -41,7 +43,9 @@ import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.inject.Guice;
 import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
+import io.grpc.Status;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
 import javax.inject.Inject;
 import org.junit.Before;
 import org.junit.Rule;
@@ -69,6 +73,26 @@ public final class UnlockHostPropertiesHandlerTest {
   @Before
   public void setUp() {
     Guice.createInjector(BoundFieldModule.of(this)).injectMembers(this);
+  }
+
+  @Test
+  public void unlockHostProperties_labConfigUnavailable_throwsUnavailable() {
+    String hostName = "test_host";
+    when(configurationProvider.getLabConfig(hostName, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.unavailable()));
+    UnlockHostPropertiesRequest request =
+        UnlockHostPropertiesRequest.newBuilder().setHostName(hostName).setUniverse("self").build();
+
+    ExecutionException thrown =
+        assertThrows(
+            ExecutionException.class,
+            () -> handler.unlockHostProperties(request, SELF_UNIVERSE).get());
+
+    assertThat(thrown).hasCauseThat().isInstanceOf(FeServiceException.class);
+    FeServiceException cause = (FeServiceException) thrown.getCause();
+    assertThat(cause.getCode()).isEqualTo(Status.Code.UNAVAILABLE);
+    assertThat(cause).hasMessageThat().contains(hostName);
+    verify(configurationProvider, never()).updateLabConfig(anyString(), any(), any());
   }
 
   @Test

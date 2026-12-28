@@ -52,6 +52,7 @@ import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProt
 import com.google.inject.Guice;
 import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
+import com.google.protobuf.Int32Value;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -425,5 +426,148 @@ public final class BatchDeviceConfigHelperTest {
     verify(configurationProvider)
         .updateDeviceConfigs(
             ImmutableMap.of("dup-both-writable", expectedUpdatedConfig), SELF_UNIVERSE);
+  }
+
+  @Test
+  public void commitDeviceConfigUpdates_unstored1p_seedsHostDefaultsAndPlaceholders()
+      throws Exception {
+    fleet
+        .addDevice("dev-defaults", "host-defaults", Optional.empty())
+        .setLabConfig(
+            "host-defaults",
+            LabConfig.newBuilder()
+                .setHostName("host-defaults")
+                .setDefaultDeviceConfig(
+                    BasicDeviceConfig.newBuilder()
+                        .addOwner("host_owner")
+                        .addExecutor("host_exec")
+                        .setMaxConsecutiveFail(Int32Value.of(3)))
+                .build())
+        .allowConfig("dev-defaults", true)
+        .addDevice("dev-empty-host", "host-empty", Optional.empty())
+        .setLabConfig(
+            "host-empty",
+            LabConfig.newBuilder()
+                .setHostName("host-empty")
+                .setDefaultDeviceConfig(
+                    BasicDeviceConfig.newBuilder().setMaxConsecutiveTest(Int32Value.of(500)))
+                .build())
+        .allowConfig("dev-empty-host", true)
+        .addDevice("dev-no-lab", "host-none", Optional.empty())
+        .allowConfig("dev-no-lab", true);
+    when(configurationProvider.updateDeviceConfigs(any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateFuture(ImmutableMap.of()));
+    ImmutableList<DeviceTarget> targets =
+        ImmutableList.of(
+            DeviceTarget.newBuilder()
+                .setDeviceId("dev-defaults")
+                .setHostName("host-defaults")
+                .build(),
+            DeviceTarget.newBuilder()
+                .setDeviceId("dev-empty-host")
+                .setHostName("host-empty")
+                .build(),
+            DeviceTarget.newBuilder().setDeviceId("dev-no-lab").setHostName("host-none").build());
+
+    ImmutableList<DeviceEvaluation> evaluations =
+        helper.evaluateDevices(targets, Optional.of("user1")).get();
+    ImmutableMap<String, UpdateError> errors =
+        helper
+            .commitDeviceConfigUpdates(
+                evaluations,
+                config ->
+                    config.toBuilder()
+                        .setBasicConfig(
+                            config.getBasicConfig().toBuilder()
+                                .setDefaultWifi(WifiConfig.newBuilder().setSsid("CorpWifi")))
+                        .build(),
+                "Default error")
+            .get();
+
+    assertThat(errors).isEmpty();
+    verify(configurationProvider)
+        .updateDeviceConfigs(
+            ImmutableMap.of(
+                "dev-defaults",
+                DeviceConfig.newBuilder()
+                    .setUuid("dev-defaults")
+                    .setBasicConfig(
+                        BasicDeviceConfig.newBuilder()
+                            .addOwner("host_owner")
+                            .addExecutor("host_exec")
+                            .setMaxConsecutiveFail(Int32Value.of(3))
+                            .setDefaultWifi(WifiConfig.newBuilder().setSsid("CorpWifi")))
+                    .build(),
+                "dev-empty-host",
+                DeviceConfig.newBuilder()
+                    .setUuid("dev-empty-host")
+                    .setBasicConfig(
+                        BasicDeviceConfig.newBuilder()
+                            .addOwner("mobileharness-device-default-owner")
+                            .addExecutor("mobileharness-device-default-executor")
+                            .setMaxConsecutiveTest(Int32Value.of(500))
+                            .setDefaultWifi(WifiConfig.newBuilder().setSsid("CorpWifi")))
+                    .build(),
+                "dev-no-lab",
+                DeviceConfig.newBuilder()
+                    .setUuid("dev-no-lab")
+                    .setBasicConfig(
+                        BasicDeviceConfig.newBuilder()
+                            .addOwner("mobileharness-device-default-owner")
+                            .addExecutor("mobileharness-device-default-executor")
+                            .setDefaultWifi(WifiConfig.newBuilder().setSsid("CorpWifi")))
+                    .build()),
+            SELF_UNIVERSE);
+  }
+
+  @Test
+  public void commitDeviceConfigUpdates_unstoredAts_startsFromEmptyConfig() throws Exception {
+    when(environment.isGoogleInternal()).thenReturn(false);
+    when(environment.isAts()).thenReturn(true);
+    fleet
+        .addDevice("dev-ats", "host-defaults", Optional.empty())
+        .setLabConfig(
+            "host-defaults",
+            LabConfig.newBuilder()
+                .setHostName("host-defaults")
+                .setDefaultDeviceConfig(
+                    BasicDeviceConfig.newBuilder()
+                        .addOwner("host_owner")
+                        .setMaxConsecutiveFail(Int32Value.of(3)))
+                .build())
+        .allowConfig("dev-ats", true);
+    when(configurationProvider.updateDeviceConfigs(any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateFuture(ImmutableMap.of()));
+    ImmutableList<DeviceTarget> targets =
+        ImmutableList.of(
+            DeviceTarget.newBuilder().setDeviceId("dev-ats").setHostName("host-defaults").build());
+
+    ImmutableList<DeviceEvaluation> evaluations =
+        helper.evaluateDevices(targets, Optional.empty()).get();
+    ImmutableMap<String, UpdateError> errors =
+        helper
+            .commitDeviceConfigUpdates(
+                evaluations,
+                config ->
+                    config.toBuilder()
+                        .setBasicConfig(
+                            config.getBasicConfig().toBuilder()
+                                .setDefaultWifi(WifiConfig.newBuilder().setSsid("CorpWifi")))
+                        .build(),
+                "Default error")
+            .get();
+
+    assertThat(errors).isEmpty();
+    verify(configurationProvider)
+        .updateDeviceConfigs(
+            ImmutableMap.of(
+                "dev-ats",
+                DeviceConfig.newBuilder()
+                    .setUuid("dev-ats")
+                    .setBasicConfig(
+                        BasicDeviceConfig.newBuilder()
+                            .setDefaultWifi(WifiConfig.newBuilder().setSsid("CorpWifi")))
+                    .build()),
+            SELF_UNIVERSE);
   }
 }

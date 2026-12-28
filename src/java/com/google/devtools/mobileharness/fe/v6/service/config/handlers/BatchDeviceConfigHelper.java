@@ -42,6 +42,7 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery.Mask.DeviceInfoMask;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceConfigUtil;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigPusherHelper;
+import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigUtil;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfigSection;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateError;
@@ -136,6 +137,13 @@ public final class BatchDeviceConfigHelper {
      */
     public abstract Optional<DeviceConfig> rawIndividualConfig();
 
+    /**
+     * The host's LabConfig as stored by the config service for a writable device, used to seed a
+     * missing DeviceConfig on first save. Empty when the host has no stored LabConfig or the device
+     * is read-only.
+     */
+    public abstract Optional<LabConfig> rawLabConfig();
+
     public abstract boolean writable();
 
     public abstract String readOnlyReason();
@@ -144,11 +152,20 @@ public final class BatchDeviceConfigHelper {
 
     static DeviceEvaluation createWritable(
         String deviceId, String hostName, Optional<DeviceConfig> rawIndividualConfig) {
+      return createWritable(deviceId, hostName, rawIndividualConfig, Optional.empty());
+    }
+
+    static DeviceEvaluation createWritable(
+        String deviceId,
+        String hostName,
+        Optional<DeviceConfig> rawIndividualConfig,
+        Optional<LabConfig> rawLabConfig) {
       return new AutoValue_BatchDeviceConfigHelper_DeviceEvaluation(
           deviceId,
           hostName,
           rawIndividualConfig.orElse(DeviceConfig.getDefaultInstance()),
           rawIndividualConfig,
+          rawLabConfig,
           true,
           "",
           UpdateError.Code.CODE_UNSPECIFIED);
@@ -161,7 +178,14 @@ public final class BatchDeviceConfigHelper {
         String reason,
         UpdateError.Code code) {
       return new AutoValue_BatchDeviceConfigHelper_DeviceEvaluation(
-          deviceId, hostName, effectiveDeviceConfig, Optional.empty(), false, reason, code);
+          deviceId,
+          hostName,
+          effectiveDeviceConfig,
+          Optional.empty(),
+          Optional.empty(),
+          false,
+          reason,
+          code);
     }
   }
 
@@ -172,16 +196,25 @@ public final class BatchDeviceConfigHelper {
       String deviceId,
       String hostName,
       Optional<DeviceEvaluation> readOnly,
-      Optional<DeviceConfig> rawIndividualConfig) {
+      Optional<DeviceConfig> rawIndividualConfig,
+      Optional<LabConfig> rawLabConfig) {
 
     static LoadedDevice readOnly(DeviceEvaluation evaluation) {
       return new LoadedDevice(
-          evaluation.deviceId(), evaluation.hostName(), Optional.of(evaluation), Optional.empty());
+          evaluation.deviceId(),
+          evaluation.hostName(),
+          Optional.of(evaluation),
+          Optional.empty(),
+          Optional.empty());
     }
 
     static LoadedDevice candidate(
-        String deviceId, String hostName, Optional<DeviceConfig> rawIndividualConfig) {
-      return new LoadedDevice(deviceId, hostName, Optional.empty(), rawIndividualConfig);
+        String deviceId,
+        String hostName,
+        Optional<DeviceConfig> rawIndividualConfig,
+        Optional<LabConfig> rawLabConfig) {
+      return new LoadedDevice(
+          deviceId, hostName, Optional.empty(), rawIndividualConfig, rawLabConfig);
     }
   }
 
@@ -298,7 +331,9 @@ public final class BatchDeviceConfigHelper {
       DeviceConfig existingConfig =
           evaluation
               .rawIndividualConfig()
-              .orElseGet(() -> DeviceConfig.newBuilder().setUuid(deviceId).build());
+              .orElseGet(() ->
+                  ConfigUtil.buildInitialDeviceConfig(
+                      deviceId, evaluation.rawLabConfig(), environment.isAts()));
       DeviceConfig mutatedConfig = configMutator.apply(existingConfig);
       configsToUpdate.put(deviceId, mutatedConfig.toBuilder().setUuid(deviceId).build());
     }
@@ -577,7 +612,7 @@ public final class BatchDeviceConfigHelper {
               REASON_DEVICE_CONFIG_LOAD_FAILED,
               UpdateError.Code.UNKNOWN));
     }
-    return LoadedDevice.candidate(deviceId, resolvedHost, rawIndividualConfig);
+    return LoadedDevice.candidate(deviceId, resolvedHost, rawIndividualConfig, labConfig);
   }
 
   /**
@@ -647,7 +682,8 @@ public final class BatchDeviceConfigHelper {
     String deviceId = device.deviceId();
     String hostName = device.hostName();
     DeviceEvaluation writable =
-        DeviceEvaluation.createWritable(deviceId, hostName, device.rawIndividualConfig());
+        DeviceEvaluation.createWritable(
+            deviceId, hostName, device.rawIndividualConfig(), device.rawLabConfig());
     DeviceEvaluation noPermission =
         DeviceEvaluation.createReadOnly(
             deviceId,

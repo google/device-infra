@@ -37,7 +37,12 @@ java_library(
 java_library(
     name = "config_util",
     srcs = ["ConfigUtil.java"],
-    deps = ["@maven//:com_google_guava_guava"],
+    deps = [
+        "//src/devtools/mobileharness/api/deviceconfig/proto:basic_java_proto",
+        "//src/devtools/mobileharness/api/deviceconfig/proto:device_java_proto",
+        "//src/devtools/mobileharness/api/deviceconfig/proto:lab_java_proto",
+        "@maven//:com_google_guava_guava",
+    ],
 )
 
 java_library(

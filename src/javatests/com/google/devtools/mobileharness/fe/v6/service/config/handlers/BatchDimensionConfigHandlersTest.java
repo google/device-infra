@@ -1338,7 +1338,12 @@ public final class BatchDimensionConfigHandlersTest {
             .get();
 
     assertThat(response.getErrorsMap()).isEmpty();
-    assertThat(captureSingleWrite()).containsExactly("dev_new", poolConfig("dev_new", "dedicated"));
+    DeviceConfig.Builder expected = poolConfig("dev_new", "dedicated").toBuilder();
+    expected
+        .getBasicConfigBuilder()
+        .addOwner("mobileharness-device-default-owner")
+        .addExecutor("mobileharness-device-default-executor");
+    assertThat(captureSingleWrite()).containsExactly("dev_new", expected.build());
   }
 
   @Test
