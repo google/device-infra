@@ -25,6 +25,7 @@ import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigConverter;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapability;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
+import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceConfig;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceConfigUiStatus;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetDeviceConfigRequest;
@@ -77,12 +78,16 @@ public final class GetDeviceConfigHandler {
 
     return Futures.transform(
         deviceDataFuture,
-        deviceData -> buildResponse(configServiceCapability, deviceData),
+        deviceData -> buildResponse(request.getId(), configServiceCapability, deviceData),
         executor);
   }
 
   private GetDeviceConfigResponse buildResponse(
-      ConfigServiceCapability configServiceCapability, DeviceData deviceData) {
+      String deviceId, ConfigServiceCapability configServiceCapability, DeviceData deviceData) {
+    if (deviceData.configLoadFailed() || !deviceData.isConfigSupported()) {
+      throw FeServiceException.unavailable(
+          String.format("Configuration for device %s is currently unavailable.", deviceId));
+    }
 
     boolean isHostManaged = deviceData.isHostManaged();
     DeviceConfig feDeviceConfig =

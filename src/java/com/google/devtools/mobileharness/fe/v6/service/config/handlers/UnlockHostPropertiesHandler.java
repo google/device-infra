@@ -16,6 +16,7 @@
 
 package com.google.devtools.mobileharness.fe.v6.service.config.handlers;
 
+import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 import static com.google.common.util.concurrent.Futures.transform;
 import static com.google.common.util.concurrent.Futures.transformAsync;
@@ -25,6 +26,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigPusherHelper;
+import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UnlockHostPropertiesRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UnlockHostPropertiesResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateError;
@@ -61,6 +63,12 @@ public final class UnlockHostPropertiesHandler {
     return transformAsync(
         configurationProvider.getLabConfig(hostName, universe),
         labConfigResult -> {
+          if (!labConfigResult.isAvailable()) {
+            return immediateFailedFuture(
+                FeServiceException.unavailable(
+                    String.format(
+                        "Configuration for host %s is currently unavailable.", hostName)));
+          }
           Optional<LabConfig> existingConfigOpt = labConfigResult.config();
           if (existingConfigOpt.isEmpty()) {
             return immediateFuture(
