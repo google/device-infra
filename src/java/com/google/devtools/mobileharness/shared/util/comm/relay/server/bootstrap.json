@@ -1,0 +1,10 @@
+{
+  "xds_servers": [
+    {
+      "server_uri": "acceptor:18000",
+      "channel_creds": [{"type": "insecure"}],
+      "server_features": ["ignore_resource_deletion"]
+    }
+  ],
+  "node": {"id": "node"}
+}

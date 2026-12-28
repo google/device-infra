@@ -19,20 +19,32 @@ package com.google.devtools.mobileharness.shared.util.comm.relay.service;
 import static java.util.function.Function.identity;
 
 import com.google.devtools.mobileharness.shared.util.comm.relay.ByteMarshaller;
+import com.google.devtools.mobileharness.shared.util.comm.relay.proto.DestinationProto.Destination;
 import io.grpc.HandlerRegistry;
 import io.grpc.MethodDescriptor;
 import io.grpc.ServerCallHandler;
 import io.grpc.ServerMethodDefinition;
+import javax.annotation.Nullable;
 
 /** Registry for relay server. */
 public final class RelayRegistry extends HandlerRegistry {
 
   private final ServerCallHandler<byte[], byte[]> handler;
 
+  /** Creates a registry that relays every call. Calls without a relay destination header fail. */
   public RelayRegistry(ConnectionManager connectionManager) {
+    this(connectionManager, /* defaultDestination= */ null);
+  }
+
+  /**
+   * Creates a registry that relays every call. Calls without a relay destination header go to
+   * {@code defaultDestination}, or fail if it is null.
+   */
+  public RelayRegistry(
+      ConnectionManager connectionManager, @Nullable Destination defaultDestination) {
     this(
         new RelayHandler<byte[], byte[], byte[], byte[]>(
-            connectionManager, identity(), identity(), identity()));
+            connectionManager, identity(), identity(), identity(), defaultDestination));
   }
 
   private RelayRegistry(ServerCallHandler<byte[], byte[]> handler) {
