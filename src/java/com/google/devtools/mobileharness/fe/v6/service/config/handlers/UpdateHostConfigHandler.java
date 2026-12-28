@@ -17,6 +17,7 @@
 package com.google.devtools.mobileharness.fe.v6.service.config.handlers;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
+import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 
 import com.google.common.collect.ImmutableList;
@@ -159,6 +160,12 @@ public final class UpdateHostConfigHandler {
       UpdateHostConfigRequest request,
       ConfigResult<LabConfig> labConfigResult,
       UniverseScope universe) {
+    if (!labConfigResult.isAvailable()) {
+      return immediateFailedFuture(
+          FeServiceException.unavailable(
+              String.format(
+                  "Configuration for host %s is currently unavailable.", request.getHostName())));
+    }
     Optional<LabConfig> existingConfigOpt = labConfigResult.config();
     LabConfig.Builder builder =
         existingConfigOpt.isPresent()
