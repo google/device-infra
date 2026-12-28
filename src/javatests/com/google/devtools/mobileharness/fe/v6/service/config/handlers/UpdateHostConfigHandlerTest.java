@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -1296,5 +1297,402 @@ public final class UpdateHostConfigHandlerTest {
         .contains(
             "please make sure the provided user IDs in Host Permissions or Device Executors are"
                 + " correct");
+  }
+
+  @Test
+  public void updateHostConfig_labConfigUnavailable_throwsUnavailable() {
+    String hostName = "test_host";
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(createScope("host_properties"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .addHostProperties(
+                        HostProperty.newBuilder().setKey("new_key").setValue("new_value")))
+            .build();
+    when(configurationProvider.getLabConfig(hostName, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.unavailable()));
+
+    ExecutionException thrown =
+        assertThrows(
+            ExecutionException.class,
+            () ->
+                updateHostConfigHandler
+                    .updateHostConfig(request, SELF_UNIVERSE, Optional.empty())
+                    .get());
+
+    assertThat(thrown).hasCauseThat().isInstanceOf(FeServiceException.class);
+    FeServiceException cause = (FeServiceException) thrown.getCause();
+    assertThat(cause.getCode()).isEqualTo(Status.Code.UNAVAILABLE);
+    assertThat(cause).hasMessageThat().contains(hostName);
+    verify(configurationProvider, never()).updateLabConfig(any(), any(), any());
+  }
+
+  @Test
+  public void updateHostConfig_labConfigUnavailable_withPermissionUpdate_throwsUnavailable() {
+    String hostName = "test_host";
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(createScope("permissions"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setPermissions(HostPermissions.newBuilder().addHostAdmins("other_user")))
+            .build();
+    when(configurationProvider.getLabConfig(hostName, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.unavailable()));
+
+    ExecutionException thrown =
+        assertThrows(
+            ExecutionException.class,
+            () ->
+                updateHostConfigHandler
+                    .updateHostConfig(request, SELF_UNIVERSE, Optional.of("test_user"))
+                    .get());
+
+    assertThat(thrown).hasCauseThat().isInstanceOf(FeServiceException.class);
+    assertThat(((FeServiceException) thrown.getCause()).getCode())
+        .isEqualTo(Status.Code.UNAVAILABLE);
+    verify(groupMembershipProvider, never()).isMemberOfAny(anyString(), any());
+    verify(configurationProvider, never()).updateLabConfig(any(), any(), any());
+  }
+
+  @Test
+  public void updateHostConfig_deviceConfigExecutorsOnly_preservesOwnersAndSkipsSelfLockout()
+      throws Exception {
+    String hostName = "test_host";
+    LabConfig existingConfig =
+        LabConfig.newBuilder()
+            .setHostName(hostName)
+            .setDefaultDeviceConfig(
+                BasicDeviceConfig.newBuilder().addOwner("existing_admin").addExecutor("old_exec"))
+            .build();
+    when(configurationProvider.getLabConfig(hostName, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingConfig))));
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(createScope("device_config.permissions.executors"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setDeviceConfig(
+                        DeviceConfig.newBuilder()
+                            .setPermissions(PermissionInfo.newBuilder().addExecutors("new_exec"))))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler
+            .updateHostConfig(request, SELF_UNIVERSE, Optional.of("test_user"))
+            .get();
+
+    assertThat(response.getSuccess()).isTrue();
+    verify(groupMembershipProvider, never()).isMemberOfAny(anyString(), any());
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq(hostName), captor.capture(), eq(SELF_UNIVERSE));
+    assertThat(captor.getValue().getDefaultDeviceConfig().getOwnerList())
+        .containsExactly("existing_admin");
+    assertThat(captor.getValue().getDefaultDeviceConfig().getExecutorList())
+        .containsExactly("new_exec");
+  }
+
+  @Test
+  public void updateHostConfig_deviceConfigOwnersOnly_preservesExecutors() throws Exception {
+    String hostName = "test_host";
+    LabConfig existingConfig =
+        LabConfig.newBuilder()
+            .setHostName(hostName)
+            .setDefaultDeviceConfig(
+                BasicDeviceConfig.newBuilder().addOwner("old_admin").addExecutor("existing_exec"))
+            .build();
+    when(configurationProvider.getLabConfig(hostName, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingConfig))));
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(createScope("device_config.permissions.owners"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setDeviceConfig(
+                        DeviceConfig.newBuilder()
+                            .setPermissions(PermissionInfo.newBuilder().addOwners("test_user"))))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler
+            .updateHostConfig(request, SELF_UNIVERSE, Optional.of("test_user"))
+            .get();
+
+    assertThat(response.getSuccess()).isTrue();
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq(hostName), captor.capture(), eq(SELF_UNIVERSE));
+    assertThat(captor.getValue().getDefaultDeviceConfig().getOwnerList())
+        .containsExactly("test_user");
+    assertThat(captor.getValue().getDefaultDeviceConfig().getExecutorList())
+        .containsExactly("existing_exec");
+  }
+
+  @Test
+  public void updateHostConfig_deviceConfigOwnersOnly_selfLockout_fail() throws Exception {
+    String hostName = "test_host";
+    LabConfig existingConfig =
+        LabConfig.newBuilder()
+            .setHostName(hostName)
+            .setDefaultDeviceConfig(BasicDeviceConfig.newBuilder().addOwner("test_user"))
+            .build();
+    when(configurationProvider.getLabConfig(hostName, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingConfig))));
+    when(groupMembershipProvider.isMemberOfAny(eq("test_user"), any()))
+        .thenReturn(immediateFuture(false));
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(createScope("device_config.permissions.owners"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setDeviceConfig(
+                        DeviceConfig.newBuilder()
+                            .setPermissions(PermissionInfo.newBuilder().addOwners("other_user"))))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler
+            .updateHostConfig(request, SELF_UNIVERSE, Optional.of("test_user"))
+            .get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.SELF_LOCKOUT_DETECTED);
+    verify(configurationProvider, never()).updateLabConfig(any(), any(), any());
+  }
+
+  @Test
+  public void updateHostConfig_deviceConfigPermissions_unchangedEmptyOwners_skipsSelfLockout()
+      throws Exception {
+    String hostName = "test_host";
+    LabConfig existingConfig = LabConfig.newBuilder().setHostName(hostName).build();
+    when(configurationProvider.getLabConfig(hostName, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingConfig))));
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(createScope("device_config.permissions"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setDeviceConfig(
+                        DeviceConfig.newBuilder()
+                            .setPermissions(PermissionInfo.newBuilder().addExecutors("new_exec"))))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler
+            .updateHostConfig(request, SELF_UNIVERSE, Optional.of("test_user"))
+            .get();
+
+    assertThat(response.getSuccess()).isTrue();
+    verify(groupMembershipProvider, never()).isMemberOfAny(anyString(), any());
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq(hostName), captor.capture(), eq(SELF_UNIVERSE));
+    assertThat(captor.getValue().getDefaultDeviceConfig().getOwnerList()).isEmpty();
+    assertThat(captor.getValue().getDefaultDeviceConfig().getExecutorList())
+        .containsExactly("new_exec");
+  }
+
+  @Test
+  public void updateHostConfig_permissionsAndDeviceConfigPermissions_hostAdminsTakesPrecedence()
+      throws Exception {
+    String hostName = "test_host";
+    LabConfig existingConfig =
+        LabConfig.newBuilder()
+            .setHostName(hostName)
+            .setDefaultDeviceConfig(
+                BasicDeviceConfig.newBuilder().addOwner("stale_admin").addExecutor("old_exec"))
+            .build();
+    when(configurationProvider.getLabConfig(hostName, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingConfig))));
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(createScope("permissions", "device_config.permissions"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setPermissions(HostPermissions.newBuilder().addHostAdmins("test_user"))
+                    .setDeviceConfig(
+                        DeviceConfig.newBuilder()
+                            .setPermissions(
+                                PermissionInfo.newBuilder()
+                                    .addOwners("stale_admin")
+                                    .addExecutors("new_exec"))))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler
+            .updateHostConfig(request, SELF_UNIVERSE, Optional.of("test_user"))
+            .get();
+
+    assertThat(response.getSuccess()).isTrue();
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq(hostName), captor.capture(), eq(SELF_UNIVERSE));
+    assertThat(captor.getValue().getDefaultDeviceConfig().getOwnerList())
+        .containsExactly("test_user");
+    assertThat(captor.getValue().getDefaultDeviceConfig().getExecutorList())
+        .containsExactly("new_exec");
+  }
+
+  @Test
+  public void updateHostConfig_permissionsAndDeviceConfigPermissions_checksHostAdminsForLockout()
+      throws Exception {
+    String hostName = "test_host";
+    when(groupMembershipProvider.isMemberOfAny(eq("test_user"), any()))
+        .thenReturn(immediateFuture(false));
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(createScope("permissions", "device_config.permissions"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setPermissions(HostPermissions.newBuilder().addHostAdmins("other_user"))
+                    .setDeviceConfig(
+                        DeviceConfig.newBuilder()
+                            .setPermissions(PermissionInfo.newBuilder().addOwners("test_user"))))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler
+            .updateHostConfig(request, SELF_UNIVERSE, Optional.of("test_user"))
+            .get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.SELF_LOCKOUT_DETECTED);
+    verify(configurationProvider, never()).updateLabConfig(any(), any(), any());
+  }
+
+  @Test
+  public void updateHostConfig_permissionsWithoutPayload_skipsSelfLockoutAndPreservesOwners()
+      throws Exception {
+    String hostName = "test_host";
+    LabConfig existingConfig =
+        LabConfig.newBuilder()
+            .setHostName(hostName)
+            .setDefaultDeviceConfig(BasicDeviceConfig.newBuilder().addOwner("test_user"))
+            .build();
+    when(configurationProvider.getLabConfig(hostName, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingConfig))));
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(createScope("permissions"))
+            .setConfig(HostConfig.getDefaultInstance())
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler
+            .updateHostConfig(request, SELF_UNIVERSE, Optional.of("test_user"))
+            .get();
+
+    assertThat(response.getSuccess()).isTrue();
+    verify(groupMembershipProvider, never()).isMemberOfAny(anyString(), any());
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq(hostName), captor.capture(), eq(SELF_UNIVERSE));
+    assertThat(captor.getValue().getDefaultDeviceConfig().getOwnerList())
+        .containsExactly("test_user");
+  }
+
+  @Test
+  public void updateHostConfig_fullUpdateWithoutPermissionsPayload_checksDeviceConfigOwners()
+      throws Exception {
+    String hostName = "test_host";
+    when(groupMembershipProvider.isMemberOfAny(eq("test_user"), any()))
+        .thenReturn(immediateFuture(false));
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(HostConfigUpdateScope.getDefaultInstance())
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setDeviceConfig(
+                        DeviceConfig.newBuilder()
+                            .setPermissions(PermissionInfo.newBuilder().addOwners("other_user"))))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler
+            .updateHostConfig(request, SELF_UNIVERSE, Optional.of("test_user"))
+            .get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.SELF_LOCKOUT_DETECTED);
+    verify(configurationProvider, never()).updateLabConfig(any(), any(), any());
+  }
+
+  @Test
+  public void updateHostConfig_permissionsSubPathRestrictedByConfigPusher_returnsPermissionDenied()
+      throws Exception {
+    String hostName = "test_host";
+    LabConfig existingConfig = LabConfig.newBuilder().setHostName(hostName).build();
+    when(configurationProvider.getLabConfig(hostName, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingConfig))));
+    doThrow(
+            new MobileHarnessException(
+                BasicErrorId.NON_MH_EXCEPTION, "Section is managed by Config Pusher"))
+        .when(configPusherHelper)
+        .validateUpdate(eq(HostConfigSection.HOST_PERMISSIONS), any(), eq(existingConfig));
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(createScope("permissions.host_admins"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setPermissions(HostPermissions.newBuilder().addHostAdmins("test_user")))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler
+            .updateHostConfig(request, SELF_UNIVERSE, Optional.of("test_user"))
+            .get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.PERMISSION_DENIED);
+    verify(configurationProvider, never()).updateLabConfig(any(), any(), any());
+  }
+
+  @Test
+  public void updateHostConfig_atsEnvironment_deviceConfigOwnersOnly_ignored() throws Exception {
+    when(environment.isAts()).thenReturn(true);
+    String hostName = "test_host";
+    LabConfig existingConfig =
+        LabConfig.newBuilder()
+            .setHostName(hostName)
+            .setDefaultDeviceConfig(BasicDeviceConfig.newBuilder().addOwner("old_owner"))
+            .build();
+    when(configurationProvider.getLabConfig(hostName, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingConfig))));
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setScope(createScope("device_config.permissions.owners"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setDeviceConfig(
+                        DeviceConfig.newBuilder()
+                            .setPermissions(PermissionInfo.newBuilder().addOwners("other_user"))))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler
+            .updateHostConfig(request, SELF_UNIVERSE, Optional.of("test_user"))
+            .get();
+
+    assertThat(response.getSuccess()).isTrue();
+    verify(groupMembershipProvider, never()).isMemberOfAny(anyString(), any());
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq(hostName), captor.capture(), eq(SELF_UNIVERSE));
+    assertThat(captor.getValue().getDefaultDeviceConfig().getOwnerList())
+        .containsExactly("old_owner");
   }
 }
