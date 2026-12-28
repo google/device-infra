@@ -67,6 +67,9 @@ public class AndroidRoboTestJobValidator
     if (!spec.getRoboConfigProto().isEmpty() && !spec.getInlineRoboConfig().isEmpty()) {
       errorsBuilder.add("Cannot specify both robo_config_proto and inline_robo_config.");
     }
+    if (!spec.getCrawlGuidanceProto().isEmpty() && !spec.getInlineCrawlGuidance().isEmpty()) {
+      errorsBuilder.add("Cannot specify both crawl_guidance_proto and inline_crawl_guidance.");
+    }
     if (!spec.getRoboScript().isEmpty() && !spec.getInlineRoboScript().isEmpty()) {
       errorsBuilder.add("Cannot specify both robo_script and inline_robo_script.");
     }
