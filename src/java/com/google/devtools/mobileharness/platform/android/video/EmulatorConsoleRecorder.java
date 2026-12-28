@@ -33,7 +33,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -70,6 +72,7 @@ public class EmulatorConsoleRecorder implements AndroidVideoRecorder {
 
   private String deviceId;
   private String consoleSerial;
+  private volatile Instant recordingStartTime;
 
   @VisibleForTesting
   EmulatorConsoleRecorder(Adb adb, Sleeper sleeper, ScheduledExecutorService executorService) {
@@ -92,6 +95,7 @@ public class EmulatorConsoleRecorder implements AndroidVideoRecorder {
 
     this.deviceId = deviceId;
     isStarted = false;
+    recordingStartTime = null;
     generatedFiles.clear();
     clipIndex = 0;
     consoleSerial = getEmulatorSerialForConsole(deviceId);
@@ -111,11 +115,22 @@ public class EmulatorConsoleRecorder implements AndroidVideoRecorder {
   }
 
   @Override
+  public Optional<Instant> getRecordingStartTime() {
+    return Optional.ofNullable(recordingStartTime);
+  }
+
+  @Override
   public List<Path> stop() throws MobileHarnessException, InterruptedException {
     // The clip rotation is stopped first. Otherwise, a rotation in progress could start a clip
     // after the last clip is stopped, and that clip would keep recording after the test. Both
     // steps run even if the thread is interrupted, e.g., when the test timed out.
-    Callables.runAll((MobileHarnessRunnable) this::stopClipRotation, this::stopLastClip);
+    try {
+      Callables.runAll((MobileHarnessRunnable) this::stopClipRotation, this::stopLastClip);
+    } finally {
+      // Clear after stopClipRotation() waits for any in-flight rotation so it cannot repopulate
+      // recordingStartTime afterward.
+      recordingStartTime = null;
+    }
 
     ImmutableList<Path> missingFiles =
         generatedFiles.stream().filter(path -> !path.toFile().exists()).collect(toImmutableList());
@@ -223,6 +238,9 @@ public class EmulatorConsoleRecorder implements AndroidVideoRecorder {
       throw e;
     }
     generatedFiles.add(videoOutputPath);
+    if (recordingStartTime == null) {
+      recordingStartTime = Instant.now();
+    }
     logger.atInfo().log("Started emulator clip: %s", output);
   }
 

@@ -47,6 +47,7 @@ import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidV
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
 import org.junit.Before;
@@ -540,6 +541,45 @@ public final class ScreenrecordTest {
 
     verify(androidMediaUtil, never()).stopScreenRecord(anyString(), any());
     verify(androidFileUtil, never()).pull(anyString(), anyString(), anyString());
+  }
+
+  @Test
+  public void getRecordingStartTime_tracksLaunchBeforeStartupCheckAndClearsOnStop()
+      throws Exception {
+    Instant[] times = new Instant[2];
+    doAnswer(invocation -> {
+          times[1] = Instant.now();
+          throw new TimeoutException();
+        })
+        .when(commandProcess)
+        .await(Screenrecord.STARTUP_CHECK_DURATION);
+    doAnswer(invocation -> {
+          times[0] = Instant.now();
+          return commandProcess;
+        })
+        .when(androidMediaUtil)
+        .recordScreen(eq(DEVICE_ID), any(ScreenRecordArgs.class), any());
+
+    startWithDefaultSpec();
+    java.util.Optional<Instant> recordedStart = recorder.getRecordingStartTime();
+    simulatePulledVideo();
+    var unused = recorder.stop();
+
+    assertThat(recordedStart).isPresent();
+    assertThat(recordedStart.get()).isAtLeast(times[0]);
+    assertThat(recordedStart.get()).isAtMost(times[1]);
+    assertThat(recorder.getRecordingStartTime()).isEmpty();
+  }
+
+  @Test
+  public void start_exitsEarly_leavesRecordingStartTimeEmpty() throws Exception {
+    doReturn(FakeCommandResult.of("", "", 1))
+        .when(commandProcess)
+        .await(Screenrecord.STARTUP_CHECK_DURATION);
+
+    assertThrows(MobileHarnessException.class, this::startWithDefaultSpec);
+
+    assertThat(recorder.getRecordingStartTime()).isEmpty();
   }
 
   private void startWithDefaultSpec() throws Exception {

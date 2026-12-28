@@ -53,6 +53,8 @@ import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidV
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Optional;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -320,6 +322,63 @@ public final class AndroidVideoDecoratorTest {
         .isAtMost(videoOutput.getEndTime().getSeconds());
     assertThat(videoOutput.getGeneratedFileNamesList())
         .containsExactly(Screenrecord.VIDEO_FILE_NAME);
+  }
+
+  @Test
+  public void run_screenrecord_usesRecorderStartTimeAndEndTimeBeforeStop() throws Exception {
+    Instant launchTime = Instant.ofEpochSecond(1_700_000_000L, 123_456_789);
+    setUpDecorator(FakeAndroidRealDevice.class, HD_SCREEN_RECORD_SPEC);
+    when(screenrecord.getRecordingStartTime()).thenReturn(Optional.of(launchTime));
+    Instant[] beforeStop = new Instant[1];
+    when(screenrecord.stop())
+        .thenAnswer(invocation -> {
+          beforeStop[0] = Instant.now();
+          return ImmutableList.of(genDir.resolve(Screenrecord.VIDEO_FILE_NAME));
+        });
+
+    decorator.run(testInfo);
+
+    VideoOutput videoOutput = readVideoOutput();
+    Instant recordedStart =
+        Instant.ofEpochSecond(
+            videoOutput.getStartTime().getSeconds(), videoOutput.getStartTime().getNanos());
+    assertThat(recordedStart).isEqualTo(launchTime);
+    Instant recordedEnd =
+        Instant.ofEpochSecond(
+            videoOutput.getEndTime().getSeconds(), videoOutput.getEndTime().getNanos());
+    assertThat(recordedEnd).isAtMost(beforeStop[0]);
+  }
+
+  @Test
+  public void run_primaryStartFails_fallbackUsesNewStartTime() throws Exception {
+    setUpDecorator(FakeAndroidRealDevice.class, HD_SCREEN_RECORD_SPEC);
+    Instant[] afterPrimaryFailure = new Instant[1];
+    Mockito.doAnswer(invocation -> {
+          Thread.sleep(5);
+          afterPrimaryFailure[0] = Instant.now();
+          throw new MobileHarnessException(
+              AndroidErrorId.ANDROID_VIDEO_DECORATOR_SCREENRECORD_EXITED_EARLY, "fail");
+        })
+        .when(screenrecord)
+        .start(any(), any(), any(), any(), any());
+    Instant[] beforeFallback = new Instant[1];
+    when(screenshotRecorder.getRecordingStartTime()).thenReturn(Optional.empty());
+    when(screenshotRecorder.stop()).thenReturn(ImmutableList.of(genDir.resolve(SCREENSHOT_FILE)));
+    Mockito.doAnswer(invocation -> {
+          beforeFallback[0] = Instant.now();
+          return null;
+        })
+        .when(screenshotRecorder)
+        .start(any(), any(), any(), any(), any());
+
+    decorator.run(testInfo);
+
+    VideoOutput videoOutput = readVideoOutput();
+    Instant recordedStart =
+        Instant.ofEpochSecond(
+            videoOutput.getStartTime().getSeconds(), videoOutput.getStartTime().getNanos());
+    assertThat(recordedStart).isAtLeast(afterPrimaryFailure[0]);
+    assertThat(recordedStart).isAtMost(beforeFallback[0]);
   }
 
   @Test

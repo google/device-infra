@@ -35,6 +35,7 @@ import com.google.devtools.mobileharness.shared.util.concurrent.MobileHarnessRun
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidVideoDecoratorSpec;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
@@ -99,6 +100,7 @@ public class Screenrecord implements AndroidVideoRecorder {
   private String deviceId;
   private Path hostVideoPath;
   private CommandProcess process;
+  private Instant recordingStartTime;
 
   @Inject
   Screenrecord(
@@ -130,6 +132,7 @@ public class Screenrecord implements AndroidVideoRecorder {
       logger.atWarning().log("Screenrecord recording is already running, skip starting.");
       return;
     }
+    recordingStartTime = null;
     logger.atInfo().log("Starting screenrecord recorder...");
 
     AndroidVideoDecoratorSpec.HdScreenRecord config = spec.getHdScreenRecord();
@@ -169,6 +172,8 @@ public class Screenrecord implements AndroidVideoRecorder {
     removeDeviceVideoFile(deviceId);
     CommandProcess startedProcess =
         androidMediaUtil.recordScreen(deviceId, args.build(), maxDuration);
+    // Captured before the startup health-check wait so start_time excludes STARTUP_CHECK_DURATION.
+    Instant startedAt = Instant.now();
     try {
       checkScreenrecordStillRunning(deviceId, startedProcess);
     } catch (MobileHarnessException | RuntimeException | InterruptedException e) {
@@ -178,6 +183,12 @@ public class Screenrecord implements AndroidVideoRecorder {
     this.deviceId = deviceId;
     hostVideoPath = genFileDir.resolve(VIDEO_FILE_NAME);
     process = startedProcess;
+    recordingStartTime = startedAt;
+  }
+
+  @Override
+  public java.util.Optional<Instant> getRecordingStartTime() {
+    return java.util.Optional.ofNullable(recordingStartTime);
   }
 
   @Override
@@ -186,6 +197,7 @@ public class Screenrecord implements AndroidVideoRecorder {
       logger.atInfo().log("Screenrecord recorder is not started, skip stopping.");
       return ImmutableList.of();
     }
+    recordingStartTime = null;
     logger.atInfo().log("Stopping screenrecord recorder and pulling the video...");
     try {
       // Sends SIGINT and waits for the screenrecord process to finish writing the video file.

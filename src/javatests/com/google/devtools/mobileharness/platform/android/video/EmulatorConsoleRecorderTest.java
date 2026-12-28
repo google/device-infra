@@ -39,7 +39,9 @@ import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.Delayed;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -522,6 +524,22 @@ public final class EmulatorConsoleRecorderTest {
 
     // An exception from the rotation would cancel all later rotations.
     rotationTask.run();
+  }
+
+  @Test
+  public void getRecordingStartTime_keepsFirstClipTimeAcrossRotationAndClearsOnStop()
+      throws Exception {
+    startRecorder();
+    Optional<Instant> firstClipStart = recorder.getRecordingStartTime();
+    writeClip("emulator_video_1.webm");
+    rotationTask.run();
+    Optional<Instant> afterRotationStart = recorder.getRecordingStartTime();
+    writeClip("emulator_video_2.webm");
+    var unused = recorder.stop();
+
+    assertThat(firstClipStart).isPresent();
+    assertThat(afterRotationStart).hasValue(firstClipStart.get());
+    assertThat(recorder.getRecordingStartTime()).isEmpty();
   }
 
   private Path genDir() {
