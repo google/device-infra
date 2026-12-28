@@ -23,6 +23,7 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDevic
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.DetectorSpecs;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.DetectorSpecs.ManekiDetectorSpecs;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.OverSshDevice;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCompositeDimension;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceDimension;
 import com.google.devtools.mobileharness.fe.v6.service.proto.common.PermissionInfo;
@@ -202,18 +203,25 @@ public final class ConfigConverter {
             .addAllOverTcpIps(labConfig.getOverTcpIpList())
             .addAllOverSshDevices(
                 labConfig.getOverSshList().stream()
-                    .map(d ->
-                        DeviceDiscoverySettings.OverSshDevice.newBuilder()
-                            .setIpAddress(d.getIpAddress())
-                            .setUsername(d.getUsername())
-                            .setPassword(d.getPassword())
-                            .setSshDeviceType(d.getSshDeviceType())
-                            .build())
+                    .map(ConfigConverter::toFeOverSshDevice)
                     .collect(toImmutableList()));
     if (labConfig.hasDetectorSpecs()) {
       discoveryBuilder.addAllManekiSpecs(toFeManekiSpecs(labConfig.getDetectorSpecs()));
     }
     return builder.setDeviceDiscovery(discoveryBuilder.build()).build();
+  }
+
+  private static DeviceDiscoverySettings.OverSshDevice toFeOverSshDevice(OverSshDevice d) {
+    DeviceDiscoverySettings.OverSshDevice.Builder sshBuilder =
+        DeviceDiscoverySettings.OverSshDevice.newBuilder()
+            .setIpAddress(d.getIpAddress())
+            .setUsername(d.getUsername())
+            .setPassword(d.getPassword())
+            .setSshDeviceType(d.getSshDeviceType());
+    if (d.hasPort()) {
+      sshBuilder.setPort(d.getPort());
+    }
+    return sshBuilder.build();
   }
 
   private static ImmutableList<ManekiSpec> toFeManekiSpecs(DetectorSpecs detectorSpecs) {
@@ -286,7 +294,25 @@ public final class ConfigConverter {
   }
 
   public static DetectorSpecs toInternalDetectorSpecs(List<ManekiSpec> feSpecs) {
-    ManekiDetectorSpecs.Builder manekiBuilder = ManekiDetectorSpecs.newBuilder();
+    return toInternalDetectorSpecs(DetectorSpecs.getDefaultInstance(), feSpecs);
+  }
+
+  /**
+   * Converts FE {@link ManekiSpec} entries into {@link DetectorSpecs}, starting from {@code
+   * existing} so detector fields not represented by {@link ManekiSpec} are preserved.
+   */
+  public static DetectorSpecs toInternalDetectorSpecs(
+      DetectorSpecs existing, List<ManekiSpec> feSpecs) {
+    ManekiDetectorSpecs.Builder manekiBuilder =
+        existing.getManekiDetectorSpecs().toBuilder()
+            .clearManekiAndroidDeviceDiscoverySpec()
+            .clearManekiRokuDeviceDiscoverySpec()
+            .clearManekiRdkDeviceDiscoverySpec()
+            .clearManekiRaspberryPiDeviceDiscoverySpec()
+            .clearManekiPs4DeviceDiscoverySpec()
+            .clearManekiPs5DeviceDiscoverySpec()
+            .clearManekiGenericDeviceDiscoverySpec()
+            .clearManekiXboxDeviceDiscoverySpec();
     for (ManekiSpec spec : feSpecs) {
       switch (spec.getType()) {
         case "android" ->
@@ -334,6 +360,13 @@ public final class ConfigConverter {
         }
       }
     }
-    return DetectorSpecs.newBuilder().setManekiDetectorSpecs(manekiBuilder.build()).build();
+    DetectorSpecs.Builder detectorBuilder = existing.toBuilder();
+    ManekiDetectorSpecs manekiSpecs = manekiBuilder.build();
+    if (manekiSpecs.equals(ManekiDetectorSpecs.getDefaultInstance())) {
+      detectorBuilder.clearManekiDetectorSpecs();
+    } else {
+      detectorBuilder.setManekiDetectorSpecs(manekiSpecs);
+    }
+    return detectorBuilder.build();
   }
 }
