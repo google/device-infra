@@ -20,6 +20,7 @@ import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -100,6 +101,7 @@ public class AndroidSystemSettingUtilTest {
 
   @Test
   public void disableAirplaneMode_success() throws Exception {
+    when(adbUtil.getIntProperty(DEVICE_ID, AndroidProperty.SDK_VERSION)).thenReturn(27);
     when(adbUtil.settings(
             any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
         .thenReturn("");
@@ -114,10 +116,13 @@ public class AndroidSystemSettingUtilTest {
         .thenReturn(AndroidAdbUtil.OUTPUT_BROADCAST_SUCCESS);
 
     settingUtil.setAirplaneMode(DEVICE_ID, /* enable= */ false);
+
+    verify(adb, never()).runShell(eq(DEVICE_ID), any(), any());
   }
 
   @Test
   public void disableAirplaneMode_successWithBroadcastPermissionDenial() throws Exception {
+    when(adbUtil.getIntProperty(DEVICE_ID, AndroidProperty.SDK_VERSION)).thenReturn(27);
     when(adbUtil.settings(
             any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
         .thenReturn("");
@@ -144,6 +149,7 @@ public class AndroidSystemSettingUtilTest {
 
   @Test
   public void disableAirplaneMode_failure() throws Exception {
+    when(adbUtil.getIntProperty(DEVICE_ID, AndroidProperty.SDK_VERSION)).thenReturn(27);
     when(adbUtil.settings(
             any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
         .thenReturn("");
@@ -168,6 +174,7 @@ public class AndroidSystemSettingUtilTest {
 
   @Test
   public void enableAirplaneMode_success() throws Exception {
+    when(adbUtil.getIntProperty(DEVICE_ID, AndroidProperty.SDK_VERSION)).thenReturn(27);
     when(adbUtil.settings(
             any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
         .thenReturn("");
@@ -182,6 +189,200 @@ public class AndroidSystemSettingUtilTest {
         .thenReturn(AndroidAdbUtil.OUTPUT_BROADCAST_SUCCESS);
 
     settingUtil.setAirplaneMode(DEVICE_ID, /* enable= */ true);
+  }
+
+  @Test
+  public void setAirplaneMode_sdk28Plus_enable_usesConnectivityCmd() throws Exception {
+    when(adbUtil.getIntProperty(DEVICE_ID, AndroidProperty.SDK_VERSION)).thenReturn(28);
+    when(adb.runShell(
+            DEVICE_ID,
+            "cmd connectivity airplane-mode enable",
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
+        .thenReturn("");
+
+    settingUtil.setAirplaneMode(DEVICE_ID, /* enable= */ true);
+
+    verify(adb)
+        .runShell(
+            DEVICE_ID,
+            "cmd connectivity airplane-mode enable",
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT);
+    verify(adbUtil, never()).settings(any(), any(), any());
+    verify(adbUtil, never()).broadcast(any(), any(), anyBoolean(), any());
+  }
+
+  @Test
+  public void setAirplaneMode_sdk28Plus_disable_usesConnectivityCmd() throws Exception {
+    when(adbUtil.getIntProperty(DEVICE_ID, AndroidProperty.SDK_VERSION)).thenReturn(35);
+    when(adb.runShell(
+            DEVICE_ID,
+            "cmd connectivity airplane-mode disable",
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
+        .thenReturn("");
+
+    settingUtil.setAirplaneMode(DEVICE_ID, /* enable= */ false);
+
+    verify(adb)
+        .runShell(
+            DEVICE_ID,
+            "cmd connectivity airplane-mode disable",
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT);
+    verify(adbUtil, never()).settings(any(), any(), any());
+    verify(adbUtil, never()).broadcast(any(), any(), anyBoolean(), any());
+  }
+
+  @Test
+  public void setAirplaneMode_sdk28Plus_connectivityCmdFails_fallsBackToSettingsAndBroadcast()
+      throws Exception {
+    when(adbUtil.getIntProperty(DEVICE_ID, AndroidProperty.SDK_VERSION)).thenReturn(28);
+    when(adb.runShell(
+            DEVICE_ID,
+            "cmd connectivity airplane-mode enable",
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
+        .thenThrow(
+            new MobileHarnessException(AndroidErrorId.ANDROID_ADB_UTIL_CMD_ERROR, "cmd failed"));
+    when(adbUtil.settings(
+            any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
+        .thenReturn("");
+    when(adbUtil.broadcast(
+            UtilArgs.builder().setSerial(DEVICE_ID).build(),
+            IntentArgs.builder()
+                .setAction(AndroidSystemSettingUtil.ADB_SHELL_BROADCAST_AIRPLANE_MODE)
+                .setExtrasBoolean(ImmutableMap.of("state", true))
+                .build(),
+            /* checkCmdOutput= */ false,
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
+        .thenReturn(AndroidAdbUtil.OUTPUT_BROADCAST_SUCCESS);
+
+    settingUtil.setAirplaneMode(DEVICE_ID, /* enable= */ true);
+
+    verify(adbUtil).settings(any(), any(), any());
+    verify(adbUtil)
+        .broadcast(
+            UtilArgs.builder().setSerial(DEVICE_ID).build(),
+            IntentArgs.builder()
+                .setAction(AndroidSystemSettingUtil.ADB_SHELL_BROADCAST_AIRPLANE_MODE)
+                .setExtrasBoolean(ImmutableMap.of("state", true))
+                .build(),
+            /* checkCmdOutput= */ false,
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT);
+  }
+
+  @Test
+  public void setAirplaneMode_sdk28Plus_connectivityCmdNoShellImpl_fallsBackToSettingsAndBroadcast()
+      throws Exception {
+    when(adbUtil.getIntProperty(DEVICE_ID, AndroidProperty.SDK_VERSION)).thenReturn(28);
+    when(adb.runShell(
+            DEVICE_ID,
+            "cmd connectivity airplane-mode enable",
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
+        .thenReturn("No shell command implementation.\n");
+    when(adbUtil.settings(
+            any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
+        .thenReturn("");
+    when(adbUtil.broadcast(
+            UtilArgs.builder().setSerial(DEVICE_ID).build(),
+            IntentArgs.builder()
+                .setAction(AndroidSystemSettingUtil.ADB_SHELL_BROADCAST_AIRPLANE_MODE)
+                .setExtrasBoolean(ImmutableMap.of("state", true))
+                .build(),
+            /* checkCmdOutput= */ false,
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
+        .thenReturn(AndroidAdbUtil.OUTPUT_BROADCAST_SUCCESS);
+
+    settingUtil.setAirplaneMode(DEVICE_ID, /* enable= */ true);
+
+    verify(adbUtil).settings(any(), any(), any());
+    verify(adbUtil).broadcast(any(), any(), eq(false), any());
+  }
+
+  @Test
+  public void
+      setAirplaneMode_sdk28Plus_connectivityCmdUnknownCommand_fallsBackToSettingsAndBroadcast()
+          throws Exception {
+    when(adbUtil.getIntProperty(DEVICE_ID, AndroidProperty.SDK_VERSION)).thenReturn(28);
+    when(adb.runShell(
+            DEVICE_ID,
+            "cmd connectivity airplane-mode disable",
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
+        .thenReturn("Unknown command: airplane-mode\n");
+    when(adbUtil.settings(
+            any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
+        .thenReturn("");
+    when(adbUtil.broadcast(
+            UtilArgs.builder().setSerial(DEVICE_ID).build(),
+            IntentArgs.builder()
+                .setAction(AndroidSystemSettingUtil.ADB_SHELL_BROADCAST_AIRPLANE_MODE)
+                .setExtrasBoolean(ImmutableMap.of("state", false))
+                .build(),
+            /* checkCmdOutput= */ false,
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
+        .thenReturn(AndroidAdbUtil.OUTPUT_BROADCAST_SUCCESS);
+
+    settingUtil.setAirplaneMode(DEVICE_ID, /* enable= */ false);
+
+    verify(adbUtil).settings(any(), any(), any());
+    verify(adbUtil).broadcast(any(), any(), eq(false), any());
+  }
+
+  @Test
+  public void setAirplaneMode_sdk28Plus_connectivityCmdAndFallbackFail_addsSuppressedException()
+      throws Exception {
+    when(adbUtil.getIntProperty(DEVICE_ID, AndroidProperty.SDK_VERSION)).thenReturn(28);
+    MobileHarnessException cmdException =
+        new MobileHarnessException(AndroidErrorId.ANDROID_ADB_UTIL_CMD_ERROR, "cmd failed");
+    when(adb.runShell(
+            DEVICE_ID,
+            "cmd connectivity airplane-mode disable",
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
+        .thenThrow(cmdException);
+    when(adbUtil.settings(
+            any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
+        .thenReturn("");
+    when(adbUtil.broadcast(
+            UtilArgs.builder().setSerial(DEVICE_ID).build(),
+            IntentArgs.builder()
+                .setAction(AndroidSystemSettingUtil.ADB_SHELL_BROADCAST_AIRPLANE_MODE)
+                .setExtrasBoolean(ImmutableMap.of("state", false))
+                .build(),
+            /* checkCmdOutput= */ false,
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
+        .thenReturn("Empty");
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () -> settingUtil.setAirplaneMode(DEVICE_ID, /* enable= */ false));
+
+    assertThat(thrown.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_SYSTEM_SETTING_DISABLE_AIRPLANE_MODE_ERROR);
+    assertThat(thrown.getSuppressed()).asList().containsExactly(cmdException);
+  }
+
+  @Test
+  public void setAirplaneMode_getSdkVersionFails_fallsBackToSettingsAndBroadcast()
+      throws Exception {
+    when(adbUtil.getIntProperty(DEVICE_ID, AndroidProperty.SDK_VERSION))
+        .thenThrow(
+            new MobileHarnessException(
+                AndroidErrorId.ANDROID_ADB_UTIL_GET_DEVICE_PROPERTY_ERROR, "getprop failed"));
+    when(adbUtil.settings(
+            any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
+        .thenReturn("");
+    when(adbUtil.broadcast(
+            UtilArgs.builder().setSerial(DEVICE_ID).build(),
+            IntentArgs.builder()
+                .setAction(AndroidSystemSettingUtil.ADB_SHELL_BROADCAST_AIRPLANE_MODE)
+                .setExtrasBoolean(ImmutableMap.of("state", true))
+                .build(),
+            /* checkCmdOutput= */ false,
+            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
+        .thenReturn(AndroidAdbUtil.OUTPUT_BROADCAST_SUCCESS);
+
+    settingUtil.setAirplaneMode(DEVICE_ID, /* enable= */ true);
+
+    verify(adb, never()).runShell(eq(DEVICE_ID), any(), any());
+    verify(adbUtil).settings(any(), any(), any());
   }
 
   @Test
@@ -321,66 +522,35 @@ public class AndroidSystemSettingUtilTest {
   }
 
   @Test
-  public void getAirplaneMode_success() throws Exception {
+  public void getAirplaneMode_on() throws Exception {
     when(adbUtil.settings(
             any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
         .thenReturn("1");
-    when(adbUtil.broadcast(
-            UtilArgs.builder().setSerial(DEVICE_ID).build(),
-            IntentArgs.builder()
-                .setAction(AndroidSystemSettingUtil.ADB_SHELL_BROADCAST_AIRPLANE_MODE)
-                .setExtrasBoolean(ImmutableMap.of("state", true))
-                .build(),
-            /* checkCmdOutput= */ false,
-            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
-        .thenReturn(AndroidAdbUtil.OUTPUT_BROADCAST_SUCCESS);
 
     assertThat(settingUtil.getAirplaneMode(DEVICE_ID)).isTrue();
+    verify(adbUtil, never()).broadcast(any(), any(), anyBoolean(), any());
   }
 
   @Test
-  public void getAirplaneMode_successWithBroadcastPermissionDenial() throws Exception {
+  public void getAirplaneMode_off() throws Exception {
     when(adbUtil.settings(
             any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
-        .thenReturn("1");
-    String errorMessage =
-        "java.lang.SecurityException: Permission Denial: not allowed"
-            + " to send broadcast android.intent.action.AIRPLANE_MODE from pid=5146, uid=2000";
-    MobileHarnessException permissionDenial =
-        new MobileHarnessException(AndroidErrorId.ANDROID_ADB_UTIL_BROADCAST_ERROR, errorMessage);
-    when(adbUtil.broadcast(
-            UtilArgs.builder().setSerial(DEVICE_ID).build(),
-            IntentArgs.builder()
-                .setAction(AndroidSystemSettingUtil.ADB_SHELL_BROADCAST_AIRPLANE_MODE)
-                .setExtrasBoolean(ImmutableMap.of("state", true))
-                .build(),
-            /* checkCmdOutput= */ false,
-            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
-        .thenThrow(permissionDenial);
+        .thenReturn("0");
 
-    assertThat(settingUtil.getAirplaneMode(DEVICE_ID)).isTrue();
+    assertThat(settingUtil.getAirplaneMode(DEVICE_ID)).isFalse();
+    verify(adbUtil, never()).broadcast(any(), any(), anyBoolean(), any());
   }
 
   @Test
-  public void getAirplaneMode_failure() throws Exception {
+  public void getAirplaneMode_invalidOutput_throws() throws Exception {
     when(adbUtil.settings(
             any(UtilArgs.class), any(AndroidSettings.Spec.class), any(Duration.class)))
-        .thenReturn("1");
-    String errorMessage = "Empty";
-    when(adbUtil.broadcast(
-            UtilArgs.builder().setSerial(DEVICE_ID).build(),
-            IntentArgs.builder()
-                .setAction(AndroidSystemSettingUtil.ADB_SHELL_BROADCAST_AIRPLANE_MODE)
-                .setExtrasBoolean(ImmutableMap.of("state", true))
-                .build(),
-            /* checkCmdOutput= */ false,
-            AndroidSystemSettingUtil.BROADCAST_AIRPLANE_MODE_TIMEOUT))
-        .thenReturn(errorMessage);
+        .thenReturn("null");
 
     assertThat(
             assertThrows(MobileHarnessException.class, () -> settingUtil.getAirplaneMode(DEVICE_ID))
                 .getErrorId())
-        .isEqualTo(AndroidErrorId.ANDROID_SYSTEM_SETTING_BROADCAST_AIRPLANE_MODE_ERROR);
+        .isEqualTo(AndroidErrorId.ANDROID_SYSTEM_SETTING_PARSE_AIRPLANE_MODE_ERROR);
   }
 
   @Test
