@@ -224,3 +224,97 @@
   gap: 12px;
   min-width: 0;
 }
+
+.cgt-pager {
+  margin: 4px 0 0 -12px;
+}
+
+:host(.cgt-sticky) {
+  .cgt-table-wrap {
+    overflow: clip;
+  }
+
+  .cgt-table th {
+    position: sticky;
+    top: var(--config-table-sticky-top, 0);
+    z-index: 2;
+    background: gm3.$surface-container-low;
+    box-shadow: 0 1px 0 gm3.$outline-variant;
+  }
+}
+
+:host(.cgt-stable) {
+  .cgt-col-targets {
+    width: 256px;
+  }
+
+  .cgt-more {
+    margin-left: -12px;
+    padding-left: 12px;
+  }
+
+  .cgt-sub {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .cgt-use-slot {
+    flex: none;
+    box-sizing: border-box;
+    width: 48px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+  }
+
+  .cgt-use {
+    padding: 0;
+    font:
+      500 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.1px;
+  }
+
+  .cgt-check {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+    line-height: 20px;
+  }
+
+  .cgt-target-item {
+    flex-wrap: wrap;
+    column-gap: 16px;
+    min-height: 40px;
+    padding: 0 16px;
+    overflow: visible;
+    white-space: normal;
+
+    .cgt-target {
+      flex: 0 1 auto;
+      min-width: min(168px, 100%);
+      overflow: visible;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+  }
+
+  .cgt-target-host {
+    flex: 1 1 160px;
+    min-width: 0;
+    margin-left: 0;
+    padding-left: 0;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    letter-spacing: 0.4px;
+    overflow-wrap: anywhere;
+  }
+}
+
+@container (max-width: 640px) {
+  :host(.cgt-stable) .cgt-col-targets {
+    width: 200px;
+  }
+}

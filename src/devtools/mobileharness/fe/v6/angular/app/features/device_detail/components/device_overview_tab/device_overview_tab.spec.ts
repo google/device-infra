@@ -3,23 +3,31 @@ import {
   ChangeDetectorRef,
   Component,
 } from '@angular/core';
-import {ComponentFixture, TestBed} from '@angular/core/testing';
-import {MatDialog} from '@angular/material/dialog';
+import {
+  ComponentFixture,
+  DeferBlockBehavior,
+  DeferBlockState,
+  TestBed,
+} from '@angular/core/testing';
+import {MatDialog, MatDialogRef} from '@angular/material/dialog';
 import {By} from '@angular/platform-browser';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {provideRouter} from '@angular/router';
-import {firstValueFrom, of, timer} from 'rxjs';
+import {firstValueFrom, of, Subject, timer} from 'rxjs';
 
 import {DEVICE_VERSION_DESCRIPTION} from '../../../../core/constants/device_version_constants';
 import type {ActionButtonState} from '../../../../core/models/action_common';
 import {DeviceOverview} from '../../../../core/models/device_overview';
 import {DEVICE_SERVICE} from '../../../../core/services/device/device_service';
+import {Environment} from '../../../../core/services/environment';
 import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
 
 import {DeviceErrorDialog} from '../../../../shared/components/device_error_dialog/device_error_dialog';
 import {IS_ASSISTANT_ENABLED} from '../../../../shared/components/diagnose_in_assistant/diagnose_in_assistant';
 import {DeviceActionService} from '../../../../shared/services/device_action_service';
 import {RemoteControlService} from '../../../../shared/services/remote_control_service';
+import {DeviceConfigV2Dialog} from '../device_config/device_config_v2/device_config_v2_dialog';
+import type {DeviceConfigV2DialogResult} from '../device_config/device_config_v2/device_config_v2_models';
 import {DeviceOverviewTab} from './device_overview_tab';
 
 @Component({
@@ -148,10 +156,12 @@ describe('DeviceOverviewTab Component', () => {
   let configureDevice: jasmine.Spy;
   /** Whether the Configuration action edits only the dimensions (ATS). */
   let isDeviceDimensionsConfigEnabled = false;
+  let isInternalConfigV2Enabled = false;
 
   beforeEach(async () => {
     configureDevice = jasmine.createSpy('configureDevice');
     await TestBed.configureTestingModule({
+      deferBlockBehavior: DeferBlockBehavior.Manual,
       imports: [
         DeviceOverviewTab,
         TestHostComponent,
@@ -175,6 +185,7 @@ describe('DeviceOverviewTab Component', () => {
           useValue: {
             isDeviceDimensionsConfigEnabled: () =>
               isDeviceDimensionsConfigEnabled,
+            isInternalConfigV2Enabled: () => isInternalConfigV2Enabled,
           },
         },
         {
@@ -799,5 +810,72 @@ describe('DeviceOverviewTab Component', () => {
     expect(getComputedStyle(oddExpandIcon).display).not.toBe('none');
     expect(getComputedStyle(oddHeader).pointerEvents).not.toBe('none');
     expect(getComputedStyle(oddHeader).cursor).toBe('pointer');
+  });
+
+  it('opens DeviceConfigV2Dialog on onEditPermission only for flag-on Google 1P', async () => {
+    const isInternalSpy = spyOn(
+      TestBed.inject(Environment),
+      'isGoogleInternal',
+    ).and.returnValue(true);
+    const afterClosed$ = new Subject<DeviceConfigV2DialogResult | undefined>();
+    const openSpy = spyOn(TestBed.inject(MatDialog), 'open').and.returnValue({
+      afterClosed: () => afterClosed$.asObservable(),
+    } as MatDialogRef<DeviceConfigV2Dialog>);
+    const deviceChanged = jasmine.createSpy('deviceChanged');
+    component.deviceChanged.subscribe(deviceChanged);
+
+    // Flag off keeps the existing flow.
+    isInternalConfigV2Enabled = false;
+    component.onEditPermission(new MouseEvent('click'));
+    expect(configureDevice).toHaveBeenCalledTimes(1);
+    expect(openSpy).not.toHaveBeenCalled();
+
+    // Flag on with non-1P or non-internal keeps the existing flow.
+    const cdr = fixture.debugElement.injector.get(ChangeDetectorRef);
+    isInternalConfigV2Enabled = true;
+    try {
+      fixture.componentInstance.isGoogle1p = false;
+      cdr.markForCheck();
+      fixture.detectChanges();
+      expect(component.isGoogle1p).toBeFalse();
+      component.onEditPermission(new MouseEvent('click'));
+      expect(configureDevice).toHaveBeenCalledTimes(2);
+
+      fixture.componentInstance.isGoogle1p = true;
+      cdr.markForCheck();
+      fixture.detectChanges();
+      expect(component.isGoogle1p).toBeTrue();
+      isInternalSpy.and.returnValue(false);
+      component.onEditPermission(new MouseEvent('click'));
+      expect(configureDevice).toHaveBeenCalledTimes(3);
+
+      // Flag on in Google 1P opens DeviceConfigV2Dialog lazily on permissions.
+      isInternalSpy.and.returnValue(true);
+      component.onEditPermission(new MouseEvent('click'));
+      component.onEditPermission(new MouseEvent('click'));
+      expect(configureDevice).toHaveBeenCalledTimes(3);
+      fixture.detectChanges();
+      for (const block of await fixture.getDeferBlocks()) {
+        await block.render(DeferBlockState.Complete);
+      }
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(openSpy).toHaveBeenCalledOnceWith(DeviceConfigV2Dialog, {
+        autoFocus: false,
+        data: {
+          deviceId: mockDevice.id,
+          hostName: mockDevice.host.name,
+          initialSection: 'permissions',
+        },
+      });
+
+      afterClosed$.next('saved');
+      afterClosed$.complete();
+      fixture.detectChanges();
+      expect(deviceChanged).toHaveBeenCalledTimes(1);
+    } finally {
+      isInternalConfigV2Enabled = false;
+    }
   });
 });
