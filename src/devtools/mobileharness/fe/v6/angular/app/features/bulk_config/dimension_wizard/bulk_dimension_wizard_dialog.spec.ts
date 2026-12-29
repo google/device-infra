@@ -1,5 +1,5 @@
 import {ApplicationRef, provideZonelessChangeDetection} from '@angular/core';
-import {TestBed} from '@angular/core/testing';
+import {DeferBlockBehavior, TestBed} from '@angular/core/testing';
 import {MatDialogRef} from '@angular/material/dialog';
 import {
   MatTestDialogOpener,
@@ -180,6 +180,7 @@ describe('BulkDimensionWizardDialog', () => {
     );
 
     await TestBed.configureTestingModule({
+      deferBlockBehavior: DeferBlockBehavior.Playthrough,
       imports: [
         BulkDimensionWizardDialog,
         NoopAnimationsModule,
@@ -1073,6 +1074,354 @@ describe('BulkDimensionWizardDialog', () => {
           target: {valueList: {values: ['b', 'a']}},
         }),
       );
+    });
+  });
+
+  describe('in 1P v2 mode', () => {
+    const BLOCKED_DEV_3 = {
+      reason: 'CONFIG_BLOCKED_REASON_NO_PERMISSION' as const,
+      contacts: ['alice'],
+      devices: [DEV_3],
+    };
+
+    beforeEach(() => {
+      dialogData = {
+        devices,
+        internalV2: true,
+        dimension: {
+          dimensionName: 'pool',
+          dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+        },
+      };
+    });
+
+    it('shows updatable counts, blocked disclosure, and a reserved supporting line', async () => {
+      mockConfigService.getBatchConfigDimensionState.and.returnValue(
+        of({
+          groups: [
+            {
+              values: ['shared'],
+              matchesTemplate: true,
+              hostCount: 1,
+              devices: [DEV_1],
+            },
+            {values: ['lab'], hostCount: 1, devices: [DEV_2]},
+          ],
+          blockedGroups: [BLOCKED_DEV_3],
+        }),
+      );
+
+      await open();
+
+      expect(getText()).toContain('Current values on 2 of 3 selected devices');
+      expect(getText()).not.toContain('Matches device config template');
+      expect(
+        root.querySelector('mat-radio-group')?.getAttribute('aria-label'),
+      ).toBe('Action');
+      expect(
+        root.querySelector('app-config-blocked-targets')?.textContent,
+      ).toContain('1 of 3 selected devices can\u2019t be updated');
+      const emptySlot = root.querySelector<HTMLElement>('.bd-val-msg');
+      expect(emptySlot).not.toBeNull();
+      expect(emptySlot?.getAttribute('aria-hidden')).toBe('true');
+
+      typeValue('exclude');
+      leaveValueInput();
+
+      expect(
+        root.querySelector('app-dimension-values-input [role="alert"]'),
+      ).toBeNull();
+      expect(
+        root.querySelector('.bd-val-msg[role="alert"]')?.textContent,
+      ).toContain('"exclude" is reserved for job matching');
+    });
+
+    it('words homogeneous hints using the updatable device count when some are blocked', async () => {
+      mockConfigService.getBatchConfigDimensionState.and.returnValue(
+        of({
+          groups: [{values: ['shared'], hostCount: 1, devices: [DEV_1, DEV_2]}],
+          blockedGroups: [
+            {
+              reason: 'CONFIG_BLOCKED_REASON_HOST_SHARED_CONFIG',
+              managingHostName: 'host-b',
+              devices: [DEV_3],
+            },
+          ],
+        }),
+      );
+
+      await open();
+
+      expect(getText()).toContain(
+        'All 2 devices that can be updated currently have shared. Edit to update.',
+      );
+
+      removeRadioInput().click();
+      detectChanges();
+
+      expect(getText()).toContain(
+        'All 2 devices that can be updated currently have shared.',
+      );
+    });
+
+    it('waits for current values to load before enabling Next', async () => {
+      const state = new Subject<GetBatchConfigDimensionStateResponse>();
+      mockConfigService.getBatchConfigDimensionState.and.returnValue(state);
+      startOpening();
+
+      typeValue('dedicated');
+
+      expect(getButton('Next')?.disabled).toBeTrue();
+
+      state.next(ALL_SHARED);
+      state.complete();
+      await settle();
+
+      expect(getButton('Next')?.disabled).toBeFalse();
+    });
+
+    it('hides the step bar when all devices are blocked and retries load failures', async () => {
+      mockConfigService.getBatchConfigDimensionState.and.returnValues(
+        of({
+          groups: [],
+          blockedGroups: [
+            {
+              reason: 'CONFIG_BLOCKED_REASON_LOAD_FAILED',
+              devices,
+            },
+          ],
+        }),
+        of(ALL_SHARED),
+      );
+
+      await open();
+
+      expect(root.querySelector('app-config-step-bar')).toBeNull();
+      expect(root.querySelector('app-bulk-dimension-action-step')).toBeNull();
+      expect(getText()).toContain('Couldn\u2019t check the 3 selected devices.');
+      expect(getButton('Next')).toBeUndefined();
+      expect(getButton('Close')).toBeDefined();
+
+      mockConfigService.getBatchConfigDimensionState.calls.reset();
+      click('Try again');
+      await settle();
+
+      expect(
+        mockConfigService.getBatchConfigDimensionState,
+      ).toHaveBeenCalledTimes(1);
+      expect(root.querySelector('app-config-step-bar')).not.toBeNull();
+      expect(
+        root.querySelector('app-bulk-dimension-action-step'),
+      ).not.toBeNull();
+    });
+
+    it('keeps Back beside Close when a custom dimension is blocked on all devices', async () => {
+      dialogData = {
+        devices,
+        internalV2: true,
+        customDimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+      };
+      mockConfigService.getBatchConfigDimensionState.and.returnValue(
+        of({
+          groups: [],
+          blockedGroups: [
+            {
+              reason: 'CONFIG_BLOCKED_REASON_NO_PERMISSION',
+              contacts: ['alice'],
+              devices,
+            },
+          ],
+        }),
+      );
+      await open();
+      component.keyText.set('team');
+      detectChanges();
+
+      click('Next');
+      await settle();
+
+      expect(getText()).toContain(
+        'None of the 3 selected devices can be updated.',
+      );
+      expect(getButton('Back')).toBeDefined();
+      expect(getButton('Close')).toBeDefined();
+      expect(getButton('Next')).toBeUndefined();
+    });
+
+    it('keeps a live selection line, fixed Apply width label, and blocked disclosure on Review', async () => {
+      await open();
+      await review(['shared'], {
+        groups: [
+          {
+            addedValues: ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8'],
+            hostCount: 1,
+            devices: [DEV_1, DEV_2],
+          },
+        ],
+        alreadyMatchesCount: 0,
+        blockedGroups: [BLOCKED_DEV_3],
+      });
+
+      const liveLine = root.querySelector('p.bw-note[aria-live="polite"]');
+      expect(liveLine?.textContent?.trim()).toBe('2 of 2 devices selected.');
+      expect(
+        root.querySelector('.bd-hold-width-label')?.getAttribute('data-widest'),
+      ).toBe('Apply to 2 devices');
+      expect(
+        root.querySelector('app-selectable-groups-table app-diff-chips')
+          ?.textContent,
+      ).toContain('+2 more');
+      expect(
+        root.querySelector('app-config-blocked-targets')?.textContent,
+      ).toContain('1 of 3 selected devices can\u2019t be updated');
+
+      component.selectedDeviceKeys.set(new Set());
+      detectChanges();
+
+      expect(liveLine?.textContent?.trim()).toBe(
+        'No devices are selected, so existing devices keep their current pool.',
+      );
+      expect(getButton('Apply to 0 devices')?.disabled).toBeTrue();
+    });
+
+    it('reports no updatable devices on Review when remaining devices are blocked', async () => {
+      await open();
+      await review(['shared'], {
+        groups: [],
+        alreadyMatchesCount: 1,
+        blockedGroups: [
+          {
+            reason: 'CONFIG_BLOCKED_REASON_NO_PERMISSION',
+            devices: [DEV_2, DEV_3],
+          },
+        ],
+      });
+
+      expect(getText()).toContain('No selected devices can be updated.');
+      expect(
+        root.querySelector('app-config-blocked-targets')?.textContent,
+      ).toContain('2 of 3 selected devices can\u2019t be updated');
+    });
+
+    it('docks preview and apply errors outside the scrolling body', async () => {
+      await open();
+      mockConfigService.previewBatchDeviceDimensionConfigUpdate.and.returnValue(
+        throwError(() => new Error('Preview failed')),
+      );
+      component.editedValues.set(['shared']);
+      detectChanges();
+
+      click('Next');
+      await settle();
+
+      expect(root.querySelector('.adt-body app-config-error-banner')).toBeNull();
+      expect(
+        root.querySelector('app-config-error-banner.ceb-docked')?.textContent,
+      ).toContain('Failed to check device dimension status: Preview failed');
+
+      await review(['shared'], {
+        groups: [{addedValues: ['shared'], devices: [DEV_1]}],
+      });
+      mockConfigService.batchUpdateDeviceDimensionConfigs.and.returnValue(
+        throwError(() => new Error('Apply failed')),
+      );
+
+      click('Apply to 1 device');
+      await settle();
+
+      expect(root.querySelector('.adt-body app-config-error-banner')).toBeNull();
+      expect(
+        root.querySelector('app-config-error-banner.ceb-docked')?.textContent,
+      ).toContain('Apply failed');
+    });
+
+    it('hides the footer while applying and notes blocked devices on success', async () => {
+      await open();
+      await review(['shared'], {
+        groups: [{addedValues: ['shared'], devices: [DEV_1]}],
+        alreadyMatchesCount: 1,
+        blockedGroups: [BLOCKED_DEV_3],
+      });
+      const update = new Subject<{updatedCount: number}>();
+      mockConfigService.batchUpdateDeviceDimensionConfigs.and.returnValue(
+        update,
+      );
+
+      click('Apply to 1 device');
+
+      expect(root.querySelector('.config-footer')).toBeNull();
+
+      update.next({updatedCount: 1});
+      update.complete();
+      await settle();
+
+      expect(getText()).toContain('1 device updated');
+      expect(getText()).toContain('1 device already matched.');
+      expect(getText()).toContain('1 device can\u2019t be updated.');
+    });
+
+    it('renders 1P host header, missing-host fallback, and copy button on failures', async () => {
+      await open();
+      await review(['shared'], {
+        groups: [{addedValues: ['shared'], devices: [DEV_1, DEV_2]}],
+      });
+      mockConfigService.batchUpdateDeviceDimensionConfigs.and.returnValue(
+        of({
+          updatedCount: 0,
+          failures: [
+            {
+              device: {deviceId: 'dev-1', hostName: 'host-a'},
+              error: {code: 'UNKNOWN', message: 'Timed out'},
+            },
+            {
+              device: {deviceId: 'dev-2'},
+              error: {code: 'PERMISSION_DENIED', message: 'Not an owner'},
+            },
+          ],
+        }),
+      );
+
+      click('Apply to 2 devices');
+      await settle();
+
+      const table = root.querySelector('app-apply-failures-table');
+      expect(table?.textContent).toContain('Host name');
+      expect(table?.textContent).toContain('Not reported');
+      expect(
+        table?.querySelector('app-config-copy-list-button'),
+      ).not.toBeNull();
+    });
+
+    it('pages current-value groups when more than eleven groups exist', async () => {
+      const manyDevices = Array.from({length: 12}, (_, i) => ({
+        deviceId: `dev-${i}`,
+        hostName: 'host-a',
+      }));
+      dialogData = {
+        devices: manyDevices,
+        internalV2: true,
+        dimension: {
+          dimensionName: 'pool',
+          dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+        },
+      };
+      mockConfigService.getBatchConfigDimensionState.and.returnValue(
+        of({
+          groups: manyDevices.map((device, i) => ({
+            values: [`pool-${i}`],
+            hostCount: 1,
+            devices: [device],
+          })),
+        }),
+      );
+
+      await open();
+
+      expect(root.querySelectorAll('tr.cgt-row').length).toBe(10);
+      expect(
+        root.querySelector('app-config-current-groups-table app-config-list-pager')
+          ?.textContent,
+      ).toContain('Show 2 more');
     });
   });
 });

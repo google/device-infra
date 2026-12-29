@@ -33,6 +33,7 @@ import {KeyDescriptionTooltipDirective} from '../../../../../shared/directives/k
 import {TooltipIfTruncatedDirective} from '../../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
 import {SnackBarService} from '../../../../../shared/services/snackbar_service';
 import {useBulkConfigActions} from '../../../../bulk_config/bulk_config_actions';
+import {InternalBulkConfigDialogHost} from '../../../../bulk_config/dialog_host/internal_bulk_config_dialog_host';
 import {extractDeviceTarget} from '../../../../bulk_config/utils/bulk_config_utils';
 import {DeviceConfigTemplateFlow} from '../../../../device_config_template/device_config_template_flow';
 import {
@@ -94,6 +95,7 @@ import {FleetGroupCardComponent} from '../fleet_group_card/fleet_group_card';
     SearchCellComponent,
     TableWindowDirective,
     FleetColumnClassPipe,
+    InternalBulkConfigDialogHost,
   ],
 })
 export class FleetSearchResultsComponent {
@@ -111,6 +113,7 @@ export class FleetSearchResultsComponent {
         (row) => row.id ?? '',
       ).filter(Boolean),
     hasSelection: () => this.store.selectedItems().size > 0,
+    selectionCount: () => this.store.selectedItems().size,
     getSelectedTargets: () =>
       Array.from(this.store.selectedItems().values(), extractDeviceTarget),
     onUpdated: () => {

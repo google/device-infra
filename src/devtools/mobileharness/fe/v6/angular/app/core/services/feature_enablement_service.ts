@@ -17,6 +17,11 @@ enum ForceReadyFeature {
    * action, and the host / device Configuration buttons.
    */
   CONFIG = 'config',
+  /**
+   * The redesigned 1P configuration dialogs and bulk configuration wizards in
+   * the Google-internal build.
+   */
+  INTERNAL_CONFIG_V2 = '1p_config_v2',
 }
 
 /**
@@ -159,6 +164,19 @@ export class FeatureEnablementService {
     return (
       !this.environment.isGoogleInternal() &&
       this.isForceReady(ForceReadyFeature.CONFIG)
+    );
+  }
+
+  /**
+   * Returns whether the redesigned 1P configuration UI (single-device and
+   * single-host configuration dialogs and bulk configuration wizards) is
+   * enabled: Google-internal build only, gated behind
+   * `force_ready=1p_config_v2` (or `force_all_ready`).
+   */
+  isInternalConfigV2Enabled(): boolean {
+    return (
+      this.environment.isGoogleInternal() &&
+      this.isForceReady(ForceReadyFeature.INTERNAL_CONFIG_V2)
     );
   }
 
