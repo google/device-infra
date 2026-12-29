@@ -1,5 +1,7 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 
+import {ClipboardService} from '../../../services/clipboard_service';
+import {SnackBarService} from '../../../services/snackbar_service';
 import {ApplyFailuresTableComponent} from './apply_failures_table';
 
 describe('ApplyFailuresTableComponent', () => {
@@ -13,9 +15,23 @@ describe('ApplyFailuresTableComponent', () => {
     );
   }
 
+  let mockClipboard: jasmine.SpyObj<ClipboardService>;
+
   beforeEach(async () => {
+    mockClipboard = jasmine.createSpyObj<ClipboardService>('ClipboardService', [
+      'copyToClipboard',
+    ]);
+    mockClipboard.copyToClipboard.and.returnValue(true);
+    const mockSnackBar = jasmine.createSpyObj<SnackBarService>(
+      'SnackBarService',
+      ['showSuccess', 'showError'],
+    );
     await TestBed.configureTestingModule({
       imports: [ApplyFailuresTableComponent],
+      providers: [
+        {provide: ClipboardService, useValue: mockClipboard},
+        {provide: SnackBarService, useValue: mockSnackBar},
+      ],
     }).compileComponents();
     fixture = TestBed.createComponent(ApplyFailuresTableComponent);
     fixture.componentRef.setInput('failures', [
@@ -96,5 +112,38 @@ describe('ApplyFailuresTableComponent', () => {
     fixture.detectChanges();
 
     expect(getCells('th')).toEqual(['Host Name', 'Reason']);
+  });
+
+  it('supports withHost, custom host labels, paging, and copying all IDs', () => {
+    const many = Array.from({length: 55}, (_, i) => ({
+      id: `d-${i}`,
+      reason: 'Unavailable',
+    }));
+    fixture.componentRef.setInput('failures', many);
+    fixture.componentRef.setInput('withHost', true);
+    fixture.componentRef.setInput('hostHeader', 'Host name');
+    fixture.componentRef.setInput('missingHostText', 'Not reported');
+    fixture.componentRef.setInput('pageSize', 50);
+    fixture.componentRef.setInput('showCopy', true);
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(getCells('th')).toEqual(['Device ID', 'Host name', 'Reason']);
+    expect(getCells('td').slice(0, 3)).toEqual([
+      'd-0',
+      'Not reported',
+      'Unavailable',
+    ]);
+    expect(root.querySelectorAll('tbody tr').length).toBe(50);
+    expect(root.textContent).toContain('Show 5 more');
+
+    root.querySelector<HTMLButtonElement>('.aft-copy-bar button')!.click();
+    expect(mockClipboard.copyToClipboard).toHaveBeenCalledOnceWith(
+      many.map((item) => item.id).join('\n'),
+    );
+
+    fixture.componentRef.setInput('withHost', false);
+    fixture.detectChanges();
+    expect(getCells('th')).toEqual(['Device ID', 'Reason']);
   });
 });

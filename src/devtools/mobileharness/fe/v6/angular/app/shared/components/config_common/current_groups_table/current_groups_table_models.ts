@@ -13,4 +13,6 @@ export interface CurrentGroup extends SelectableGroup {
   readonly isActive: boolean;
   /** Names the value for assistive technology, e.g. in "Use lab-a". */
   readonly label: string;
+  /** Whether to hide the Use action and render the row as non-interactive. */
+  readonly hideUse?: boolean;
 }
