@@ -62,6 +62,7 @@ public final class FeServiceExceptionTest {
         .isEqualTo(Status.Code.FAILED_PRECONDITION);
     assertThat(FeServiceException.unimplemented("m").getCode())
         .isEqualTo(Status.Code.UNIMPLEMENTED);
+    assertThat(FeServiceException.unavailable("m").getCode()).isEqualTo(Status.Code.UNAVAILABLE);
     assertThat(FeServiceException.internal("m").getCode()).isEqualTo(Status.Code.INTERNAL);
   }
 

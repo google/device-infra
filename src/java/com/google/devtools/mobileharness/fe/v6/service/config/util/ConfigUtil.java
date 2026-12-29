@@ -17,14 +17,44 @@
 package com.google.devtools.mobileharness.fe.v6.service.config.util;
 
 import com.google.common.collect.ImmutableSet;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import java.util.Collection;
+import java.util.Optional;
 
 /** Utility for configuration checks. */
 public final class ConfigUtil {
 
   public static final String DEVICE_DEFAULT_OWNER = "mobileharness-device-default-owner";
+  public static final String DEVICE_DEFAULT_EXECUTOR = "mobileharness-device-default-executor";
 
   private ConfigUtil() {}
+
+  /**
+   * Builds the initial {@link DeviceConfig} for a device with no stored configuration.
+   *
+   * <p>In non-ATS environments, copies the host's {@code default_device_config} and adds {@link
+   * #DEVICE_DEFAULT_OWNER} and {@link #DEVICE_DEFAULT_EXECUTOR} when both the owner and executor
+   * lists are empty, matching {@code ApiConfigV5} for labs backed by {@code DeviceConfigService}.
+   * In ATS, returns an empty configuration carrying only {@code deviceId}.
+   */
+  public static DeviceConfig buildInitialDeviceConfig(
+      String deviceId, Optional<LabConfig> labConfig, boolean isAts) {
+    DeviceConfig.Builder builder = DeviceConfig.newBuilder().setUuid(deviceId);
+    if (isAts) {
+      return builder.build();
+    }
+    BasicDeviceConfig.Builder basicConfig =
+        labConfig
+            .map(LabConfig::getDefaultDeviceConfig)
+            .orElse(BasicDeviceConfig.getDefaultInstance())
+            .toBuilder();
+    if (basicConfig.getOwnerCount() == 0 && basicConfig.getExecutorCount() == 0) {
+      basicConfig.addOwner(DEVICE_DEFAULT_OWNER).addExecutor(DEVICE_DEFAULT_EXECUTOR);
+    }
+    return builder.setBasicConfig(basicConfig).build();
+  }
 
   /** Checks whether the owner list is empty or only contains the default owner. */
   public static boolean isOwnerEmptyOrDefault(Collection<String> owners) {

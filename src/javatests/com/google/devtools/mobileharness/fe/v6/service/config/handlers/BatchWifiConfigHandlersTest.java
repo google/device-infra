@@ -496,6 +496,8 @@ public final class BatchWifiConfigHandlersTest {
                 .setUuid("dev_new")
                 .setBasicConfig(
                     BasicDeviceConfig.newBuilder()
+                        .addOwner("mobileharness-device-default-owner")
+                        .addExecutor("mobileharness-device-default-executor")
                         .setDefaultWifi(WifiConfig.newBuilder().setSsid("NewWifi").setPsk("psk")))
                 .build());
   }
