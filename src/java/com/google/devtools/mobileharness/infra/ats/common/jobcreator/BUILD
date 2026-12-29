@@ -76,6 +76,7 @@ java_library(
     visibility = [
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/controller/sessionplugin:__pkg__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/common/jobcreator:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/result/incremental:__pkg__",
     ],
     deps = [
         ":console_session_metadata_recorder",

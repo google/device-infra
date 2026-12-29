@@ -27,6 +27,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/platform/android/xts/suite/retry:__pkg__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/common:__pkg__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats/common/jobcreator:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/result/incremental:__pkg__",
         "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/plugin:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/suite/retry:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/suite/subplan:__pkg__",
