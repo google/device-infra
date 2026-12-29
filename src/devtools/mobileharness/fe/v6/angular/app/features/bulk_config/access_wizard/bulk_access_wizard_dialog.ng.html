@@ -1,0 +1,178 @@
+@let currentView = state.view();
+
+<app-bulk-v2-wizard-shell
+  [dialogTitle]="spec.title"
+  [noun]="spec.noun"
+  [targetIds]="targetIds()"
+  [targetHostNames]="targetHostNames()"
+  [steps]="stepLabels"
+  [activeStepIndex]="currentView === 'review' ? 1 : 0"
+  [view]="currentView"
+  [loadError]="state.loadError()"
+  [blockedGroups]="stateBlockedGroups()"
+  [dockError]="state.dockError()"
+  [canProceed]="canProceed()"
+  [nextBusy]="state.isLoadingPreview()"
+  [hasReviewGroups]="reviewGroups().length > 0"
+  [selectedCount]="state.selectedKeys().size"
+  [changingCount]="state.changingCount()"
+  [applyDone]="state.applyDone()"
+  [applyTotal]="state.applyTotal()"
+  [updatedCount]="state.updatedCount()"
+  [failures]="state.failures()"
+  [unsureCount]="state.unsureCount()"
+  [retryCount]="retryCount()"
+  [successFacts]="successFacts()"
+  [doneText]="doneText"
+  (closeRequested)="close()"
+  (stepSelected)="onStepSelected($event)"
+  (retryLoad)="reloadState()"
+  (back)="goToAction()"
+  (next)="goToReview()"
+  (apply)="apply()"
+  (retryFailed)="retryFailed()"
+>
+  @if (currentView === 'step') {
+    @let removeDisabled = !canRemove();
+    <div class="c1-stack" [attr.inert]="state.isLoadingPreview() ? '' : null">
+      <section class="c1-section">
+        <mat-radio-group
+          class="bw-action-radios"
+          color="primary"
+          aria-label="Action"
+          [value]="mode()"
+          (change)="onModeChange($event.value)"
+        >
+          <mat-radio-button value="add">Add {{ spec.many }}</mat-radio-button>
+          <span
+            [matTooltip]="spec.emptyTip"
+            [matTooltipDisabled]="!removeDisabled"
+          >
+            <mat-radio-button value="remove" [disabled]="removeDisabled">
+              Remove {{ spec.many }}
+            </mat-radio-button>
+          </span>
+          <mat-radio-button value="replace">Replace all {{ spec.many }}</mat-radio-button>
+        </mat-radio-group>
+
+        <app-config-principal-input
+          [label]="spec.many"
+          [role]="spec.role"
+          [values]="currentPicked()"
+          (valuesChange)="setCurrentPicked($event)"
+          placeholder="Add a username or group"
+          [suggestions]="suggestions()"
+          [check]="mode() === 'remove' ? checkRemoveName : null"
+          [maxNames]="mode() === 'remove' ? null : maxPrincipals"
+          [showCountAbove]="noChangeText() ? null : 10"
+          [support]="inputSupport()"
+          [bounded]="true"
+        />
+      </section>
+
+      <section class="c1-section">
+        <h3 class="c1-label">{{ currentHeading() }}</h3>
+        <app-config-principals-table
+          [usages]="realUsages()"
+          [totalCount]="updatableCount()"
+          [emptyCount]="emptyCount()"
+          [unclaimedCount]="unclaimedCount()"
+          [mode]="mode()"
+          [selectedValues]="currentPicked()"
+          (selectedValuesChange)="onTableSelectionChange($event)"
+          [singular]="spec.one"
+          [plural]="spec.many"
+          [emptyLabel]="spec.none"
+          [noun]="spec.noun"
+          [showUnclaimed]="spec.showUnclaimed"
+          [hasBlocked]="targetIds().length > updatableCount()"
+        />
+      </section>
+
+      @if (stateBlockedGroups().length > 0) {
+        <app-config-blocked-targets
+          [groups]="stateBlockedGroups()"
+          [noun]="spec.noun"
+          [selectedCount]="targetIds().length"
+          [canRetry]="true"
+          [open]="state.showBlocked()"
+          (openChange)="state.showBlocked.set($event)"
+          (retry)="reloadState()"
+        />
+      }
+    </div>
+  } @else if (currentView === 'review') {
+    @let groups = reviewGroups();
+    @let activeMode = reviewMode();
+    @let targetChips = targetChipLabels();
+    <section class="c1-section">
+      <h3 class="c1-label">Target value</h3>
+      <dl class="c1-target-value">
+        <dt>{{ targetLabel() }}</dt>
+        <dd>
+          <app-diff-chips
+            [added]="activeMode === 'add' ? targetChips : emptyList"
+            [removed]="activeMode === 'remove' ? targetChips : emptyList"
+            [kept]="activeMode === 'replace' ? targetChips : emptyList"
+            [maxPerKind]="6"
+            [clampLines]="true"
+            [tooltips]="chipTooltips"
+          />
+        </dd>
+      </dl>
+    </section>
+
+    @if (groups.length === 0) {
+      @if (sameText(); as same) {
+        <p class="bw-empty">{{ same }}</p>
+      }
+    } @else {
+      <section class="c1-rv-section">
+        <h3 class="bw-heading">Select {{ spec.noun }}s to update</h3>
+        <p class="c1-hint">{{ spec.nounCap }} are grouped by what changes.</p>
+        <app-selectable-groups-table
+          [groups]="groups"
+          [noun]="spec.noun"
+          [changesHeader]="'Changes to current ' + spec.many"
+          [pageSize]="10"
+          [stickyHeader]="true"
+          [stableLayout]="true"
+          [selectedKeys]="state.selectedKeys()"
+          (selectedKeysChange)="state.selectedKeys.set($event)"
+        >
+          <ng-template #changesCell let-group>
+            <app-diff-chips
+              [kept]="group.keptChips"
+              [removed]="group.removedChips"
+              [added]="group.addedChips"
+              [keptWord]="spec.one"
+              [maxPerKind]="6"
+              [clampLines]="true"
+              [tooltips]="chipTooltips"
+            />
+          </ng-template>
+        </app-selectable-groups-table>
+        <div class="c1-rv-lines">
+          <p aria-live="polite">{{ selectionLine() }}</p>
+          @if (sameText(); as same) {
+            <p>{{ same }}</p>
+          }
+        </div>
+      </section>
+    }
+
+    @if (state.reviewBlockedGroups().length > 0) {
+      <div [class.c1-blocked-review]="groups.length === 0">
+        <app-config-blocked-targets
+          [groups]="state.reviewBlockedGroups()"
+          [noun]="spec.noun"
+          [selectedCount]="targetIds().length"
+          [canRetry]="true"
+          [open]="state.showBlocked()"
+          (openChange)="state.showBlocked.set($event)"
+          (retry)="retryPreview()"
+        />
+      </div>
+    }
+  }
+</app-bulk-v2-wizard-shell>

@@ -2,7 +2,14 @@
  * @fileoverview Composable managing bulk device configuration eligibility, lazy dimension catalog loading, and wizard dialog launches.
  */
 
-import {computed, DestroyRef, inject, linkedSignal, Type} from '@angular/core';
+import {
+  computed,
+  DestroyRef,
+  inject,
+  linkedSignal,
+  signal,
+  Type,
+} from '@angular/core';
 import {rxResource, takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {MatDialog} from '@angular/material/dialog';
 import {of} from 'rxjs';
@@ -22,9 +29,13 @@ import {
   BulkConfigActionsOptions,
   BulkConfigDialogData,
   BulkConfigDialogResult,
+  BulkConfigMenuItem,
   BulkDimensionConfigState,
   BulkDimensionWizardDialogData,
   BulkWifiWizardDialogData,
+  InternalBulkConfigDeviceAction,
+  InternalBulkConfigDialogRequest,
+  MAX_INTERNAL_BULK_CONFIG_TARGETS,
 } from './models/bulk_config_models';
 import {BulkConfigWifiDialog} from './wifi_dialog/bulk_config_wifi_dialog';
 import {BulkWifiWizardDialog} from './wifi_wizard/bulk_wifi_wizard_dialog';
@@ -63,6 +74,46 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
       featureEnablementService.isBulkHostWifiConfigEnabled() &&
       Boolean(options.isOwnFleetHosts?.()),
   );
+
+  /** Whether 1P configuration v2 is enabled for own-fleet devices. */
+  const isInternalDeviceConfigV2 = computed(
+    () =>
+      Boolean(configService) &&
+      featureEnablementService.isInternalConfigV2Enabled() &&
+      options.isOwnFleetDevices(),
+  );
+
+  /** Whether the 1P v2 device selection exceeds the 1,000-target batch cap. */
+  const isDeviceSelectionOverLimit = computed(
+    () =>
+      isInternalDeviceConfigV2() &&
+      (options.selectionCount?.() ?? 0) > MAX_INTERNAL_BULK_CONFIG_TARGETS,
+  );
+
+  /** Tooltip shown on the disabled 1P v2 device Configure trigger above 1,000. */
+  const deviceSelectionLimitTooltip =
+    'Configure is limited to 1,000 selected devices';
+
+  /** Leading-icon actions shown above dimensions in the 1P v2 device menu. */
+  const internalDeviceMenuItems = computed<
+    ReadonlyArray<BulkConfigMenuItem<InternalBulkConfigDeviceAction>>
+  >(() => {
+    if (!isInternalDeviceConfigV2()) return [];
+    const items: Array<BulkConfigMenuItem<InternalBulkConfigDeviceAction>> = [];
+    if (isWifiConfigAvailable()) {
+      items.push({id: 'wifi', label: 'Wi-Fi\u2026', icon: 'wifi'});
+    }
+    items.push(
+      {id: 'owners', label: 'Owners\u2026', icon: 'manage_accounts'},
+      {id: 'executors', label: 'Executors\u2026', icon: 'play_circle'},
+      {
+        id: 'stability',
+        label: 'Stability & reboot\u2026',
+        icon: 'restart_alt',
+      },
+    );
+    return items;
+  });
 
   /**
    * Bulk configuration availability is gated by `FeatureEnablementService`:
@@ -134,6 +185,12 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
     }
     const selected = options.getSelectedTargets();
     if (selected.length === 0) return;
+    if (
+      isInternalDeviceConfigV2() &&
+      selected.length > MAX_INTERNAL_BULK_CONFIG_TARGETS
+    ) {
+      return;
+    }
 
     dialog
       .open<T, D, BulkConfigDialogResult>(dialogComponent, {
@@ -157,6 +214,69 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
     }));
   };
 
+  /** Active 1P v2 batch dialog request mounted by a deferred dialog host. */
+  const pendingInternalDialog = signal<InternalBulkConfigDialogRequest | null>(
+    null,
+  );
+
+  /** Queues a lazily loaded 1P v2 batch dialog for currently selected devices. */
+  const openInternalDeviceDialog = (
+    buildRequest: (devices: DeviceTarget[]) => InternalBulkConfigDialogRequest,
+  ): void => {
+    if (pendingInternalDialog() !== null) return;
+    const dimConfig = dimensionConfig();
+    if (!dimConfig.enabled || dimConfig.isLoading || dimConfig.error) {
+      return;
+    }
+    const selected = options.getSelectedTargets();
+    if (
+      selected.length === 0 ||
+      selected.length > MAX_INTERNAL_BULK_CONFIG_TARGETS
+    ) {
+      return;
+    }
+    pendingInternalDialog.set(buildRequest(selected));
+  };
+
+  /** Clears the active 1P v2 deferred dialog request and refreshes on update. */
+  const onInternalDialogClosed = (res?: BulkConfigDialogResult): void => {
+    pendingInternalDialog.set(null);
+    if (res?.updated) {
+      options.onUpdated();
+    }
+  };
+
+  /** Opens the 1P v2 device configuration action chosen from the Configure menu. */
+  const openInternalDeviceAction = (
+    action: InternalBulkConfigDeviceAction,
+  ): void => {
+    if (!isInternalDeviceConfigV2() || isDeviceSelectionOverLimit()) return;
+    switch (action) {
+      case 'wifi':
+        if (!isWifiConfigAvailable()) return;
+        openInternalDeviceDialog((devices) => ({
+          kind: 'wifi',
+          data: {devices},
+        }));
+        return;
+      case 'owners':
+      case 'executors':
+        openInternalDeviceDialog((devices) => ({
+          kind: 'access',
+          data: {field: action, devices},
+        }));
+        return;
+      case 'stability':
+        openInternalDeviceDialog((devices) => ({
+          kind: 'stability',
+          data: {devices},
+        }));
+        return;
+      default:
+        checkExhaustive(action);
+    }
+  };
+
   /** Opens the Bulk Dimension configuration dialog for a curated dimension or custom dimension scope. */
   const openDimensionDialog = (
     target: ConfigurableDimension | 'supported' | 'required',
@@ -166,6 +286,16 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
       target === 'required'
         ? DimensionList.DIMENSION_LIST_REQUIRED
         : DimensionList.DIMENSION_LIST_SUPPORTED;
+    if (isInternalDeviceConfigV2()) {
+      openDialog<BulkDimensionWizardDialog, BulkDimensionWizardDialogData>(
+        BulkDimensionWizardDialog,
+        (devices) =>
+          typeof target === 'object'
+            ? {devices, dimension: target, internalV2: true}
+            : {devices, customDimensionList: dimensionList, internalV2: true},
+      );
+      return;
+    }
     if (featureEnablementService.isBulkDimensionWizardEnabled()) {
       openDialog<BulkDimensionWizardDialog, BulkDimensionWizardDialogData>(
         BulkDimensionWizardDialog,
@@ -215,8 +345,19 @@ export function useBulkConfigActions(options: BulkConfigActionsOptions) {
     openHostWifiDialog,
     isWifiConfigAvailable,
     isDimensionConfigAvailable,
+    isInternalDeviceConfigV2,
+    isDeviceSelectionOverLimit,
+    deviceSelectionLimitTooltip,
+    internalDeviceMenuItems,
+    pendingInternalDialog,
+    onInternalDialogClosed,
+    openInternalDeviceAction,
     retryDimensions,
     openWifiDialog,
     openDimensionDialog,
   };
+}
+
+function checkExhaustive(value: never): never {
+  throw new Error(`Unhandled bulk config action: ${String(value)}`);
 }

@@ -1,0 +1,5 @@
+@use '../v2_common/bulk_v2_theme';
+@use '../../../shared/styles/bulk_config_theme';
+
+@include bulk_v2_theme.wizard;
+@include bulk_config_theme.action;

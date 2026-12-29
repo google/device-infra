@@ -1,0 +1,206 @@
+@let currentView = state.view();
+
+<app-bulk-v2-wizard-shell
+  dialogTitle="Configure Wi-Fi"
+  [noun]="noun"
+  [targetIds]="targetIds()"
+  [targetHostNames]="targetHostNames()"
+  [steps]="stepLabels"
+  [activeStepIndex]="currentView === 'review' ? 1 : 0"
+  [view]="currentView"
+  [loadError]="state.loadError()"
+  [blockedGroups]="stateBlockedGroups()"
+  [dockError]="state.dockError()"
+  [canProceed]="canProceed()"
+  [nextBusy]="state.isLoadingPreview()"
+  [hasReviewGroups]="reviewGroups().length > 0"
+  [selectedCount]="state.selectedKeys().size"
+  [changingCount]="state.changingCount()"
+  [applyDone]="state.applyDone()"
+  [applyTotal]="state.applyTotal()"
+  [updatedCount]="state.updatedCount()"
+  [failures]="state.failures()"
+  [unsureCount]="state.unsureCount()"
+  [retryCount]="retryCount()"
+  [successFacts]="successFacts()"
+  (closeRequested)="close()"
+  (stepSelected)="onStepSelected($event)"
+  (retryLoad)="reloadState()"
+  (back)="goToAction()"
+  (next)="goToReview()"
+  (apply)="apply()"
+  (retryFailed)="retryFailed()"
+>
+  @if (currentView === 'step') {
+    @let isRemove = mode() === 'remove';
+    @let removeDisabled = !canRemove();
+    <div class="c1-stack" [attr.inert]="state.isLoadingPreview() ? '' : null">
+      <section class="c1-section">
+        <mat-radio-group
+          class="bw-action-radios"
+          color="primary"
+          aria-label="Wi-Fi action"
+          [value]="mode()"
+          (change)="onModeChange($event.value)"
+        >
+          <mat-radio-button value="set">Set Wi-Fi network</mat-radio-button>
+          <span
+            [matTooltip]="'No Wi-Fi is set on any selected ' + noun"
+            [matTooltipDisabled]="!removeDisabled"
+          >
+            <mat-radio-button value="remove" [disabled]="removeDisabled">
+              Remove Wi-Fi
+            </mat-radio-button>
+          </span>
+        </mat-radio-group>
+
+        @if (isRemove) {
+          <p class="bw-remove-note">
+            Clear the configured Wi-Fi network from selected {{ noun }}s. You can exclude specific {{ noun }}s on the next step.
+          </p>
+          @if (removeSharedNote(); as shared) {
+            <p class="c1-small-hint">{{ shared }}</p>
+          }
+        } @else {
+          <app-wifi-form
+            [(wifi)]="wifi"
+            [(passwordRequired)]="passwordRequired"
+            [suggestions]="suggestions()"
+            variant="inline"
+            [stableLayout]="true"
+            (submitted)="goToReview()"
+          />
+          @let note = contextNote();
+          <p class="c1-small-hint c1-msg-slot" [class.c1-off]="!note">{{ note }}</p>
+        }
+      </section>
+
+      @if (currentRows().length > 1) {
+        <section class="c1-section">
+          <h3 class="c1-label">{{ currentHeading() }}</h3>
+          <p class="c1-small-hint">{{ nounCap }} are grouped by their current Wi-Fi settings.</p>
+          <app-config-current-groups-table
+            [noun]="noun"
+            valueHeader="Current Wi-Fi"
+            unsetText="No Wi-Fi"
+            [groups]="currentRows()"
+            [isReadOnly]="isRemove"
+            [pageSize]="10"
+            [stickyHeader]="true"
+            [stableLayout]="true"
+            (used)="useGroup($event)"
+          >
+            <ng-template #valueCell let-group>
+              <mat-icon class="bw-cur-wifi-icon material-symbols-outlined">wifi</mat-icon>
+              <span class="bw-cur-text">
+                <span class="bw-cur-ssid">{{ group.wifi.ssid }}</span>
+                <span class="bw-cur-sub">{{ group.securityText }}</span>
+              </span>
+            </ng-template>
+          </app-config-current-groups-table>
+        </section>
+      }
+
+      @if (stateBlockedGroups().length > 0) {
+        <app-config-blocked-targets
+          [groups]="stateBlockedGroups()"
+          [noun]="noun"
+          [selectedCount]="targetIds().length"
+          [canRetry]="true"
+          [open]="state.showBlocked()"
+          (openChange)="state.showBlocked.set($event)"
+          (retry)="reloadState()"
+        />
+      }
+    </div>
+  } @else if (currentView === 'review') {
+    @let groups = reviewGroups();
+    @let isRemove = reviewMode() === 'remove';
+    @let target = reviewWifi();
+    <section class="c1-section">
+      <h3 class="c1-label">Target Wi-Fi</h3>
+      <div class="bw-rv-target">
+        <div class="bw-rv-target-icon" [class.is-remove]="isRemove">
+          <mat-icon class="material-symbols-outlined">
+            {{ isRemove ? 'wifi_off' : 'wifi' }}
+          </mat-icon>
+        </div>
+        <div class="bw-rv-target-main">
+          @if (isRemove) {
+            <div class="bw-rv-target-name">Not set (removed)</div>
+            <div class="bw-rv-target-meta">
+              <span>Removes default Wi-Fi from target devices.</span>
+            </div>
+          } @else {
+            <div class="bw-rv-target-name">{{ target.ssid }}</div>
+            <div class="bw-rv-target-meta">
+              <span>{{ targetSecurity() }}</span>
+              @if (target.psk) {
+                @if (showsPassword()) {
+                  <span class="bw-rv-psk-val">{{ target.psk }}</span>
+                }
+                <button
+                  mat-button
+                  type="button"
+                  class="bw-inline-btn"
+                  (click)="showsPassword.set(!showsPassword())"
+                >
+                  {{ showsPassword() ? 'Hide password' : 'Show password' }}
+                </button>
+              }
+            </div>
+          }
+        </div>
+      </div>
+    </section>
+
+    <section class="c1-rv-section">
+      <h3 class="bw-heading">Select {{ noun }}s to update</h3>
+      @if (groups.length === 0) {
+        <p class="bw-empty">{{ emptyReviewText() }}</p>
+      } @else {
+        <p class="c1-hint">{{ nounCap }} are grouped by their current Wi-Fi.</p>
+        <app-selectable-groups-table
+          [groups]="groups"
+          [noun]="noun"
+          changesHeader="Changes to current Wi-Fi"
+          [pageSize]="10"
+          [stickyHeader]="true"
+          [stableLayout]="true"
+          [selectedKeys]="state.selectedKeys()"
+          (selectedKeysChange)="state.selectedKeys.set($event)"
+        >
+          <ng-template #changesCell let-group>
+            <app-diff-chips
+              [kept]="group.keptChips"
+              [removed]="group.removedChips"
+              [added]="group.addedChips"
+              [maxPerKind]="6"
+              [clampLines]="true"
+            />
+          </ng-template>
+        </app-selectable-groups-table>
+        <div class="c1-rv-lines">
+          <p aria-live="polite">{{ selectionLine() }}</p>
+          @if (sameText(); as same) {
+            <p>{{ same }}</p>
+          }
+        </div>
+      }
+    </section>
+
+    @if (state.reviewBlockedGroups().length > 0) {
+      <div [class.c1-blocked-review]="groups.length === 0">
+        <app-config-blocked-targets
+          [groups]="state.reviewBlockedGroups()"
+          [noun]="noun"
+          [selectedCount]="targetIds().length"
+          [canRetry]="true"
+          [open]="state.showBlocked()"
+          (openChange)="state.showBlocked.set($event)"
+          (retry)="retryPreview()"
+        />
+      </div>
+    }
+  }
+</app-bulk-v2-wizard-shell>
