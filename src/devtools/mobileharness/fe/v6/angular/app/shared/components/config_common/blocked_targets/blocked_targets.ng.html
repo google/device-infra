@@ -1,0 +1,131 @@
+@if (totalCount() > 0) {
+  @switch (variant()) {
+    @case ('rows') {
+      @for (section of sectionViews(); track section.reason) {
+        <ng-container
+          [ngTemplateOutlet]="sectionRows"
+          [ngTemplateOutletContext]="{$implicit: section, grouped: false}"
+        />
+      }
+    }
+    @case ('all-blocked') {
+      <div class="cbt-all-blocked">
+        <p class="cbt-all-title">{{ allBlockedTitle() }}</p>
+        @if (copyAllLabel(); as label) {
+          <div class="cbt-tools cbt-tools-all">
+            <app-config-copy-list-button [items]="allIds()" [word]="word()" [label]="label" />
+          </div>
+        }
+        <ng-container [ngTemplateOutlet]="sectionList" />
+      </div>
+    }
+    @default {
+      <div class="cbt-box">
+        <button
+          type="button"
+          class="cbt-head"
+          [attr.aria-expanded]="open()"
+          [attr.aria-controls]="contentId"
+          (click)="toggle()"
+        >
+          <mat-icon class="cbt-icon material-symbols-outlined" aria-hidden="true">info</mat-icon>
+          <span class="cbt-text">{{ disclosureHeading() }}</span>
+          <mat-icon class="cbt-chevron material-symbols-outlined" aria-hidden="true">
+            expand_more
+          </mat-icon>
+        </button>
+        <div class="cbt-expand" [class.is-open]="open()" [id]="contentId">
+          <div class="cbt-expand-inner">
+            <div class="cbt-content">
+              @if (copyAllLabel(); as label) {
+                <div class="cbt-tools">
+                  <app-config-copy-list-button [items]="allIds()" [word]="word()" [label]="label" />
+                </div>
+              }
+              <ng-container [ngTemplateOutlet]="sectionList" />
+            </div>
+          </div>
+        </div>
+      </div>
+    }
+  }
+}
+
+<ng-template #sectionList>
+  @for (section of sectionViews(); track section.reason) {
+    <section class="cbt-group">
+      <div class="cbt-title">
+        <h4>{{ section.title }}</h4>
+        @if (section.isLoadFailed && canRetry()) {
+          <div class="cbt-title-end">
+            <span class="cbt-count">{{ section.countText }}</span>
+            <button mat-button type="button" class="cbt-btn" (click)="retry.emit()">
+              Try again
+            </button>
+          </div>
+        } @else {
+          <span class="cbt-count">{{ section.countText }}</span>
+        }
+      </div>
+      @if (section.guidance) {
+        <p class="cbt-guide">{{ section.guidance }}</p>
+      }
+      <ng-container
+        [ngTemplateOutlet]="sectionRows"
+        [ngTemplateOutletContext]="{$implicit: section, grouped: true}"
+      />
+    </section>
+  }
+</ng-template>
+
+<ng-template #sectionRows let-section let-grouped="grouped">
+  <div class="cbt-rows">
+    @for (row of section.visibleRows; track row.key) {
+      <div class="cbt-row">
+        <div class="cbt-main">
+          @if (row.lead) {
+            <div class="cbt-lead" [attr.title]="row.leadTitle">{{ row.lead }}</div>
+          }
+          @if (row.ids.length > 0) {
+            <div class="cbt-ids">{{ row.idsText }}</div>
+          }
+        </div>
+        @if (row.link || row.showCopy) {
+          <div class="cbt-actions">
+            @if (row.link; as link) {
+              <a
+                mat-button
+                class="cbt-btn cbt-link"
+                target="_blank"
+                rel="noopener noreferrer"
+                [href]="link.href"
+                [attr.aria-label]="link.ariaLabel"
+              >
+                {{ link.label }}
+                <mat-icon class="material-symbols-outlined" iconPositionEnd aria-hidden="true">
+                  open_in_new
+                </mat-icon>
+              </a>
+            }
+            @if (row.showCopy) {
+              <app-config-copy-list-button
+                [items]="row.ids"
+                [word]="word()"
+                [label]="row.copyLabel"
+                [ariaLabel]="row.copyAriaLabel"
+                [showIcon]="false"
+              />
+            }
+          </div>
+        }
+      </div>
+    }
+  </div>
+  <app-config-list-pager
+    [class.cbt-pager]="grouped"
+    [count]="section.rows.length"
+    [first]="firstRows"
+    [visibleCount]="section.visibleCount"
+    (visibleCountChange)="setVisibleCount(section.reason, $event)"
+  />
+</ng-template>
