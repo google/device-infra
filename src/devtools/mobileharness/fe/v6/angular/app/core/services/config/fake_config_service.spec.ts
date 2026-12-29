@@ -1698,4 +1698,136 @@ describe('FakeConfigService', () => {
       },
     });
   });
+
+  describe('1P batch and host default config', () => {
+    it('reads, previews, and updates batch device configs in memory', async () => {
+      const devices = [
+        {deviceId: '43021FDAQ000UM'},
+        {deviceId: 'missing-device'},
+      ];
+
+      const state = await firstValueFrom(
+        service.getBatchDeviceConfigState({
+          devices,
+          field: 'BATCH_DEVICE_CONFIG_FIELD_REBOOT_LIMITS',
+        }),
+      );
+      const preview = await firstValueFrom(
+        service.previewBatchDeviceConfigUpdate({
+          devices,
+          change: {owners: {add: {principals: ['alice']}}},
+        }),
+      );
+      const updated = await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices,
+          change: {rebootLimits: {maxConsecutiveFail: 9}},
+        }),
+      );
+      const after = await firstValueFrom(
+        service.getBatchDeviceConfigState({
+          devices: [devices[0]],
+          field: 'BATCH_DEVICE_CONFIG_FIELD_REBOOT_LIMITS',
+        }),
+      );
+
+      expect(state.updatableCount).toBe(1);
+      expect(state.blockedGroups).toEqual([
+        {
+          reason: 'CONFIG_BLOCKED_REASON_NOT_REPORTED',
+          devices: [{deviceId: 'missing-device'}],
+        },
+      ]);
+      expect(preview.groups?.[0]?.addedValues).toEqual(['alice']);
+      expect(updated.updatedCount).toBe(1);
+      expect(updated.failures?.length).toBe(1);
+      expect(after.rebootLimits?.groups?.[0]?.maxConsecutiveFail).toBe(9);
+      expect(after.rebootLimits?.groups?.[0]?.maxConsecutiveTest).toBe(10000);
+    });
+
+    it('reads, previews, and updates batch host configs in memory', async () => {
+      const hostNames = ['host-basic-editable.example.com', 'missing-host'];
+
+      const state = await firstValueFrom(
+        service.getBatchHostConfigState({hostNames, hostPropertyKeys: {}}),
+      );
+      const preview = await firstValueFrom(
+        service.previewBatchHostConfigUpdate({
+          hostNames,
+          change: {hostAdmins: {add: {principals: ['alice']}}},
+        }),
+      );
+      const updated = await firstValueFrom(
+        service.batchUpdateHostConfigs({
+          hostNames,
+          change: {hostAdmins: {add: {principals: ['alice']}}},
+        }),
+      );
+      const after = await firstValueFrom(
+        service.getBatchHostConfigState({
+          hostNames: [hostNames[0]],
+          hostAdmins: {},
+        }),
+      );
+
+      expect(state.updatableCount).toBe(1);
+      expect(state.hostPropertyKeys?.suggestions).toEqual([
+        {key: 'pool', selectedHostCount: 1},
+      ]);
+      expect(state.blockedGroups).toEqual([
+        {
+          reason: 'CONFIG_BLOCKED_REASON_NOT_REPORTED',
+          hostNames: ['missing-host'],
+        },
+      ]);
+      expect(preview.groups?.[0]?.addedValues).toEqual(['alice']);
+      expect(updated.updatedCount).toBe(1);
+      expect(updated.failures?.[0]?.hostName).toBe('missing-host');
+      expect(after.principals?.sharedList?.principals).toContain('alice');
+    });
+
+    it('returns default drift, applies items, and switches a shared host', async () => {
+      const hostName = 'host-shared-mode.example.com';
+      const item = {
+        kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_FAIL' as const,
+      };
+
+      const drift = await firstValueFrom(
+        service.getHostDefaultDeviceConfigDrift({
+          hostName,
+          items: [item],
+          includeGroups: true,
+        }),
+      );
+      const applied = await firstValueFrom(
+        service.applyHostDefaultDeviceConfig({
+          hostName,
+          applies: [{item, deviceIds: ['43021FDAQ000UM', 'missing-device']}],
+        }),
+      );
+      const validated = await firstValueFrom(
+        service.switchHostToPerDeviceConfig({hostName, validateOnly: true}),
+      );
+      const switched = await firstValueFrom(
+        service.switchHostToPerDeviceConfig({hostName}),
+      );
+      const host = await firstValueFrom(service.getHostConfig(hostName));
+
+      expect(drift.items).toEqual([
+        {
+          item,
+          defaultValues: ['3'],
+          differingDeviceCount: 0,
+          alreadyMatchesCount: 0,
+          groups: [],
+          blockedGroups: [],
+        },
+      ]);
+      expect(applied.updatedCount).toBe(1);
+      expect(applied.failures?.length).toBe(1);
+      expect(validated.switched).toBeFalse();
+      expect(switched.switched).toBeTrue();
+      expect(host.hostConfig?.deviceConfigMode).toBe('PER_DEVICE');
+    });
+  });
 });

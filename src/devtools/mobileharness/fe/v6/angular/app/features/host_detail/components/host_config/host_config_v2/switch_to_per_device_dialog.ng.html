@@ -1,0 +1,85 @@
+@let fail = failure();
+@let busy = isBusy();
+<app-dialog
+  width="min(100%, 480px)"
+  maxWidth="100%"
+  maxHeight="100%"
+  [dialogTitle]="title()"
+  [showHeader]="false"
+  footerType="none"
+>
+  <div class="sc-shell" [class.sw-switching]="busy">
+    <header class="sc-head">
+      <div class="sc-head-main">
+        <h2 class="sc-title">{{ title() }}</h2>
+      </div>
+    </header>
+
+    <div class="sc-body sc-confirm-body">
+      @if (fail) {
+        <p class="sc-confirm-text">{{ fail.message }}</p>
+        @if (fail.visibleRows.length > 0) {
+          <div class="sw-failed">
+            <dl class="sw-results">
+              @for (row of fail.visibleRows; track $index) {
+                <dt [attr.title]="row.id">{{ row.id }}</dt>
+                <dd>{{ row.reason }}</dd>
+              }
+            </dl>
+            @if (fail.moreText) {
+              <p class="sc-confirm-text">{{ fail.moreText }}</p>
+            }
+            <app-config-copy-list-button
+              class="sw-copy"
+              [items]="fail.failureIds"
+              word="device ID"
+            />
+          </div>
+        }
+      } @else {
+        @for (paragraph of summary.paragraphs; track $index) {
+          <p class="sc-confirm-text">{{ paragraph }}</p>
+        }
+        @if (summary.othersText) {
+          <div class="sw-others">
+            <p class="sc-confirm-text">{{ summary.othersText }}</p>
+            <app-config-blocked-targets
+              class="sw-others-rows"
+              [groups]="summary.ownedByOthersGroups"
+              noun="device"
+              variant="rows"
+            />
+          </div>
+        }
+      }
+    </div>
+
+    <footer class="sc-foot sc-confirm-foot">
+      <span class="sc-grow sc-confirm-text" role="status">
+        {{ busy ? summary.busyText : '' }}
+      </span>
+      <button mat-button type="button" [disabled]="busy" (click)="cancel()">
+        {{ fail ? 'Close' : 'Cancel' }}
+      </button>
+      <button
+        #primaryBtn
+        mat-button
+        type="button"
+        [class.sc-busy]="busy"
+        [disabled]="busy"
+        (click)="attempt()"
+      >
+        <span class="sc-btn-label">{{ fail ? 'Try again' : 'Switch' }}</span>
+        @if (busy) {
+          <mat-progress-spinner
+            class="sc-btn-spinner"
+            mode="indeterminate"
+            diameter="16"
+            strokeWidth="2"
+            aria-hidden="true"
+          />
+        }
+      </button>
+    </footer>
+  </div>
+</app-dialog>
