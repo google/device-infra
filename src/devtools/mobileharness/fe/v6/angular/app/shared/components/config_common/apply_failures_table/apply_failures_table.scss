@@ -2,11 +2,25 @@
 
 // Devices or hosts that could not be updated.
 :host {
-  @include config_dialog_theme.table;
-
   display: block;
   margin-top: 16px;
+
+  &.aft-with-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+
+.aft-table-wrap {
+  @include config_dialog_theme.table;
+
   border-radius: 16px;
+}
+
+.aft-copy-bar,
+.aft-pager {
+  margin: 4px 0 0 -12px;
 }
 
 // The device or host takes a third of the table; the reason gets the rest.
