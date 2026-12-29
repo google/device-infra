@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -69,6 +70,7 @@ import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
 import com.google.protobuf.FieldMask;
 import com.google.protobuf.Int32Value;
+import com.google.protobuf.UnknownFieldSet;
 import io.grpc.Status;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
@@ -887,6 +889,262 @@ public final class UpdateHostConfigHandlerTest {
         .updateLabConfig(eq(hostName), captor.capture(), any(UniverseScope.class));
     LabConfig result = captor.getValue();
     assertThat(result.hasDetectorSpecs()).isFalse();
+  }
+
+  @Test
+  public void updateHostConfig_deviceDiscovery_copiesSshPortWhenSetAndLeavesUnset()
+      throws Exception {
+    String hostName = "host";
+    DeviceDiscoverySettings discovery =
+        DeviceDiscoverySettings.newBuilder()
+            .addOverSshDevices(
+                DeviceDiscoverySettings.OverSshDevice.newBuilder()
+                    .setIpAddress("10.0.0.1")
+                    .setUsername("user1")
+                    .setSshDeviceType("EmbeddedLinuxDevice")
+                    .setPort(1))
+            .addOverSshDevices(
+                DeviceDiscoverySettings.OverSshDevice.newBuilder()
+                    .setIpAddress("10.0.0.2")
+                    .setUsername("user2")
+                    .setSshDeviceType("EmbeddedLinuxDevice")
+                    .setPort(2222))
+            .addOverSshDevices(
+                DeviceDiscoverySettings.OverSshDevice.newBuilder()
+                    .setIpAddress("10.0.0.3")
+                    .setUsername("user3")
+                    .setSshDeviceType("EmbeddedLinuxDevice")
+                    .setPort(65535))
+            .addOverSshDevices(
+                DeviceDiscoverySettings.OverSshDevice.newBuilder()
+                    .setIpAddress("10.0.0.4")
+                    .setUsername("user4")
+                    .setSshDeviceType("EmbeddedLinuxDevice"))
+            .build();
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setConfig(HostConfig.newBuilder().setDeviceDiscovery(discovery))
+            .setScope(createScope("device_discovery"))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isTrue();
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq(hostName), captor.capture(), any(UniverseScope.class));
+    LabConfig result = captor.getValue();
+    assertThat(result.getOverSshCount()).isEqualTo(4);
+    assertThat(result.getOverSsh(0).getPort()).isEqualTo(1);
+    assertThat(result.getOverSsh(1).getPort()).isEqualTo(2222);
+    assertThat(result.getOverSsh(2).getPort()).isEqualTo(65535);
+    assertThat(result.getOverSsh(3).hasPort()).isFalse();
+  }
+
+  @Test
+  public void updateHostConfig_deviceDiscovery_zeroSshPort_returnsValidationError()
+      throws Exception {
+    UpdateHostConfigRequest request = createSshPortRequest(0, createScope("device_discovery"));
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.VALIDATION_ERROR);
+    assertThat(response.getError().getMessage()).contains("1 and 65535");
+    verify(configurationProvider, never())
+        .updateLabConfig(anyString(), any(LabConfig.class), any(UniverseScope.class));
+  }
+
+  @Test
+  public void updateHostConfig_deviceDiscovery_negativeSshPort_returnsValidationError()
+      throws Exception {
+    UpdateHostConfigRequest request = createSshPortRequest(-1, createScope("device_discovery"));
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.VALIDATION_ERROR);
+    verify(configurationProvider, never())
+        .updateLabConfig(anyString(), any(LabConfig.class), any(UniverseScope.class));
+  }
+
+  @Test
+  public void updateHostConfig_deviceDiscovery_sshPortAboveMax_returnsValidationError()
+      throws Exception {
+    UpdateHostConfigRequest request = createSshPortRequest(65536, createScope("device_discovery"));
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.VALIDATION_ERROR);
+    verify(configurationProvider, never())
+        .updateLabConfig(anyString(), any(LabConfig.class), any(UniverseScope.class));
+  }
+
+  @Test
+  public void updateHostConfig_noUpdateMask_invalidSshPort_returnsValidationError()
+      throws Exception {
+    UpdateHostConfigRequest request =
+        createSshPortRequest(0, HostConfigUpdateScope.getDefaultInstance());
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.VALIDATION_ERROR);
+    verify(configurationProvider, never())
+        .updateLabConfig(anyString(), any(LabConfig.class), any(UniverseScope.class));
+  }
+
+  @Test
+  public void updateHostConfig_otherSectionMask_ignoresInvalidSshPort() throws Exception {
+    UpdateHostConfigRequest request = createSshPortRequest(0, createScope("host_properties"));
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isTrue();
+    verify(configurationProvider)
+        .updateLabConfig(eq("host"), any(LabConfig.class), any(UniverseScope.class));
+  }
+
+  @Test
+  public void updateHostConfig_deviceDiscovery_updateManekiSpecs_preservesUnknownFields()
+      throws Exception {
+    String hostName = "host";
+    UnknownFieldSet detectorUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(98, UnknownFieldSet.Field.newBuilder().addVarint(11).build())
+            .build();
+    UnknownFieldSet manekiUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(99, UnknownFieldSet.Field.newBuilder().addVarint(22).build())
+            .build();
+    LabConfig existingLabConfig =
+        LabConfig.newBuilder()
+            .setHostName(hostName)
+            .setDetectorSpecs(
+                DetectorSpecs.newBuilder()
+                    .setUnknownFields(detectorUnknown)
+                    .setManekiDetectorSpecs(
+                        DetectorSpecs.ManekiDetectorSpecs.newBuilder()
+                            .setUnknownFields(manekiUnknown)
+                            .addManekiAndroidDeviceDiscoverySpec(
+                                DetectorSpecs.ManekiDetectorSpecs.ManekiAndroidDeviceDiscoverySpec
+                                    .newBuilder()
+                                    .setMacAddress("old-mac"))))
+            .build();
+    when(configurationProvider.getLabConfig(eq(hostName), any(UniverseScope.class)))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingLabConfig))));
+
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setDeviceDiscovery(
+                        DeviceDiscoverySettings.newBuilder()
+                            .addManekiSpecs(
+                                ManekiSpec.newBuilder()
+                                    .setType("xbox")
+                                    .setMacAddress("AA:BB:CC:DD:EE:FF"))))
+            .setScope(createScope("device_discovery"))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isTrue();
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq(hostName), captor.capture(), any(UniverseScope.class));
+    DetectorSpecs result = captor.getValue().getDetectorSpecs();
+    assertThat(result.getUnknownFields()).isEqualTo(detectorUnknown);
+    assertThat(result.getManekiDetectorSpecs().getUnknownFields()).isEqualTo(manekiUnknown);
+    assertThat(result.getManekiDetectorSpecs().getManekiAndroidDeviceDiscoverySpecList()).isEmpty();
+    assertThat(result.getManekiDetectorSpecs().getManekiXboxDeviceDiscoverySpecCount())
+        .isEqualTo(1);
+  }
+
+  @Test
+  public void updateHostConfig_deviceDiscovery_clearManekiSpecs_preservesUnknownFields()
+      throws Exception {
+    String hostName = "host";
+    UnknownFieldSet detectorUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(98, UnknownFieldSet.Field.newBuilder().addVarint(11).build())
+            .build();
+    UnknownFieldSet manekiUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(99, UnknownFieldSet.Field.newBuilder().addVarint(22).build())
+            .build();
+    LabConfig existingLabConfig =
+        LabConfig.newBuilder()
+            .setHostName(hostName)
+            .setDetectorSpecs(
+                DetectorSpecs.newBuilder()
+                    .setUnknownFields(detectorUnknown)
+                    .setManekiDetectorSpecs(
+                        DetectorSpecs.ManekiDetectorSpecs.newBuilder()
+                            .setUnknownFields(manekiUnknown)
+                            .addManekiAndroidDeviceDiscoverySpec(
+                                DetectorSpecs.ManekiDetectorSpecs.ManekiAndroidDeviceDiscoverySpec
+                                    .newBuilder()
+                                    .setMacAddress("old-mac"))))
+            .build();
+    when(configurationProvider.getLabConfig(eq(hostName), any(UniverseScope.class)))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingLabConfig))));
+
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setDeviceDiscovery(DeviceDiscoverySettings.getDefaultInstance()))
+            .setScope(createScope("device_discovery"))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isTrue();
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq(hostName), captor.capture(), any(UniverseScope.class));
+    LabConfig result = captor.getValue();
+    assertThat(result.hasDetectorSpecs()).isTrue();
+    assertThat(result.getDetectorSpecs().getUnknownFields()).isEqualTo(detectorUnknown);
+    assertThat(result.getDetectorSpecs().getManekiDetectorSpecs().getUnknownFields())
+        .isEqualTo(manekiUnknown);
+    assertThat(
+            result
+                .getDetectorSpecs()
+                .getManekiDetectorSpecs()
+                .getManekiAndroidDeviceDiscoverySpecList())
+        .isEmpty();
+  }
+
+  private static UpdateHostConfigRequest createSshPortRequest(
+      int port, HostConfigUpdateScope scope) {
+    return UpdateHostConfigRequest.newBuilder()
+        .setHostName("host")
+        .setConfig(
+            HostConfig.newBuilder()
+                .setDeviceDiscovery(
+                    DeviceDiscoverySettings.newBuilder()
+                        .addOverSshDevices(
+                            DeviceDiscoverySettings.OverSshDevice.newBuilder()
+                                .setIpAddress("10.0.0.1")
+                                .setUsername("user")
+                                .setSshDeviceType("EmbeddedLinuxDevice")
+                                .setPort(port))))
+        .setScope(scope)
+        .build();
   }
 
   @Test

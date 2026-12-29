@@ -46,6 +46,9 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServ
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateGlobalConfigResponse;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigResponse;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigsRequest;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigsResponse;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.service.deviceconfig.rpc.stub.DeviceConfigStub;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
@@ -246,6 +249,24 @@ final class DeviceConfigGrpcStub implements DeviceConfigStub {
         request,
         InfraErrorId.DEVICE_CONFIG_RPC_STUB_UPDATE_LAB_CONFIG_ERROR,
         String.format("Failed to update config for lab %s", request.getLabConfig().getHostName()));
+  }
+
+  @Override
+  public ListenableFuture<UpdateLabConfigsResponse> updateLabConfigsAsync(
+      UpdateLabConfigsRequest request, boolean useClientRpcAuthority) {
+    if (useClientRpcAuthority) {
+      throw new UnsupportedOperationException(
+          "useClientRpcAuthority is not supported in gRPC stub");
+    }
+    return GrpcStubUtil.invokeAsync(
+        deviceConfigServiceFutureStub::updateLabConfigs,
+        request,
+        InfraErrorId.DEVICE_CONFIG_RPC_STUB_UPDATE_LAB_CONFIG_ERROR,
+        String.format(
+            "Failed to update config for lab %s",
+            request.getLabConfigList().stream()
+                .map(LabConfig::getHostName)
+                .collect(toImmutableList())));
   }
 
   @CanIgnoreReturnValue

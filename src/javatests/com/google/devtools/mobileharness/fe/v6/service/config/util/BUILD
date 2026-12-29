@@ -42,8 +42,10 @@ java_library(
     testonly = 1,
     srcs = [
         "BatchDeviceConfigUtilTest.java",
+        "ConfigBlockedGroupsTest.java",
         "ConfigConverterTest.java",
         "ConfigServiceCapabilityTest.java",
+        "ConfigUtilTest.java",
     ],
     deps = [
         ":fake_batch_device_config_policy",
@@ -58,8 +60,10 @@ java_library(
         "//src/devtools/mobileharness/shared/labinfo/proto:lab_info_service_java_proto",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:batch_device_config_policy",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:batch_device_config_util",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:config_blocked_groups",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:config_converter",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:config_service_capability",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:config_util",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:oss_batch_device_config_policy",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/util",
         "//src/java/com/google/devtools/mobileharness/shared/util/flags/core:testing",
@@ -68,6 +72,7 @@ java_library(
         "@maven//:com_google_protobuf_protobuf_java",
         "@maven//:junit_junit",
         "@maven//:org_mockito_mockito_core",
+        "@protobuf//:protobuf_java",
     ],
 )
 
@@ -82,8 +87,10 @@ java_test(
     size = "small",
     srcs = ["NoOpConfigPusherHelperTest.java"],
     deps = [
+        "//src/devtools/mobileharness/api/deviceconfig/proto:device_java_proto",
         "//src/devtools/mobileharness/api/deviceconfig/proto:lab_java_proto",
         "//src/devtools/mobileharness/fe/v6/service/proto/config:config_resources_java_proto",
+        "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/config/util:no_op_config_pusher_helper",
         "//src/javatests/com/google/devtools/mobileharness/builddefs:truth",
         "@maven//:junit_junit",
