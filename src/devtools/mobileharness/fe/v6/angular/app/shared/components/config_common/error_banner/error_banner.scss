@@ -13,6 +13,35 @@
     400 14px/20px Roboto,
     sans-serif;
   letter-spacing: 0.25px;
+
+  &.ceb-docked {
+    flex: none;
+    align-items: center;
+    margin: 0 24px 16px;
+
+    mat-icon {
+      flex: none;
+      width: 20px;
+      height: 20px;
+      font-size: 20px;
+      line-height: 20px;
+    }
+  }
+}
+
+.ceb-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.ceb-action {
+  flex: none;
+  display: flex;
+  align-items: center;
+
+  &:empty {
+    display: none;
+  }
 }
 
 .ceb-headline {
