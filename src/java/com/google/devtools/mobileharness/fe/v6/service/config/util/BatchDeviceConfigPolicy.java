@@ -67,6 +67,11 @@ public interface BatchDeviceConfigPolicy {
             ImmutableSet.of(TestbedDeviceSpec.SUBDEVICE_DIMENSIONS_KEY)));
   }
 
+  /** Sorted host property keys blocked from manual configuration in the console. */
+  default ImmutableList<String> getSortedBlockedHostPropertyKeys() {
+    return ImmutableList.of();
+  }
+
   /**
    * Validates {@code (dimensionName, dimensionList)} against deployment curation rules, or returns
    * empty when the target is permitted.
