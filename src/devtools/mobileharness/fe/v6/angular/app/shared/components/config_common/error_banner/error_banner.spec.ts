@@ -8,16 +8,21 @@ import {ConfigErrorBannerComponent} from './error_banner';
   imports: [ConfigErrorBannerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <app-config-error-banner>
+    <app-config-error-banner [docked]="docked()">
       @if (hasHeadline()) {
         <span headline>The headline</span>
       }
       The detail
+      @if (hasAction()) {
+        <button action type="button">Retry</button>
+      }
     </app-config-error-banner>
   `,
 })
 class TestHost {
   readonly hasHeadline = signal(true);
+  readonly docked = signal(false);
+  readonly hasAction = signal(false);
 }
 
 describe('ConfigErrorBannerComponent', () => {
@@ -48,5 +53,14 @@ describe('ConfigErrorBannerComponent', () => {
 
     expect(query('.ceb-headline').textContent).toBe('');
     expect(query('.ceb-detail').textContent?.trim()).toBe('The detail');
+  });
+
+  it('supports docked layout and a projected trailing action', () => {
+    fixture.componentInstance.docked.set(true);
+    fixture.componentInstance.hasAction.set(true);
+    fixture.detectChanges();
+
+    expect(query('app-config-error-banner').classList).toContain('ceb-docked');
+    expect(query('.ceb-action').textContent?.trim()).toBe('Retry');
   });
 });

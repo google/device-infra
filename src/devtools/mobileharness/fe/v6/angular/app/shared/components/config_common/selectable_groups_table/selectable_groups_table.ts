@@ -21,6 +21,11 @@ import {MatTableModule} from '@angular/material/table';
 
 import {PluralPipe} from '../../../pipes/plural_pipe';
 import {
+  ConfigListPagerComponent,
+  initialPageCount,
+} from '../list_pager/list_pager';
+import {
+  getGroupHostSubtitle,
   getTargetHost,
   getTargetId,
   getTargetKey,
@@ -39,6 +44,7 @@ import {
   styleUrl: './selectable_groups_table.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    ConfigListPagerComponent,
     MatButtonModule,
     MatCheckboxModule,
     MatIconModule,
@@ -46,6 +52,10 @@ import {
     NgTemplateOutlet,
     PluralPipe,
   ],
+  host: {
+    '[class.sgt-sticky]': 'stickyHeader()',
+    '[class.sgt-stable]': 'stableLayout()',
+  },
 })
 export class SelectableGroupsTableComponent<TGroup extends SelectableGroup> {
   /** The groups, in the order to list them. */
@@ -56,6 +66,15 @@ export class SelectableGroupsTableComponent<TGroup extends SelectableGroup> {
   readonly noun = input<'device' | 'host'>('device');
   /** Header of the column that the `#changesCell` template renders. */
   readonly changesHeader = input.required<string>();
+  /** Optional initial group count before paging with Show N more. */
+  readonly pageSize = input<number | null>(null);
+  /** Whether the header row sticks inside a scrolling ancestor. */
+  readonly stickyHeader = input(false);
+  /**
+   * Whether to apply 1P column widths, wrapping subtitles, and single-host
+   * labels.
+   */
+  readonly stableLayout = input(false);
 
   /** Renders what the change does to a group. */
   readonly changesCell =
@@ -89,6 +108,36 @@ export class SelectableGroupsTableComponent<TGroup extends SelectableGroup> {
     source: this.groups,
     computation: () => new Set<number>(),
   });
+
+  /** Per group, the host subtitle rendered in stable layout mode. */
+  protected readonly hostSubtitles = computed(() =>
+    this.noun() === 'device' && this.stableLayout()
+      ? this.groups().map((group) =>
+          getGroupHostSubtitle(group, getTargets(group)),
+        )
+      : [],
+  );
+
+  private readonly pageSource = computed(() => ({
+    groups: this.groups(),
+    first: this.pageSize(),
+  }));
+
+  protected readonly visibleCount = linkedSignal<
+    {readonly groups: readonly TGroup[]; readonly first: number | null},
+    number
+  >({
+    source: this.pageSource,
+    computation: ({groups, first}) =>
+      first === null ? groups.length : initialPageCount(groups.length, first),
+  });
+
+  /** Prefix of `groups` currently rendered; selection still covers all groups. */
+  protected readonly visibleGroups = computed(() =>
+    this.pageSize() === null
+      ? this.groups()
+      : this.groups().slice(0, this.visibleCount()),
+  );
 
   /** Per group, what identifies each of its devices or hosts in the selection. */
   readonly targetKeys = computed(() =>

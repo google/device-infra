@@ -1,5 +1,7 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 
+import {ClipboardService} from '../../../services/clipboard_service';
+import {SnackBarService} from '../../../services/snackbar_service';
 import {ConfigSelectedTargetsComponent} from './selected_targets';
 
 describe('ConfigSelectedTargetsComponent', () => {
@@ -23,9 +25,23 @@ describe('ConfigSelectedTargetsComponent', () => {
     fixture.detectChanges();
   }
 
+  let mockClipboard: jasmine.SpyObj<ClipboardService>;
+
   beforeEach(async () => {
+    mockClipboard = jasmine.createSpyObj<ClipboardService>('ClipboardService', [
+      'copyToClipboard',
+    ]);
+    mockClipboard.copyToClipboard.and.returnValue(true);
+    const mockSnackBar = jasmine.createSpyObj<SnackBarService>(
+      'SnackBarService',
+      ['showSuccess', 'showError'],
+    );
     await TestBed.configureTestingModule({
       imports: [ConfigSelectedTargetsComponent],
+      providers: [
+        {provide: ClipboardService, useValue: mockClipboard},
+        {provide: SnackBarService, useValue: mockSnackBar},
+      ],
     }).compileComponents();
   });
 
@@ -109,5 +125,31 @@ describe('ConfigSelectedTargetsComponent', () => {
       'host-a',
       'host-a',
     ]);
+  });
+
+  it('lazily renders grid items and shows a copy button when opted in', () => {
+    fixture = TestBed.createComponent(ConfigSelectedTargetsComponent);
+    fixture.componentRef.setInput('ids', ['d1', 'd2']);
+    fixture.componentRef.setInput('layout', 'grid');
+    fixture.componentRef.setInput('showCopy', true);
+    fixture.detectChanges();
+
+    const drawer = query('.cst-drawer');
+    expect(drawer.classList).toContain('cst-drawer-grid');
+    expect(drawer.querySelectorAll('.cst-id').length).toBe(0);
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('.cst-copy-bar'),
+    ).toBeNull();
+
+    query('.cst-toggle').click();
+    fixture.detectChanges();
+
+    expect(drawer.querySelectorAll('.cst-id').length).toBe(2);
+    const copyBtn = (
+      fixture.nativeElement as HTMLElement
+    ).querySelector<HTMLButtonElement>('.cst-copy-bar button')!;
+    expect(copyBtn.textContent).toContain('Copy 2 device IDs');
+    copyBtn.click();
+    expect(mockClipboard.copyToClipboard).toHaveBeenCalledOnceWith('d1\nd2');
   });
 });
