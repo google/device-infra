@@ -8,3 +8,6 @@
   [matTooltip]="helpText()"
   matTooltipPosition="below"
 >help</mat-icon>
+@if (showCount()) {
+  <span class="dfm-count" aria-live="polite">{{ countText() }}</span>
+}

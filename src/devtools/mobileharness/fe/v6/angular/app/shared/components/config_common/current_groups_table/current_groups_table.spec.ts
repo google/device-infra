@@ -42,8 +42,11 @@ const GROUPS: ValueGroup[] = [
   template: `
     <app-config-current-groups-table
       valueHeader="Current pool"
-      [groups]="groups"
+      [groups]="groups()"
       [isReadOnly]="isReadOnly()"
+      [pageSize]="pageSize()"
+      [stickyHeader]="stickyHeader()"
+      [stableLayout]="stableLayout()"
       (used)="used.set($event)"
     >
       <ng-template #valueCell let-group>{{ group.value }}</ng-template>
@@ -51,8 +54,11 @@ const GROUPS: ValueGroup[] = [
   `,
 })
 class TestHost {
-  readonly groups = GROUPS;
+  readonly groups = signal<readonly ValueGroup[]>(GROUPS);
   readonly isReadOnly = signal(false);
+  readonly pageSize = signal<number | null>(null);
+  readonly stickyHeader = signal(false);
+  readonly stableLayout = signal(false);
   readonly used = signal<ValueGroup | undefined>(undefined);
 }
 
@@ -123,5 +129,91 @@ describe('ConfigCurrentGroupsTableComponent', () => {
     expect(el.querySelector('.cgt-pick')).toBeNull();
     expect(rows()[0].textContent).toContain('shared');
     expect(rows()[1].classList).not.toContain('is-selected');
+  });
+
+  it('renders hideUse rows statically and reserves the Use slot only in editable stable mode', () => {
+    fixture.componentInstance.groups.set([
+      {
+        devices: [{deviceId: 'dev-1', hostName: 'host-a'}],
+        isUnset: false,
+        isActive: true,
+        hideUse: true,
+        label: 'a, b',
+        value: 'a, b',
+      },
+      GROUPS[0],
+    ]);
+    fixture.detectChanges();
+
+    const hiddenRow = rows()[0];
+    expect(hiddenRow.querySelector('.cgt-pick')).toBeNull();
+    expect(
+      hiddenRow.querySelector('.cgt-static .cgt-value')?.textContent?.trim(),
+    ).toBe('a, b');
+    expect(hiddenRow.classList).not.toContain('is-selected');
+    expect(hiddenRow.querySelector('.cgt-use-slot')).toBeNull();
+    expect(rows()[1].querySelector('.cgt-pick')).not.toBeNull();
+
+    fixture.componentInstance.stableLayout.set(true);
+    fixture.detectChanges();
+
+    const slot = rows()[0].querySelector('.cgt-use-slot');
+    expect(slot).not.toBeNull();
+    expect(slot?.getAttribute('aria-hidden')).toBe('true');
+    expect(slot?.textContent?.trim()).toBe('');
+
+    fixture.componentInstance.isReadOnly.set(true);
+    fixture.detectChanges();
+
+    expect(rows()[0].querySelector('.cgt-use-slot')).toBeNull();
+  });
+
+  it('pages groups and shows single-host subtitles and fixed Use slot in stable mode', () => {
+    const many: ValueGroup[] = Array.from({length: 12}, (_, i) => ({
+      devices: [
+        {deviceId: `d-${i}a`, hostName: 'host-same'},
+        {deviceId: `d-${i}b`, hostName: 'host-same'},
+      ],
+      hostCount: 1,
+      isUnset: false,
+      isActive: i === 0,
+      label: `v-${i}`,
+      value: `v-${i}`,
+    }));
+    fixture.componentInstance.groups.set(many);
+    fixture.componentInstance.pageSize.set(10);
+    fixture.componentInstance.stickyHeader.set(true);
+    fixture.componentInstance.stableLayout.set(true);
+    fixture.detectChanges();
+
+    expect(rows().length).toBe(10);
+    expect(rows()[0].querySelector('.cgt-sub')?.textContent?.trim()).toBe(
+      'host-same',
+    );
+    expect(rows()[0].querySelector('.cgt-use-slot .cgt-check')).not.toBeNull();
+    expect(rows()[1].querySelector('.cgt-use-slot .cgt-use')).not.toBeNull();
+    expect(el.textContent).toContain('Show 2 more');
+
+    const showMore = Array.from(el.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Show 2 more'),
+    );
+    showMore?.click();
+    fixture.detectChanges();
+    expect(rows().length).toBe(12);
+
+    fixture.componentInstance.groups.set(
+      many.map((group, i) => ({...group, isActive: i === 1})),
+    );
+    fixture.detectChanges();
+    expect(rows().length).toBe(12);
+
+    fixture.componentInstance.groups.set(
+      many.map((group, i) => ({
+        ...group,
+        devices: [{deviceId: `x-${i}a`, hostName: 'host-same'}],
+      })),
+    );
+    fixture.detectChanges();
+    expect(rows().length).toBe(10);
   });
 });
