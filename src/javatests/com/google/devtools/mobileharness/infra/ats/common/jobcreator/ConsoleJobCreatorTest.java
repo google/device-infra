@@ -38,6 +38,7 @@ import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableMultimap;
 import com.google.common.collect.ImmutableSet;
+import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.job.in.Timeout;
@@ -51,6 +52,14 @@ import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.D
 import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.ShardingMode;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Metric;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Run;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.RunHistory;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.TestCase;
+import com.google.devtools.mobileharness.infra.ats.console.result.xml.XmlConstants;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsPropertyName.Job;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteCommon;
@@ -65,6 +74,7 @@ import com.google.devtools.mobileharness.shared.util.system.SystemUtil;
 import com.google.inject.Guice;
 import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
+import com.google.protobuf.ExtensionRegistryLite;
 import com.google.wireless.qa.mobileharness.shared.api.decorator.constant.PhaseSkippableDecoratorConstants;
 import com.google.wireless.qa.mobileharness.shared.api.spec.TradefedTestSpec;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
@@ -2223,6 +2233,95 @@ public final class ConsoleJobCreatorTest {
                 .setHasTfModule(true)
                 .setHasNonTfModule(false)
                 .build());
+    assertThat(Files.exists(storeDir.resolve(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME)))
+        .isFalse();
+  }
+
+  @Test
+  public void onMainJobsCreated_retry_writesCachedBaselineWithoutAppendingRunHistory()
+      throws Exception {
+    Run existingRun = Run.newBuilder().setPassedTests(1).setFailedTests(1).build();
+    Result parentResult =
+        Result.newBuilder()
+            .setRunHistory(RunHistory.newBuilder().addRun(existingRun))
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName("CtsMod1")
+                    .setAbi("arm64-v8a")
+                    .addTestCase(
+                        TestCase.newBuilder()
+                            .setName("SampleTest")
+                            .addTest(
+                                ReportProto.Test.newBuilder()
+                                    .setName("testPass")
+                                    .setResult("pass"))))
+            .build();
+    Path retryStoreDir = folder.newFolder("retry_session_result").toPath().resolve("incremental");
+    SessionRequestInfo sessionRequestInfo =
+        prepareIncrementalRetryRequest(parentResult, retryStoreDir);
+
+    jobCreator.onMainJobsCreated(
+        sessionRequestInfo, ImmutableList.of(mockJobWithProperties()), ImmutableList.of());
+
+    Path baselinePath = retryStoreDir.resolve(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME);
+    assertThat(Files.isRegularFile(baselinePath)).isTrue();
+    Result writtenBaseline =
+        Result.parseFrom(
+            Files.readAllBytes(baselinePath), ExtensionRegistryLite.getEmptyRegistry());
+    assertThat(writtenBaseline.getRunHistory().getRunList()).containsExactly(existingRun);
+    assertThat(writtenBaseline.getModuleInfo(0).getTestCase(0).getTest(0).getMetricList())
+        .containsExactly(
+            Metric.newBuilder().setKey(XmlConstants.METRIC_CACHED_KEY).setContent("true").build());
+  }
+
+  @Test
+  public void onMainJobsCreated_retryBaselineWriteFails_throwsMobileHarnessException()
+      throws Exception {
+    Path retryStoreDir = folder.newFolder("retry_fail_result").toPath().resolve("incremental");
+    // Occupy baseline.pb with a directory so writeIfAbsent fails.
+    Files.createDirectories(retryStoreDir.resolve(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME));
+    SessionRequestInfo sessionRequestInfo =
+        prepareIncrementalRetryRequest(Result.getDefaultInstance(), retryStoreDir);
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () ->
+                jobCreator.onMainJobsCreated(
+                    sessionRequestInfo,
+                    ImmutableList.of(mockJobWithProperties()),
+                    ImmutableList.of()));
+    assertThat(thrown.getErrorId()).isEqualTo(ExtErrorId.TEST_RECORD_WRITE_PROTO_FILE_ERROR);
+  }
+
+  private SessionRequestInfo prepareIncrementalRetryRequest(Result parentResult, Path retryStoreDir)
+      throws Exception {
+    Path xtsRootDir = folder.newFolder("xts_root").toPath();
+    String parentDirName = "2026.01.01_00.00.00";
+    Path parentStoreDir =
+        Files.createDirectories(
+            xtsRootDir
+                .resolve("android-cts/results")
+                .resolve(parentDirName)
+                .resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME));
+    IncrementalSessionMetadataUtil.writeIfAbsent(
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts")
+            .setTestPlan("cts")
+            .setHasTfModule(true)
+            .build(),
+        parentStoreDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME));
+    when(previousResultLoader.loadPreviousResult(
+            xtsRootDir.resolve("android-cts/results"), null, parentDirName))
+        .thenReturn(parentResult);
+    return SessionRequestInfoUtil.buildAndValidate(
+        SessionRequestInfo.newBuilder()
+            .setTestPlan("retry")
+            .setCommandLineArgs("retry --retry 0")
+            .setXtsType("cts")
+            .setXtsRootDir(xtsRootDir.toString())
+            .setRetrySessionResultDirName(parentDirName)
+            .setIncrementalResultStoreDir(retryStoreDir.toString()));
   }
 
   @Test

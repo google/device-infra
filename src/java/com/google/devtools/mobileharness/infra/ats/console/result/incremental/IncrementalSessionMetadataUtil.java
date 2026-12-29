@@ -26,6 +26,7 @@ import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportPr
 import com.google.devtools.mobileharness.infra.ats.console.result.xml.XmlConstants;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.protobuf.ExtensionRegistryLite;
+import com.google.protobuf.MessageLite;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
@@ -57,21 +58,20 @@ public final class IncrementalSessionMetadataUtil {
   }
 
   /**
-   * Writes {@code metadata} atomically to {@code metadataPath} only if no file exists there yet.
+   * Writes {@code proto} atomically to {@code targetPath} only if no file exists there yet.
    *
    * @throws IOException if the target path is non-regular (e.g., directory or symlink) or writing
    *     fails
    */
-  public static void writeIfAbsent(IncrementalSessionMetadata metadata, Path metadataPath)
-      throws IOException {
-    if (!Files.notExists(metadataPath, LinkOption.NOFOLLOW_LINKS)) {
-      if (Files.isRegularFile(metadataPath, LinkOption.NOFOLLOW_LINKS)) {
+  public static void writeIfAbsent(MessageLite proto, Path targetPath) throws IOException {
+    if (!Files.notExists(targetPath, LinkOption.NOFOLLOW_LINKS)) {
+      if (Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)) {
         return;
       }
       throw new IOException(
-          String.format("Existing metadata path [%s] is not a regular file", metadataPath));
+          String.format("Existing proto path [%s] is not a regular file", targetPath));
     }
-    writeToFile(metadata, metadataPath);
+    writeToFile(proto, targetPath);
   }
 
   /**
@@ -163,8 +163,7 @@ public final class IncrementalSessionMetadataUtil {
     return unexecutedModules.build();
   }
 
-  private static void writeToFile(IncrementalSessionMetadata metadata, Path targetFile)
-      throws IOException {
+  private static void writeToFile(MessageLite proto, Path targetFile) throws IOException {
     Path parent = targetFile.getParent();
     if (parent != null) {
       Files.createDirectories(parent);
@@ -172,7 +171,7 @@ public final class IncrementalSessionMetadataUtil {
     Path tmpFile = targetFile.resolveSibling(targetFile.getFileName() + ".tmp");
     try {
       try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(tmpFile))) {
-        metadata.writeTo(out);
+        proto.writeTo(out);
       }
       Files.move(
           tmpFile, targetFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);

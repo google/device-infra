@@ -22,24 +22,31 @@ import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ListMultimap;
+import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.infra.ats.common.SessionHandlerHelper;
 import com.google.devtools.mobileharness.infra.ats.common.SessionRequestHandlerUtil;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
 import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.RetryType;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
 import com.google.devtools.mobileharness.platform.android.xts.common.util.XtsDirUtil;
+import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteTestFilter;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.PreviousResultLoader;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.PreviousResultLoader.TradefedResultFilesBundle;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryArgs;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryGenerator;
+import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryResultMergerHelper;
 import com.google.devtools.mobileharness.platform.android.xts.suite.subplan.SubPlan;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.devtools.mobileharness.shared.util.flags.Flags;
 import com.google.devtools.mobileharness.shared.util.system.SystemUtil;
 import com.google.wireless.qa.mobileharness.shared.api.spec.TradefedTestSpec;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Optional;
@@ -77,6 +84,33 @@ public class ConsoleJobCreator extends XtsJobCreator {
       throws MobileHarnessException {
     ConsoleSessionMetadataRecorder.recordIfEnabled(
         sessionRequestInfo, tradefedJobs, nonTradefedJobs);
+    seedBaselineIfRetry(sessionRequestInfo);
+  }
+
+  private void seedBaselineIfRetry(SessionRequestInfo sessionRequestInfo)
+      throws MobileHarnessException {
+    if (!sessionRequestInfo.hasIncrementalResultStoreDir()
+        || !SessionHandlerHelper.isRunRetry(sessionRequestInfo.getTestPlan())) {
+      return;
+    }
+    Result previousResult =
+        previousResultLoader.loadPreviousResult(
+            XtsDirUtil.getXtsResultsDir(
+                Path.of(sessionRequestInfo.getXtsRootDir()), sessionRequestInfo.getXtsType()),
+            /* previousSessionIndex= */ null,
+            sessionRequestInfo.getRetrySessionResultDirName());
+    Result baseline = RetryResultMergerHelper.markTestsCached(previousResult);
+    Path baselinePath =
+        Path.of(sessionRequestInfo.getIncrementalResultStoreDir())
+            .resolve(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME);
+    try {
+      IncrementalSessionMetadataUtil.writeIfAbsent(baseline, baselinePath);
+    } catch (IOException e) {
+      throw new MobileHarnessException(
+          ExtErrorId.TEST_RECORD_WRITE_PROTO_FILE_ERROR,
+          String.format("Failed to write incremental baseline to [%s]", baselinePath),
+          e);
+    }
   }
 
   @Override
