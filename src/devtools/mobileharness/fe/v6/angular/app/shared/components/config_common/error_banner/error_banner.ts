@@ -1,15 +1,15 @@
 /**
  * @fileoverview What failed in a config dialog, shown above the content it
- * concerns.
+ * concerns or docked above the footer.
  */
 
-import {ChangeDetectionStrategy, Component} from '@angular/core';
+import {ChangeDetectionStrategy, Component, input} from '@angular/core';
 import {MatIconModule} from '@angular/material/icon';
 
 /**
- * An error banner: an icon, a headline (`headline` attribute) and the other
- * projected content as the detail under it. Either of the two can be left
- * out.
+ * An error banner: an icon, a headline (`headline` attribute), the other
+ * projected content as the detail under it, and an optional trailing control
+ * (`action` attribute). Any of the slots can be left out.
  */
 @Component({
   selector: 'app-config-error-banner',
@@ -17,6 +17,12 @@ import {MatIconModule} from '@angular/material/icon';
   styleUrl: './error_banner.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatIconModule],
-  host: {'role': 'alert'},
+  host: {
+    'role': 'alert',
+    '[class.ceb-docked]': 'docked()',
+  },
 })
-export class ConfigErrorBannerComponent {}
+export class ConfigErrorBannerComponent {
+  /** Whether to dock the banner above a dialog footer with 24px side margins. */
+  readonly docked = input(false);
+}

@@ -1,0 +1,87 @@
+@use '@angular/material' as mat;
+@use '../../../../../shared/styles/config_dialog_theme';
+@use '../../../../device_detail/components/device_config/single_config_common/single_config_shell';
+
+@include single_config_shell.pane-content;
+
+:host {
+  display: block;
+  min-width: 0;
+
+  [hidden] {
+    display: none;
+  }
+}
+
+.hds-intro {
+  margin: 0 0 -8px;
+  min-height: 40px;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.hds-intro-failed {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hds-table {
+  --config-table-sticky-top: 48px;
+}
+
+.hds-dims-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  &:has(.hds-dims-find) {
+    --dimension-input-scroll-margin-top: 92px;
+  }
+}
+
+.hds-dims-find {
+  position: sticky;
+  top: 48px;
+  z-index: 2;
+  padding: 4px 0 8px;
+  background: config_dialog_theme.$surface;
+}
+
+.hds-same-as {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 40px;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+
+  .hds-text-btn {
+    margin-right: -12px;
+  }
+}
+
+.hds-text-btn {
+  @include mat.button-overrides(
+    (
+      text-container-height: 40px,
+      text-container-shape: 20px,
+      text-horizontal-padding: 12px,
+      text-label-text-color: config_dialog_theme.$primary,
+      text-label-text-size: 14px,
+      text-label-text-weight: 500,
+      text-label-text-tracking: 0.1px,
+      text-state-layer-color: config_dialog_theme.$primary,
+    )
+  );
+
+  flex: none;
+  white-space: nowrap;
+}
