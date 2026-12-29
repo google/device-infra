@@ -23,6 +23,7 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceCon
 import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
+import com.google.protobuf.FieldMask;
 import java.util.List;
 import java.util.Map;
 
@@ -58,6 +59,18 @@ public interface ConfigurationProvider {
 
   ListenableFuture<Void> updateLabConfig(
       String hostName, LabConfig labConfig, UniverseScope universe);
+
+  /**
+   * Writes {@code labConfigs} (keyed by host name) with {@code updateMask}, partitioning large
+   * batches across bounded sequential chunks.
+   *
+   * @return a map from host name to error message containing only the hosts whose update failed
+   */
+  default ListenableFuture<Map<String, String>> updateLabConfigs(
+      Map<String, LabConfig> labConfigs, FieldMask updateMask, UniverseScope universe) {
+    return immediateFailedFuture(
+        new UnsupportedOperationException("updateLabConfigs is not implemented"));
+  }
 
   default ListenableFuture<Void> updateGlobalConfig(
       GlobalConfig globalConfig, UniverseScope universe) {
