@@ -177,20 +177,41 @@ public class PreviousResultLoader {
     }
     IncrementalSessionMetadata metadata =
         readIncrementalSessionMetadata(storeDir, sessionIdentifier);
+    Optional<Result> baseline = readIncrementalBaseline(storeDir, sessionIdentifier);
     Result result =
         incrementalResultConverter
-            .convert(storeDir, /* skipDeviceInfo= */ false)
+            .convert(storeDir, /* skipDeviceInfo= */ baseline.isPresent())
             .orElseThrow(() ->
                 new MobileHarnessException(
                     ExtErrorId.PREV_RESULT_LOADER_INCREMENTAL_SESSION_NOT_RESUMABLE,
                     String.format(
                         "Session %s is not resumable from incremental store [%s]: the store"
-                            + " could not be converted (for example, an interrupted retry, a"
-                            + " run with --skip-device-info, or Tradefed killed before writing"
-                            + " its plan).",
+                            + " could not be converted (for example, missing device build"
+                            + " fingerprint with --skip-device-info, or Tradefed killed before"
+                            + " writing its plan).",
                         sessionIdentifier, storeDir)));
 
+    if (baseline.isPresent()) {
+      // A baseline already carries the parent's filters, so skip re-injecting them from metadata.
+      result = RetryResultMergerHelper.mergeBaselineAndDelta(baseline.get(), result);
+    } else {
+      result = injectMetadataFilters(result, metadata);
+    }
     result = IncrementalSessionMetadataUtil.applyCommandLineArgs(result, metadata);
+    Result.Builder resultBuilder = result.toBuilder();
+    ImmutableList<Module> unexecutedNonTfModules =
+        IncrementalSessionMetadataUtil.createUnexecutedNonTfModules(
+            resultBuilder.getModuleInfoList(), metadata);
+    if (!unexecutedNonTfModules.isEmpty()) {
+      resultBuilder
+          .addAllModuleInfo(unexecutedNonTfModules)
+          .setSummary(
+              CompatibilityReportUtil.buildSummaryFromModules(resultBuilder.getModuleInfoList()));
+    }
+    return resultBuilder.build();
+  }
+
+  private Result injectMetadataFilters(Result result, IncrementalSessionMetadata metadata) {
     try {
       // Strip --subplan because CommandLineParser runs without xts_root_dir/xts_type to resolve
       // subplan files, and resolved subplan filters are already persisted in session_metadata.pb.
@@ -202,23 +223,12 @@ public class PreviousResultLoader {
               + " without injected CLI filters.",
           metadata.getCommandLineArgs());
     }
-
-    Result.Builder resultBuilder =
-        result.toBuilder()
-            .addAllIncludeFilter(metadata.getSubplanTfIncludeFiltersList())
-            .addAllIncludeFilter(metadata.getSubplanNonTfIncludeFiltersList())
-            .addAllExcludeFilter(metadata.getSubplanTfExcludeFiltersList())
-            .addAllExcludeFilter(metadata.getSubplanNonTfExcludeFiltersList());
-    ImmutableList<Module> unexecutedNonTfModules =
-        IncrementalSessionMetadataUtil.createUnexecutedNonTfModules(
-            resultBuilder.getModuleInfoList(), metadata);
-    if (!unexecutedNonTfModules.isEmpty()) {
-      resultBuilder
-          .addAllModuleInfo(unexecutedNonTfModules)
-          .setSummary(
-              CompatibilityReportUtil.buildSummaryFromModules(resultBuilder.getModuleInfoList()));
-    }
-    return resultBuilder.build();
+    return result.toBuilder()
+        .addAllIncludeFilter(metadata.getSubplanTfIncludeFiltersList())
+        .addAllIncludeFilter(metadata.getSubplanNonTfIncludeFiltersList())
+        .addAllExcludeFilter(metadata.getSubplanTfExcludeFiltersList())
+        .addAllExcludeFilter(metadata.getSubplanNonTfExcludeFiltersList())
+        .build();
   }
 
   private static IncrementalSessionMetadata readIncrementalSessionMetadata(
@@ -233,6 +243,20 @@ public class PreviousResultLoader {
               "Session %s is not resumable: incremental session metadata [%s] is missing or"
                   + " unreadable.",
               sessionIdentifier, metadataPath),
+          e);
+    }
+  }
+
+  private static Optional<Result> readIncrementalBaseline(Path storeDir, String sessionIdentifier)
+      throws MobileHarnessException {
+    try {
+      return IncrementalSessionMetadataUtil.readBaselineIfPresent(storeDir);
+    } catch (IOException e) {
+      throw new MobileHarnessException(
+          ExtErrorId.PREV_RESULT_LOADER_LOAD_TEST_RESULT_PROTO_FILE_ERROR,
+          String.format(
+              "Failed to load incremental baseline in store [%s] for session %s.",
+              storeDir, sessionIdentifier),
           e);
     }
   }

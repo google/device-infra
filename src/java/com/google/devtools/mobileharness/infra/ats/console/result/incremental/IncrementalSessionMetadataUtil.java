@@ -43,7 +43,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
-/** Utilities for reading, writing, and constructing {@link IncrementalSessionMetadata}. */
+/** Utilities for the session metadata and retry baseline files of an incremental store. */
 public final class IncrementalSessionMetadataUtil {
 
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
@@ -107,6 +107,25 @@ public final class IncrementalSessionMetadataUtil {
       logger.atWarning().withCause(e).log(
           "Failed to read incremental session metadata from [%s], ignoring it.", metadataPath);
       return Optional.empty();
+    }
+  }
+
+  /**
+   * Reads {@code <storeDir>/baseline.pb} if it exists, returning empty when absent and throwing
+   * {@link IOException} if it exists as a non-regular file or cannot be read.
+   */
+  public static Optional<Result> readBaselineIfPresent(Path storeDir) throws IOException {
+    Path baselinePath = storeDir.resolve(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME);
+    if (Files.notExists(baselinePath, LinkOption.NOFOLLOW_LINKS)) {
+      return Optional.empty();
+    }
+    if (!Files.isRegularFile(baselinePath, LinkOption.NOFOLLOW_LINKS)) {
+      throw new IOException(
+          String.format("Incremental baseline path [%s] is not a regular file", baselinePath));
+    }
+    try (InputStream in =
+        new BufferedInputStream(Files.newInputStream(baselinePath, LinkOption.NOFOLLOW_LINKS))) {
+      return Optional.of(Result.parseFrom(in, ExtensionRegistryLite.getEmptyRegistry()));
     }
   }
 

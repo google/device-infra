@@ -30,6 +30,24 @@ filegroup(
 )
 
 java_library(
+    name = "incremental_store_test_helper",
+    testonly = 1,
+    srcs = ["IncrementalStoreTestHelper.java"],
+    visibility = [
+        "//src/javatests/com/google/devtools/mobileharness/infra/ats/common:__pkg__",
+        "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/suite/retry:__pkg__",
+    ],
+    deps = [
+        "//src/devtools/mobileharness/infra/ats/console/result/proto:incremental_session_metadata_java_proto",
+        "//src/devtools/mobileharness/infra/ats/tradefed/proto:record_java_proto",
+        "//src/java/com/google/devtools/mobileharness/infra/ats/console/result/incremental:incremental_session_metadata_util",
+        "//src/java/com/google/devtools/mobileharness/platform/android/xts/constant:xts_constants",
+        "@maven//:com_google_code_findbugs_jsr305",
+        "@maven//:com_google_protobuf_protobuf_java",
+    ],
+)
+
+java_library(
     name = "incremental",
     testonly = 1,
     srcs = glob(["*Test.java"]),

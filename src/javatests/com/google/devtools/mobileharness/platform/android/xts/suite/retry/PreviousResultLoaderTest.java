@@ -18,6 +18,8 @@ package com.google.devtools.mobileharness.platform.android.xts.suite.retry;
 
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.extensions.proto.ProtoTruth.assertThat;
+import static com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalStoreTestHelper.writeInvocationPb;
+import static com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalStoreTestHelper.writeSessionMetadata;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -26,25 +28,24 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalStoreTestHelper;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata.PlannedModule;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Attribute;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.BuildInfo;
+import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Metric;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Module;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.TestCase;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportParser;
 import com.google.devtools.mobileharness.infra.ats.console.result.xml.XmlConstants;
 import com.google.devtools.mobileharness.infra.ats.console.util.result.ResultListerHelper;
-import com.google.devtools.mobileharness.infra.ats.tradefed.proto.BuildInformation;
-import com.google.devtools.mobileharness.infra.ats.tradefed.proto.ConfigurationDescription.Metadata;
-import com.google.devtools.mobileharness.infra.ats.tradefed.proto.InvocationContext.Context;
-import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.ChildReference;
-import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.TestRecord;
 import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.TestStatus;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteCommon;
@@ -54,8 +55,6 @@ import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
 import com.google.inject.Guice;
 import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
-import com.google.protobuf.Any;
-import com.google.protobuf.Timestamp;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -63,7 +62,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Optional;
-import javax.annotation.Nullable;
 import javax.inject.Inject;
 import org.junit.Before;
 import org.junit.Rule;
@@ -201,6 +199,81 @@ public final class PreviousResultLoaderTest {
     assertThat(thrown.getErrorId())
         .isEqualTo(ExtErrorId.PREV_RESULT_LOADER_INCREMENTAL_SESSION_NOT_RESUMABLE);
     verify(compatibilityReportParser, never()).parse(any(), anyBoolean());
+  }
+
+  @Test
+  public void loadPreviousResult_olcKilledRetryWithBaselineAndNoFingerprint_mergesStoreAndBaseline()
+      throws Exception {
+    Path resultsDir = prepareSingleSessionResultsDir("session_killed_retry");
+    Path storeDir =
+        resultsDir.resolve("session_killed_retry").resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME);
+    Path jobStoreDir = storeDir.resolve(XtsConstants.STATIC_XTS_JOB_NAME);
+
+    // Retry TF invocation runs with --skip-device-info true, so invocation.pb has no build
+    // fingerprint and no device serial.
+    writeInvocationPb(jobStoreDir, /* buildFingerprint= */ null, "arm64-v8a CtsPartialMod:1");
+    writeModuleRecord(jobStoreDir, "arm64-v8a", "CtsPartialMod", /* includeFailTest= */ false);
+    writeSessionMetadata(
+        storeDir,
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts -m CtsPartialMod")
+            .setTestPlan("cts")
+            .addSubplanTfIncludeFilters("arm64-v8a CtsSubplanFilter")
+            .addExpectedNonTfModules(
+                PlannedModule.newBuilder().setAbi("arm64-v8a").setName("MoblyDoneInParent"))
+            .addExpectedNonTfModules(
+                PlannedModule.newBuilder().setAbi("arm64-v8a").setName("MoblyPending"))
+            .build());
+    Result baseline =
+        Result.newBuilder()
+            .setBuild(BuildInfo.newBuilder().setBuildFingerprint(TEST_FINGERPRINT))
+            .addAttribute(
+                Attribute.newBuilder().setKey(XmlConstants.DEVICES_ATTR).setValue("dev-1"))
+            .addAttribute(
+                Attribute.newBuilder()
+                    .setKey(XmlConstants.COMMAND_LINE_ARGS)
+                    .setValue("stale_args"))
+            .addIncludeFilter("arm64-v8a CtsFilterFromParent")
+            .addModuleInfo(
+                passedModule("CtsPartialMod", "arm64-v8a", "testPrevPass").toBuilder()
+                    .setDone(false))
+            .addModuleInfo(
+                passedModule("MoblyDoneInParent", "arm64-v8a", "testMobly").toBuilder()
+                    .setIsNonTfModule(true))
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName("MoblyPending")
+                    .setAbi("arm64-v8a")
+                    .setDone(false)
+                    .setIsNonTfModule(true))
+            .build();
+    IncrementalSessionMetadataUtil.writeIfAbsent(
+        baseline, storeDir.resolve(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME));
+
+    Result loaded =
+        previousResultLoader.loadPreviousResult(
+            resultsDir, /* previousSessionIndex= */ 0, /* previousSessionResultDirName= */ null);
+
+    assertThat(loaded.getBuild().getBuildFingerprint()).isEqualTo(TEST_FINGERPRINT);
+    assertThat(loaded.getAttributeList())
+        .containsAtLeast(
+            Attribute.newBuilder().setKey(XmlConstants.DEVICES_ATTR).setValue("dev-1").build(),
+            Attribute.newBuilder()
+                .setKey(XmlConstants.COMMAND_LINE_ARGS)
+                .setValue("cts -m CtsPartialMod")
+                .build());
+    assertThat(loaded.getIncludeFilterList()).containsExactly("arm64-v8a CtsFilterFromParent");
+    assertThat(loaded.getModuleInfoList().stream().map(Module::getName))
+        .containsExactly("CtsPartialMod", "MoblyDoneInParent", "MoblyPending")
+        .inOrder();
+    assertThat(loaded.getModuleInfo(0).getDone()).isTrue();
+    assertThat(loaded.getModuleInfo(0).getPassed()).isEqualTo(2);
+    assertThat(loaded.getModuleInfo(0).getFailedTests()).isEqualTo(0);
+    assertThat(loaded.getModuleInfo(1).getDone()).isTrue();
+    assertThat(loaded.getModuleInfo(1).getTestCase(0).getTest(0).getMetricList())
+        .containsExactly(
+            Metric.newBuilder().setKey(XmlConstants.METRIC_CACHED_KEY).setContent("true").build());
+    assertThat(loaded.getModuleInfo(2).getDone()).isFalse();
   }
 
   @Test
@@ -438,85 +511,15 @@ public final class PreviousResultLoaderTest {
     return resultsDir;
   }
 
-  private static void writeSessionMetadata(Path storeDir, IncrementalSessionMetadata metadata)
-      throws IOException {
-    IncrementalSessionMetadataUtil.writeIfAbsent(
-        metadata, storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME));
-  }
-
-  private static void writeInvocationPb(
-      Path jobStoreDir, @Nullable String buildFingerprint, String... plannedEntries)
-      throws IOException {
-    Metadata.Builder planned = Metadata.newBuilder().setKey(XtsConstants.PLANNED_MODULES_ATTR);
-    for (String entry : plannedEntries) {
-      planned.addValue(entry);
-    }
-    BuildInformation.BuildInfo.Builder buildInfo =
-        BuildInformation.BuildInfo.newBuilder()
-            .putAttributes("SUITE_NAME", "CTS")
-            .putAttributes("SUITE_PLAN", "cts");
-    if (buildFingerprint != null) {
-      buildInfo.putAttributes("cts:build_fingerprint", buildFingerprint);
-    }
-    Context invCtx =
-        Context.newBuilder()
-            .setTestTag("cts")
-            .putNameBuildInfo("DEFAULT_DEVICE", buildInfo.build())
-            .addMetadata(planned)
-            .build();
-    writeDelimitedRecord(
-        jobStoreDir.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME),
-        TestRecord.newBuilder()
-            .setTestRecordId("inv-test")
-            .setStartTime(Timestamp.newBuilder().setSeconds(100L))
-            .setDescription(Any.pack(invCtx))
-            .build());
-  }
-
   private static void writeModuleRecord(
       Path jobStoreDir, String abi, String moduleName, boolean includeFailTest) throws IOException {
-    String moduleId = abi + " " + moduleName;
-    String fileName = abi + "_" + moduleName + "_0.pb";
-    Context modCtx =
-        Context.newBuilder()
-            .setTestTag("cts")
-            .addMetadata(Metadata.newBuilder().setKey("module-id").addValue(moduleId))
-            .addMetadata(Metadata.newBuilder().setKey("module-name").addValue(moduleName))
-            .addMetadata(Metadata.newBuilder().setKey("module-abi").addValue(abi))
-            .addMetadata(
-                Metadata.newBuilder().setKey(XtsConstants.MODULE_UNITS_RUN_ATTR).addValue("1"))
-            .build();
-    TestRecord passRecord =
-        TestRecord.newBuilder()
-            .setTestRecordId("android.test.SampleTest#testPass")
-            .setStatus(TestStatus.PASS)
-            .build();
-    TestStatus status = includeFailTest ? TestStatus.FAIL : TestStatus.PASS;
-    TestRecord.Builder runRecord =
-        TestRecord.newBuilder()
-            .setTestRecordId(moduleId)
-            .setParentTestRecordId(moduleId)
-            .setNumExpectedChildren(includeFailTest ? 2 : 1)
-            .setStatus(status)
-            .setStartTime(Timestamp.newBuilder().setSeconds(101L))
-            .setEndTime(Timestamp.newBuilder().setSeconds(102L))
-            .addChildren(ChildReference.newBuilder().setInlineTestRecord(passRecord));
+    ImmutableMap.Builder<String, TestStatus> tests = ImmutableMap.builder();
+    tests.put("android.test.SampleTest#testPass", TestStatus.PASS);
     if (includeFailTest) {
-      runRecord.addChildren(
-          ChildReference.newBuilder()
-              .setInlineTestRecord(
-                  TestRecord.newBuilder()
-                      .setTestRecordId("android.test.SampleTest#testFail")
-                      .setStatus(TestStatus.FAIL)));
+      tests.put("android.test.SampleTest#testFail", TestStatus.FAIL);
     }
-    TestRecord moduleRecord =
-        TestRecord.newBuilder()
-            .setTestRecordId(moduleId)
-            .setStatus(status)
-            .setDescription(Any.pack(modCtx))
-            .addChildren(ChildReference.newBuilder().setInlineTestRecord(runRecord.build()))
-            .build();
-    writeDelimitedRecord(jobStoreDir.resolve(fileName), moduleRecord);
+    IncrementalStoreTestHelper.writeModuleRecord(
+        jobStoreDir, abi, moduleName, tests.buildOrThrow());
   }
 
   private static Module passedModule(String name, String abi, String testName) {
@@ -531,11 +534,5 @@ public final class PreviousResultLoaderTest {
                 .setName("android.test.SampleTest")
                 .addTest(ReportProto.Test.newBuilder().setName(testName).setResult("pass")))
         .build();
-  }
-
-  private static void writeDelimitedRecord(Path targetFile, TestRecord record) throws IOException {
-    try (OutputStream out = Files.newOutputStream(targetFile)) {
-      record.writeDelimitedTo(out);
-    }
   }
 }

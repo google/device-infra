@@ -20,6 +20,8 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.extensions.proto.ProtoTruth.assertThat;
 import static com.google.common.util.concurrent.MoreExecutors.newDirectExecutorService;
+import static com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalStoreTestHelper.writeSessionMetadata;
+import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -37,6 +39,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.job.out.Result.ResultTypeWithCause;
@@ -44,6 +47,7 @@ import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalResultConverter;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalStoreTestHelper;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata.PlannedModule;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto;
@@ -61,6 +65,7 @@ import com.google.devtools.mobileharness.infra.ats.console.result.report.Compati
 import com.google.devtools.mobileharness.infra.ats.console.result.report.CompatibilityReportMerger.TradefedResultBundle;
 import com.google.devtools.mobileharness.infra.ats.console.result.report.MoblyReportParser.MoblyReportInfo;
 import com.google.devtools.mobileharness.infra.ats.console.result.xml.XmlConstants;
+import com.google.devtools.mobileharness.infra.ats.tradefed.proto.TestRecordProto.TestStatus;
 import com.google.devtools.mobileharness.infra.client.longrunningservice.model.SessionInfo;
 import com.google.devtools.mobileharness.platform.android.xts.config.proto.ConfigurationProto.Configuration;
 import com.google.devtools.mobileharness.platform.android.xts.config.proto.ConfigurationProto.ConfigurationDescriptor;
@@ -2602,6 +2607,143 @@ public final class SessionResultHandlerUtilTest {
             SuiteCommon.TEST_REPORT_PROPERTY_HAS_TF_MODULE, "false");
   }
 
+  @Test
+  public void processResult_incrementalRetryWithBaseline_mergesStoreAndComputesStats()
+      throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    Path jobStoreDir = dirs.storeDir().resolve(XtsConstants.STATIC_XTS_JOB_NAME);
+
+    // Retry TF invocation runs with --skip-device-info true, so invocation.pb has no build
+    // fingerprint and no device serial. CtsKilledNoPassMod is planned but killed before writing
+    // its module record.
+    IncrementalStoreTestHelper.writeInvocationPb(
+        jobStoreDir,
+        /* buildFingerprint= */ null,
+        "arm64-v8a CtsPartialFailMod:1",
+        "arm64-v8a CtsKilledNoPassMod:1");
+    IncrementalStoreTestHelper.writeModuleRecord(
+        jobStoreDir,
+        "arm64-v8a",
+        "CtsPartialFailMod",
+        ImmutableMap.of("android.test.SampleTest#testFail", TestStatus.PASS));
+    writeSessionMetadata(
+        dirs.storeDir(),
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts --shard-count 2")
+            .setTestPlan("cts")
+            .setHasTfModule(true)
+            .build());
+
+    Result baseline =
+        Result.newBuilder()
+            .setBuild(BuildInfo.newBuilder().setBuildFingerprint("fp-parent"))
+            .addAttribute(attr(XmlConstants.DEVICES_ATTR, "dev-parent"))
+            .addAttribute(attr(XmlConstants.SUITE_PLAN_ATTR, "cts"))
+            .addAttribute(attr(XmlConstants.COMMAND_LINE_ARGS, "stale_parent_args"))
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName("CtsPartialFailMod")
+                    .setAbi("arm64-v8a")
+                    .setDone(false)
+                    .setPassed(1)
+                    .setFailedTests(1)
+                    .setTotalTests(2)
+                    .addTestCase(
+                        TestCase.newBuilder()
+                            .setName("android.test.SampleTest")
+                            .addTest(
+                                ReportProto.Test.newBuilder().setName("testPass").setResult("pass"))
+                            .addTest(
+                                ReportProto.Test.newBuilder()
+                                    .setName("testFail")
+                                    .setResult("fail"))))
+            .addModuleInfo(
+                Module.newBuilder()
+                    .setName("CtsKilledNoPassMod")
+                    .setAbi("arm64-v8a")
+                    .setDone(false)
+                    .setFailedTests(2)
+                    .setTotalTests(2)
+                    .addTestCase(
+                        TestCase.newBuilder()
+                            .setName("android.test.FailOnlyTest")
+                            .addTest(
+                                ReportProto.Test.newBuilder()
+                                    .setName("testFail1")
+                                    .setResult("fail"))
+                            .addTest(
+                                ReportProto.Test.newBuilder()
+                                    .setName("testFail2")
+                                    .setResult("fail"))))
+            .build();
+    IncrementalSessionMetadataUtil.writeIfAbsent(
+        baseline, dirs.storeDir().resolve(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME));
+    setUpTradefedJob(
+        TestResult.ERROR,
+        dirs.testGenDir(),
+        "arm64-v8a CtsPartialFailMod,arm64-v8a CtsKilledNoPassMod");
+
+    SessionResultHandlerUtil realUtil = createSessionResultHandlerUtilWithRealMergers();
+    Optional<Result> result =
+        realUtil.processResult(
+            dirs.resultDir(),
+            dirs.logDir(),
+            /* latestResultLink= */ null,
+            /* latestLogLink= */ null,
+            ImmutableList.of(jobInfo),
+            newIncrementalRetryRequest(dirs.storeDir()));
+
+    assertThat(result).isPresent();
+    Result merged = result.get();
+    assertThat(merged.getBuild().getBuildFingerprint()).isEqualTo("fp-parent");
+    assertThat(merged.getIsRetryResult()).isTrue();
+    assertThat(merged.getRunHistory().getRunCount()).isEqualTo(1);
+    assertThat(merged.getAttributeList())
+        .containsAtLeast(
+            attr(XmlConstants.DEVICES_ATTR, "dev-parent"),
+            attr(XmlConstants.COMMAND_LINE_ARGS, "cts --shard-count 2"));
+
+    assertThat(merged.getModuleInfoList().stream().map(Module::getName))
+        .containsExactly("CtsPartialFailMod", "CtsKilledNoPassMod")
+        .inOrder();
+    assertThat(merged.getModuleInfo(0).getDone()).isTrue();
+    assertThat(merged.getModuleInfo(0).getPassed()).isEqualTo(2);
+    assertThat(merged.getModuleInfo(0).getFailedTests()).isEqualTo(0);
+    // CtsKilledNoPassMod preserves its 2 baseline failures instead of dropping them.
+    assertThat(merged.getModuleInfo(1).getDone()).isFalse();
+    assertThat(merged.getModuleInfo(1).getFailedTests()).isEqualTo(2);
+
+    String summaryText =
+        Files.readString(dirs.resultDir().resolve(XtsConstants.INVOCATION_SUMMARY_FILE_NAME));
+    assertThat(summaryText).contains("Total Retry Success (Failed test became Pass) = 1");
+    assertThat(summaryText).contains("Total Retry Failure (Failed test stayed Failed) = 2");
+    verify(previousResultLoader, never()).loadPreviousResult(any(), any(), any());
+  }
+
+  @Test
+  public void processResult_corruptBaseline_throwsWithoutFallback() throws Exception {
+    IncrementalDirs dirs = newIncrementalDirs();
+    Files.createDirectories(dirs.storeDir());
+    Files.write(
+        dirs.storeDir().resolve(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME),
+        new byte[] {(byte) 0xFF, (byte) 0xFF, 0x01});
+    SessionResultHandlerUtil realUtil = createSessionResultHandlerUtilWithRealMergers();
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () ->
+                realUtil.processResult(
+                    dirs.resultDir(),
+                    dirs.logDir(),
+                    /* latestResultLink= */ null,
+                    /* latestLogLink= */ null,
+                    ImmutableList.of(),
+                    newIncrementalRetryRequest(dirs.storeDir())));
+
+    assertThat(thrown.getErrorId()).isEqualTo(ExtErrorId.TEST_RECORD_READ_PROTO_FILE_ERROR);
+  }
+
   private record IncrementalDirs(Path resultDir, Path logDir, Path storeDir, Path testGenDir) {}
 
   private IncrementalDirs newIncrementalDirs() throws Exception {
@@ -2630,12 +2772,6 @@ public final class SessionResultHandlerUtilTest {
         .build();
   }
 
-  private static void writeSessionMetadata(Path storeDir, IncrementalSessionMetadata metadata)
-      throws Exception {
-    IncrementalSessionMetadataUtil.writeIfAbsent(
-        metadata, storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME));
-  }
-
   /**
    * Returns a report from another job's store. Unexecuted modules are only added next to a real
    * report with {@code <Result>} attributes.
@@ -2655,6 +2791,10 @@ public final class SessionResultHandlerUtilTest {
         .addModuleInfo(
             Module.newBuilder().setName(moduleName).setAbi("arm64-v8a").setDone(done).build())
         .build();
+  }
+
+  private static Attribute attr(String key, String value) {
+    return Attribute.newBuilder().setKey(key).setValue(value).build();
   }
 
   private void setUpTradefedJob(

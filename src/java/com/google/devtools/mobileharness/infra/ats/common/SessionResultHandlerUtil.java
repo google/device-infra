@@ -32,6 +32,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
+import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.job.out.Result.ResultTypeWithCause;
 import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
@@ -64,6 +65,7 @@ import com.google.devtools.mobileharness.platform.android.xts.suite.retry.Previo
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryReportLogMerger;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryReportMerger;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryReportMerger.MergedResult;
+import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryResultMergerHelper;
 import com.google.devtools.mobileharness.platform.android.xts.suite.screenshots.ScreenshotsMetadataUtil;
 import com.google.devtools.mobileharness.platform.android.xts.suite.subplan.SubPlan;
 import com.google.devtools.mobileharness.shared.util.concurrent.Callables;
@@ -76,6 +78,7 @@ import com.google.protobuf.TextFormat;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.TestInfo;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -481,8 +484,8 @@ public class SessionResultHandlerUtil {
     Optional<Result> mergedTradefedReport = Optional.empty();
     if (hasIncrementalStore) {
       // Tradefed runs with --skip-device-info true on retry, so invocation.pb has no build
-      // fingerprint; allow conversion on retry and let RetryReportMerger retain baseline build
-      // info.
+      // fingerprint; allow conversion on retry and let RetryResultMergerHelper (with baseline.pb)
+      // or RetryReportMerger retain baseline build info.
       mergedTradefedReport =
           incrementalResultConverter.convert(incrementalStoreDir, skipDeviceInfo || isRunRetry);
     }
@@ -645,8 +648,15 @@ public class SessionResultHandlerUtil {
         }
       }
 
+      Optional<Result> baseline =
+          hasIncrementalStore ? readIncrementalBaseline(incrementalStoreDir) : Optional.empty();
       Result previousResult = null;
-      if (testReportHasNonTfModule
+      if (baseline.isPresent()) {
+        finalReport =
+            RetryResultMergerHelper.mergeBaselineAndDelta(
+                baseline.get(), mergedReport.orElse(null));
+        previousResult = baseline.get();
+      } else if (testReportHasNonTfModule
           || !SessionHandlerHelper.useTfRetry(
               sessionRequestInfo.getIsAtsServerRequest(),
               sessionRequestInfo.getXtsType(),
@@ -964,6 +974,18 @@ public class SessionResultHandlerUtil {
                 // inject unfiltered suite modules into the retry delta (unretried modules are
                 // already inherited from the baseline report).
                 isRunRetry ? ImmutableList.of() : getTradefedModules(tradefedTestInfo)));
+  }
+
+  private static Optional<Result> readIncrementalBaseline(Path storeDir)
+      throws MobileHarnessException {
+    try {
+      return IncrementalSessionMetadataUtil.readBaselineIfPresent(storeDir);
+    } catch (IOException e) {
+      throw new MobileHarnessException(
+          ExtErrorId.TEST_RECORD_READ_PROTO_FILE_ERROR,
+          String.format("Failed to read incremental baseline from store [%s]", storeDir),
+          e);
+    }
   }
 
   /**

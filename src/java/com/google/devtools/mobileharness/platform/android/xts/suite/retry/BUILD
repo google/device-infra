@@ -29,6 +29,7 @@ java_library(
         "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/suite:__subpackages__",
     ],
     deps = [
+        ":retry_result_merger_helper",
         "//src/devtools/mobileharness/infra/ats/common/proto:session_request_info_java_proto",
         "//src/devtools/mobileharness/infra/ats/console/result/proto:incremental_session_metadata_java_proto",
         "//src/devtools/mobileharness/infra/ats/console/result/proto:report_java_proto",

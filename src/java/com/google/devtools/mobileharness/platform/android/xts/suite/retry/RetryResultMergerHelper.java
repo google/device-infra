@@ -361,6 +361,11 @@ public final class RetryResultMergerHelper {
         && !moduleFromDelta.getDone()
         && isEmptyDeltaModule(moduleFromDelta)
         && (moduleFromBaseline.getDone() || !moduleFromDelta.hasReason())) {
+      if (moduleFromBaseline.getDone() && moduleFromDelta.hasReason()) {
+        logger.atWarning().log(
+            "Keeping done module %s done after empty incomplete retry, dropping retry reason [%s]",
+            moduleId, moduleFromDelta.getReason().getMsg());
+      }
       return markTestsInModuleCached(moduleFromBaseline);
     }
     if (moduleFromDelta.getSkipped()) {
