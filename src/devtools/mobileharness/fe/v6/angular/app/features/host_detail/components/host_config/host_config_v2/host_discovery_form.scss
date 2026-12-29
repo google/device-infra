@@ -1,0 +1,236 @@
+@use '@angular/material' as mat;
+@use '../../../../../shared/styles/config_dialog_theme';
+@use '../../../../device_detail/components/device_config/single_config_common/single_config_shell';
+
+@include single_config_shell.pane-content;
+
+:host {
+  display: block;
+  min-width: 0;
+
+  [hidden] {
+    display: none;
+  }
+}
+
+.hdf-off {
+  visibility: hidden;
+}
+
+.hdf-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hdf-rows-ssh {
+  gap: 16px;
+}
+
+.hdf-rows-head,
+.hdf-grid-row {
+  display: grid;
+  column-gap: 8px;
+  align-items: center;
+}
+
+.hdf-rows-head {
+  padding-left: 1px;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.hdf-grid-ssh {
+  grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr) 40px;
+  grid-template-areas:
+    'ip port user rm'
+    'pass type type .';
+  row-gap: 8px;
+  align-items: end;
+}
+
+.hdf-ssh-ip {
+  grid-area: ip;
+}
+
+.hdf-ssh-port {
+  grid-area: port;
+}
+
+.hdf-ssh-user {
+  grid-area: user;
+}
+
+.hdf-ssh-pass {
+  grid-area: pass;
+}
+
+.hdf-ssh-type {
+  grid-area: type;
+}
+
+.hdf-ssh-rm {
+  grid-area: rm;
+}
+
+.hdf-grid-maneki {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px;
+}
+
+.hdf-cell-wrap {
+  display: block;
+  min-width: 0;
+}
+
+.hdf-cell-label {
+  display: block;
+  margin: 0 0 4px 1px;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hdf-cell {
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid config_dialog_theme.$outline;
+  border-radius: 4px;
+  background: config_dialog_theme.$surface;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+
+  &::placeholder {
+    color: config_dialog_theme.$on-surface-variant;
+  }
+
+  &:hover {
+    border-color: config_dialog_theme.$on-surface;
+  }
+
+  &:focus {
+    outline: none;
+    border-color: config_dialog_theme.$primary;
+    box-shadow: inset 0 0 0 1px config_dialog_theme.$primary;
+  }
+
+  &.hdf-bad {
+    border-color: config_dialog_theme.$error;
+
+    &:focus {
+      box-shadow: inset 0 0 0 1px config_dialog_theme.$error;
+    }
+  }
+}
+
+.hdf-select-wrap {
+  position: relative;
+  display: block;
+}
+
+.hdf-select {
+  appearance: none;
+  padding-right: 36px;
+  line-height: 20px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hdf-select-arrow {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  font-size: 24px;
+  line-height: 24px;
+  color: config_dialog_theme.$on-surface-variant;
+  pointer-events: none;
+}
+
+.hdf-remove {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: none;
+  border-radius: 20px;
+  background: transparent;
+  color: config_dialog_theme.$on-surface-variant;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  &:hover {
+    background: rgba(config_dialog_theme.$on-surface, 0.08);
+  }
+
+  &:focus-visible {
+    outline: 2px solid config_dialog_theme.$primary;
+    outline-offset: 2px;
+  }
+
+  mat-icon {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+    line-height: 20px;
+  }
+}
+
+.hdf-row-msg {
+  box-sizing: border-box;
+  height: 20px;
+  padding: 4px 12px 0;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$error;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hdf-text-btn {
+  @include mat.button-overrides(
+    (
+      text-container-height: 40px,
+      text-container-shape: 20px,
+      text-with-icon-horizontal-padding: 12px,
+      text-icon-spacing: 8px,
+      text-label-text-color: config_dialog_theme.$primary,
+      text-label-text-size: 14px,
+      text-label-text-weight: 500,
+      text-label-text-tracking: 0.1px,
+      text-state-layer-color: config_dialog_theme.$primary,
+    )
+  );
+
+  mat-icon {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+    line-height: 18px;
+  }
+}
+
+.hdf-add {
+  align-self: flex-start;
+  margin-left: -12px;
+}

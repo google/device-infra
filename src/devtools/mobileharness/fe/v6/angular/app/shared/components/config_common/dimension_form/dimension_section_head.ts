@@ -14,8 +14,15 @@ import {MatTooltipModule} from '@angular/material/tooltip';
   styleUrl: './dimension_section_head.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatIconModule, MatTooltipModule],
+  host: {'[class.dfm-compact]': 'compact()'},
 })
 export class DimensionSectionHeadComponent {
   readonly title = input.required<string>();
   readonly helpText = input.required<string>();
+  /** Whether to render the polite row-count label at the end of the line. */
+  readonly showCount = input(false);
+  /** Row-count text shown when `showCount` is true. */
+  readonly countText = input('');
+  /** Whether to use the 14px subheading sizing for 1P section panes. */
+  readonly compact = input(false);
 }
