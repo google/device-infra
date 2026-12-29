@@ -223,3 +223,12 @@
     }
   </div>
 </div>
+
+@if (deviceConfigV2Data(); as data) {
+  @defer (on immediate) {
+    <app-device-config-v2-dialog-host
+      [data]="data"
+      (closed)="onDeviceConfigV2Closed($event)"
+    />
+  }
+}

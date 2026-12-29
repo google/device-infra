@@ -1,0 +1,4 @@
+@use '../../../../device_detail/components/device_config/single_config_common/single_config_shell';
+
+@include single_config_shell.dialog-frame;
+@include single_config_shell.pane-content;

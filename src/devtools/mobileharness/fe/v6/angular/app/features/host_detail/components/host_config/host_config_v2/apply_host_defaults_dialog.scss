@@ -1,0 +1,82 @@
+@use '../../../../../shared/styles/config_dialog_theme';
+@use '../../../../device_detail/components/device_config/single_config_common/single_config_shell';
+
+@include single_config_shell.dialog-frame;
+
+.ahd-intro {
+  flex: none;
+  margin-bottom: 4px;
+}
+
+.ahd-intro-title {
+  margin: 0 0 4px;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  color: config_dialog_theme.$on-surface;
+}
+
+.ahd-intro-hint {
+  margin: 0 0 12px;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.ahd-item {
+  flex: none;
+
+  & + & {
+    margin-top: 40px;
+  }
+}
+
+.ahd-fail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ahd-results {
+  margin: 0;
+  display: grid;
+  grid-template-columns: fit-content(60%) minmax(0, max-content);
+  gap: 8px 24px;
+  text-align: left;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+
+  dt {
+    overflow-wrap: anywhere;
+  }
+
+  dd {
+    margin: 0;
+    color: config_dialog_theme.$on-surface-variant;
+  }
+}
+
+.ahd-results-status {
+  margin-top: 12px;
+}
+
+.ahd-hold {
+  display: inline-grid;
+  place-items: center;
+}
+
+.ahd-hold-sizer {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  height: 0;
+  overflow: hidden;
+}
+
+.ahd-hold-label {
+  grid-area: 1 / 1;
+}
