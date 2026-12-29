@@ -1,25 +1,40 @@
 @let isHost = noun() === 'host';
-<table
-  mat-table
-  [attr.aria-label]="isHost ? 'Hosts that could not be updated' : 'Devices that could not be updated'"
-  [dataSource]="failures()"
->
-  <ng-container matColumnDef="id">
-    <th mat-header-cell *matHeaderCellDef scope="col">{{ isHost ? 'Host Name' : 'Device ID' }}</th>
-    <td mat-cell *matCellDef="let failure">{{ failure.id }}</td>
-  </ng-container>
-  <ng-container matColumnDef="hostName">
-    <th mat-header-cell *matHeaderCellDef scope="col">Host Name</th>
-    <td mat-cell *matCellDef="let failure">{{ failure.hostName || '—' }}</td>
-  </ng-container>
-  <ng-container matColumnDef="dimensionName">
-    <th mat-header-cell *matHeaderCellDef scope="col">Dimension</th>
-    <td mat-cell *matCellDef="let failure">{{ failure.dimensionName }}</td>
-  </ng-container>
-  <ng-container matColumnDef="reason">
-    <th mat-header-cell *matHeaderCellDef scope="col">Reason</th>
-    <td mat-cell *matCellDef="let failure" class="aft-error">{{ failure.reason }}</td>
-  </ng-container>
-  <tr mat-header-row *matHeaderRowDef="columns()"></tr>
-  <tr mat-row *matRowDef="let failure; columns: columns()"></tr>
-</table>
+@if (showCopy()) {
+  <div class="aft-copy-bar">
+    <app-config-copy-list-button [items]="failureIds()" [word]="copyWord()" />
+  </div>
+}
+<div class="aft-table-wrap">
+  <table
+    mat-table
+    [attr.aria-label]="isHost ? 'Hosts that could not be updated' : 'Devices that could not be updated'"
+    [dataSource]="visibleFailures()"
+  >
+    <ng-container matColumnDef="id">
+      <th mat-header-cell *matHeaderCellDef scope="col">{{ isHost ? hostHeader() : 'Device ID' }}</th>
+      <td mat-cell *matCellDef="let failure">{{ failure.id }}</td>
+    </ng-container>
+    <ng-container matColumnDef="hostName">
+      <th mat-header-cell *matHeaderCellDef scope="col">{{ hostHeader() }}</th>
+      <td mat-cell *matCellDef="let failure">{{ failure.hostName || missingHostText() || '—' }}</td>
+    </ng-container>
+    <ng-container matColumnDef="dimensionName">
+      <th mat-header-cell *matHeaderCellDef scope="col">Dimension</th>
+      <td mat-cell *matCellDef="let failure">{{ failure.dimensionName }}</td>
+    </ng-container>
+    <ng-container matColumnDef="reason">
+      <th mat-header-cell *matHeaderCellDef scope="col">Reason</th>
+      <td mat-cell *matCellDef="let failure" class="aft-error">{{ failure.reason }}</td>
+    </ng-container>
+    <tr mat-header-row *matHeaderRowDef="columns()"></tr>
+    <tr mat-row *matRowDef="let failure; columns: columns()"></tr>
+  </table>
+</div>
+@if (pageSize(); as first) {
+  <app-config-list-pager
+    class="aft-pager"
+    [count]="failures().length"
+    [first]="first"
+    [(visibleCount)]="visibleCount"
+  />
+}
