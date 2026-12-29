@@ -811,4 +811,175 @@ describe('HttpConfigService', () => {
     });
     req.flush(mockResponse);
   });
+
+  describe('1P batch and host default config', () => {
+    it('posts batch device config state, preview, and update requests', () => {
+      const devices = [{deviceId: 'dev-1', hostName: 'host-1'}];
+      const stateReqBody = {
+        devices,
+        field: 'BATCH_DEVICE_CONFIG_FIELD_OWNERS' as const,
+      };
+      const stateRes = {updatableCount: 1, blockedGroups: []};
+      const previewReqBody = {
+        devices,
+        change: {rebootLimits: {maxConsecutiveFail: 3}},
+      };
+      const previewRes = {groups: [], alreadyMatchesCount: 1};
+      const updateReqBody = {
+        devices,
+        change: {owners: {replaceAll: {principals: []}}},
+        acknowledgesAccessLoss: true,
+        acknowledgesPublicAccess: true,
+      };
+      const updateRes = {updatedCount: 1, failures: []};
+      let actualState: unknown;
+      let actualPreview: unknown;
+      let actualUpdate: unknown;
+
+      service.getBatchDeviceConfigState(stateReqBody).subscribe((res) => {
+        actualState = res;
+      });
+      service
+        .previewBatchDeviceConfigUpdate(previewReqBody)
+        .subscribe((res) => {
+          actualPreview = res;
+        });
+      service.batchUpdateDeviceConfigs(updateReqBody).subscribe((res) => {
+        actualUpdate = res;
+      });
+
+      const stateReq = httpMock.expectOne({
+        method: 'POST',
+        url: 'http://testdomain.com/v6/devices:batchGetConfigState',
+      });
+      expect(stateReq.request.body).toEqual(stateReqBody);
+      stateReq.flush(stateRes);
+      const previewReq = httpMock.expectOne({
+        method: 'POST',
+        url: 'http://testdomain.com/v6/devices:previewBatchConfigUpdate',
+      });
+      expect(previewReq.request.body).toEqual(previewReqBody);
+      previewReq.flush(previewRes);
+      const updateReq = httpMock.expectOne({
+        method: 'POST',
+        url: 'http://testdomain.com/v6/devices:batchUpdateConfigs',
+      });
+      expect(updateReq.request.body).toEqual(updateReqBody);
+      updateReq.flush(updateRes);
+      expect(actualState).toEqual(stateRes);
+      expect(actualPreview).toEqual(previewRes);
+      expect(actualUpdate).toEqual(updateRes);
+    });
+
+    it('posts batch host config state, preview, and update requests', () => {
+      const hostNames = ['host-1', 'host-2'];
+      const stateReqBody = {hostNames, hostAdmins: {}};
+      const stateRes = {updatableCount: 2, blockedGroups: []};
+      const previewReqBody = {
+        hostNames,
+        change: {hostProperty: {key: 'pool', clearValues: {}}},
+      };
+      const previewRes = {groups: [], alreadyMatchesCount: 2};
+      const updateReqBody = {
+        hostNames,
+        change: {hostAdmins: {add: {principals: ['alice']}}},
+      };
+      const updateRes = {updatedCount: 2, failures: []};
+      let actualState: unknown;
+      let actualPreview: unknown;
+      let actualUpdate: unknown;
+
+      service.getBatchHostConfigState(stateReqBody).subscribe((res) => {
+        actualState = res;
+      });
+      service.previewBatchHostConfigUpdate(previewReqBody).subscribe((res) => {
+        actualPreview = res;
+      });
+      service.batchUpdateHostConfigs(updateReqBody).subscribe((res) => {
+        actualUpdate = res;
+      });
+
+      const stateReq = httpMock.expectOne({
+        method: 'POST',
+        url: 'http://testdomain.com/v6/hosts:batchGetConfigState',
+      });
+      expect(stateReq.request.body).toEqual(stateReqBody);
+      stateReq.flush(stateRes);
+      const previewReq = httpMock.expectOne({
+        method: 'POST',
+        url: 'http://testdomain.com/v6/hosts:previewBatchConfigUpdate',
+      });
+      expect(previewReq.request.body).toEqual(previewReqBody);
+      previewReq.flush(previewRes);
+      const updateReq = httpMock.expectOne({
+        method: 'POST',
+        url: 'http://testdomain.com/v6/hosts:batchUpdateConfigs',
+      });
+      expect(updateReq.request.body).toEqual(updateReqBody);
+      updateReq.flush(updateRes);
+      expect(actualState).toEqual(stateRes);
+      expect(actualPreview).toEqual(previewRes);
+      expect(actualUpdate).toEqual(updateRes);
+    });
+
+    it('posts host default drift, apply, and switch requests with encoded host names', () => {
+      const hostName = 'lab/host#1';
+      const baseUrl = 'http://testdomain.com/v6/hosts/lab%2Fhost%231/config';
+      const item = {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_OWNERS' as const};
+      const driftReqBody = {hostName, items: [item], includeGroups: true};
+      const driftRes = {
+        deviceCount: 4,
+        volatileIdDeviceCount: 0,
+        differingDeviceCount: 1,
+        items: [],
+      };
+      const applyReqBody = {hostName, applies: [{item, deviceIds: ['dev-1']}]};
+      const applyRes = {updatedCount: 1, itemResults: [], failures: []};
+      const switchReqBody = {hostName, validateOnly: true};
+      const switchRes = {
+        switched: false,
+        deviceCount: 4,
+        volatileIdDeviceCount: 0,
+        copyTargetCount: 4,
+        copiedDeviceCount: 0,
+      };
+      let actualDrift: unknown;
+      let actualApply: unknown;
+      let actualSwitch: unknown;
+
+      service
+        .getHostDefaultDeviceConfigDrift(driftReqBody)
+        .subscribe((res) => {
+          actualDrift = res;
+        });
+      service.applyHostDefaultDeviceConfig(applyReqBody).subscribe((res) => {
+        actualApply = res;
+      });
+      service.switchHostToPerDeviceConfig(switchReqBody).subscribe((res) => {
+        actualSwitch = res;
+      });
+
+      const driftReq = httpMock.expectOne({
+        method: 'POST',
+        url: `${baseUrl}:getDefaultDeviceConfigDrift`,
+      });
+      expect(driftReq.request.body).toEqual(driftReqBody);
+      driftReq.flush(driftRes);
+      const applyReq = httpMock.expectOne({
+        method: 'POST',
+        url: `${baseUrl}:applyDefaultDeviceConfig`,
+      });
+      expect(applyReq.request.body).toEqual(applyReqBody);
+      applyReq.flush(applyRes);
+      const switchReq = httpMock.expectOne({
+        method: 'POST',
+        url: `${baseUrl}:switchToPerDeviceConfig`,
+      });
+      expect(switchReq.request.body).toEqual(switchReqBody);
+      switchReq.flush(switchRes);
+      expect(actualDrift).toEqual(driftRes);
+      expect(actualApply).toEqual(applyRes);
+      expect(actualSwitch).toEqual(switchRes);
+    });
+  });
 });

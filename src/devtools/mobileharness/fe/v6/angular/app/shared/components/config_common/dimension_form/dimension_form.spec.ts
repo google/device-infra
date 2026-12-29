@@ -728,6 +728,110 @@ describe('DimensionFormComponent', () => {
       );
     });
   });
+
+  describe('stableLayout and 1P options', () => {
+    it('places errors in the header, keeps Clear values, and cycles problems', async () => {
+      fixture.componentRef.setInput('stableLayout', true);
+      fixture.componentRef.setInput('keysPerList', true);
+      fixture.componentRef.setInput('dimensions', [
+        {name: 'alpha', dimensionList: SUPPORTED, values: ['a1']},
+        {name: 'beta', dimensionList: REQUIRED, values: ['b1']},
+      ]);
+      await settle();
+
+      expect(queryAll('.dfm-clear').length).toBe(2);
+      expect(queryAll('.dfm-clear')[0].getAttribute('aria-hidden')).toBe('true');
+
+      // Removing the last chip without focus marks the row touched at once.
+      queryAll('[matChipRemove]')[0].click();
+      fixture.detectChanges();
+      queryAll('[matChipRemove]')[0].click();
+      fixture.detectChanges();
+
+      const form = fixture.componentInstance;
+      expect(form.problemCount()).toBe(2);
+      expect(form.isValid()).toBeFalse();
+      expect(queryAll('.dfm-msg')[0].textContent?.trim()).toBe(
+        'Add at least one value, or click Remove to delete this dimension.',
+      );
+
+      const valueInputs = queryInputs('.dfm-value-input');
+      form.focusNextProblem();
+      fixture.detectChanges();
+      expect(document.activeElement).toBe(valueInputs[0]);
+      // Flagged error stays visible while focused.
+      expect(queryAll('.dfm-msg')[0].textContent?.trim()).toContain(
+        'Add at least one value',
+      );
+
+      form.focusNextProblem();
+      fixture.detectChanges();
+      expect(document.activeElement).toBe(valueInputs[1]);
+
+      form.focusNextProblem();
+      fixture.detectChanges();
+      expect(document.activeElement).toBe(valueInputs[0]);
+
+      // keysPerList allows a Supported key to also be added to Required.
+      clickAdd(1);
+      typeInto(queryInputs('.dfm-key-input')[0], 'alpha');
+      expect(queryAll('.dfm-msg')[2].textContent?.trim()).toBe('');
+    });
+
+    it('filters rows, shows counts above 10, commits pending, and resets', async () => {
+      const dims = Array.from({length: 11}, (_, i) => ({
+        name: `dim_${i}`,
+        dimensionList: SUPPORTED,
+        values: [`val_${i}`],
+      }));
+      fixture.componentRef.setInput('stableLayout', true);
+      fixture.componentRef.setInput('dimensions', dims);
+      await settle();
+
+      const form = fixture.componentInstance;
+      expect(form.rowCount()).toBe(11);
+      expect(queryAll('.dfm-count')[0].textContent?.trim()).toBe(
+        '11 dimensions',
+      );
+
+      fixture.componentRef.setInput('filterQuery', 'val_10');
+      fixture.detectChanges();
+      expect(queryAll('.dfm-count')[0].textContent?.trim()).toBe('1 of 11');
+      expect(queryAll('app-dimension-row:not([hidden])').length).toBe(1);
+
+      fixture.componentRef.setInput('filterQuery', 'nope');
+      fixture.detectChanges();
+      expect(queryAll('.dfm-nomatch')[0].hidden).toBeFalse();
+      expect(queryAll('.dfm-nomatch')[0].textContent?.trim()).toBe(
+        'No dimensions match.',
+      );
+
+      fixture.componentRef.setInput('filterQuery', '');
+      fixture.detectChanges();
+      const rowHeight = queryAll('app-dimension-row')[0].offsetHeight;
+      queryAll('.dfm-remove')[0].click();
+      fixture.detectChanges();
+      expect(queryAll('.dfm-removed')[0].style.minHeight).toBe(
+        `${rowHeight}px`,
+      );
+
+      clickAdd(0);
+      expect(form.commitPending()).toBeTrue();
+      fixture.detectChanges();
+      expect(form.rowCount()).toBe(11);
+
+      form.fill([{name: 'copied', dimensionList: SUPPORTED, values: ['1']}]);
+      fixture.detectChanges();
+      expect(form.isDirty()).toBeTrue();
+      // Counts stay shown after fill() shrinks the list.
+      expect(queryAll('.dfm-count')[0].textContent?.trim()).toBe('1 dimension');
+
+      form.reset();
+      fixture.detectChanges();
+      expect(form.isDirty()).toBeFalse();
+      expect(form.rowCount()).toBe(11);
+    });
+  });
 });
 
 describe('DimensionValuesInputComponent', () => {
