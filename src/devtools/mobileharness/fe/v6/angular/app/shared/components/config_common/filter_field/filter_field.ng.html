@@ -1,0 +1,25 @@
+<mat-icon class="cff-icon material-symbols-outlined" aria-hidden="true">search</mat-icon>
+<input
+  #filterInput
+  type="text"
+  class="cff-input"
+  autocomplete="off"
+  spellcheck="false"
+  [id]="resolvedId()"
+  [placeholder]="label()"
+  [attr.aria-label]="label()"
+  [value]="value()"
+  (input)="onInput(filterInput.value)"
+/>
+<button
+  type="button"
+  class="cff-clear"
+  aria-label="Clear filter"
+  title="Clear filter"
+  [class.cff-off]="!hasValue()"
+  [attr.aria-hidden]="hasValue() ? null : 'true'"
+  [attr.tabindex]="hasValue() ? null : -1"
+  (click)="onClearClick()"
+>
+  <mat-icon class="material-symbols-outlined" aria-hidden="true">close</mat-icon>
+</button>
