@@ -7,13 +7,14 @@ import {
   inject,
   input,
   OnInit,
+  signal,
 } from '@angular/core';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {MatDialog} from '@angular/material/dialog';
 import {MatIconModule} from '@angular/material/icon';
 import {MatMenuModule} from '@angular/material/menu';
 import {MatTooltipModule} from '@angular/material/tooltip';
-import {ActivatedRoute, Router} from '@angular/router';
+import {ActivatedRoute, Params, Router} from '@angular/router';
 
 import {HOST_ACTION_UI_CONFIG} from '@deviceinfra/app/core/constants/action_bar_config';
 import {
@@ -23,6 +24,10 @@ import {
 import {ActionButtonState} from '../../../../core/models/action_common';
 import {HostActions} from '../../../../core/models/host_action';
 import type {HostOverviewPageData} from '../../../../core/models/host_overview';
+import {
+  EnvUniverseService,
+  UNIVERSE_GOOGLE_1P,
+} from '../../../../core/services/env_universe_service';
 import {Environment} from '../../../../core/services/environment';
 import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
 import {ActionButton} from '../../../../shared/components/action_button/action_button';
@@ -30,6 +35,12 @@ import {ComingSoonService} from '../../../../shared/services/coming_soon_service
 import {SnackBarService} from '../../../../shared/services/snackbar_service';
 import {HostAdvancedOpsDialog} from '../host_advanced_ops_dialog/host_advanced_ops_dialog';
 import {HostConfig} from '../host_config/host_config';
+import {HostConfigV2DialogHost} from '../host_config/host_config_v2/host_config_v2_dialog_host';
+import {
+  parseOpenConfigSection,
+  type HostConfigV2DialogData,
+  type HostConfigV2SectionId,
+} from '../host_config/host_config_v2/host_config_v2_models';
 import {HostEmpty} from '../host_config/host_empty/host_empty';
 import {HostSettings} from '../host_config/host_settings/host_settings';
 import {HostWizard} from '../host_config/host_wizard/host_wizard';
@@ -53,6 +64,7 @@ import {
     MatMenuModule,
     MatTooltipModule,
     ActionButton,
+    HostConfigV2DialogHost,
   ],
   templateUrl: './host_action_bar.ng.html',
   styleUrl: './host_action_bar.scss',
@@ -61,6 +73,7 @@ import {
 export class HostActionBar implements OnInit {
   private readonly dialog = inject(MatDialog);
   private readonly environment = inject(Environment);
+  private readonly envUniverseService = inject(EnvUniverseService);
   private readonly featureEnablementService = inject(FeatureEnablementService);
   private readonly comingSoonService = inject(ComingSoonService);
   private readonly snackBar = inject(SnackBarService);
@@ -68,6 +81,10 @@ export class HostActionBar implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
+
+  protected readonly hostConfigV2Data = signal<HostConfigV2DialogData | null>(
+    null,
+  );
 
   readonly legacyFeUrl = getLegacyFeUrl(this.appData.applicationId ?? '');
 
@@ -138,11 +155,36 @@ export class HostActionBar implements OnInit {
     this.route.queryParams
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((params) => {
-        if (params['openHostConfig'] === 'true') {
-          this.onConfiguration();
+        const openConfigSection =
+          typeof params['open_config'] === 'string'
+            ? parseOpenConfigSection(params['open_config'])
+            : null;
+        const routeUniverse =
+          typeof params['universe'] === 'string'
+            ? params['universe']
+            : undefined;
+        const routeHostName =
+          this.route.snapshot?.paramMap?.get('hostName') || undefined;
+        const openedV2 =
+          openConfigSection !== null &&
+          this.isInternalConfigV2Active(routeUniverse);
+        const clearOpenHostConfig = params['openHostConfig'] === 'true';
+        if (openedV2) {
+          this.openHostConfigV2(openConfigSection, routeHostName);
+        } else if (clearOpenHostConfig) {
+          this.openConfiguration(routeUniverse, routeHostName);
+        }
+        if (openedV2 || clearOpenHostConfig) {
+          const queryParams: Params = {};
+          if (clearOpenHostConfig) {
+            queryParams['openHostConfig'] = null;
+          }
+          if (openedV2) {
+            queryParams['open_config'] = null;
+          }
           this.router.navigate([], {
             relativeTo: this.route,
-            queryParams: {'openHostConfig': null},
+            queryParams,
             queryParamsHandling: 'merge',
             replaceUrl: true,
           });
@@ -159,6 +201,13 @@ export class HostActionBar implements OnInit {
   );
 
   readonly onConfiguration = () => {
+    this.openConfiguration();
+  };
+
+  private openConfiguration(
+    routeUniverse?: string,
+    routeHostName?: string,
+  ): void {
     // Also reached by the `openHostConfig=true` deep link, which is ignored
     // unless FeatureEnablementService enables the host configuration.
     if (!this.featureEnablementService.isHostConfigEnabled()) {
@@ -166,6 +215,10 @@ export class HostActionBar implements OnInit {
     }
     if (this.featureEnablementService.isHostWifiConfigEnabled()) {
       this.configureWifi();
+      return;
+    }
+    if (this.isInternalConfigV2Active(routeUniverse)) {
+      this.openHostConfigV2(undefined, routeHostName);
       return;
     }
     const dialogRef = this.dialog.open(HostConfig, {
@@ -189,7 +242,41 @@ export class HostActionBar implements OnInit {
         result.config,
       );
     });
-  };
+  }
+
+  protected onHostConfigV2Closed(): void {
+    this.hostConfigV2Data.set(null);
+  }
+
+  private openHostConfigV2(
+    initialSection?: HostConfigV2SectionId,
+    hostNameOverride?: string,
+  ): void {
+    if (this.hostConfigV2Data()) {
+      return;
+    }
+    this.hostConfigV2Data.set({
+      hostName: hostNameOverride || this.hostName(),
+      ...(initialSection ? {initialSection} : {}),
+    });
+  }
+
+  private isInternalConfigV2Active(routeUniverse?: string): boolean {
+    if (
+      !this.featureEnablementService.isHostConfigEnabled() ||
+      this.featureEnablementService.isHostWifiConfigEnabled() ||
+      !this.featureEnablementService.isInternalConfigV2Enabled() ||
+      !this.envUniverseService.isGoogleInternal()
+    ) {
+      return false;
+    }
+    const universe =
+      routeUniverse ??
+      (this.route.snapshot?.queryParamMap?.get('universe') || '');
+    return universe
+      ? universe === UNIVERSE_GOOGLE_1P
+      : this.envUniverseService.isGoogle1P();
+  }
 
   /**
    * Opens the Configure Wi-Fi dialog of the host, which is what an ATS host

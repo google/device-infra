@@ -1,0 +1,203 @@
+@use '@angular/material' as mat;
+@use '../../../styles/config_dialog_theme';
+
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.dct-box {
+  container: c1-cfg / inline-size;
+}
+
+.dct-wrap {
+  border: 1px solid config_dialog_theme.$outline-variant;
+  border-radius: 12px;
+  overflow: clip;
+}
+
+.dct-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+
+  th,
+  td {
+    box-sizing: border-box;
+    padding: 6px 16px;
+    text-align: left;
+    vertical-align: middle;
+    font: inherit;
+    letter-spacing: inherit;
+  }
+
+  thead th {
+    position: sticky;
+    top: var(--config-table-sticky-top, 48px);
+    z-index: 2;
+    height: 40px;
+    padding: 0 16px;
+    background: config_dialog_theme.$surface-container-low;
+    box-shadow: 0 1px 0 config_dialog_theme.$outline-variant;
+    font:
+      500 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.1px;
+  }
+
+  tbody tr {
+    height: 52px;
+
+    & + tr {
+      border-top: 1px solid config_dialog_theme.$outline-variant;
+    }
+  }
+
+  .dct-name {
+    width: 188px;
+  }
+
+  .dct-state {
+    width: 240px;
+  }
+
+  td.dct-state {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
+
+.dct-label {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.dct-hint {
+  display: block;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.dct-quiet {
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.dct-bad {
+  color: config_dialog_theme.$error;
+}
+
+.dct-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+
+  &.dct-all {
+    display: block;
+  }
+}
+
+.dct-one {
+  white-space: nowrap;
+}
+
+.dct-more,
+.dct-open {
+  @include mat.button-overrides(
+    (
+      text-container-height: 40px,
+      text-container-shape: 20px,
+      text-horizontal-padding: 12px,
+      text-with-icon-horizontal-padding: 12px,
+      text-icon-spacing: 8px,
+      text-label-text-color: config_dialog_theme.$primary,
+      text-label-text-size: 14px,
+      text-label-text-weight: 500,
+      text-label-text-tracking: 0.1px,
+      text-state-layer-color: config_dialog_theme.$primary,
+    )
+  );
+
+  white-space: nowrap;
+
+  mat-icon {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+    line-height: 18px;
+  }
+}
+
+.dct-more {
+  @include mat.button-overrides(
+    (
+      text-container-height: 32px,
+      text-container-shape: 16px,
+    )
+  );
+
+  margin: 0 0 0 -12px;
+}
+
+.dct-open {
+  margin-left: -12px;
+}
+
+@container c1-cfg (max-width: 600px) {
+  .dct-table,
+  .dct-table tbody {
+    display: block;
+  }
+
+  .dct-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .dct-table tbody tr {
+    height: auto;
+    padding: 8px 16px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
+
+    > * {
+      padding: 0;
+    }
+  }
+
+  .dct-table tbody .dct-name {
+    grid-area: 1 / 1;
+    width: auto;
+    min-height: 40px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .dct-table tbody .dct-state {
+    grid-area: 1 / 2;
+    width: auto;
+  }
+
+  .dct-open {
+    margin: 0 -12px 0 0;
+  }
+
+  .dct-table td.dct-value {
+    grid-area: 2 / 1 / auto / -1;
+  }
+}

@@ -1,15 +1,52 @@
+@let kept = keptView();
+@let removed = removedView();
+@let added = addedView();
 <mat-chip-set aria-label="Values">
-  @for (value of kept(); track value) {
-    <mat-chip>{{ value }}</mat-chip>
+  @if (keptSummary(); as summary) {
+    <span class="dc-kept-text">{{ summary }}</span>
+  } @else {
+    @for (item of kept.items; track item.value) {
+      <mat-chip data-dc-kind="kept" [attr.title]="item.title"><span class="dc-text">{{ item.value }}</span></mat-chip>
+    }
+    @if (kept.moreLabel) {
+      <button
+        type="button"
+        class="dc-more"
+        [attr.aria-label]="kept.moreAriaLabel"
+        (click)="expand('kept', kept.items.length)"
+      >
+        {{ kept.moreLabel }}
+      </button>
+    }
   }
-  @for (value of removed(); track value) {
-    <mat-chip class="dc-removed" title="Removed">
-      <span class="dc-sign" aria-hidden="true">&minus;</span><s>{{ value }}</s>
+  @for (item of removed.items; track item.value) {
+    <mat-chip class="dc-removed" data-dc-kind="removed" [attr.title]="item.title">
+      <span class="dc-sign" aria-hidden="true">&minus;</span><s>{{ item.value }}</s>
     </mat-chip>
   }
-  @for (value of added(); track value) {
-    <mat-chip class="dc-added" title="Added">
-      <span class="dc-sign" aria-hidden="true">+</span>{{ value }}
+  @if (removed.moreLabel) {
+    <button
+      type="button"
+      class="dc-more"
+      [attr.aria-label]="removed.moreAriaLabel"
+      (click)="expand('removed', removed.items.length)"
+    >
+      {{ removed.moreLabel }}
+    </button>
+  }
+  @for (item of added.items; track item.value) {
+    <mat-chip class="dc-added" data-dc-kind="added" [attr.title]="item.title">
+      <span class="dc-sign" aria-hidden="true">+</span><span class="dc-text">{{ item.value }}</span>
     </mat-chip>
+  }
+  @if (added.moreLabel) {
+    <button
+      type="button"
+      class="dc-more"
+      [attr.aria-label]="added.moreAriaLabel"
+      (click)="expand('added', added.items.length)"
+    >
+      {{ added.moreLabel }}
+    </button>
   }
 </mat-chip-set>

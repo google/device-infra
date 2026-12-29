@@ -4,7 +4,12 @@ import {
   Component,
   signal,
 } from '@angular/core';
-import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {
+  ComponentFixture,
+  DeferBlockBehavior,
+  DeferBlockState,
+  TestBed,
+} from '@angular/core/testing';
 import {MatDialog, MatDialogRef} from '@angular/material/dialog';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {provideRouter, Router} from '@angular/router';
@@ -16,6 +21,7 @@ import {
   TakeScreenshotResponse,
 } from '../../../../core/models/device_action';
 import {DeviceOverviewPageData} from '../../../../core/models/device_overview';
+import {EnvUniverseService} from '../../../../core/services/env_universe_service';
 import {Environment} from '../../../../core/services/environment';
 import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
 import {FakeHostService} from '../../../../core/services/host/fake_host_service';
@@ -25,6 +31,8 @@ import {ComingSoonService} from '../../../../shared/services/coming_soon_service
 import {DeviceActionService} from '../../../../shared/services/device_action_service';
 import {RemoteControlService} from '../../../../shared/services/remote_control_service';
 import {SnackBarService} from '../../../../shared/services/snackbar_service';
+import {DeviceConfigV2Dialog} from '../device_config/device_config_v2/device_config_v2_dialog';
+import type {DeviceConfigV2DialogResult} from '../device_config/device_config_v2/device_config_v2_models';
 
 import {DeviceActionBar} from './device_action_bar';
 
@@ -137,12 +145,17 @@ describe('DeviceActionBar', () => {
     mockEnvironment.isGoogleInternal.and.returnValue(true);
     featureEnablementService = jasmine.createSpyObj(
       'FeatureEnablementService',
-      ['isDeviceConfigEnabled', 'isDeviceDimensionsConfigEnabled'],
+      [
+        'isDeviceConfigEnabled',
+        'isDeviceDimensionsConfigEnabled',
+        'isInternalConfigV2Enabled',
+      ],
     );
     featureEnablementService.isDeviceConfigEnabled.and.returnValue(true);
     featureEnablementService.isDeviceDimensionsConfigEnabled.and.returnValue(
       false,
     );
+    featureEnablementService.isInternalConfigV2Enabled.and.returnValue(false);
 
     remoteControlService = jasmine.createSpyObj('RemoteControlService', [
       'startRemoteControl',
@@ -165,6 +178,7 @@ describe('DeviceActionBar', () => {
     deviceActionService.changeQuarantine.and.returnValue(of(undefined));
 
     await TestBed.configureTestingModule({
+      deferBlockBehavior: DeferBlockBehavior.Manual,
       imports: [DeviceActionBar, NoopAnimationsModule],
       providers: [
         provideRouter([]),
@@ -524,6 +538,83 @@ describe('DeviceActionBar', () => {
     decommissionSpy.and.returnValue(throwError(() => ({})));
     dialogConfig.data.onConfirm().subscribe({error: () => {}});
     expect(showErrorSpy).toHaveBeenCalledWith('Failed to remove device');
+  });
+
+  describe('when internal config v2 is enabled', () => {
+    beforeEach(() => {
+      featureEnablementService.isInternalConfigV2Enabled.and.returnValue(true);
+    });
+
+    it('opens DeviceConfigV2Dialog lazily in Google 1P and emits deviceChanged on save', async () => {
+      const afterClosed$ = new Subject<
+        DeviceConfigV2DialogResult | undefined
+      >();
+      dialog.open.and.returnValue({
+        afterClosed: () => afterClosed$.asObservable(),
+      } as MatDialogRef<DeviceConfigV2Dialog>);
+      const deviceChanged = jasmine.createSpy('deviceChanged');
+      component.deviceChanged.subscribe(deviceChanged);
+
+      component.onConfiguration();
+      component.onConfiguration();
+      fixture.detectChanges();
+      for (const block of await fixture.getDeferBlocks()) {
+        await block.render(DeferBlockState.Complete);
+      }
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(deviceActionService.configureDevice).not.toHaveBeenCalled();
+      expect(dialog.open).toHaveBeenCalledOnceWith(DeviceConfigV2Dialog, {
+        autoFocus: false,
+        data: {deviceId: 'test-device', hostName: 'test-host'},
+      });
+
+      afterClosed$.next(undefined);
+      afterClosed$.complete();
+      fixture.detectChanges();
+      expect(deviceChanged).not.toHaveBeenCalled();
+
+      const secondClosed$ = new Subject<
+        DeviceConfigV2DialogResult | undefined
+      >();
+      dialog.open.and.returnValue({
+        afterClosed: () => secondClosed$.asObservable(),
+      } as MatDialogRef<DeviceConfigV2Dialog>);
+      await TestBed.inject(Router).navigate([], {
+        queryParams: {'universe': 'google_1p'},
+      });
+      component.onConfiguration();
+      fixture.detectChanges();
+      for (const block of await fixture.getDeferBlocks()) {
+        await block.render(DeferBlockState.Complete);
+      }
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      secondClosed$.next('saved');
+      secondClosed$.complete();
+      fixture.detectChanges();
+      expect(deviceChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the existing flow for Partner ATS universes and non-internal builds', async () => {
+      await TestBed.inject(Router).navigate([], {
+        queryParams: {'universe': 'xiaomi'},
+      });
+      component.onConfiguration();
+      expect(deviceActionService.configureDevice).toHaveBeenCalledTimes(1);
+      expect(dialog.open).not.toHaveBeenCalled();
+
+      await TestBed.inject(Router).navigate([], {queryParams: {}});
+      spyOn(
+        TestBed.inject(EnvUniverseService),
+        'isGoogleInternal',
+      ).and.returnValue(false);
+      component.onConfiguration();
+      expect(deviceActionService.configureDevice).toHaveBeenCalledTimes(2);
+      expect(dialog.open).not.toHaveBeenCalled();
+    });
   });
 
   describe('when the device configuration is not enabled', () => {

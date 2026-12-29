@@ -110,3 +110,11 @@
   </div>
 </div>
 
+@if (hostConfigV2Data(); as data) {
+  @defer (on immediate) {
+    <app-host-config-v2-dialog-host
+      [data]="data"
+      (closed)="onHostConfigV2Closed()"
+    />
+  }
+}

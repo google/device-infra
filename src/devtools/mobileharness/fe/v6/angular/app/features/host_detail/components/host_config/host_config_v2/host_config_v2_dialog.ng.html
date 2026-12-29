@@ -1,0 +1,188 @@
+@let v = view();
+<app-dialog
+  width="min(100%, 960px)"
+  maxWidth="100%"
+  height="min(100%, 720px)"
+  maxHeight="100%"
+  dialogTitle="Host configuration"
+  [showHeader]="false"
+  footerType="none"
+>
+  <div class="sc-shell sc-single">
+    <header class="sc-head">
+      <div class="sc-head-main">
+        <h2 class="sc-title">Host configuration</h2>
+        <p class="sc-sub sc-sub-clamp" [attr.title]="data.hostName">{{ data.hostName }}</p>
+      </div>
+      @if (v && !v.readOnly && copyParts().length > 0) {
+        <div class="sc-head-actions">
+          <button
+            mat-button
+            type="button"
+            title="Copy from another host"
+            aria-label="Copy from another host"
+            [disabled]="isSaving()"
+            (click)="openCopyDialog()"
+          >
+            <mat-icon class="material-symbols-outlined" aria-hidden="true">content_copy</mat-icon>
+            <span class="sc-btn-label">Copy from another host</span>
+          </button>
+        </div>
+      }
+      <button
+        type="button"
+        class="sc-close"
+        aria-label="Close"
+        [disabled]="isSaving()"
+        (click)="requestClose()"
+      >
+        <mat-icon class="material-symbols-outlined" aria-hidden="true">close</mat-icon>
+      </button>
+    </header>
+
+    @if (loadState() === 'loading') {
+      <div class="sc-status-body">
+        <app-config-load-status [showSpinner]="true">
+          <span loading>Loading configuration&hellip;</span>
+        </app-config-load-status>
+      </div>
+    } @else if (loadState() === 'error' || !v) {
+      <div class="sc-status-body">
+        <app-config-load-status [error]="loadError()" [canRetry]="true" (retry)="load()">
+          Couldn&rsquo;t load this host&rsquo;s configuration.
+        </app-config-load-status>
+      </div>
+      <footer class="sc-foot">
+        <span class="sc-grow"></span>
+        <button mat-button type="button" (click)="requestClose()">Close</button>
+      </footer>
+    } @else {
+      @let active = activeSectionId();
+      @let canEditDefaults = !v.readOnly && !v.lockAll;
+      <app-config-section-list
+        [sections]="sections()"
+        [(activeSectionId)]="activeSectionId"
+        [readOnly]="v.readOnly"
+        [saving]="isSaving()"
+        (undoSection)="onUndoSection($event)"
+        (fixProblem)="onFixProblem($event)"
+        (save)="save()"
+        (cancel)="requestClose()"
+      >
+        @if (active === 'defaults' && canEditDefaults && editingDefaults()) {
+          <button
+            headStart
+            type="button"
+            class="sc-icon-btn"
+            title="Back"
+            [attr.aria-label]="'Back to ' + v.setName"
+            [disabled]="isSaving()"
+            (click)="setEditingDefaults(false)"
+          >
+            <mat-icon class="material-symbols-outlined" aria-hidden="true">arrow_back</mat-icon>
+          </button>
+        }
+        @if (active === 'defaults' && canEditDefaults && !editingDefaults()) {
+          <button
+            headEnd
+            mat-button
+            type="button"
+            [attr.aria-label]="'Edit ' + v.setName"
+            [disabled]="isSaving()"
+            (click)="setEditingDefaults(true)"
+          >
+            <mat-icon class="material-symbols-outlined" aria-hidden="true">edit</mat-icon>
+            Edit
+          </button>
+        }
+
+        @for (note of activeNotes(); track note.text) {
+          <app-config-note note [text]="note.text">
+            @if (note.link; as link) {
+              <a
+                actions
+                mat-button
+                class="sc-link"
+                target="_blank"
+                rel="noopener noreferrer"
+                [href]="link.href"
+                [attr.aria-label]="link.ariaLabel"
+              >
+                {{ link.label }}
+                <mat-icon class="material-symbols-outlined" iconPositionEnd aria-hidden="true">
+                  open_in_new
+                </mat-icon>
+              </a>
+            }
+            @for (action of note.actions; track action) {
+              <button
+                actions
+                mat-button
+                type="button"
+                [disabled]="isSaving()"
+                (click)="onNoteAction(action)"
+              >
+                {{ noteActionLabel(action) }}
+              </button>
+            }
+          </app-config-note>
+        }
+
+        <div [hidden]="active !== 'admins'">
+          @if (v.readOnly || v.lockAll) {
+            <p class="sc-value" [class.sc-value-note]="v.saved.admins.length === 0">
+              {{ v.saved.admins.join(', ') || 'None' }}
+            </p>
+          } @else {
+            <app-config-principal-input
+              #adminsInput
+              label="Host admins"
+              role="host_admin"
+              placeholder="Add a username or group"
+              [(values)]="admins"
+              [support]="adminsSupport()"
+            />
+          }
+        </div>
+
+        <div [hidden]="active !== 'defaults'">
+          <app-host-defaults-section
+            #defaultsSection
+            [view]="v"
+            [admins]="effectiveAdmins()"
+            [drift]="drift()"
+            [wifiSuggestions]="wifiSuggestions()"
+            [(editing)]="editingDefaults"
+            (openItem)="openDefaultItem($event)"
+            (retryDrift)="loadDrift()"
+            (editAdmins)="showAdminsSection()"
+          />
+        </div>
+
+        <div [hidden]="active !== 'discovery'">
+          <app-host-discovery-form
+            #discoveryForm
+            [discovery]="v.saved.discovery"
+            [readOnly]="v.readOnly"
+          />
+        </div>
+
+        <div [hidden]="active !== 'properties'">
+          <app-config-property-form
+            #propertyForm
+            [properties]="v.saved.properties"
+            [blockedKeys]="v.blockedPropertyKeys"
+            [readOnly]="v.readOnly || v.lockProps"
+          />
+        </div>
+
+        @if (saveError(); as err) {
+          <app-config-error-banner dock [docked]="true">
+            <span headline>Couldn&rsquo;t save this host</span>
+            {{ err }}
+          </app-config-error-banner>
+        }
+      </app-config-section-list>
+    }
+  </div>
+</app-dialog>
