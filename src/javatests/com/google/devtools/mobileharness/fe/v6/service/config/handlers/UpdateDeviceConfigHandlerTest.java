@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableList;
@@ -609,6 +610,110 @@ public final class UpdateDeviceConfigHandlerTest {
             .get();
 
     assertThat(response.getSuccess()).isTrue();
+  }
+
+  @Test
+  public void updateDeviceConfig_selfLockout_userPrefixedOwner_returnsSuccess() throws Exception {
+    String deviceId = "test_device";
+    UpdateDeviceConfigRequest request =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .setConfig(
+                DeviceConfig.newBuilder()
+                    .setPermissions(PermissionInfo.newBuilder().addOwners("user:user1")))
+            .setSection(DeviceConfigSection.PERMISSIONS)
+            .build();
+    Device.DeviceConfig existingConfig = Device.DeviceConfig.getDefaultInstance();
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                DeviceData.create(
+                    DeviceInfo.getDefaultInstance(),
+                    existingConfig,
+                    ManagementMode.PER_DEVICE,
+                    Optional.empty(),
+                    Optional.of(existingConfig))));
+    when(configurationProvider.getDeviceConfig(deviceId, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingConfig))));
+    when(configurationProvider.updateDeviceConfig(eq(deviceId), any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateVoidFuture());
+
+    UpdateDeviceConfigResponse response =
+        updateDeviceConfigHandler
+            .updateDeviceConfig(request, SELF_UNIVERSE, Optional.of("user1"))
+            .get();
+
+    assertThat(response.getSuccess()).isTrue();
+    verifyNoInteractions(groupMembershipProvider);
+  }
+
+  @Test
+  public void updateDeviceConfig_selfLockout_mdbPrefixedGroup_stripsPrefix() throws Exception {
+    String deviceId = "test_device";
+    UpdateDeviceConfigRequest request =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .setConfig(
+                DeviceConfig.newBuilder()
+                    .setPermissions(PermissionInfo.newBuilder().addOwners("mdb:team1")))
+            .setSection(DeviceConfigSection.PERMISSIONS)
+            .build();
+    Device.DeviceConfig existingConfig = Device.DeviceConfig.getDefaultInstance();
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                DeviceData.create(
+                    DeviceInfo.getDefaultInstance(),
+                    existingConfig,
+                    ManagementMode.PER_DEVICE,
+                    Optional.empty(),
+                    Optional.of(existingConfig))));
+    when(groupMembershipProvider.isMemberOfAny("user1", ImmutableList.of("team1")))
+        .thenReturn(immediateFuture(true));
+    when(configurationProvider.getDeviceConfig(deviceId, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingConfig))));
+    when(configurationProvider.updateDeviceConfig(eq(deviceId), any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateVoidFuture());
+
+    UpdateDeviceConfigResponse response =
+        updateDeviceConfigHandler
+            .updateDeviceConfig(request, SELF_UNIVERSE, Optional.of("user1"))
+            .get();
+
+    assertThat(response.getSuccess()).isTrue();
+  }
+
+  @Test
+  public void updateDeviceConfig_selfLockout_userPrefixedOtherAccount_skipsGroupLookup()
+      throws Exception {
+    String deviceId = "test_device";
+    UpdateDeviceConfigRequest request =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .setConfig(
+                DeviceConfig.newBuilder()
+                    .setPermissions(PermissionInfo.newBuilder().addOwners("user:team1")))
+            .setSection(DeviceConfigSection.PERMISSIONS)
+            .build();
+    Device.DeviceConfig existingConfig = Device.DeviceConfig.getDefaultInstance();
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                DeviceData.create(
+                    DeviceInfo.getDefaultInstance(),
+                    existingConfig,
+                    ManagementMode.PER_DEVICE,
+                    Optional.empty(),
+                    Optional.of(existingConfig))));
+
+    UpdateDeviceConfigResponse response =
+        updateDeviceConfigHandler
+            .updateDeviceConfig(request, SELF_UNIVERSE, Optional.of("user1"))
+            .get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.SELF_LOCKOUT_DETECTED);
+    verifyNoInteractions(groupMembershipProvider);
   }
 
   @Test
