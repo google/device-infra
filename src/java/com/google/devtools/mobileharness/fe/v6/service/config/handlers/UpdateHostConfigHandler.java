@@ -26,6 +26,7 @@ import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.DetectorSpecs;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.OverSshDevice;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
@@ -128,6 +129,19 @@ public final class UpdateHostConfigHandler {
           throw new IllegalArgumentException(
               String.format(
                   "Configuration path '%s' is not supported in the ATS environment.", path));
+        }
+      }
+    }
+
+    if (!request.getScope().hasUpdateMask()
+        || isPathInFieldMask("device_discovery", request.getScope().getUpdateMask())) {
+      for (DeviceDiscoverySettings.OverSshDevice sshDevice :
+          request.getConfig().getDeviceDiscovery().getOverSshDevicesList()) {
+        if (sshDevice.hasPort() && (sshDevice.getPort() < 1 || sshDevice.getPort() > 65535)) {
+          throw new IllegalArgumentException(
+              String.format(
+                  "SSH port %d for device '%s' must be between 1 and 65535.",
+                  sshDevice.getPort(), sshDevice.getIpAddress()));
         }
       }
     }
@@ -419,20 +433,30 @@ public final class UpdateHostConfigHandler {
         .clearOverSsh()
         .addAllOverSsh(
             discovery.getOverSshDevicesList().stream()
-                .map(d ->
-                    OverSshDevice.newBuilder()
-                        .setIpAddress(d.getIpAddress())
-                        .setUsername(d.getUsername())
-                        .setPassword(d.getPassword())
-                        .setSshDeviceType(d.getSshDeviceType())
-                        .build())
+                .map(UpdateHostConfigHandler::toInternalOverSshDevice)
                 .collect(toImmutableList()));
-    if (discovery.getManekiSpecsList().isEmpty()) {
+    DetectorSpecs updatedDetectorSpecs =
+        ConfigConverter.toInternalDetectorSpecs(
+            builder.getDetectorSpecs(), discovery.getManekiSpecsList());
+    if (updatedDetectorSpecs.equals(DetectorSpecs.getDefaultInstance())) {
       builder.clearDetectorSpecs();
     } else {
-      builder.setDetectorSpecs(
-          ConfigConverter.toInternalDetectorSpecs(discovery.getManekiSpecsList()));
+      builder.setDetectorSpecs(updatedDetectorSpecs);
     }
+  }
+
+  private static OverSshDevice toInternalOverSshDevice(
+      DeviceDiscoverySettings.OverSshDevice sshDevice) {
+    OverSshDevice.Builder sshBuilder =
+        OverSshDevice.newBuilder()
+            .setIpAddress(sshDevice.getIpAddress())
+            .setUsername(sshDevice.getUsername())
+            .setPassword(sshDevice.getPassword())
+            .setSshDeviceType(sshDevice.getSshDeviceType());
+    if (sshDevice.hasPort()) {
+      sshBuilder.setPort(sshDevice.getPort());
+    }
+    return sshBuilder.build();
   }
 
   private BasicDeviceConfig updateBasicConfig(

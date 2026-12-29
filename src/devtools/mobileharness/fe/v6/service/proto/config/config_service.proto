@@ -401,6 +401,113 @@ service ConfigService {
       body: "*"
     };
   }
+
+  // Returns the current state and blocked groups for a 1P batch device
+  // configuration field (owners, executors, Wi-Fi, or reboot limits).
+  //
+  // Deployment scope: 1P only (returns UNIMPLEMENTED in OSS/ATS).
+  rpc GetBatchDeviceConfigState(GetBatchDeviceConfigStateRequest)
+      returns (GetBatchDeviceConfigStateResponse) {
+    option (google.api.http) = {
+      post: "/v6/devices:batchGetConfigState"
+      body: "*"
+    };
+  }
+
+  // Previews a 1P batch device configuration change grouped by diff, without
+  // writing.
+  //
+  // Deployment scope: 1P only (returns UNIMPLEMENTED in OSS/ATS).
+  rpc PreviewBatchDeviceConfigUpdate(PreviewBatchDeviceConfigUpdateRequest)
+      returns (PreviewBatchDeviceConfigUpdateResponse) {
+    option (google.api.http) = {
+      post: "/v6/devices:previewBatchConfigUpdate"
+      body: "*"
+    };
+  }
+
+  // Applies a 1P batch device configuration change to the selected devices.
+  //
+  // Deployment scope: 1P only (returns UNIMPLEMENTED in OSS/ATS).
+  rpc BatchUpdateDeviceConfigs(BatchUpdateDeviceConfigsRequest)
+      returns (BatchUpdateDeviceConfigsResponse) {
+    option (google.api.http) = {
+      post: "/v6/devices:batchUpdateConfigs"
+      body: "*"
+    };
+  }
+
+  // Returns the current state and blocked groups for a 1P batch host
+  // configuration target (host admins, default Wi-Fi, or host properties).
+  //
+  // Deployment scope: 1P only (returns UNIMPLEMENTED in OSS/ATS).
+  rpc GetBatchHostConfigState(GetBatchHostConfigStateRequest)
+      returns (GetBatchHostConfigStateResponse) {
+    option (google.api.http) = {
+      post: "/v6/hosts:batchGetConfigState"
+      body: "*"
+    };
+  }
+
+  // Previews a 1P batch host configuration change grouped by diff, without
+  // writing.
+  //
+  // Deployment scope: 1P only (returns UNIMPLEMENTED in OSS/ATS).
+  rpc PreviewBatchHostConfigUpdate(PreviewBatchHostConfigUpdateRequest)
+      returns (PreviewBatchHostConfigUpdateResponse) {
+    option (google.api.http) = {
+      post: "/v6/hosts:previewBatchConfigUpdate"
+      body: "*"
+    };
+  }
+
+  // Applies a 1P batch host configuration change to the selected hosts.
+  //
+  // Deployment scope: 1P only (returns UNIMPLEMENTED in OSS/ATS).
+  rpc BatchUpdateHostConfigs(BatchUpdateHostConfigsRequest)
+      returns (BatchUpdateHostConfigsResponse) {
+    option (google.api.http) = {
+      post: "/v6/hosts:batchUpdateConfigs"
+      body: "*"
+    };
+  }
+
+  // Compares a host's saved default device config against the devices on that
+  // host, returning per-item drift counts and optional change groups.
+  //
+  // Deployment scope: 1P only (returns UNIMPLEMENTED in OSS/ATS).
+  rpc GetHostDefaultDeviceConfigDrift(GetHostDefaultDeviceConfigDriftRequest)
+      returns (GetHostDefaultDeviceConfigDriftResponse) {
+    option (google.api.http) = {
+      post: "/v6/hosts/{host_name}/config:getDefaultDeviceConfigDrift"
+      body: "*"
+    };
+  }
+
+  // Applies selected items from a host's saved default device config to the
+  // specified devices on that host, writing each device at most once.
+  //
+  // Deployment scope: 1P only (returns UNIMPLEMENTED in OSS/ATS).
+  rpc ApplyHostDefaultDeviceConfig(ApplyHostDefaultDeviceConfigRequest)
+      returns (ApplyHostDefaultDeviceConfigResponse) {
+    option (google.api.http) = {
+      post: "/v6/hosts/{host_name}/config:applyDefaultDeviceConfig"
+      body: "*"
+    };
+  }
+
+  // Copies a manual shared host's default device config to its writable devices
+  // and then switches the host to per-device config. Safe to retry after a
+  // partial failure.
+  //
+  // Deployment scope: 1P only (returns UNIMPLEMENTED in OSS/ATS).
+  rpc SwitchHostToPerDeviceConfig(SwitchHostToPerDeviceConfigRequest)
+      returns (SwitchHostToPerDeviceConfigResponse) {
+    option (google.api.http) = {
+      post: "/v6/hosts/{host_name}/config:switchToPerDeviceConfig"
+      body: "*"
+    };
+  }
 }
 
 // Request for GetDeviceConfig.
@@ -420,6 +527,40 @@ message GetDeviceConfigResponse {
   bool is_host_managed = 2;
   string host_name = 3;
   DeviceConfigUiStatus ui_status = 4;
+
+  // Whether the caller can edit this device's configuration, and the reason
+  // when read-only (1P only).
+  ConfigEditAccess edit_access = 5;
+
+  // Where the returned `device_config` values come from (1P only).
+  DeviceConfigOrigin origin = 6;
+
+  // Summary of the host's default or overriding Wi-Fi network, when set
+  // (1P only).
+  HostWifiSummary host_default_wifi = 7;
+
+  // Config Pusher management scope on the device's host (1P only).
+  ConfigPusherScope host_config_pusher_scope = 8;
+
+  // Link to the Config Pusher source files for the host, when managed
+  // (1P only).
+  string host_config_source_url = 9;
+
+  // Source path recorded when this device configuration is generated
+  // (1P only).
+  string generated_source_path = 10;
+
+  // Curated dimensions offered in the dimension editor (1P only).
+  repeated ConfigurableDimension curated_dimensions = 11;
+
+  // Dimension names that cannot be edited in the console (1P only).
+  repeated string blocked_dimension_names = 12;
+
+  // Whether the device's host has a stored default device config (1P only).
+  bool has_host_default_config = 13;
+
+  // Authenticated caller username (1P only).
+  string user_name = 14;
 }
 
 // Request for CheckDeviceConfigPermission.
@@ -444,6 +585,12 @@ message UpdateError {
     PERMISSION_DENIED = 2;
     VALIDATION_ERROR = 3;
     UNKNOWN = 4;
+    // The update requires explicit caller confirmation before saving (for
+    // example, both self-lockout and public-access acknowledgments).
+    CONFIRMATION_REQUIRED = 5;
+    // The update opens configuration or test execution to all users and
+    // requires explicit acknowledgment.
+    PUBLIC_ACCESS_DETECTED = 6;
   }
   Code code = 1;
   string message = 2;
@@ -458,6 +605,17 @@ message UpdateDeviceConfigRequest {
 
   // The universe the device belongs to.
   string universe = 5;
+
+  // Sections to update in a single write (1P only). When non-empty, updates
+  // all listed sections and ignores `section`; otherwise uses `section`.
+  repeated DeviceConfigSection sections = 6;
+
+  // Optional host name used to disambiguate the device across hosts (1P only).
+  string host_name = 7;
+
+  // When true and Wi-Fi is updated, copies the host's default device Wi-Fi on
+  // the server instead of reading `config.wifi` (1P only).
+  bool copy_host_default_wifi = 8;
 }
 
 // Response for UpdateDeviceConfig.
@@ -502,6 +660,32 @@ message GetHostConfigRequest {
 message GetHostConfigResponse {
   HostConfig host_config = 1;
   HostConfigUiStatus ui_status = 2;
+
+  // Whether the caller can edit this host's configuration, and the reason when
+  // read-only (1P only).
+  ConfigEditAccess edit_access = 3;
+
+  // Config Pusher management scope for this host (1P only).
+  ConfigPusherScope config_pusher_scope = 4;
+
+  // Link to the Config Pusher source files for this host, when managed
+  // (1P only).
+  string config_source_url = 5;
+
+  // Display decision and counts for devices listed on this host (1P only).
+  HostDeviceCountInfo device_count_info = 6;
+
+  // Curated dimensions offered in the default device config editor (1P only).
+  repeated ConfigurableDimension curated_dimensions = 7;
+
+  // Dimension names that cannot be edited in the console (1P only).
+  repeated string blocked_dimension_names = 8;
+
+  // Host property keys that cannot be edited in the console (1P only).
+  repeated string blocked_property_keys = 9;
+
+  // Authenticated caller username (1P only).
+  string user_name = 10;
 }
 
 // Request for CheckHostConfigPermission.
@@ -895,6 +1079,10 @@ message GetBatchConfigDimensionStateResponse {
   // Selected devices whose configuration cannot be updated (1P only; always
   // empty in ATS).
   repeated ReadOnlyDevice read_only_devices = 4;
+
+  // Selected devices that cannot be updated, grouped by reason and owner or
+  // managing source (1P only; always empty in ATS).
+  repeated ConfigBlockedGroup blocked_groups = 5;
 }
 
 // Request for PreviewBatchDeviceDimensionConfigUpdate.
@@ -949,6 +1137,10 @@ message PreviewBatchDeviceDimensionConfigUpdateResponse {
   // Selected devices whose configuration cannot be updated (1P only; always
   // empty in ATS).
   repeated ReadOnlyDevice read_only_devices = 3;
+
+  // Selected devices that cannot be updated, grouped by reason and owner or
+  // managing source (1P only; always empty in ATS).
+  repeated ConfigBlockedGroup blocked_groups = 4;
 }
 // Default Wi-Fi network parameters for devices.
 // Unlike single-device WifiConfig in config_resources.proto, this message
@@ -1035,7 +1227,7 @@ message BatchGetDeviceWifiConfigsResponse {
   message DeviceWifiConfigEntry {
     string device_id = 1;
     // Current default Wi-Fi configuration (empty ssid if unconfigured).
-    // Includes ssid, psk, and scan_ssid.
+    // Includes ssid and scan_ssid, plus psk when the entry is writable.
     DeviceWifi current_wifi = 2;
     // Change status for this device.
     DeviceConfigChangeStatus status = 3;
@@ -1472,4 +1664,617 @@ message BatchUpdateHostWifiConfigsResponse {
 
   // Errors keyed by host_name. Empty when every selected host succeeded.
   map<string, UpdateError> errors = 2;
+}
+
+// Reason a device or host configuration cannot be updated in 1P.
+enum ConfigBlockedReason {
+  CONFIG_BLOCKED_REASON_UNSPECIFIED = 0;
+  // The caller does not have permission to edit the target.
+  CONFIG_BLOCKED_REASON_NO_PERMISSION = 1;
+  // The device uses its host's shared device configuration.
+  CONFIG_BLOCKED_REASON_HOST_SHARED_CONFIG = 2;
+  // The target or requested section is managed by Config Pusher.
+  CONFIG_BLOCKED_REASON_CONFIG_PUSHER = 3;
+  // The same device ID is reported on more than one host.
+  CONFIG_BLOCKED_REASON_SAME_ID_ON_OTHER_HOST = 4;
+  // The target is not currently reported by the lab info service.
+  CONFIG_BLOCKED_REASON_NOT_REPORTED = 5;
+  // The device ID contains characters that cannot store a per-device
+  // configuration.
+  CONFIG_BLOCKED_REASON_UNSUPPORTED_DEVICE_ID = 6;
+  // The target's configuration could not be loaded for checking.
+  CONFIG_BLOCKED_REASON_LOAD_FAILED = 7;
+  // Applying the change would exceed the combined owner and executor limit.
+  CONFIG_BLOCKED_REASON_PRINCIPAL_LIMIT = 8;
+  // The device ID is volatile, so the device follows its host's default device
+  // configuration.
+  CONFIG_BLOCKED_REASON_VOLATILE_DEVICE_ID = 9;
+}
+
+// Devices or hosts that cannot be updated for the same reason and owner or
+// managing source.
+message ConfigBlockedGroup {
+  ConfigBlockedReason reason = 1;
+
+  // Sorted owners or host admins who can grant access, when applicable.
+  repeated string contacts = 2;
+
+  // Host that owns the shared or default configuration, when applicable.
+  string managing_host_name = 3;
+
+  // Link to the Config Pusher source files, when applicable.
+  string config_source_url = 4;
+
+  // Blocked devices in this group (for device operations).
+  repeated DeviceTarget devices = 5;
+
+  // Blocked hosts in this group (for host operations).
+  repeated string host_names = 6;
+}
+
+// How a principal change affects open (unrestricted) access on a target.
+enum PublicAccessChange {
+  PUBLIC_ACCESS_CHANGE_UNSPECIFIED = 0;
+  // Opens configuration access to all users (for example, clearing owners).
+  PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION = 1;
+  // Opens test execution to all users (for example, clearing executors).
+  PUBLIC_ACCESS_CHANGE_OPENS_TESTS = 2;
+  // Opens both configuration access and test execution to all users.
+  PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION_AND_TESTS = 3;
+  // Restricts access that was open to all users.
+  PUBLIC_ACCESS_CHANGE_CLOSES = 4;
+}
+
+// Edit-access metadata for a single device or host configuration.
+message ConfigEditAccess {
+  // Whether the caller may edit the configuration.
+  bool editable = 1;
+
+  // Primary reason editing is disabled when `editable` is false.
+  ConfigBlockedReason reason = 2;
+
+  // Sorted owners or host admins who can grant access, when applicable.
+  repeated string contacts = 3;
+
+  // Host that owns the shared configuration, when applicable.
+  string managing_host_name = 4;
+
+  // Link to the Config Pusher source files, when applicable.
+  string config_source_url = 5;
+}
+
+// Origin of the effective device configuration returned by GetDeviceConfig.
+enum DeviceConfigOrigin {
+  DEVICE_CONFIG_ORIGIN_UNSPECIFIED = 0;
+  // Loaded from a stored per-device configuration.
+  DEVICE_CONFIG_ORIGIN_STORED = 1;
+  // Loaded from the host's shared device configuration.
+  DEVICE_CONFIG_ORIGIN_HOST_SHARED = 2;
+  // No stored per-device configuration; follows the host's default device
+  // configuration.
+  DEVICE_CONFIG_ORIGIN_FOLLOWS_HOST_DEFAULT = 3;
+  // Neither a stored per-device configuration nor a host default exists.
+  DEVICE_CONFIG_ORIGIN_NOT_STORED = 4;
+}
+
+// Config Pusher management scope on a 1P host.
+enum ConfigPusherScope {
+  CONFIG_PUSHER_SCOPE_UNSPECIFIED = 0;
+  // Not managed by Config Pusher.
+  CONFIG_PUSHER_SCOPE_NONE = 1;
+  // Standard Config Pusher mode managing admins, defaults, and properties.
+  CONFIG_PUSHER_SCOPE_DEFAULT = 2;
+  // Config Pusher manages only SSH settings.
+  CONFIG_PUSHER_SCOPE_SSH_ONLY = 3;
+  // Config Pusher manages SSH settings and host properties.
+  CONFIG_PUSHER_SCOPE_SSH_AND_HOST_PROPERTY = 4;
+  // The host carries an invalid Config Pusher mode value.
+  CONFIG_PUSHER_SCOPE_INVALID_MODE = 5;
+}
+
+// Summary of a host's default or overriding Wi-Fi network for a device dialog.
+message HostWifiSummary {
+  string ssid = 1;
+  bool scan_ssid = 2;
+  // Whether a non-empty password (PSK) is stored for this network.
+  bool has_psk = 3;
+  // Password (PSK), populated only when the caller may edit the host config.
+  string psk = 4 [debug_redact = true];
+  // True when a host-level Wi-Fi setting overrides the device's own Wi-Fi.
+  bool overrides_device = 5;
+}
+
+// Indicates that host device counts should not be displayed.
+message HostDeviceCountNotShown {}
+
+// Device counts displayed for a host.
+message HostDeviceCountShown {
+  // Total number of devices listed on the host.
+  int32 device_count = 1;
+  // Number of listed devices with a volatile ID that always follow the host's
+  // default device configuration.
+  int32 volatile_id_device_count = 2;
+}
+
+// Display decision for a host's device counts.
+message HostDeviceCountInfo {
+  oneof state {
+    HostDeviceCountNotShown not_shown = 1;
+    HostDeviceCountShown shown = 2;
+  }
+}
+
+// A list of user or group principals.
+message PrincipalList {
+  repeated string principals = 1;
+}
+
+// A principal and the number of targets where it appears.
+message PrincipalUsage {
+  string principal = 1;
+  int32 target_count = 2;
+}
+
+// Current principal state across the updatable targets of a batch operation.
+message BatchPrincipalState {
+  // Principals present on updatable targets, ordered by target_count descending
+  // then principal name.
+  repeated PrincipalUsage usages = 1;
+
+  // Number of updatable targets with an empty principal list.
+  int32 empty_count = 2;
+
+  // Number of updatable targets holding only the default unclaimed owner
+  // placeholder (owners only).
+  int32 unclaimed_count = 3;
+
+  // Set when all updatable targets share the same principal list.
+  PrincipalList shared_list = 4;
+
+  // Suggested principals for autocomplete.
+  repeated PrincipalUsage candidate_principals = 5;
+}
+
+// Operation to apply to an owner, executor, or host admin list.
+message BatchPrincipalChange {
+  oneof operation {
+    // Adds these principals to each target's existing list.
+    PrincipalList add = 1;
+    // Removes these principals from each target's existing list.
+    PrincipalList remove = 2;
+    // Replaces each target's entire list with these principals (empty clears).
+    PrincipalList replace_all = 3;
+  }
+}
+
+// Updatable devices or hosts sharing the same current Wi-Fi configuration.
+message BatchWifiGroup {
+  string ssid = 1;
+  bool scan_ssid = 2;
+  // Whether a non-empty password (PSK) is stored for this network.
+  bool has_psk = 3;
+  // Password (PSK) for the group's updatable targets, when available.
+  string psk = 4 [debug_redact = true];
+  // Number of distinct hosts in this group (for device operations).
+  int32 host_count = 5;
+  // Devices in this group (for device operations).
+  repeated DeviceTarget devices = 6;
+  // Hosts in this group (for host operations).
+  repeated string host_names = 7;
+}
+
+// Marks a Wi-Fi suggestion from the curated preset list.
+message BatchWifiCuratedPreset {}
+
+// Marks a Wi-Fi suggestion from selected hosts' default device Wi-Fi.
+message BatchWifiHostDefaultSource {
+  int32 host_count = 1;
+}
+
+// Marks a Wi-Fi suggestion in use across devices.
+message BatchWifiFleetInUse {
+  int32 device_count = 1;
+}
+
+// Suggested Wi-Fi network for a 1P batch Wi-Fi dialog.
+message BatchWifiSuggestion {
+  DeviceWifi wifi = 1;
+  // Whether a non-empty password (PSK) is stored for this suggestion.
+  bool has_psk = 2;
+  oneof source {
+    BatchWifiCuratedPreset curated_preset = 3;
+    BatchWifiHostDefaultSource host_default = 4;
+    BatchWifiFleetInUse fleet_in_use = 5;
+  }
+}
+
+// Current Wi-Fi state across the updatable targets of a batch operation.
+message BatchWifiState {
+  // Updatable targets grouped by current Wi-Fi, with no-Wi-Fi sorted last.
+  repeated BatchWifiGroup groups = 1;
+  // Suggested Wi-Fi networks for selection.
+  repeated BatchWifiSuggestion suggestions = 2;
+}
+
+// Updatable devices sharing the same effective reboot limits.
+message BatchRebootLimitGroup {
+  int32 max_consecutive_fail = 1;
+  int32 max_consecutive_test = 2;
+  int32 host_count = 3;
+  repeated DeviceTarget devices = 4;
+}
+
+// Current reboot-limit state across the updatable devices of a batch operation.
+message BatchRebootLimitState {
+  int32 min_value = 1;
+  int32 max_value = 2;
+  int32 default_max_consecutive_fail = 3;
+  int32 default_max_consecutive_test = 4;
+  repeated BatchRebootLimitGroup groups = 5;
+}
+
+// Reboot-limit update. Unset fields keep each device's current value.
+message BatchRebootLimitChange {
+  optional int32 max_consecutive_fail = 1;
+  optional int32 max_consecutive_test = 2;
+}
+
+// Updatable devices or hosts whose configuration changes in the same way.
+// For Wi-Fi, password and hidden-network changes use display labels such as
+// "Password", "New password", and "Hidden" (matching HostWifiChangeGroup) and
+// never contain raw passwords.
+message BatchConfigChangeGroup {
+  repeated string kept_values = 1;
+  repeated string removed_values = 2;
+  repeated string added_values = 3;
+  // Number of distinct hosts in this group (for device operations).
+  int32 host_count = 4;
+  // Devices in this group (for device operations).
+  repeated DeviceTarget devices = 5;
+  // Hosts in this group (for host operations).
+  repeated string host_names = 6;
+  // True when applying this change removes the caller's edit access.
+  bool removes_caller_access = 7;
+  // How this change affects open access on the group's targets.
+  PublicAccessChange public_access_change = 8;
+  // True when this host group holds hosts in shared device config mode.
+  bool shared_host_config = 9;
+  // Total devices on the shared-config hosts in this group.
+  int32 shared_device_count = 10;
+}
+
+// Per-device failure returned by a 1P batch or host-level device update.
+message BatchDeviceConfigFailure {
+  DeviceTarget device = 1;
+  UpdateError error = 2;
+  // True when the failure is transient and eligible for retry.
+  bool retryable = 3;
+}
+
+// Per-host failure returned by a 1P batch host update.
+message BatchHostConfigFailure {
+  string host_name = 1;
+  UpdateError error = 2;
+  // True when the failure is transient and eligible for retry.
+  bool retryable = 3;
+}
+
+// Summary of a host's device config mode and device count in batch host flows.
+message BatchHostSummary {
+  string host_name = 1;
+  bool shared_device_config = 2;
+  int32 device_count = 3;
+}
+
+// Field configured by the 1P batch device configuration RPCs.
+enum BatchDeviceConfigField {
+  BATCH_DEVICE_CONFIG_FIELD_UNSPECIFIED = 0;
+  BATCH_DEVICE_CONFIG_FIELD_OWNERS = 1;
+  BATCH_DEVICE_CONFIG_FIELD_EXECUTORS = 2;
+  BATCH_DEVICE_CONFIG_FIELD_WIFI = 3;
+  BATCH_DEVICE_CONFIG_FIELD_REBOOT_LIMITS = 4;
+}
+
+// Request for GetBatchDeviceConfigState.
+message GetBatchDeviceConfigStateRequest {
+  repeated DeviceTarget devices = 1;
+  BatchDeviceConfigField field = 2;
+}
+
+// Response for GetBatchDeviceConfigState.
+message GetBatchDeviceConfigStateResponse {
+  int32 updatable_count = 1;
+  repeated ConfigBlockedGroup blocked_groups = 2;
+  oneof state {
+    BatchPrincipalState principals = 3;
+    BatchWifiState wifi = 4;
+    BatchRebootLimitState reboot_limits = 5;
+  }
+}
+
+// Change to preview or apply in a 1P batch device configuration operation.
+message BatchDeviceConfigChange {
+  oneof change {
+    BatchPrincipalChange owners = 1;
+    BatchPrincipalChange executors = 2;
+    TargetDeviceWifi wifi = 3;
+    BatchRebootLimitChange reboot_limits = 4;
+  }
+}
+
+// Request for PreviewBatchDeviceConfigUpdate.
+message PreviewBatchDeviceConfigUpdateRequest {
+  repeated DeviceTarget devices = 1;
+  BatchDeviceConfigChange change = 2;
+}
+
+// Response for PreviewBatchDeviceConfigUpdate.
+message PreviewBatchDeviceConfigUpdateResponse {
+  repeated BatchConfigChangeGroup groups = 1;
+  int32 already_matches_count = 2;
+  repeated ConfigBlockedGroup blocked_groups = 3;
+}
+
+// Request for BatchUpdateDeviceConfigs.
+message BatchUpdateDeviceConfigsRequest {
+  repeated DeviceTarget devices = 1;
+  BatchDeviceConfigChange change = 2;
+  bool acknowledges_access_loss = 3;
+  bool acknowledges_public_access = 4;
+}
+
+// Response for BatchUpdateDeviceConfigs.
+message BatchUpdateDeviceConfigsResponse {
+  int32 updated_count = 1;
+  repeated BatchDeviceConfigFailure failures = 2;
+}
+
+// Selects host admins in GetBatchHostConfigState.
+message BatchHostAdminsTarget {}
+
+// Selects host default device Wi-Fi in GetBatchHostConfigState.
+message BatchHostDefaultWifiTarget {}
+
+// Selects host property key suggestions in GetBatchHostConfigState.
+message BatchHostPropertyKeysTarget {}
+
+// Selects a single host property key in GetBatchHostConfigState.
+message BatchHostPropertyTarget {
+  string key = 1;
+}
+
+// Suggested host property key with its count among updatable selected hosts.
+message BatchHostPropertyKeySuggestion {
+  string key = 1;
+  int32 selected_host_count = 2;
+}
+
+// Host property key suggestions and blocked keys for batch editing.
+message BatchHostPropertyKeysState {
+  repeated BatchHostPropertyKeySuggestion suggestions = 1;
+  repeated string blocked_property_keys = 2;
+}
+
+// Updatable hosts sharing the same values for a host property key.
+message BatchHostPropertyValueGroup {
+  repeated string values = 1;
+  repeated string host_names = 2;
+}
+
+// Suggested value list for a host property key from outside the selection.
+message BatchHostPropertyValueSuggestion {
+  repeated string values = 1;
+  int32 host_count = 2;
+}
+
+// Current state of a single host property key across updatable hosts.
+message BatchHostPropertyState {
+  repeated BatchHostPropertyValueGroup groups = 1;
+  repeated BatchHostPropertyValueSuggestion other_value_suggestions = 2;
+}
+
+// Removes all entries for the targeted host property key.
+message ClearHostPropertyValues {}
+
+// Replaces all entries for the targeted host property key with these values.
+message HostPropertyValueList {
+  repeated string values = 1;
+}
+
+// Change to a single host property key.
+message BatchHostPropertyChange {
+  string key = 1;
+  oneof target {
+    ClearHostPropertyValues clear_values = 2;
+    HostPropertyValueList value_list = 3;
+  }
+}
+
+// Request for GetBatchHostConfigState.
+message GetBatchHostConfigStateRequest {
+  repeated string host_names = 1;
+  oneof target {
+    BatchHostAdminsTarget host_admins = 2;
+    BatchHostDefaultWifiTarget default_wifi = 3;
+    BatchHostPropertyKeysTarget host_property_keys = 4;
+    BatchHostPropertyTarget host_property = 5;
+  }
+}
+
+// Response for GetBatchHostConfigState.
+message GetBatchHostConfigStateResponse {
+  int32 updatable_count = 1;
+  repeated ConfigBlockedGroup blocked_groups = 2;
+  repeated BatchHostSummary host_summaries = 3;
+  oneof state {
+    BatchPrincipalState principals = 4;
+    BatchWifiState wifi = 5;
+    BatchHostPropertyKeysState host_property_keys = 6;
+    BatchHostPropertyState host_property = 7;
+  }
+}
+
+// Change to preview or apply in a 1P batch host configuration operation.
+message BatchHostConfigChange {
+  oneof change {
+    BatchPrincipalChange host_admins = 1;
+    TargetDeviceWifi default_wifi = 2;
+    BatchHostPropertyChange host_property = 3;
+  }
+}
+
+// Request for PreviewBatchHostConfigUpdate.
+message PreviewBatchHostConfigUpdateRequest {
+  repeated string host_names = 1;
+  BatchHostConfigChange change = 2;
+}
+
+// Response for PreviewBatchHostConfigUpdate.
+message PreviewBatchHostConfigUpdateResponse {
+  repeated BatchConfigChangeGroup groups = 1;
+  int32 already_matches_count = 2;
+  repeated ConfigBlockedGroup blocked_groups = 3;
+  repeated BatchHostSummary host_summaries = 4;
+}
+
+// Request for BatchUpdateHostConfigs.
+message BatchUpdateHostConfigsRequest {
+  repeated string host_names = 1;
+  BatchHostConfigChange change = 2;
+  bool acknowledges_access_loss = 3;
+  bool acknowledges_public_access = 4;
+}
+
+// Response for BatchUpdateHostConfigs.
+message BatchUpdateHostConfigsResponse {
+  int32 updated_count = 1;
+  repeated BatchHostConfigFailure failures = 2;
+  // Devices on updated per-device hosts offered for a follow-up batch Wi-Fi
+  // update when `default_wifi` was changed, capped at 1,000 entries.
+  repeated DeviceTarget per_device_wifi_targets = 3;
+  // Total number of devices on updated per-device hosts when `default_wifi`
+  // was changed (may exceed `per_device_wifi_targets` when capped).
+  int32 per_device_wifi_device_count = 4;
+}
+
+// Kind of item in a host's default device configuration.
+enum HostDefaultConfigItemKind {
+  HOST_DEFAULT_CONFIG_ITEM_KIND_UNSPECIFIED = 0;
+  HOST_DEFAULT_CONFIG_ITEM_KIND_OWNERS = 1;
+  HOST_DEFAULT_CONFIG_ITEM_KIND_EXECUTORS = 2;
+  HOST_DEFAULT_CONFIG_ITEM_KIND_WIFI = 3;
+  HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_FAIL = 4;
+  HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_TEST = 5;
+  HOST_DEFAULT_CONFIG_ITEM_KIND_DIMENSION = 6;
+}
+
+// Identifies one item in a host's default device configuration.
+message HostDefaultConfigItemKey {
+  HostDefaultConfigItemKind kind = 1;
+  // Required when `kind` is HOST_DEFAULT_CONFIG_ITEM_KIND_DIMENSION.
+  DimensionList dimension_list = 2;
+  // Required when `kind` is HOST_DEFAULT_CONFIG_ITEM_KIND_DIMENSION.
+  string dimension_name = 3;
+}
+
+// Drift between one item of a host's saved default device config and the
+// devices listed on that host.
+message HostDefaultConfigItemDrift {
+  HostDefaultConfigItemKey item = 1;
+  // Display values of the saved default (empty when a requested dimension was
+  // removed from the default). Never contains raw Wi-Fi passwords.
+  repeated string default_values = 2;
+  // Number of devices whose stored config differs from the default, including
+  // devices the caller cannot update.
+  int32 differing_device_count = 3;
+  // Number of devices that match or follow the default (including unstored and
+  // volatile-ID devices).
+  int32 already_matches_count = 4;
+  // Writable differing devices grouped by diff, populated when
+  // `include_groups` is true.
+  repeated BatchConfigChangeGroup groups = 5;
+  // Differing devices that cannot be updated, populated when `include_groups`
+  // is true.
+  repeated ConfigBlockedGroup blocked_groups = 6;
+}
+
+// Request for GetHostDefaultDeviceConfigDrift.
+message GetHostDefaultDeviceConfigDriftRequest {
+  string host_name = 1;
+  // Items to compare. When empty, compares all configured default items plus
+  // both reboot limits.
+  repeated HostDefaultConfigItemKey items = 2;
+  // When true, populates `groups` and `blocked_groups` on each returned item.
+  bool include_groups = 3;
+}
+
+// Response for GetHostDefaultDeviceConfigDrift.
+message GetHostDefaultDeviceConfigDriftResponse {
+  int32 device_count = 1;
+  int32 volatile_id_device_count = 2;
+  // Number of distinct devices differing on at least one returned item.
+  int32 differing_device_count = 3;
+  repeated HostDefaultConfigItemDrift items = 4;
+}
+
+// One default device config item and the devices to apply it to.
+message HostDefaultConfigItemApply {
+  HostDefaultConfigItemKey item = 1;
+  repeated string device_ids = 2;
+}
+
+// Request for ApplyHostDefaultDeviceConfig.
+message ApplyHostDefaultDeviceConfigRequest {
+  string host_name = 1;
+  repeated HostDefaultConfigItemApply applies = 2;
+  bool acknowledges_access_loss = 3;
+  bool acknowledges_public_access = 4;
+}
+
+// Per-item update count for ApplyHostDefaultDeviceConfig.
+message HostDefaultConfigItemApplyResult {
+  HostDefaultConfigItemKey item = 1;
+  int32 updated_count = 2;
+}
+
+// Response for ApplyHostDefaultDeviceConfig.
+message ApplyHostDefaultDeviceConfigResponse {
+  // Number of distinct devices updated across all requested items.
+  int32 updated_count = 1;
+  repeated HostDefaultConfigItemApplyResult item_results = 2;
+  repeated BatchDeviceConfigFailure failures = 3;
+}
+
+// Request for SwitchHostToPerDeviceConfig.
+message SwitchHostToPerDeviceConfigRequest {
+  string host_name = 1;
+  // When true, checks eligibility and returns counts and
+  // `owned_by_others_groups` without writing any device or host config.
+  bool validate_only = 2;
+}
+
+// Response for SwitchHostToPerDeviceConfig.
+message SwitchHostToPerDeviceConfigResponse {
+  // True when the host is now in per-device config mode (always false when
+  // `validate_only` is true).
+  bool switched = 1;
+  // Total number of devices listed on the host, including offline devices.
+  int32 device_count = 2;
+  // Listed devices with a volatile ID, which keep following the host default
+  // without receiving a stored copy.
+  int32 volatile_id_device_count = 3;
+  // Number of devices targeted to receive a copy of the shared config.
+  int32 copy_target_count = 4;
+  // Number of devices whose copy succeeded during this call.
+  int32 copied_device_count = 5;
+  // Devices whose stored config is owned by others and cannot be overwritten by
+  // the caller.
+  repeated ConfigBlockedGroup owned_by_others_groups = 6;
+  // Per-device copy failures. When non-empty, the host remains in shared mode.
+  repeated BatchDeviceConfigFailure failures = 7;
+  // True when every targeted device copy succeeded but removing the shared-mode
+  // host property failed.
+  bool host_update_failed = 8;
+  // Error details when `host_update_failed` is true.
+  UpdateError host_update_error = 9;
 }
