@@ -60,4 +60,8 @@ message IncrementalSessionMetadata {
 
   // SubPlan non-Tradefed exclude filters snapshot.
   repeated string subplan_non_tf_exclude_filters = 10;
+
+  // SubPlan Tradefed strict include filters snapshot (from --subplan or SVR
+  // subplan).
+  repeated string subplan_tf_strict_include_filters = 12;
 }

@@ -85,6 +85,7 @@ public final class ConsoleSessionMetadataRecorderTest {
             <Entry exclude="arm64-v8a CtsBarTestCases TestOne#skip"/>
             <Entry include="arm64-v8a CtsMoblyMod[instant]" isNonTf="true"/>
             <Entry exclude="CtsHostMoblyMod TestTwo#skip" isNonTf="true"/>
+            <Entry strict_include="arm64-v8a CtsStrictTestCases TestThree#only"/>
         </subPlan>
         """);
     // Original subplan intentionally has different filters to verify backup name takes precedence.
@@ -147,6 +148,7 @@ public final class ConsoleSessionMetadataRecorderTest {
             .addSubplanTfExcludeFilters("arm64-v8a CtsBarTestCases TestOne#skip")
             .addSubplanNonTfIncludeFilters("arm64-v8a CtsMoblyMod[instant]")
             .addSubplanNonTfExcludeFilters("CtsHostMoblyMod TestTwo#skip")
+            .addSubplanTfStrictIncludeFilters("arm64-v8a CtsStrictTestCases TestThree#only")
             .build();
     assertThat(IncrementalSessionMetadataUtil.readFromFile(metadataPath)).isEqualTo(expected);
 
@@ -202,6 +204,7 @@ public final class ConsoleSessionMetadataRecorderTest {
             .addSubplanTfExcludeFilters("arm64-v8a CtsFoo Test#a")
             .addSubplanNonTfIncludeFilters("CtsMoblyMod")
             .addSubplanNonTfExcludeFilters("CtsMoblyMod Test#b")
+            .addSubplanTfStrictIncludeFilters("arm64-v8a CtsStrict")
             .build();
     IncrementalSessionMetadataUtil.writeIfAbsent(
         parentMetadata, IncrementalSessionMetadataUtil.sessionMetadataPath(parentResultDir));
@@ -239,6 +242,7 @@ public final class ConsoleSessionMetadataRecorderTest {
                 .addSubplanTfExcludeFilters("arm64-v8a CtsFoo Test#a")
                 .addSubplanNonTfIncludeFilters("CtsMoblyMod")
                 .addSubplanNonTfExcludeFilters("CtsMoblyMod Test#b")
+                .addSubplanTfStrictIncludeFilters("arm64-v8a CtsStrict")
                 .build());
   }
 

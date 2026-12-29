@@ -317,6 +317,38 @@ public final class PreviousResultLoaderTest {
   }
 
   @Test
+  public void loadPreviousResult_strictIncludeSubplan_omitsCliIncludeAndGeneratesStrictRetry()
+      throws Exception {
+    Path resultsDir =
+        createIncrementalStoreWithMetadata(
+            "session_strict_subplan",
+            IncrementalSessionMetadata.newBuilder()
+                .setCommandLineArgs(
+                    "cts --subplan my_plan --include-filter \"arm64-v8a CtsMod1 TestB#fromCli\"")
+                .addSubplanTfIncludeFilters("arm64-v8a CtsMod1 TestC#fromSubplan")
+                .addSubplanTfStrictIncludeFilters("arm64-v8a CtsMod1 TestA#strict")
+                .build());
+
+    Result loaded =
+        previousResultLoader.loadPreviousResult(
+            resultsDir, /* previousSessionIndex= */ 0, /* previousSessionResultDirName= */ null);
+
+    assertThat(loaded.getStrictIncludeFilterList())
+        .containsExactly("arm64-v8a CtsMod1 TestA#strict");
+    assertThat(loaded.getIncludeFilterList())
+        .containsExactly("arm64-v8a CtsMod1 TestC#fromSubplan");
+
+    SubPlan retrySubPlan =
+        new RetryGenerator(previousResultLoader)
+            .generateRetrySubPlan(
+                RetryArgs.builder().setResultsDir(resultsDir).setPreviousSessionIndex(0).build());
+
+    assertThat(retrySubPlan.hasAnyTfIncludeFilters()).isFalse();
+    assertThat(retrySubPlan.getAllStrictIncludeFilters())
+        .containsExactly("arm64-v8a CtsMod1 TestA#strict", "arm64-v8a CtsMod1 TestC#fromSubplan");
+  }
+
+  @Test
   public void loadPreviousResult_invalidCliOptions_toleratesParseErrorAndLoadsResult()
       throws Exception {
     // -m and --include-filter together cause RunCommandOptions validation error.

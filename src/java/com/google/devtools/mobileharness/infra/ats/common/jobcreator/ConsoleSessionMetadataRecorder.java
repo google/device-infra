@@ -98,6 +98,7 @@ final class ConsoleSessionMetadataRecorder {
         .addAllSubplanTfExcludeFilters(parentMetadata.getSubplanTfExcludeFiltersList())
         .addAllSubplanNonTfIncludeFilters(parentMetadata.getSubplanNonTfIncludeFiltersList())
         .addAllSubplanNonTfExcludeFilters(parentMetadata.getSubplanNonTfExcludeFiltersList())
+        .addAllSubplanTfStrictIncludeFilters(parentMetadata.getSubplanTfStrictIncludeFiltersList())
         .build();
   }
 
@@ -140,6 +141,7 @@ final class ConsoleSessionMetadataRecorder {
         .addAllSubplanTfIncludeFilters(subPlan.getTfIncludeFilters())
         .addAllSubplanTfExcludeFilters(subPlan.getTfExcludeFilters())
         .addAllSubplanNonTfIncludeFilters(subPlan.getNonTfIncludeFilters())
-        .addAllSubplanNonTfExcludeFilters(subPlan.getNonTfExcludeFilters());
+        .addAllSubplanNonTfExcludeFilters(subPlan.getNonTfExcludeFilters())
+        .addAllSubplanTfStrictIncludeFilters(subPlan.getAllStrictIncludeFilters());
   }
 }

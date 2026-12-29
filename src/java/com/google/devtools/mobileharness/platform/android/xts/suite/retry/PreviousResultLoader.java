@@ -212,6 +212,10 @@ public class PreviousResultLoader {
   }
 
   private Result injectMetadataFilters(Result result, IncrementalSessionMetadata metadata) {
+    result =
+        result.toBuilder()
+            .addAllStrictIncludeFilter(metadata.getSubplanTfStrictIncludeFiltersList())
+            .build();
     try {
       // Strip --subplan because CommandLineParser runs without xts_root_dir/xts_type to resolve
       // subplan files, and resolved subplan filters are already persisted in session_metadata.pb.
@@ -357,7 +361,9 @@ public class PreviousResultLoader {
     if (!info.getModuleNamesList().isEmpty()) {
       resultBuilder.addAllModuleFilter(info.getModuleNamesList());
     }
-    if (!info.getIncludeFiltersList().isEmpty()) {
+    // The strict include filters of a subplan replace the include filters of the command line, so
+    // don't add the latter to the report, otherwise they are loaded in retry.
+    if (!info.getIncludeFiltersList().isEmpty() && result.getStrictIncludeFilterList().isEmpty()) {
       resultBuilder.addAllIncludeFilter(info.getIncludeFiltersList());
     }
     if (!info.getExcludeFiltersList().isEmpty()) {
