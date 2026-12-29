@@ -35,8 +35,19 @@
       (blur)="blurred.emit()"
     />
   </mat-chip-grid>
-  @if (values().length > 1) {
-    <button type="button" class="dfm-clear" (click)="replaceValues([])">Clear values</button>
+  @if (stableLayout() || values().length > 1) {
+    @let showClear = values().length > 1;
+    <button
+      type="button"
+      class="dfm-clear"
+      [class.dfm-off]="!showClear"
+      [attr.aria-hidden]="showClear ? null : 'true'"
+      [attr.tabindex]="showClear ? null : -1"
+      (mousedown)="$event.preventDefault()"
+      (click)="replaceValues([])"
+    >
+      Clear values
+    </button>
   }
   <!-- Options keep the focus in the input, so that picking one does not count as leaving it. -->
   <mat-autocomplete
@@ -86,15 +97,17 @@
     }
   </mat-autocomplete>
 </div>
-@if (pasteError(); as value) {
-  <div role="alert" class="dfm-paste-error">
-    Nothing pasted. Correct the reserved value "{{ value }}" and paste again.
-  </div>
-} @else if (rejectedValue(); as value) {
-  <div role="alert" class="dfm-error" [class.dfm-bulk-error]="mode() === 'bulk'">
-    @if (mode() === 'bulk') {
-      <mat-icon class="material-symbols-outlined">error</mat-icon>
-    }
-    <span>"{{ value }}" is reserved for job matching and can't be stored as a value.</span>
-  </div>
+@if (!hideInlineError()) {
+  @if (pasteError(); as value) {
+    <div role="alert" class="dfm-paste-error">
+      Nothing pasted. Correct the reserved value "{{ value }}" and paste again.
+    </div>
+  } @else if (rejectedValue(); as value) {
+    <div role="alert" class="dfm-error" [class.dfm-bulk-error]="mode() === 'bulk'">
+      @if (mode() === 'bulk') {
+        <mat-icon class="material-symbols-outlined">error</mat-icon>
+      }
+      <span>"{{ value }}" is reserved for job matching and can't be stored as a value.</span>
+    </div>
+  }
 }
