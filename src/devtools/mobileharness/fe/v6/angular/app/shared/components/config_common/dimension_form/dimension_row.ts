@@ -7,11 +7,13 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  ElementRef,
   inject,
   input,
   model,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import {rxResource} from '@angular/core/rxjs-interop';
 import {FormsModule} from '@angular/forms';
@@ -42,9 +44,24 @@ import {DimensionValuesInputComponent} from './dimension_values_input';
     DimensionValuesInputComponent,
     MatIconModule,
   ],
+  host: {
+    '[class.dfm-stable]': 'stableLayout()',
+    '[class.dfm-row-new]': 'isNew()',
+  },
 })
 export class DimensionRowComponent {
   private readonly configService = inject(CONFIG_SERVICE);
+  private readonly hostRef = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly keyInput =
+    viewChild<ElementRef<HTMLInputElement>>('keyInput');
+  private readonly valuesInput = viewChild(DimensionValuesInputComponent);
+
+  /** Optional row identifier assigned by `DimensionFormComponent`. */
+  readonly rowId = input<number | null>(null);
+  /** Whether to render errors in the header line and keep row heights fixed. */
+  readonly stableLayout = input(false);
+  /** Whether the row was added in this editing session. */
+  readonly isNew = input(false);
 
   /** The dimension list this dimension belongs to. */
   readonly dimensionList = input.required<DimensionList>();
@@ -79,9 +96,55 @@ export class DimensionRowComponent {
   readonly valuesFocus = signal<'none' | 'focused' | 'left'>('none');
   /** Whether the user has been in the values input. */
   private readonly hasFocusedValues = signal(false);
+  /** Whether a missing-value error stays visible while focused (stable mode). */
+  readonly flagged = signal(false);
   /** Whether the user moved on without giving the dimension a value. */
-  readonly isMissingValues = computed(
-    () => this.valuesFocus() === 'left' && this.values().length === 0,
+  readonly isMissingValues = computed(() => {
+    if (!this.stableLayout()) {
+      return this.valuesFocus() === 'left' && this.values().length === 0;
+    }
+    return (
+      this.values().length === 0 &&
+      !this.valueText().trim() &&
+      (this.valuesFocus() === 'left' || this.flagged())
+    );
+  });
+
+  /** Error message shown in the header line in `stableLayout` mode. */
+  readonly headerError = computed(() => {
+    if (!this.stableLayout()) return '';
+    const keyErr = this.keyError();
+    if (keyErr) return keyErr;
+    const pasted = this.valuesInput()?.pasteError() ?? '';
+    if (pasted) {
+      return (
+        `Nothing pasted. Correct the reserved value "${pasted}" ` +
+        'and paste again.'
+      );
+    }
+    const rejected = this.rejectedValue();
+    if (rejected) {
+      return (
+        `"${rejected}" is reserved for job matching ` +
+        "and can't be stored as a value."
+      );
+    }
+    if (this.name() && this.isMissingValues()) {
+      return 'Add at least one value, or click Remove to delete this dimension.';
+    }
+    return '';
+  });
+
+  /** Whether this row has a validation problem (regardless of focus/touch). */
+  readonly hasProblem = computed(() => {
+    if (!this.name()) return this.keyError() !== '';
+    if (this.rejectedValue() !== '') return true;
+    return this.values().length === 0 && !this.valueText().trim();
+  });
+
+  /** Whether this row holds uncommitted typed key or value text. */
+  readonly hasPendingText = computed(() =>
+    Boolean(this.valueText().trim() || (!this.name() && this.keyQuery().trim())),
   );
 
   /** The typed key in the form it is stored in. */
@@ -181,6 +244,9 @@ export class DimensionRowComponent {
 
   /** Notes that the user is in the values input. */
   focusValues(): void {
+    if (this.stableLayout() && this.isMissingValues()) {
+      this.flagged.set(true);
+    }
     this.valuesFocus.set('focused');
     this.hasFocusedValues.set(true);
   }
@@ -189,5 +255,49 @@ export class DimensionRowComponent {
   pickKey(key: string): void {
     this.focusesValues.set(true);
     this.name.set(key);
+  }
+
+  /** Returns the rendered row height in pixels. */
+  getHeight(): number {
+    return this.hostRef.nativeElement.offsetHeight;
+  }
+
+  /** Returns whether `element` sits inside this row. */
+  containsElement(element: Element | null): boolean {
+    return element !== null && this.hostRef.nativeElement.contains(element);
+  }
+
+  /** Commits any typed key or value draft and marks the row touched. */
+  commitPending(): void {
+    if (!this.name() && this.keyQuery().trim()) {
+      this.commitTypedKey(true);
+    }
+    if (this.name()) {
+      if (this.valueText().trim()) {
+        this.valuesInput()?.commitTypedText();
+      }
+      this.valuesFocus.set('left');
+    }
+  }
+
+  /** Flags this row's error so it stays visible and focuses its input. */
+  flagAndFocus(): void {
+    this.flagged.set(true);
+    if (this.name()) this.valuesFocus.set('left');
+    if (!this.name() || this.keyError()) {
+      this.keyInput()?.nativeElement.focus();
+    } else {
+      this.valuesInput()?.focus();
+    }
+  }
+
+  protected onValuesChange(next: readonly string[]): void {
+    this.values.set(next);
+    if (!this.stableLayout()) return;
+    if (next.length > 0) {
+      this.flagged.set(false);
+    } else if (this.valuesFocus() !== 'focused') {
+      this.valuesFocus.set('left');
+    }
   }
 }

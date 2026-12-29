@@ -48,6 +48,7 @@ describe('FeatureEnablementService', () => {
       deviceConfigTemplate: service.isDeviceConfigTemplateEnabled(),
       deviceDimensions: service.isDeviceDimensionsConfigEnabled(),
       hostWifi: service.isHostWifiConfigEnabled(),
+      internalConfigV2: service.isInternalConfigV2Enabled(),
     };
   }
 
@@ -61,6 +62,7 @@ describe('FeatureEnablementService', () => {
     deviceDimensions: false,
     hostWifi: false,
     bulkHostWifi: false,
+    internalConfigV2: false,
   };
 
   // Bulk Wi-Fi stays off: in ATS, Wi-Fi is configured per host.
@@ -74,6 +76,7 @@ describe('FeatureEnablementService', () => {
     deviceDimensions: true,
     hostWifi: true,
     bulkHostWifi: true,
+    internalConfigV2: false,
   };
 
   const ALL_DISABLED = {
@@ -86,6 +89,7 @@ describe('FeatureEnablementService', () => {
     deviceDimensions: false,
     hostWifi: false,
     bulkHostWifi: false,
+    internalConfigV2: false,
   };
 
   describe('in the Google-internal build', () => {
@@ -103,12 +107,34 @@ describe('FeatureEnablementService', () => {
       ).toEqual(INTERNAL_ENABLED);
     });
 
-    it('should keep internal configuration features on and ATS device config template off with force_all_ready', () => {
+    it('should turn on internal config v2 with force_ready=1p_config_v2', () => {
+      expect(
+        featuresOf(
+          createService(
+            {'force_ready': '1p_config_v2'},
+            {isGoogleInternal: true},
+          ),
+        ),
+      ).toEqual({...INTERNAL_ENABLED, internalConfigV2: true});
+    });
+
+    it('should accept 1p_config_v2 among other names, ignoring surrounding whitespace and case', () => {
+      expect(
+        featuresOf(
+          createService(
+            {'force_ready': 'search, 1P_CONFIG_V2 '},
+            {isGoogleInternal: true},
+          ),
+        ),
+      ).toEqual({...INTERNAL_ENABLED, internalConfigV2: true});
+    });
+
+    it('should turn on internal config v2 and keep ATS features off with force_all_ready', () => {
       expect(
         featuresOf(
           createService({'force_all_ready': 'true'}, {isGoogleInternal: true}),
         ),
-      ).toEqual(INTERNAL_ENABLED);
+      ).toEqual({...INTERNAL_ENABLED, internalConfigV2: true});
     });
   });
 
@@ -130,6 +156,12 @@ describe('FeatureEnablementService', () => {
       expect(
         featuresOf(createService({'force_ready': 'search, Config '})),
       ).toEqual(OSS_ALL_ENABLED);
+    });
+
+    it('should keep every configuration feature off with force_ready=1p_config_v2', () => {
+      expect(
+        featuresOf(createService({'force_ready': '1p_config_v2'})),
+      ).toEqual(ALL_DISABLED);
     });
 
     it('should ignore the force_ready names it does not know', () => {
