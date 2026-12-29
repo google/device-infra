@@ -81,7 +81,8 @@ import java.util.Optional;
 
 /** Interface for the core logic of the Config Service. */
 public interface ConfigServiceLogic {
-  ListenableFuture<GetDeviceConfigResponse> getDeviceConfig(GetDeviceConfigRequest request);
+  ListenableFuture<GetDeviceConfigResponse> getDeviceConfig(
+      GetDeviceConfigRequest request, Optional<String> username);
 
   ListenableFuture<CheckDeviceConfigPermissionResponse> checkDeviceConfigPermission(
       CheckDeviceConfigPermissionRequest request, Optional<String> username);
@@ -93,9 +94,10 @@ public interface ConfigServiceLogic {
       GetRecommendedWifiRequest request);
 
   ListenableFuture<GetHostDefaultDeviceConfigResponse> getHostDefaultDeviceConfig(
-      GetHostDefaultDeviceConfigRequest request);
+      GetHostDefaultDeviceConfigRequest request, Optional<String> username);
 
-  ListenableFuture<GetHostConfigResponse> getHostConfig(GetHostConfigRequest request);
+  ListenableFuture<GetHostConfigResponse> getHostConfig(
+      GetHostConfigRequest request, Optional<String> username);
 
   ListenableFuture<CheckHostConfigPermissionResponse> checkHostConfigPermission(
       CheckHostConfigPermissionRequest request, Optional<String> username);
