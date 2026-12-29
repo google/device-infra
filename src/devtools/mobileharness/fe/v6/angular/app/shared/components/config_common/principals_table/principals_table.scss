@@ -1,0 +1,206 @@
+@use '@angular/material' as mat;
+@use '../../../styles/config_dialog_theme';
+
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cpt-intro {
+  margin: 0;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.cpt-tools {
+  display: flex;
+  margin-bottom: 4px;
+}
+
+.cpt-table {
+  border: 1px solid config_dialog_theme.$outline-variant;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.cpt-scroll {
+  height: 396px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border-radius: 4px;
+    background: #c4c7c5;
+  }
+
+  // Starts under the sticky header row and ends above the rounded corner.
+  &::-webkit-scrollbar-track {
+    margin: 45px 0 8px;
+  }
+
+  .cpt-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    box-shadow: 0 1px 0 config_dialog_theme.$outline-variant;
+  }
+}
+
+.cpt-row {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border: none;
+  background: config_dialog_theme.$surface;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+  text-align: left;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px 64px;
+  align-items: center;
+  column-gap: 16px;
+
+  &[hidden] {
+    display: none;
+  }
+
+  & + & {
+    border-top: 1px solid config_dialog_theme.$outline-variant;
+  }
+
+  > :nth-child(1) {
+    overflow-wrap: anywhere;
+  }
+
+  > :nth-child(3) {
+    justify-self: end;
+  }
+}
+
+button.cpt-row {
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(config_dialog_theme.$on-surface, 0.04);
+  }
+
+  &:focus-visible {
+    outline: 2px solid config_dialog_theme.$primary;
+    outline-offset: -2px;
+  }
+
+  &.cpt-inert {
+    cursor: default;
+    background: config_dialog_theme.$surface;
+  }
+
+  &.cpt-used,
+  &.cpt-used:hover {
+    background: #eef4fe;
+  }
+}
+
+.cpt-head {
+  background: config_dialog_theme.$surface-container-low;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+}
+
+.cpt-use-all {
+  @include mat.button-overrides(
+    (
+      text-container-height: 32px,
+      text-container-shape: 16px,
+      text-horizontal-padding: 12px,
+      text-label-text-color: config_dialog_theme.$primary,
+      text-label-text-size: 14px,
+      text-label-text-weight: 500,
+      text-label-text-tracking: 0.1px,
+      text-state-layer-color: config_dialog_theme.$primary,
+    )
+  );
+
+  flex: none;
+  margin-right: -12px;
+  white-space: nowrap;
+}
+
+.cpt-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.cpt-use {
+  flex: none;
+  box-sizing: border-box;
+  width: 48px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  color: config_dialog_theme.$primary;
+
+  mat-icon {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+    line-height: 20px;
+  }
+}
+
+.cpt-unset {
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.cpt-off {
+  visibility: hidden;
+}
+
+.cpt-empty {
+  margin: 0;
+  padding: 12px 16px;
+  border-top: 1px solid config_dialog_theme.$outline-variant;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface-variant;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.cpt-note {
+  margin: 4px 0 0;
+  min-height: 16px;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+@container (max-width: 640px) {
+  .cpt-row {
+    grid-template-columns: minmax(0, 1fr) 112px 64px;
+  }
+}
