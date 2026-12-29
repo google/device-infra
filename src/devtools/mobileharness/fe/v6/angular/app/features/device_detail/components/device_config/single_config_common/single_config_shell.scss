@@ -1,0 +1,382 @@
+@use '@angular/material' as mat;
+@use '../../../../../shared/styles/config_dialog_theme';
+
+// Shared GM3 chrome for the 1P single-device and single-host configuration
+// dialogs, their confirmation dialogs, and their nested helper dialogs.
+
+@mixin dialog-frame($align: flex-start) {
+  @include config_dialog_theme.base;
+
+  :host {
+    --dialog-container-align: #{$align};
+    --dialog-container-padding: 32px 48px;
+    --dialog-container-pointer-events: none;
+
+    @media (max-width: 720px) {
+      --dialog-container-padding: 16px;
+    }
+  }
+
+  .sc-shell {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    outline: none;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+    color: config_dialog_theme.$on-surface;
+
+    [hidden] {
+      display: none;
+    }
+
+    button:focus-visible,
+    a:focus-visible {
+      outline: 2px solid config_dialog_theme.$primary;
+      outline-offset: 2px;
+    }
+  }
+
+  .sc-off {
+    visibility: hidden;
+  }
+
+  .sc-head {
+    flex: none;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 24px 24px 16px;
+  }
+
+  .sc-single > .sc-head {
+    padding: 20px 24px 16px;
+    border-bottom: 1px solid config_dialog_theme.$outline-variant;
+  }
+
+  .sc-shell.sc-body-scrolled > .sc-head {
+    position: relative;
+    z-index: 3;
+    box-shadow: 0 1px 0 config_dialog_theme.$outline-variant;
+  }
+
+  .sc-head-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .sc-title {
+    margin: 0;
+    font:
+      400 24px/32px Roboto,
+      sans-serif;
+    letter-spacing: 0;
+    color: config_dialog_theme.$on-surface;
+  }
+
+  .sc-sub {
+    margin: 4px 0 0;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+    color: config_dialog_theme.$on-surface-variant;
+    overflow-wrap: anywhere;
+  }
+
+  .sc-sub-clamp {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  .sc-head-actions {
+    flex: none;
+    display: flex;
+    gap: 8px;
+    margin-top: -4px;
+  }
+
+  .sc-close,
+  .sc-icon-btn {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: none;
+    border-radius: 20px;
+    background: transparent;
+    color: config_dialog_theme.$on-surface-variant;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    &:hover:not(:disabled) {
+      background: rgba(config_dialog_theme.$on-surface, 0.08);
+    }
+
+    &:disabled {
+      opacity: 0.38;
+      cursor: default;
+    }
+  }
+
+  .sc-close {
+    margin: -4px -8px 0 0;
+
+    mat-icon {
+      width: 24px;
+      height: 24px;
+      font-size: 24px;
+      line-height: 24px;
+    }
+  }
+
+  .sc-icon-btn mat-icon {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+    line-height: 20px;
+  }
+
+  .sc-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    padding: 0 16px 16px 24px;
+    scrollbar-gutter: stable;
+
+    &::-webkit-scrollbar {
+      width: 8px;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      border-radius: 4px;
+      background: #c4c7c5;
+    }
+  }
+
+  .sc-foot {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 16px 24px 24px;
+    border-top: 1px solid config_dialog_theme.$outline-variant;
+  }
+
+  .sc-grow {
+    flex: 1;
+  }
+
+  .mat-mdc-button,
+  .mat-mdc-unelevated-button {
+    @include mat.button-overrides(
+      (
+        text-with-icon-horizontal-padding: 12px,
+        text-icon-spacing: 8px,
+      )
+    );
+
+    position: relative;
+    flex: none;
+
+    mat-icon {
+      width: 18px;
+      height: 18px;
+      font-size: 18px;
+      line-height: 18px;
+    }
+  }
+
+  .sc-link {
+    box-sizing: border-box;
+    text-decoration: none;
+  }
+
+  .sc-busy .sc-btn-label {
+    visibility: hidden;
+  }
+
+  .sc-btn-spinner {
+    @include mat.progress-spinner-overrides(
+      (
+        active-indicator-color: currentColor,
+      )
+    );
+
+    position: absolute;
+    top: calc(50% - 8px);
+    left: calc(50% - 8px);
+  }
+
+  @container (max-width: 640px) {
+    .sc-single .sc-head-actions .sc-btn-label {
+      display: none;
+    }
+
+    .sc-single .sc-head-actions .mat-mdc-button {
+      @include mat.button-overrides(
+        (
+          text-horizontal-padding: 0,
+          text-with-icon-horizontal-padding: 0,
+          text-icon-spacing: 0,
+        )
+      );
+
+      min-width: 40px;
+      width: 40px;
+      padding: 0;
+    }
+  }
+}
+
+@mixin pane-content {
+  .sc-pane-in {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .sc-block {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .sc-h3 {
+    margin: 0;
+    min-height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font:
+      500 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.1px;
+    color: config_dialog_theme.$on-surface;
+
+    .mat-mdc-button {
+      margin-right: -12px;
+    }
+  }
+
+  .sc-intro {
+    margin: 0;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+    color: config_dialog_theme.$on-surface-variant;
+  }
+
+  .sc-value {
+    margin: 0;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+    overflow-wrap: anywhere;
+  }
+
+  .sc-value-note {
+    color: config_dialog_theme.$on-surface-variant;
+  }
+
+  .sc-facts {
+    margin: 0;
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 12px 16px;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+
+    dt {
+      color: config_dialog_theme.$on-surface-variant;
+      overflow-wrap: anywhere;
+    }
+
+    dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .sc-cfg-label {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+
+  .sc-cfg-hint {
+    display: block;
+    font:
+      400 12px/16px Roboto,
+      sans-serif;
+    letter-spacing: 0.4px;
+    color: config_dialog_theme.$on-surface-variant;
+  }
+
+  .sc-limits {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    padding-top: 8px;
+  }
+
+  .sc-status-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 0 24px;
+  }
+}
+
+@mixin confirm-dialog {
+  @include dialog-frame(center);
+
+  .sc-confirm-body {
+    padding: 0 24px;
+    gap: 8px;
+    scrollbar-gutter: auto;
+  }
+
+  .sc-confirm-foot {
+    padding: 16px 24px 20px;
+    border-top: none;
+  }
+
+  .sc-confirm-text {
+    margin: 0;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+    color: config_dialog_theme.$on-surface-variant;
+  }
+
+  .sc-confirm-list {
+    margin: 0;
+    padding-left: 20px;
+    list-style: disc;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+    color: config_dialog_theme.$on-surface;
+  }
+}
