@@ -19,11 +19,13 @@ export interface BulkConfigDialogData {
 }
 
 /**
- * Input data of the ATS bulk dimension wizard: the dimension to configure,
- * or the list of the custom dimension whose key the user chooses first.
+ * Input data of the bulk dimension wizard: the dimension to configure, or the
+ * list of the custom dimension whose key the user chooses first.
  */
 export type BulkDimensionWizardDialogData = {
   readonly devices: readonly DeviceTarget[];
+  /** Enables 1P configuration v2 layout, paging, and blocked-target views. */
+  readonly internalV2?: boolean;
 } & (
   | {
       readonly dimension: ConfigurableDimension;

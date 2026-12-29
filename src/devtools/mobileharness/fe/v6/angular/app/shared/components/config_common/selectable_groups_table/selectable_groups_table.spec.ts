@@ -21,6 +21,9 @@ interface TestGroup extends SelectableGroup {
       [groups]="groups()"
       [(selectedKeys)]="selectedIds"
       [noun]="noun()"
+      [pageSize]="pageSize()"
+      [stickyHeader]="stickyHeader()"
+      [stableLayout]="stableLayout()"
       changesHeader="Changes"
     >
       <ng-template #changesCell let-group>
@@ -43,6 +46,9 @@ class TestHost {
   ]);
   readonly selectedIds = signal<ReadonlySet<string>>(new Set([D1, D2]));
   readonly noun = signal<'device' | 'host'>('device');
+  readonly pageSize = signal<number | null>(null);
+  readonly stickyHeader = signal(false);
+  readonly stableLayout = signal(false);
 }
 
 describe('SelectableGroupsTableComponent', () => {
@@ -239,5 +245,53 @@ describe('SelectableGroupsTableComponent', () => {
 
     expect(getSelection()).toEqual([D2]);
     expect(getCheckboxes()[1].indeterminate).toBeTrue();
+  });
+
+  it('reads hostNames when devices is empty and hides hostCount on host rows', () => {
+    fixture.componentInstance.noun.set('host');
+    fixture.componentInstance.groups.set([
+      {change: 'c', devices: [], hostNames: ['host-1', 'host-2'], hostCount: 0},
+    ]);
+    fixture.detectChanges();
+
+    const first = queryAll('.sgt-row')[1];
+    expect(first.textContent).toContain('2 hosts');
+    expect(first.querySelector('.sgt-sub')).toBeNull();
+  });
+
+  it('pages groups while keeping select-all across every group, plus cautions', () => {
+    const many: TestGroup[] = Array.from({length: 12}, (_, i) => ({
+      change: `c-${i}`,
+      hostCount: i === 0 ? 1 : 0,
+      cautions: i === 0 ? ['You would lose access to these devices.'] : [],
+      devices:
+        i === 0
+          ? [
+              {deviceId: 'd-0a', hostName: 'only-host'},
+              {deviceId: 'd-0b', hostName: 'only-host'},
+            ]
+          : [{deviceId: `d-${i}a`}, {deviceId: `d-${i}b`}],
+    }));
+    fixture.componentInstance.groups.set(many);
+    fixture.componentInstance.selectedIds.set(new Set());
+    fixture.componentInstance.pageSize.set(10);
+    fixture.componentInstance.stickyHeader.set(true);
+    fixture.componentInstance.stableLayout.set(true);
+    fixture.detectChanges();
+
+    const rows = queryAll('.sgt-row').slice(1);
+    expect(rows.length).toBe(10);
+    expect(rows[0].querySelector('.sgt-sub')?.textContent?.trim()).toBe(
+      'only-host',
+    );
+    expect(rows[1].querySelector('.sgt-sub')).toBeNull();
+    expect(rows[0].querySelector('.sgt-caution')?.textContent).toContain(
+      'You would lose access to these devices.',
+    );
+
+    getCheckboxes()[0].click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.selectedIds().size).toBe(24);
+    expect(getCheckboxes()[0].checked).toBeTrue();
   });
 });
