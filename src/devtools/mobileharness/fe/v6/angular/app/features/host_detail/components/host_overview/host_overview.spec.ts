@@ -1,5 +1,9 @@
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
-import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {
+  ComponentFixture,
+  DeferBlockState,
+  TestBed,
+} from '@angular/core/testing';
 import {MatCheckboxHarness} from '@angular/material/checkbox/testing';
 import {MatDialog, MatDialogRef} from '@angular/material/dialog';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
@@ -52,7 +56,11 @@ import {ComingSoonService} from '../../../../shared/services/coming_soon_service
 import {DeviceActionService} from '../../../../shared/services/device_action_service';
 import {RemoteControlService} from '../../../../shared/services/remote_control_service';
 import {SnackBarService} from '../../../../shared/services/snackbar_service';
+import {BulkAccessWizardDialog} from '../../../bulk_config/access_wizard/bulk_access_wizard_dialog';
 import {BulkConfigDimensionDialog} from '../../../bulk_config/dimension_dialog/bulk_config_dimension_dialog';
+import {BulkDimensionWizardDialog} from '../../../bulk_config/dimension_wizard/bulk_dimension_wizard_dialog';
+import {BulkStabilityWizardDialog} from '../../../bulk_config/stability_wizard/bulk_stability_wizard_dialog';
+import {BulkV2WifiWizardDialog} from '../../../bulk_config/v2_wifi_wizard/bulk_v2_wifi_wizard_dialog';
 import {BulkConfigWifiDialog} from '../../../bulk_config/wifi_dialog/bulk_config_wifi_dialog';
 import {HostOverviewPage} from './host_overview';
 import {LabServerActionService} from './lab_server_action_service';
@@ -165,12 +173,14 @@ describe('HostOverview Component', () => {
       'isBulkHostWifiConfigEnabled',
       'isBulkDimensionWizardEnabled',
       'isDeviceConfigEnabled',
+      'isInternalConfigV2Enabled',
     ]);
     featureEnablementSpy.isBulkHostWifiConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkDimensionWizardEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isDeviceConfigEnabled.and.returnValue(true);
+    featureEnablementSpy.isInternalConfigV2Enabled.and.returnValue(false);
 
     await TestBed.configureTestingModule({
       imports: [HostOverviewPage, NoopAnimationsModule],
@@ -1481,6 +1491,16 @@ describe('HostOverview Component', () => {
       fixture.detectChanges();
     }
 
+    async function renderDeferBlocks(): Promise<void> {
+      fixture.detectChanges();
+      for (const block of await fixture.getDeferBlocks()) {
+        await block.render(DeferBlockState.Complete);
+      }
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    }
+
     it('hides bulk config actions and skips fetching dimensions when bulk config is disabled', async () => {
       featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(false);
       featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(false);
@@ -1621,6 +1641,183 @@ describe('HostOverview Component', () => {
       fixture.detectChanges();
 
       expect(component.bulkConfig.dimensionConfig().error).toBeNull();
+    });
+
+    it('consolidates Wi-Fi into Configure, opens 1P v2 dimension wizard, and caps at 1,000 when 1P config v2 is enabled', async () => {
+      featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(true);
+      featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(true);
+      featureEnablementSpy.isInternalConfigV2Enabled.and.returnValue(true);
+      initComponentWithDevices([mockDevice1, mockDevice2]);
+      component.selection.select(mockDevice1);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const wifiClosed$ = new Subject<undefined>();
+      const stabilityClosed$ = new Subject<undefined>();
+      dialogSpy.open.and.returnValues(
+        {
+          afterClosed: () => wifiClosed$.asObservable(),
+        } as unknown as MatDialogRef<unknown, unknown>,
+        {
+          afterClosed: () => stabilityClosed$.asObservable(),
+        } as unknown as MatDialogRef<unknown, unknown>,
+        {
+          afterClosed: () => of(undefined),
+        } as unknown as MatDialogRef<unknown, unknown>,
+      );
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(compiled.textContent).not.toContain('Configure Wi-Fi');
+      const configureBtn = compiled.querySelector<HTMLButtonElement>(
+        'button[aria-label="Configure"]',
+      );
+      expect(configureBtn).not.toBeNull();
+      expect(configureBtn!.disabled).toBeFalse();
+
+      configureBtn!.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const opButtons = Array.from(
+        document.querySelectorAll<HTMLButtonElement>(
+          '.configure-menu-items button.configure-menu-op',
+        ),
+      );
+      expect(
+        opButtons.map((btn) => btn.querySelector('span')?.textContent?.trim()),
+      ).toEqual([
+        'Wi-Fi\u2026',
+        'Owners\u2026',
+        'Executors\u2026',
+        'Stability & reboot\u2026',
+      ]);
+      expect(
+        document.querySelector('.configure-menu-section-divider'),
+      ).not.toBeNull();
+
+      opButtons[0].click();
+      await renderDeferBlocks();
+      expect(dialogSpy.open).toHaveBeenCalledOnceWith(BulkV2WifiWizardDialog, {
+        autoFocus: false,
+        data: {
+          devices: [{deviceId: 'device-1', hostName: mockHost.hostName}],
+        },
+      });
+      wifiClosed$.next(undefined);
+      wifiClosed$.complete();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(component.bulkConfig.pendingInternalDialog()).toBeNull();
+
+      dialogSpy.open.calls.reset();
+      component.bulkConfig.openInternalDeviceAction('stability');
+      await renderDeferBlocks();
+      expect(dialogSpy.open).toHaveBeenCalledOnceWith(
+        BulkStabilityWizardDialog,
+        {
+          autoFocus: false,
+          data: {
+            devices: [{deviceId: 'device-1', hostName: mockHost.hostName}],
+          },
+        },
+      );
+      stabilityClosed$.next(undefined);
+      stabilityClosed$.complete();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(component.bulkConfig.pendingInternalDialog()).toBeNull();
+
+      dialogSpy.open.calls.reset();
+      const curatedDim: ConfigurableDimension = {
+        dimensionName: 'pool',
+        dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+      };
+      component.bulkConfig.openDimensionDialog(curatedDim);
+      expect(dialogSpy.open).toHaveBeenCalledOnceWith(
+        BulkDimensionWizardDialog,
+        {
+          autoFocus: false,
+          data: {
+            devices: [{deviceId: 'device-1', hostName: mockHost.hostName}],
+            dimension: curatedDim,
+            internalV2: true,
+          },
+        },
+      );
+
+      const overLimit = Array.from({length: 1001}, (_, i) => ({
+        ...mockDevice1,
+        id: `device-${i}`,
+      }));
+      component.selection.clear();
+      component.selection.select(...overLimit);
+      fixture.detectChanges();
+
+      expect(configureBtn!.disabled).toBeTrue();
+      expect(component.bulkConfig.isDeviceSelectionOverLimit()).toBeTrue();
+    });
+
+    it('opens Executors through the deferred host and reloads devices on update', async () => {
+      featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(true);
+      featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(true);
+      featureEnablementSpy.isInternalConfigV2Enabled.and.returnValue(true);
+      initComponentWithDevices([mockDevice1]);
+      component.selection.select(mockDevice1);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      getHostDeviceSummariesSpy.calls.reset();
+      const afterClosed$ = new Subject<{updated: boolean} | undefined>();
+      dialogSpy.open.and.returnValue({
+        afterClosed: () => afterClosed$.asObservable(),
+      } as unknown as MatDialogRef<unknown, unknown>);
+
+      component.bulkConfig.openInternalDeviceAction('executors');
+      await renderDeferBlocks();
+
+      expect(dialogSpy.open).toHaveBeenCalledOnceWith(BulkAccessWizardDialog, {
+        autoFocus: false,
+        data: {
+          field: 'executors',
+          devices: [{deviceId: 'device-1', hostName: mockHost.hostName}],
+        },
+      });
+
+      afterClosed$.next({updated: true});
+      afterClosed$.complete();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.bulkConfig.pendingInternalDialog()).toBeNull();
+      expect(component.selection.isEmpty()).toBeTrue();
+      expect(getHostDeviceSummariesSpy).toHaveBeenCalledOnceWith(
+        mockHost.hostName,
+      );
+    });
+
+    it('hides the 1P v2 Configure menu on Partner OEM universes', async () => {
+      featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(true);
+      featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(true);
+      featureEnablementSpy.isInternalConfigV2Enabled.and.returnValue(true);
+      const envUniverseService = TestBed.inject(EnvUniverseService);
+      spyOn(envUniverseService, 'isGoogleInternal').and.returnValue(true);
+      spyOn(envUniverseService, 'isGoogleOEM').and.returnValue(true);
+
+      initComponentWithDevices([mockDevice1]);
+      component.selection.select(mockDevice1);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.bulkConfig.isInternalDeviceConfigV2()).toBeFalse();
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector(
+          'button[aria-label="Configure"]',
+        ),
+      ).toBeNull();
     });
 
     it('computes decommissionMissingCount and renders Remove Missing button only for selected MISSING devices', async () => {
