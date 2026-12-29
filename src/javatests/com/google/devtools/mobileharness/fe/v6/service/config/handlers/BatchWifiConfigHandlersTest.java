@@ -328,6 +328,7 @@ public final class BatchWifiConfigHandlersTest {
     assertThat(response.getEntries(0).getDeviceId()).isEqualTo("dev_update");
     assertThat(response.getEntries(0).getHostName()).isEqualTo("host1");
     assertThat(response.getEntries(0).getCurrentWifi().getSsid()).isEqualTo("OldWifi");
+    assertThat(response.getEntries(0).getCurrentWifi().getPsk()).isEqualTo("OldWifi-psk");
     assertThat(response.getEntries(0).getStatus())
         .isEqualTo(DeviceConfigChangeStatus.DEVICE_CONFIG_CHANGE_STATUS_WILL_UPDATE);
     assertThat(response.getEntries(1).getDeviceId()).isEqualTo("dev_match");
@@ -337,10 +338,35 @@ public final class BatchWifiConfigHandlersTest {
     assertThat(response.getEntries(2).getDeviceId()).isEqualTo("dev_readonly");
     assertThat(response.getEntries(2).getHostName()).isEqualTo("host_shared");
     assertThat(response.getEntries(2).getCurrentWifi().getSsid()).isEqualTo("HostWifi");
+    assertThat(response.getEntries(2).getCurrentWifi().getPsk()).isEmpty();
     assertThat(response.getEntries(2).getStatus())
         .isEqualTo(DeviceConfigChangeStatus.DEVICE_CONFIG_CHANGE_STATUS_READ_ONLY);
     assertThat(response.getEntries(2).getReadOnlyReason())
         .isEqualTo("Managed by host shared config");
+  }
+
+  @Test
+  public void batchGetDeviceWifiConfigs_readOnlyEntryWithoutPermission_omitsPsk() throws Exception {
+    fleet
+        .install()
+        .addDevice("dev_ro", "host1", Optional.of(wifiConfig("dev_ro", "LabWifi", true)))
+        .allowConfig("dev_ro", false);
+
+    BatchGetDeviceWifiConfigsResponse response =
+        batchGetDeviceWifiConfigsHandler
+            .batchGetDeviceWifiConfigs(
+                BatchGetDeviceWifiConfigsRequest.newBuilder()
+                    .addDevices(target("dev_ro", "host1"))
+                    .build(),
+                Optional.of("user1"))
+            .get();
+
+    assertThat(response.getEntriesList()).hasSize(1);
+    assertThat(response.getEntries(0).getStatus())
+        .isEqualTo(DeviceConfigChangeStatus.DEVICE_CONFIG_CHANGE_STATUS_READ_ONLY);
+    assertThat(response.getEntries(0).getCurrentWifi().getSsid()).isEqualTo("LabWifi");
+    assertThat(response.getEntries(0).getCurrentWifi().getScanSsid()).isTrue();
+    assertThat(response.getEntries(0).getCurrentWifi().getPsk()).isEmpty();
   }
 
   @Test

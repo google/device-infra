@@ -40,6 +40,8 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServ
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateGlobalConfigResponse;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigResponse;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigsRequest;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigsResponse;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import javax.annotation.Nullable;
 
@@ -126,6 +128,10 @@ public interface DeviceConfigStub {
   /** Updates the configuration of a lab asynchronously. */
   ListenableFuture<UpdateLabConfigResponse> updateLabConfigAsync(
       UpdateLabConfigRequest request, boolean useClientRpcAuthority);
+
+  /** Updates a list of configurations of labs asynchronously. */
+  ListenableFuture<UpdateLabConfigsResponse> updateLabConfigsAsync(
+      UpdateLabConfigsRequest request, boolean useClientRpcAuthority);
 
   /** Updates the global configuration. Only supported in ATS. */
   @CanIgnoreReturnValue
