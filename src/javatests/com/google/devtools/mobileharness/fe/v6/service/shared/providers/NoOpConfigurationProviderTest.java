@@ -25,6 +25,7 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceCon
 import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
+import com.google.protobuf.FieldMask;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -86,7 +87,18 @@ public class NoOpConfigurationProviderTest {
   }
 
   @Test
-  public void defaultUpdateDeviceConfigs_returnsFailedFutureInsteadOfThrowing() {
+  public void updateLabConfigs_throwUnsupported() {
+    ListenableFuture<Map<String, String>> future =
+        provider.updateLabConfigs(
+            ImmutableMap.of("host_name", LabConfig.getDefaultInstance()),
+            FieldMask.getDefaultInstance(),
+            new UniverseScope.SelfUniverse());
+    ExecutionException thrown = assertThrows(ExecutionException.class, future::get);
+    assertThat(thrown).hasCauseThat().isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @Test
+  public void defaultBatchUpdateMethods_returnFailedFutureInsteadOfThrowing() {
     ConfigurationProvider withoutBatchWrite =
         new ConfigurationProvider() {
           @Override
@@ -127,6 +139,15 @@ public class NoOpConfigurationProviderTest {
 
     ExecutionException thrown = assertThrows(ExecutionException.class, future::get);
     assertThat(thrown).hasCauseThat().isInstanceOf(UnsupportedOperationException.class);
+
+    ListenableFuture<Map<String, String>> labFuture =
+        withoutBatchWrite.updateLabConfigs(
+            ImmutableMap.of("host_name", LabConfig.getDefaultInstance()),
+            FieldMask.getDefaultInstance(),
+            new UniverseScope.SelfUniverse());
+
+    ExecutionException labThrown = assertThrows(ExecutionException.class, labFuture::get);
+    assertThat(labThrown).hasCauseThat().isInstanceOf(UnsupportedOperationException.class);
   }
 
   @Test
