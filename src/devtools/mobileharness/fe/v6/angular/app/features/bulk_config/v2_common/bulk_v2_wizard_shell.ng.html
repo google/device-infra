@@ -1,0 +1,209 @@
+@let currentView = view();
+@let withSteps = showsStepBar();
+
+<app-dialog
+  [dialogTitle]="dialogTitle()"
+  width="896px"
+  maxWidth="92vw"
+  maxHeight="88vh"
+  [disableClose]="currentView === 'applying'"
+  [footerType]="currentView === 'applying' ? 'none' : 'normal'"
+  [interceptClose]="true"
+  (closeRequested)="closeRequested.emit()"
+>
+  @if (showsTargets()) {
+    <div subtitle>
+      <app-config-selected-targets
+        [ids]="targetIds()"
+        [hostNames]="targetHostNames()"
+        [prefix]="targetPrefix()"
+        [noun]="noun()"
+        layout="grid"
+        [showCopy]="true"
+      />
+    </div>
+  }
+
+  @if (withSteps) {
+    <app-config-step-bar
+      [steps]="steps()"
+      [activeIndex]="activeStepIndex()"
+      [reachedIndex]="effectiveReachedIndex()"
+      (stepSelected)="stepSelected.emit($event)"
+    />
+  }
+
+  <div class="c1-container">
+    <div class="adt-body" [class.c1-with-steps]="withSteps">
+      @switch (currentView) {
+        @case ('loading') {
+          <app-config-load-status [showSpinner]="true">
+            <span loading>{{ loadingText() }}</span>
+          </app-config-load-status>
+        }
+        @case ('load_error') {
+          <app-config-load-status
+            [error]="loadError()"
+            [canRetry]="true"
+            (retry)="retryLoad.emit()"
+          >
+            {{ loadErrorText() }}
+          </app-config-load-status>
+        }
+        @case ('all_blocked') {
+          <app-config-blocked-targets
+            [groups]="blockedGroups()"
+            [noun]="noun()"
+            [selectedCount]="targetIds().length"
+            variant="all-blocked"
+            [canRetry]="true"
+            (retry)="retryLoad.emit()"
+          />
+        }
+        @case ('applying') {
+          <app-apply-status kind="applying">
+            <span headline>{{ applyingHeadline() }}</span>
+            <span support>{{ applyProgressText() }}</span>
+          </app-apply-status>
+        }
+        @case ('done') {
+          @if (hasApplyFailures()) {
+            @let banner = failureBanner();
+            <app-config-error-banner>
+              <span headline>{{ banner.title }}</span>
+              {{ banner.detail }}
+            </app-config-error-banner>
+            @if (failures().length > 0) {
+              <app-apply-failures-table
+                [failures]="failures()"
+                [noun]="noun()"
+                [withHost]="true"
+                hostHeader="Host name"
+                missingHostText="Not reported"
+                [pageSize]="50"
+                [showCopy]="true"
+              />
+            }
+          } @else {
+            <app-apply-status kind="ok">
+              <span headline>{{ updatedHeadline() }}</span>
+              <div support class="c1-status-lines">
+                @if (successFacts(); as facts) {
+                  <div>{{ facts }}</div>
+                }
+                @if (doneText(); as text) {
+                  <div>{{ text }}</div>
+                }
+                <ng-content select="[done-extra]" />
+              </div>
+            </app-apply-status>
+          }
+        }
+        @default {
+          <ng-content />
+        }
+      }
+    </div>
+
+    @if (dockError(); as error) {
+      <app-config-error-banner [docked]="true">
+        <span headline>{{ error.title }}</span>
+        {{ error.detail }}
+      </app-config-error-banner>
+    }
+  </div>
+
+  <ng-template #actionsTemplate>
+    @switch (currentView) {
+      @case ('loading') {
+        @if (showBack()) {
+          <button mat-button type="button" class="adt-btn-start" (click)="back.emit()">
+            Back
+          </button>
+        }
+        <button mat-button type="button" (click)="closeRequested.emit()">Cancel</button>
+        <button mat-flat-button type="button" disabled>Next</button>
+      }
+      @case ('load_error') {
+        @if (showBack()) {
+          <button mat-button type="button" class="adt-btn-start" (click)="back.emit()">
+            Back
+          </button>
+        }
+        <button mat-button type="button" (click)="closeRequested.emit()">Cancel</button>
+        <button mat-flat-button type="button" disabled>Next</button>
+      }
+      @case ('all_blocked') {
+        @if (showBack()) {
+          <button mat-button type="button" class="adt-btn-start" (click)="back.emit()">
+            Back
+          </button>
+        }
+        <button mat-flat-button type="button" (click)="closeRequested.emit()">Close</button>
+      }
+      @case ('step') {
+        @let busy = nextBusy();
+        @if (showBack()) {
+          <button
+            mat-button
+            type="button"
+            class="adt-btn-start"
+            [disabled]="busy"
+            (click)="back.emit()"
+          >
+            Back
+          </button>
+        }
+        <button mat-button type="button" (click)="closeRequested.emit()">Cancel</button>
+        <button
+          mat-flat-button
+          type="button"
+          class="c1-busy-btn"
+          [disabled]="!canProceed() || busy"
+          (click)="next.emit()"
+        >
+          <span [class.c1-btn-label-hidden]="busy">Next</span>
+          @if (busy) {
+            <mat-progress-spinner
+              class="c1-btn-spin"
+              mode="indeterminate"
+              diameter="16"
+              strokeWidth="2"
+              aria-hidden="true"
+            />
+          }
+        </button>
+      }
+      @case ('review') {
+        <button mat-button type="button" class="adt-btn-start" (click)="back.emit()">
+          Back
+        </button>
+        @if (hasReviewGroups()) {
+          <button mat-button type="button" (click)="closeRequested.emit()">Cancel</button>
+          <button
+            mat-flat-button
+            type="button"
+            [disabled]="selectedCount() === 0 || nextBusy()"
+            (click)="apply.emit()"
+          >
+            <span class="c1-hold-width-label" [attr.data-widest]="applyWidestLabel()">
+              {{ applyLabel() }}
+            </span>
+          </button>
+        } @else {
+          <button mat-flat-button type="button" (click)="closeRequested.emit()">Close</button>
+        }
+      }
+      @case ('done') {
+        @if (retryCount() > 0) {
+          <button mat-button type="button" (click)="closeRequested.emit()">Done</button>
+          <button mat-flat-button type="button" (click)="retryFailed.emit()">
+            {{ retryButtonLabel() }}
+          </button>
+        } @else {
+          <button mat-flat-button type="button" (click)="closeRequested.emit()">Done</button>
+        }
+      }
+    }
+  </ng-template>
+</app-dialog>
