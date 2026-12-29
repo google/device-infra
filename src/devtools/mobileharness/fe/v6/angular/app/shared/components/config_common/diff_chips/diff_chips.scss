@@ -47,8 +47,65 @@
 }
 
 .dc-sign {
+  flex: none;
   margin-right: 4px;
   font-weight: 500;
+}
+
+.dc-kept-text {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+}
+
+.dc-more {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid config_dialog_theme.$outline-variant;
+  border-radius: 8px;
+  background: config_dialog_theme.$surface;
+  color: config_dialog_theme.$primary;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(config_dialog_theme.$primary, 0.08);
+  }
+
+  &:focus-visible {
+    outline: 2px solid config_dialog_theme.$primary;
+    outline-offset: 2px;
+  }
+}
+
+:host(.dc-clamp) {
+  .mat-mdc-standard-chip {
+    height: auto;
+    min-height: 28px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+
+  .dc-text,
+  s {
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
 
 // The inside of the chips is rendered by Material.
@@ -64,5 +121,20 @@
 
   .mdc-evolution-chip__action--primary {
     padding: 0 10px;
+  }
+}
+
+:host(.dc-clamp) ::ng-deep {
+  .mat-mdc-standard-chip .mat-mdc-chip-action {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .mat-mdc-standard-chip .mat-mdc-chip-action-label {
+    display: inline-flex;
+    align-items: baseline;
+    min-width: 0;
+    white-space: normal;
   }
 }

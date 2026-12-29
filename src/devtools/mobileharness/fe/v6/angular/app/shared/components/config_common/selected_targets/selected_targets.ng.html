@@ -1,5 +1,6 @@
 @let isHost = noun() === 'host';
 @let isOpen = this.isOpen();
+@let isGrid = layout() === 'grid';
 <div class="cst-row">
   <span>{{ prefix() }}</span>
   <button
@@ -7,7 +8,7 @@
     class="cst-toggle"
     [attr.aria-controls]="listId"
     [attr.aria-expanded]="isOpen"
-    (click)="this.isOpen.set(!isOpen)"
+    (click)="toggle()"
   >
     <span>{{ ids().length | plural: (isHost ? 'selected host' : 'selected device') }}</span>
     <mat-icon class="material-symbols-outlined">expand_more</mat-icon>
@@ -15,12 +16,25 @@
 </div>
 <div
   class="cst-drawer"
+  [class.cst-drawer-grid]="isGrid"
   role="list"
   [id]="listId"
   [attr.aria-label]="isHost ? 'Selected hosts' : 'Selected devices'"
   [hidden]="!isOpen"
 >
-  @for (item of items(); track item.key) {
-    <span class="cst-chip" role="listitem" [title]="item.title">{{ item.label }}</span>
+  @if (!isGrid || hasOpened() || isOpen) {
+    @for (item of items(); track item.key) {
+      <span
+        [class.cst-chip]="!isGrid"
+        [class.cst-id]="isGrid"
+        role="listitem"
+        [title]="item.title"
+      >{{ item.label }}</span>
+    }
   }
 </div>
+@if (showCopy() && isOpen) {
+  <div class="cst-copy-bar">
+    <app-config-copy-list-button [items]="ids()" [word]="copyWord()" />
+  </div>
+}
