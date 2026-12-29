@@ -34,6 +34,7 @@ import {DiffChipsComponent} from '../../../shared/components/config_common/diff_
 import {ConfigErrorBannerComponent} from '../../../shared/components/config_common/error_banner/error_banner';
 import {ConfigLoadStatusComponent} from '../../../shared/components/config_common/load_status/load_status';
 import {ConfigStepBarComponent} from '../../../shared/components/config_common/step_bar/step_bar';
+import {TemplateChangeStepComponent} from '../../../shared/components/config_common/template_change_step/template_change_step';
 import {Dialog} from '../../../shared/components/dialog/dialog';
 import {useAccidentalCloseGuard} from '../../../shared/composables/unsaved_changes_guard';
 import {PluralPipe} from '../../../shared/pipes/plural_pipe';
@@ -47,7 +48,6 @@ import {
   isSameDimension,
   normalizeApplyResult,
 } from './device_config_template_apply_utils';
-import {TemplateChangeStepComponent} from './template_change_step';
 
 /**
  * Dialog applying template changes to existing devices. Each changed
