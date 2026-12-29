@@ -18,7 +18,9 @@ package com.google.devtools.mobileharness.fe.v6.service.config.util;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigPusherScope;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfig;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfigSection;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfigUiStatus;
@@ -69,5 +71,21 @@ public final class NoOpConfigPusherHelperTest {
         .isFalse();
     assertThat(helper.isSectionRestricted(HostConfigSection.DEVICE_CONFIG, labConfig)).isFalse();
     assertThat(helper.isSectionRestricted(HostConfigSection.DEVICE_DISCOVERY, labConfig)).isFalse();
+  }
+
+  @Test
+  public void getConfigSourceUrl_returnsEmpty() {
+    assertThat(helper.getConfigSourceUrl("host-1.example.com")).isEmpty();
+  }
+
+  @Test
+  public void getConfigPusherScope_returnsNone() {
+    assertThat(helper.getConfigPusherScope(LabConfig.getDefaultInstance()))
+        .isEqualTo(ConfigPusherScope.CONFIG_PUSHER_SCOPE_NONE);
+  }
+
+  @Test
+  public void getGeneratedSourcePath_returnsEmpty() {
+    assertThat(helper.getGeneratedSourcePath(DeviceConfig.getDefaultInstance())).isEmpty();
   }
 }

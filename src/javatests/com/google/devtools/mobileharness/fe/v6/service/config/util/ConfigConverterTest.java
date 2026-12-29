@@ -36,6 +36,7 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.config.ManekiSpec;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.StabilitySettings;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.WifiConfig;
 import com.google.protobuf.Int32Value;
+import com.google.protobuf.UnknownFieldSet;
 import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -74,6 +75,7 @@ public final class ConfigConverterTest {
     assertThat(feConfig.getPermissions().getExecutorsList()).containsExactly("exec1");
     assertThat(feConfig.getWifi().getSsid()).isEqualTo("my-ssid");
     assertThat(feConfig.getWifi().getPsk()).isEqualTo("my-psk");
+    assertThat(feConfig.getWifi().getHasPsk()).isTrue();
     assertThat(feConfig.getWifi().getScanSsid()).isTrue();
     assertThat(feConfig.getWifi().getType()).isEqualTo("custom");
     assertThat(feConfig.getDimensions().getSupportedList().get(0).getName()).isEqualTo("n1");
@@ -96,6 +98,7 @@ public final class ConfigConverterTest {
     DeviceConfig feConfig = ConfigConverter.toFeDeviceConfig(basicConfig);
 
     assertThat(feConfig.getWifi().getType()).isEqualTo("none");
+    assertThat(feConfig.getWifi().getHasPsk()).isFalse();
   }
 
   @Test
@@ -232,6 +235,10 @@ public final class ConfigConverterTest {
     assertThat(feConfig.getDeviceDiscovery().getOverTcpIpsList()).containsExactly("1.1.1.1");
     assertThat(feConfig.getDeviceDiscovery().getOverSshDevicesList().get(0).getIpAddress())
         .isEqualTo("2.2.2.2");
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevicesList().get(0).getPassword())
+        .isEqualTo("pass");
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevicesList().get(0).getHasPassword())
+        .isTrue();
     assertThat(feConfig.getDeviceDiscovery().getManekiSpecsList().get(0).getType())
         .isEqualTo("android");
   }
@@ -419,5 +426,228 @@ public final class ConfigConverterTest {
     assertThat(feConfig.hasDeviceConfig()).isTrue();
     assertThat(feConfig.getDeviceConfig().getPermissions().getOwnersList())
         .containsExactly("owner1");
+  }
+
+  @Test
+  public void toFeHostConfig_overSshPort_copiesWhenSetAndLeavesUnset() {
+    LabConfig labConfig =
+        LabConfig.newBuilder()
+            .addOverSsh(
+                OverSshDevice.newBuilder()
+                    .setIpAddress("10.0.0.1")
+                    .setUsername("user1")
+                    .setSshDeviceType("EmbeddedLinuxDevice")
+                    .setPort(2222))
+            .addOverSsh(
+                OverSshDevice.newBuilder()
+                    .setIpAddress("10.0.0.2")
+                    .setUsername("user2")
+                    .setSshDeviceType("EmbeddedLinuxDevice"))
+            .build();
+
+    HostConfig feConfig = ConfigConverter.toFeHostConfig(labConfig);
+
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevicesCount()).isEqualTo(2);
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevices(0).hasPort()).isTrue();
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevices(0).getPort()).isEqualTo(2222);
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevices(1).hasPort()).isFalse();
+  }
+
+  @Test
+  public void toInternalDetectorSpecs_withExisting_preservesUnknownFieldsWhenUpdating() {
+    UnknownFieldSet detectorUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(98, UnknownFieldSet.Field.newBuilder().addVarint(11).build())
+            .build();
+    UnknownFieldSet manekiUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(99, UnknownFieldSet.Field.newBuilder().addVarint(22).build())
+            .build();
+    DetectorSpecs existing =
+        DetectorSpecs.newBuilder()
+            .setUnknownFields(detectorUnknown)
+            .setManekiDetectorSpecs(
+                ManekiDetectorSpecs.newBuilder()
+                    .setUnknownFields(manekiUnknown)
+                    .addManekiAndroidDeviceDiscoverySpec(
+                        ManekiDetectorSpecs.ManekiAndroidDeviceDiscoverySpec.newBuilder()
+                            .setMacAddress("old-mac")))
+            .build();
+
+    DetectorSpecs updated =
+        ConfigConverter.toInternalDetectorSpecs(
+            existing,
+            ImmutableList.of(
+                ManekiSpec.newBuilder().setType("roku").setMacAddress("new-mac").build()));
+
+    assertThat(updated.getUnknownFields()).isEqualTo(detectorUnknown);
+    assertThat(updated.getManekiDetectorSpecs().getUnknownFields()).isEqualTo(manekiUnknown);
+    assertThat(updated.getManekiDetectorSpecs().getManekiAndroidDeviceDiscoverySpecList())
+        .isEmpty();
+    assertThat(updated.getManekiDetectorSpecs().getManekiRokuDeviceDiscoverySpecList())
+        .containsExactly(
+            ManekiDetectorSpecs.ManekiRokuDeviceDiscoverySpec.newBuilder()
+                .setMacAddress("new-mac")
+                .build());
+  }
+
+  @Test
+  public void toInternalDetectorSpecs_withExisting_clearsManekiOnlyWhenEmptyOfUnknownFields() {
+    UnknownFieldSet detectorUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(98, UnknownFieldSet.Field.newBuilder().addVarint(11).build())
+            .build();
+    UnknownFieldSet manekiUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(99, UnknownFieldSet.Field.newBuilder().addVarint(22).build())
+            .build();
+    DetectorSpecs withBothUnknown =
+        DetectorSpecs.newBuilder()
+            .setUnknownFields(detectorUnknown)
+            .setManekiDetectorSpecs(
+                ManekiDetectorSpecs.newBuilder()
+                    .setUnknownFields(manekiUnknown)
+                    .addManekiAndroidDeviceDiscoverySpec(
+                        ManekiDetectorSpecs.ManekiAndroidDeviceDiscoverySpec.newBuilder()
+                            .setMacAddress("old-mac")))
+            .build();
+    DetectorSpecs withOnlyDetectorUnknown =
+        DetectorSpecs.newBuilder()
+            .setUnknownFields(detectorUnknown)
+            .setManekiDetectorSpecs(
+                ManekiDetectorSpecs.newBuilder()
+                    .addManekiAndroidDeviceDiscoverySpec(
+                        ManekiDetectorSpecs.ManekiAndroidDeviceDiscoverySpec.newBuilder()
+                            .setMacAddress("old-mac")))
+            .build();
+    DetectorSpecs withNoUnknown =
+        DetectorSpecs.newBuilder()
+            .setManekiDetectorSpecs(
+                ManekiDetectorSpecs.newBuilder()
+                    .addManekiAndroidDeviceDiscoverySpec(
+                        ManekiDetectorSpecs.ManekiAndroidDeviceDiscoverySpec.newBuilder()
+                            .setMacAddress("old-mac")))
+            .build();
+
+    DetectorSpecs clearedBoth =
+        ConfigConverter.toInternalDetectorSpecs(withBothUnknown, ImmutableList.of());
+    DetectorSpecs clearedOnlyDetector =
+        ConfigConverter.toInternalDetectorSpecs(withOnlyDetectorUnknown, ImmutableList.of());
+    DetectorSpecs clearedNone =
+        ConfigConverter.toInternalDetectorSpecs(withNoUnknown, ImmutableList.of());
+
+    assertThat(clearedBoth.getUnknownFields()).isEqualTo(detectorUnknown);
+    assertThat(clearedBoth.hasManekiDetectorSpecs()).isTrue();
+    assertThat(clearedBoth.getManekiDetectorSpecs().getUnknownFields()).isEqualTo(manekiUnknown);
+    assertThat(clearedBoth.getManekiDetectorSpecs().getManekiAndroidDeviceDiscoverySpecList())
+        .isEmpty();
+
+    assertThat(clearedOnlyDetector.getUnknownFields()).isEqualTo(detectorUnknown);
+    assertThat(clearedOnlyDetector.hasManekiDetectorSpecs()).isFalse();
+
+    assertThat(clearedNone).isEqualTo(DetectorSpecs.getDefaultInstance());
+    assertThat(clearedNone.hasManekiDetectorSpecs()).isFalse();
+  }
+
+  @Test
+  // BasicDeviceConfig.default_wifi is the active storage field for device Wi-Fi configuration.
+  @SuppressWarnings("deprecation")
+  public void toFeDeviceConfig_omitPasswords_clearsPskAndKeepsHasPsk() {
+    BasicDeviceConfig basicConfig =
+        BasicDeviceConfig.newBuilder()
+            .setDefaultWifi(
+                com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig
+                    .newBuilder()
+                    .setSsid("my-ssid")
+                    .setPsk("my-psk")
+                    .setScanSsid(true))
+            .build();
+
+    DeviceConfig feConfig =
+        ConfigConverter.toFeDeviceConfig(basicConfig, /* includePasswords= */ false);
+
+    assertThat(feConfig.getWifi().getSsid()).isEqualTo("my-ssid");
+    assertThat(feConfig.getWifi().getPsk()).isEmpty();
+    assertThat(feConfig.getWifi().getHasPsk()).isTrue();
+    assertThat(feConfig.getWifi().getScanSsid()).isTrue();
+    assertThat(feConfig.getWifi().getType()).isEqualTo("custom");
+  }
+
+  @Test
+  // BasicDeviceConfig.default_wifi is the active storage field for device Wi-Fi configuration.
+  @SuppressWarnings("deprecation")
+  public void toFeHostConfig_omitPasswords_clearsWifiAndSshPasswordsAndKeepsFlags() {
+    LabConfig labConfig =
+        LabConfig.newBuilder()
+            .setDefaultDeviceConfig(
+                BasicDeviceConfig.newBuilder()
+                    .setDefaultWifi(
+                        com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig
+                            .newBuilder()
+                            .setSsid("host-ssid")
+                            .setPsk("host-psk")))
+            .addOverSsh(
+                OverSshDevice.newBuilder()
+                    .setIpAddress("2.2.2.2")
+                    .setUsername("user")
+                    .setPassword("pass")
+                    .setPort(2222))
+            .addOverSsh(
+                OverSshDevice.newBuilder().setIpAddress("3.3.3.3").setUsername("key-only-user"))
+            .build();
+
+    HostConfig feConfig = ConfigConverter.toFeHostConfig(labConfig, /* includePasswords= */ false);
+
+    assertThat(feConfig.getDeviceConfig().getWifi().getSsid()).isEqualTo("host-ssid");
+    assertThat(feConfig.getDeviceConfig().getWifi().getPsk()).isEmpty();
+    assertThat(feConfig.getDeviceConfig().getWifi().getHasPsk()).isTrue();
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevices(0).getPassword()).isEmpty();
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevices(0).getHasPassword()).isTrue();
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevices(0).getPort()).isEqualTo(2222);
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevices(1).getPassword()).isEmpty();
+    assertThat(feConfig.getDeviceDiscovery().getOverSshDevices(1).getHasPassword()).isFalse();
+  }
+
+  @Test
+  // BasicDeviceConfig.default_wifi is the active storage field for device Wi-Fi configuration.
+  @SuppressWarnings("deprecation")
+  public void hasStoredPassword_detectsWifiAndSshPasswords() {
+    BasicDeviceConfig openWifi =
+        BasicDeviceConfig.newBuilder()
+            .setDefaultWifi(
+                com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig
+                    .newBuilder()
+                    .setSsid("open"))
+            .build();
+    BasicDeviceConfig securedWifi =
+        BasicDeviceConfig.newBuilder()
+            .setDefaultWifi(
+                com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig
+                    .newBuilder()
+                    .setSsid("secured")
+                    .setPsk("psk"))
+            .build();
+
+    assertThat(ConfigConverter.hasStoredPassword(BasicDeviceConfig.getDefaultInstance())).isFalse();
+    assertThat(ConfigConverter.hasStoredPassword(openWifi)).isFalse();
+    assertThat(ConfigConverter.hasStoredPassword(securedWifi)).isTrue();
+    assertThat(ConfigConverter.hasStoredPassword(LabConfig.getDefaultInstance())).isFalse();
+    assertThat(
+            ConfigConverter.hasStoredPassword(
+                LabConfig.newBuilder()
+                    .addOverSsh(OverSshDevice.newBuilder().setIpAddress("1.2.3.4"))
+                    .build()))
+        .isFalse();
+    assertThat(
+            ConfigConverter.hasStoredPassword(
+                LabConfig.newBuilder()
+                    .addOverSsh(
+                        OverSshDevice.newBuilder().setIpAddress("1.2.3.4").setPassword("pass"))
+                    .build()))
+        .isTrue();
+    assertThat(
+            ConfigConverter.hasStoredPassword(
+                LabConfig.newBuilder().setDefaultDeviceConfig(securedWifi).build()))
+        .isTrue();
   }
 }

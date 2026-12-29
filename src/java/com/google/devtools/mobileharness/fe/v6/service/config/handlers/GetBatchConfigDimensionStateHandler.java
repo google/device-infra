@@ -43,6 +43,7 @@ import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceCo
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchDimensionValueGroup;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigBlockedGroup;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionList;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionValueSuggestion;
@@ -284,10 +285,15 @@ public final class GetBatchConfigDimensionStateHandler {
                         AtsConfigSupport.configuredValues(entry, dimensionName, dimensionList))))
             .collect(toImmutableList());
 
-    return buildResponse(selectedDevices, ImmutableList.of(), templateValues, otherCountsByCanon);
+    return buildResponse(
+        selectedDevices,
+        ImmutableList.of(),
+        ImmutableList.of(),
+        templateValues,
+        otherCountsByCanon);
   }
 
-  private static GetBatchConfigDimensionStateResponse build1pResponse(
+  private GetBatchConfigDimensionStateResponse build1pResponse(
       List<DeviceEvaluation> selectedEvaluations,
       GetDimensionValueSuggestionsResponse labInfoSuggestions,
       String dimensionName,
@@ -313,11 +319,14 @@ public final class GetBatchConfigDimensionStateHandler {
                     .setReadOnlyReason(evaluation.readOnlyReason())
                     .build())
             .collect(toImmutableList());
+    ImmutableList<ConfigBlockedGroup> blockedGroups =
+        batchDeviceConfigHelper.buildBlockedGroups(distinctEvaluations);
 
     ImmutableMap<ImmutableList<String>, ValueCount> otherCountsByCanon =
         extractFleetCountsFromLabInfo(labInfoSuggestions);
 
-    return buildResponse(writable, readOnlyDevices, ImmutableList.of(), otherCountsByCanon);
+    return buildResponse(
+        writable, readOnlyDevices, blockedGroups, ImmutableList.of(), otherCountsByCanon);
   }
 
   /**
@@ -343,6 +352,7 @@ public final class GetBatchConfigDimensionStateHandler {
   private static GetBatchConfigDimensionStateResponse buildResponse(
       ImmutableList<DeviceValues> updatableDevices,
       ImmutableList<ReadOnlyDevice> readOnlyDevices,
+      ImmutableList<ConfigBlockedGroup> blockedGroups,
       ImmutableList<String> templateValues,
       ImmutableMap<ImmutableList<String>, ValueCount> otherCountsByCanon) {
     ImmutableList<String> templateCanon = BatchDeviceConfigUtil.canonicalizeValues(templateValues);
@@ -363,7 +373,8 @@ public final class GetBatchConfigDimensionStateHandler {
     GetBatchConfigDimensionStateResponse.Builder response =
         GetBatchConfigDimensionStateResponse.newBuilder()
             .addAllGroups(groups)
-            .addAllReadOnlyDevices(readOnlyDevices);
+            .addAllReadOnlyDevices(readOnlyDevices)
+            .addAllBlockedGroups(blockedGroups);
 
     if (!templateCanon.isEmpty() && !groupsByCanon.containsKey(templateCanon)) {
       ValueCount templateOtherCount = otherCountsByCanon.get(templateCanon);

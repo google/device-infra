@@ -52,6 +52,7 @@ public final class FakeBatchDeviceConfigPolicy implements BatchDeviceConfigPolic
               .build());
 
   private final Set<String> extraSystemDetectedDimensions = new HashSet<>();
+  private ImmutableList<String> blockedHostPropertyKeys = ImmutableList.of();
   private boolean ossMode = false;
 
   public void useCustomAllowingPolicy() {
@@ -66,6 +67,10 @@ public final class FakeBatchDeviceConfigPolicy implements BatchDeviceConfigPolic
 
   public void addExtraSystemDetectedDimension(String dimensionName) {
     extraSystemDetectedDimensions.add(dimensionName);
+  }
+
+  public void setBlockedHostPropertyKeys(ImmutableList<String> blockedHostPropertyKeys) {
+    this.blockedHostPropertyKeys = ImmutableList.sortedCopyOf(blockedHostPropertyKeys);
   }
 
   @Override
@@ -92,5 +97,10 @@ public final class FakeBatchDeviceConfigPolicy implements BatchDeviceConfigPolic
             BatchDeviceConfigUtil.COMMON_SYSTEM_DETECTED_DIMENSION_NAMES,
             extraSystemDetectedDimensions)
         .immutableCopy();
+  }
+
+  @Override
+  public ImmutableList<String> getSortedBlockedHostPropertyKeys() {
+    return ossMode ? OSS_POLICY.getSortedBlockedHostPropertyKeys() : blockedHostPropertyKeys;
   }
 }

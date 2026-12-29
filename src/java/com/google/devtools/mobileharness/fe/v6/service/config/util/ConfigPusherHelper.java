@@ -16,8 +16,10 @@
 
 package com.google.devtools.mobileharness.fe.v6.service.config.util;
 
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigPusherScope;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfig;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfigSection;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfigUiStatus;
@@ -40,4 +42,25 @@ public interface ConfigPusherHelper {
    * @return true if the config was modified (unlocked), false otherwise.
    */
   boolean unlockHostProperties(LabConfig.Builder builder);
+
+  /**
+   * Returns a link to the Config Pusher source files for {@code hostName}, or an empty string when
+   * no link is available.
+   */
+  default String getConfigSourceUrl(String hostName) {
+    return "";
+  }
+
+  /** Returns the Config Pusher management scope configured on {@code labConfig}. */
+  default ConfigPusherScope getConfigPusherScope(LabConfig labConfig) {
+    return ConfigPusherScope.CONFIG_PUSHER_SCOPE_NONE;
+  }
+
+  /**
+   * Returns the source path recorded when {@code deviceConfig} was generated, or an empty string
+   * when unavailable.
+   */
+  default String getGeneratedSourcePath(DeviceConfig deviceConfig) {
+    return "";
+  }
 }
