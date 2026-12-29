@@ -1,0 +1,108 @@
+@let v = view();
+@let isEditing = editing() && canEdit();
+<div class="sc-pane-in" [hidden]="isEditing">
+  @if (v.compare) {
+    @let isFailed = drift().state === 'failed';
+    <p
+      #introEl
+      class="hds-intro"
+      [class.hds-intro-failed]="isFailed"
+      [style.min-height.px]="introMinHeight()"
+    >
+      @if (isFailed) {
+        Couldn&rsquo;t compare the devices on this host.
+        <button mat-button type="button" class="hds-text-btn" (click)="retryDrift.emit()">
+          Try again
+        </button>
+      } @else {
+        {{ v.defaultsIntroText }}
+      }
+    </p>
+  }
+  <app-config-default-config-table
+    class="hds-table"
+    [items]="items()"
+    [valueTitle]="v.shared ? 'Value' : 'Default value'"
+    [compare]="v.compare"
+    [drift]="drift()"
+    (openItem)="openItem.emit($event)"
+  />
+</div>
+
+@if (canEdit()) {
+  <div class="sc-pane-in" [hidden]="!isEditing">
+    <div class="sc-block">
+      <h4 class="sc-h3">Owners</h4>
+      <p class="sc-value">{{ ownersText() }}</p>
+      <div class="hds-same-as">
+        <span>Same as host admins</span>
+        <button mat-button type="button" class="hds-text-btn" (click)="editAdmins.emit()">
+          Edit host admins
+        </button>
+      </div>
+    </div>
+
+    <div class="sc-block">
+      <h4 class="sc-h3">Executors</h4>
+      <app-config-principal-input
+        #executorsInput
+        label="Executors"
+        role="executor"
+        placeholder="Add a username or group"
+        [(values)]="executors"
+        [support]="executorsSupport()"
+      />
+    </div>
+
+    <div class="sc-block">
+      <h4 class="sc-h3">Wi-Fi</h4>
+      <app-wifi-form
+        #wifiForm
+        variant="inline"
+        [stableLayout]="true"
+        [maxSuggestions]="6"
+        [(wifi)]="wifi"
+        [(passwordRequired)]="wifiPasswordRequired"
+        [suggestions]="wifiSuggestions()"
+        [emptyText]="v.shared ? 'No network set.' : 'New devices start without a network.'"
+      />
+    </div>
+
+    <div class="hds-dims-part">
+      @if (v.hasDimFilter) {
+        <div class="hds-dims-find">
+          <app-config-filter-field label="Filter dimensions" [(value)]="dimFilter" />
+        </div>
+      }
+      <app-dimension-form
+        #dimForm
+        [dimensions]="v.saved.dimensions"
+        [labels]="dimensionLabels"
+        [curatedDimensions]="v.curatedDimensions"
+        [blockedDimensionNames]="v.blockedDimensionNames"
+        [stableLayout]="true"
+        [keysPerList]="true"
+        [filterQuery]="dimFilter()"
+        [showCounts]="v.hasDimFilter"
+      />
+    </div>
+
+    <div class="sc-block">
+      <h4 class="sc-h3">Stability &amp; reboot</h4>
+      <div class="sc-limits">
+        <app-config-limit-field
+          #failsField
+          kind="fails"
+          [compact]="true"
+          [(value)]="maxConsecutiveFail"
+        />
+        <app-config-limit-field
+          #testsField
+          kind="tests"
+          [compact]="true"
+          [(value)]="maxConsecutiveTest"
+        />
+      </div>
+    </div>
+  </div>
+}
