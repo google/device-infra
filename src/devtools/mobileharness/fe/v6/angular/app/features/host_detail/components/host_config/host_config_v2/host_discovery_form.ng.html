@@ -1,0 +1,221 @@
+@if (readOnly()) {
+  <dl class="sc-facts">
+    @for (fact of readOnlyFacts(); track fact.label) {
+      <dt>{{ fact.label }}</dt>
+      <dd>{{ fact.value }}</dd>
+    }
+  </dl>
+} @else {
+  <div class="sc-pane-in">
+    @for (spec of idListSpecs; track spec.key; let i = $index) {
+      @let isOpen = expandedLists().has(spec.key);
+      <div class="sc-block">
+        <h4 class="sc-h3">
+          <span>{{ spec.title }}</span>
+          <button
+            mat-button
+            type="button"
+            class="hdf-text-btn"
+            [class.hdf-off]="isOpen"
+            [attr.aria-hidden]="isOpen ? 'true' : null"
+            [attr.tabindex]="isOpen ? -1 : null"
+            [attr.aria-label]="'Add to ' + spec.title"
+            (click)="openIdList(spec.key, i)"
+          >
+            <mat-icon class="material-symbols-outlined" aria-hidden="true">add</mat-icon>
+            Add
+          </button>
+        </h4>
+        <p class="sc-value sc-value-note" [hidden]="isOpen">None</p>
+        <div [hidden]="!isOpen">
+          <app-config-principal-input
+            #idInput
+            [label]="spec.title"
+            [placeholder]="spec.placeholder"
+            [maxNames]="null"
+            [parse]="parseIds"
+            [validate]="validateId"
+            [values]="idValues().get(spec.key) ?? []"
+            (valuesChange)="setIdList(spec.key, $event)"
+          />
+        </div>
+      </div>
+    }
+
+    @let ssh = sshViews();
+    <div class="sc-block">
+      <h4 class="sc-h3"><span>Devices over SSH</span></h4>
+      <p class="sc-value sc-value-note" [hidden]="ssh.length > 0">None</p>
+      <div class="hdf-rows hdf-rows-ssh">
+        @for (row of ssh; track row.id) {
+          <div>
+            <div class="hdf-grid-row hdf-grid-ssh">
+              <label class="hdf-cell-wrap hdf-ssh-ip">
+                <span class="hdf-cell-label" aria-hidden="true">IP address</span>
+                <input
+                  #sshIpInput
+                  class="hdf-cell"
+                  [class.hdf-bad]="row.ipInvalid"
+                  type="text"
+                  aria-label="IP address"
+                  [attr.aria-invalid]="row.ipInvalid ? 'true' : null"
+                  autocomplete="off"
+                  spellcheck="false"
+                  [value]="row.ipAddress"
+                  (input)="patchSsh(row.id, {ipAddress: sshIpInput.value})"
+                  (blur)="touchSsh(row.id)"
+                />
+              </label>
+              <label class="hdf-cell-wrap hdf-ssh-port">
+                <span class="hdf-cell-label" aria-hidden="true">Port</span>
+                <input
+                  #sshPortInput
+                  class="hdf-cell"
+                  [class.hdf-bad]="row.portInvalid"
+                  type="text"
+                  placeholder="22"
+                  aria-label="Port"
+                  [attr.aria-invalid]="row.portInvalid ? 'true' : null"
+                  autocomplete="off"
+                  spellcheck="false"
+                  [value]="row.port"
+                  (input)="patchSsh(row.id, {port: sshPortInput.value})"
+                  (blur)="touchSsh(row.id)"
+                />
+              </label>
+              <label class="hdf-cell-wrap hdf-ssh-user">
+                <span class="hdf-cell-label" aria-hidden="true">Username</span>
+                <input
+                  #sshUserInput
+                  class="hdf-cell"
+                  type="text"
+                  aria-label="Username"
+                  autocomplete="off"
+                  spellcheck="false"
+                  [value]="row.username"
+                  (input)="patchSsh(row.id, {username: sshUserInput.value})"
+                  (blur)="touchSsh(row.id)"
+                />
+              </label>
+              <label class="hdf-cell-wrap hdf-ssh-pass">
+                <span class="hdf-cell-label" aria-hidden="true">Password</span>
+                <input
+                  #sshPassInput
+                  class="hdf-cell"
+                  type="password"
+                  aria-label="Password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  [value]="row.password"
+                  (input)="patchSsh(row.id, {password: sshPassInput.value})"
+                  (blur)="touchSsh(row.id)"
+                />
+              </label>
+              <label class="hdf-cell-wrap hdf-ssh-type">
+                <span class="hdf-cell-label" aria-hidden="true">Device type</span>
+                <span class="hdf-select-wrap">
+                  <select
+                    #sshTypeSelect
+                    class="hdf-cell hdf-select"
+                    aria-label="Device type"
+                    [value]="row.sshDeviceType"
+                    (change)="patchSsh(row.id, {sshDeviceType: sshTypeSelect.value})"
+                  >
+                    @for (opt of row.options; track opt.value) {
+                      <option [value]="opt.value" [selected]="opt.value === row.sshDeviceType">
+                        {{ opt.label }}
+                      </option>
+                    }
+                  </select>
+                  <mat-icon class="hdf-select-arrow material-symbols-outlined" aria-hidden="true">
+                    arrow_drop_down
+                  </mat-icon>
+                </span>
+              </label>
+              <button
+                type="button"
+                class="hdf-remove hdf-ssh-rm"
+                aria-label="Remove row"
+                (click)="removeSsh(row.id)"
+              >
+                <mat-icon class="material-symbols-outlined" aria-hidden="true">close</mat-icon>
+              </button>
+            </div>
+            <div class="hdf-row-msg" aria-live="polite" [attr.title]="row.message || null">{{ row.message }}</div>
+          </div>
+        }
+      </div>
+      <button mat-button type="button" class="hdf-text-btn hdf-add" (click)="addSshRow()">
+        <mat-icon class="material-symbols-outlined" aria-hidden="true">add</mat-icon>
+        Add SSH device
+      </button>
+    </div>
+
+    @let detectors = detectorViews();
+    <div class="sc-block">
+      <h4 class="sc-h3"><span>Maneki detectors</span></h4>
+      <p class="sc-value sc-value-note" [hidden]="detectors.length > 0">None</p>
+      <div class="hdf-rows-head hdf-grid-maneki" [hidden]="detectors.length === 0">
+        <span>Device type</span>
+        <span>MAC address</span>
+        <span></span>
+      </div>
+      <div class="hdf-rows">
+        @for (row of detectors; track row.id) {
+          <div>
+            <div class="hdf-grid-row hdf-grid-maneki">
+              <label class="hdf-cell-wrap">
+                <span class="hdf-select-wrap">
+                  <select
+                    #detectorTypeSelect
+                    class="hdf-cell hdf-select"
+                    aria-label="Device type"
+                    [value]="row.type"
+                    (change)="patchDetector(row.id, {type: detectorTypeSelect.value})"
+                  >
+                    @for (opt of row.options; track opt.value) {
+                      <option [value]="opt.value" [selected]="opt.value === row.type">
+                        {{ opt.label }}
+                      </option>
+                    }
+                  </select>
+                  <mat-icon class="hdf-select-arrow material-symbols-outlined" aria-hidden="true">
+                    arrow_drop_down
+                  </mat-icon>
+                </span>
+              </label>
+              <label class="hdf-cell-wrap">
+                <input
+                  #detectorMacInput
+                  class="hdf-cell"
+                  [class.hdf-bad]="!!row.message"
+                  type="text"
+                  aria-label="MAC address"
+                  [attr.aria-invalid]="row.message ? 'true' : null"
+                  autocomplete="off"
+                  spellcheck="false"
+                  [value]="row.macAddress"
+                  (input)="patchDetector(row.id, {macAddress: detectorMacInput.value})"
+                  (blur)="touchDetector(row.id)"
+                />
+              </label>
+              <button
+                type="button"
+                class="hdf-remove"
+                aria-label="Remove row"
+                (click)="removeDetector(row.id)"
+              >
+                <mat-icon class="material-symbols-outlined" aria-hidden="true">close</mat-icon>
+              </button>
+            </div>
+            <div class="hdf-row-msg" aria-live="polite" [attr.title]="row.message || null">{{ row.message }}</div>
+          </div>
+        }
+      </div>
+      <button mat-button type="button" class="hdf-text-btn hdf-add" (click)="addDetectorRow()">
+        <mat-icon class="material-symbols-outlined" aria-hidden="true">add</mat-icon>
+        Add detector
+      </button>
+    </div>
+  </div>
+}
