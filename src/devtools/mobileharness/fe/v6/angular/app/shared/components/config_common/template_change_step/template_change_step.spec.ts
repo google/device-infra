@@ -1,17 +1,17 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 
-import {DimensionList} from '../../../core/models/device_config_models';
-import {getDeviceKey} from '../../../shared/utils/device_target_utils';
-import {ApplyStep} from './device_config_template_apply_utils';
-import {TemplateChangeStepComponent} from './template_change_step';
+import {DimensionList} from '../../../../core/models/device_config_models';
+import {getDeviceKey} from '../../../utils/device_target_utils';
+import {
+  TemplateChangeStep,
+  TemplateChangeStepComponent,
+} from './template_change_step';
 
 describe('TemplateChangeStepComponent', () => {
   let fixture: ComponentFixture<TemplateChangeStepComponent>;
 
-  const STEP: ApplyStep = {
+  const STEP: TemplateChangeStep = {
     change: {
-      name: 'recovery',
-      dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
       removedValues: ['wipe'],
       addedValues: ['test_harness'],
     },
@@ -127,8 +127,6 @@ describe('TemplateChangeStepComponent', () => {
   it('warns that removing a Required dimension opens the devices to more tests', () => {
     render({
       change: {
-        name: 'pool',
-        dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
         removedValues: ['shared'],
       },
       drift: {
@@ -250,5 +248,67 @@ describe('TemplateChangeStepComponent', () => {
         (input) => input.checked,
       ),
     ).toEqual([false, true]);
+  });
+
+  it('supports 1P custom summary, selection count, copy overrides, and blocked targets', () => {
+    render(
+      {
+        drift: {
+          name: 'pool',
+          dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+          templateValues: ['shared'],
+          groups: [
+            {
+              removedValues: ['old'],
+              addedValues: ['shared'],
+              devices: [{deviceId: 'd1', hostName: 'h1'}],
+              cautions: ['Caution text'],
+            },
+          ],
+          alreadyMatchesCount: 2,
+        },
+      },
+      ['d1'],
+    );
+    fixture.componentRef.setInput('summaryHeading', 'Default value');
+    fixture.componentRef.setInput('itemHint', 'Required dimension');
+    fixture.componentRef.setInput('showSelectionCount', true);
+    fixture.componentRef.setInput('alreadyMatchesText', '');
+    fixture.componentRef.setInput('maxChipsPerKind', 6);
+    fixture.componentRef.setInput('clampChips', true);
+    fixture.componentRef.setInput('blockedGroups', [
+      {
+        reason: 'CONFIG_BLOCKED_REASON_NO_PERMISSION',
+        contacts: ['alice'],
+        devices: [{deviceId: 'd2'}],
+      },
+    ]);
+    fixture.detectChanges();
+
+    expect(queryAll('app-dimension-target-summary').length).toBe(0);
+    expect(queryAll('.tcs-item-hint')[0].textContent?.trim()).toBe(
+      'Required dimension',
+    );
+    expect(getText()).toContain('Default value');
+    expect(getText()).toContain(
+      'Tests must explicitly request matching pool values to use these devices.',
+    );
+    expect(getText()).toContain('1 of 1 device selected.');
+    expect(getText()).not.toContain('template values');
+    expect(getText()).toContain('1 of 2 devices can\u2019t be updated');
+    expect(queryAll('.cbt-head')[0].getAttribute('aria-expanded')).toBe('false');
+
+    // When every differing device is blocked, hide the table and open blocked.
+    fixture.componentRef.setInput('step', {
+      drift: {name: 'Owners', templateValues: ['bob'], groups: []},
+    });
+    fixture.componentRef.setInput('selectedDeviceKeys', new Set());
+    fixture.componentRef.setInput('showHeadings', false);
+    fixture.detectChanges();
+
+    expect(queryAll('h3.tcs-heading').length).toBe(0);
+    expect(queryAll('app-selectable-groups-table').length).toBe(0);
+    expect(queryAll('.cbt-head')[0].getAttribute('aria-expanded')).toBe('true');
+    expect(getText()).toContain('1 of 1 device can\u2019t be updated');
   });
 });
