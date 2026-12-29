@@ -3,6 +3,10 @@
 
 /// Shared styling for the bulk device dimension configuration dropdown menu (`<mat-menu class="configure-dropdown-menu">`).
 @mixin configure-dropdown-menu() {
+  .configure-trigger-wrapper {
+    display: inline-flex;
+  }
+
   ::ng-deep .configure-dropdown-menu {
     @include mat.menu-overrides(
       (
@@ -176,6 +180,47 @@
     .dim-device-count {
       color: #49454f;
       font-size: 0.8125rem;
+    }
+
+    // 1P v2 menus add leading-icon actions above the curated dimensions.
+    &:has(.configure-menu-op) {
+      [role='menu'] {
+        max-height: min(540px, calc(100vh - 120px));
+      }
+
+      .configure-menu-footer [mat-menu-item] {
+        @include mat.menu-overrides(
+          (
+            item-label-text-size: 0.875rem,
+          )
+        );
+      }
+    }
+
+    .configure-menu-section-divider {
+      margin: 4px 0;
+      border-top-color: #e0e2e0;
+    }
+
+    .configure-menu-op[mat-menu-item] {
+      @include mat.menu-overrides(
+        (
+          item-spacing: 12px,
+          item-label-text-size: 0.875rem,
+          item-label-text-weight: 500,
+          item-label-text-color: #1f1f1f,
+          item-icon-size: 18px,
+          item-icon-color: #444746,
+        )
+      );
+
+      mat-icon {
+        font-size: 18px;
+        width: 18px;
+        height: 18px;
+        line-height: 18px;
+        color: #444746;
+      }
     }
   }
 }
