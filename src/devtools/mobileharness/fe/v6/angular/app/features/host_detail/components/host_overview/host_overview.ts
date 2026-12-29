@@ -60,7 +60,10 @@ import {
   type HostOverview,
 } from '../../../../core/models/host_overview';
 
-import {EnvUniverseService} from '../../../../core/services/env_universe_service';
+import {
+  EnvUniverseService,
+  UNIVERSE_GOOGLE_1P,
+} from '../../../../core/services/env_universe_service';
 import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
 import {HOST_SERVICE} from '../../../../core/services/host/host_service';
 import {ConfirmDialog} from '../../../../shared/components/confirm_dialog/confirm_dialog';
@@ -81,6 +84,11 @@ import {dateUtils} from '../../../../shared/utils/date_utils';
 import {getErrorMessage} from '../../../../shared/utils/error_utils';
 import {objectUtils} from '../../../../shared/utils/object_utils';
 import {useBulkConfigActions} from '../../../bulk_config/bulk_config_actions';
+import {DeviceConfigV2DialogHost} from '../../../device_detail/components/device_config/device_config_v2/device_config_v2_dialog_host';
+import {
+  type DeviceConfigV2DialogData,
+  type DeviceConfigV2DialogResult,
+} from '../../../device_detail/components/device_config/device_config_v2/device_config_v2_models';
 import {DeviceBreakdown} from './device_breakdown/device_breakdown';
 import {FlagsDialog} from './flags_dialog/flags_dialog';
 import {LabServerActionService} from './lab_server_action_service';
@@ -191,6 +199,7 @@ const MAX_VISIBLE_PASS_THROUGH_FLAGS = 4;
     OverflowChipListComponent,
     ActionButton,
     DeviceBreakdown,
+    DeviceConfigV2DialogHost,
     KeyDescriptionTooltipDirective,
     TooltipIfTruncatedDirective,
   ],
@@ -219,6 +228,9 @@ export class HostOverviewPage {
   readonly isGoogleInternal = this.envUniverseService.isGoogleInternal();
   readonly isGoogle1p = this.envUniverseService.isGoogle1P();
   readonly isAts = this.envUniverseService.isAts();
+
+  protected readonly deviceConfigV2Data =
+    signal<DeviceConfigV2DialogData | null>(null);
 
   /**
    * Configurations driving the UI for Device Actions and Lab Server Actions.
@@ -987,6 +999,15 @@ export class HostOverviewPage {
   }
 
   configureDevice(element: DeviceSummary): void {
+    if (this.isInternalConfigV2Active()) {
+      if (this.deviceConfigV2Data() === null) {
+        this.deviceConfigV2Data.set({
+          deviceId: element.id,
+          hostName: this.localHost().hostName,
+        });
+      }
+      return;
+    }
     this.deviceActions.configureDevice(
       element.id,
       this.localHost().hostName,
@@ -998,6 +1019,28 @@ export class HostOverviewPage {
         },
       },
     );
+  }
+
+  protected onDeviceConfigV2Closed(
+    result: DeviceConfigV2DialogResult | undefined,
+  ): void {
+    this.deviceConfigV2Data.set(null);
+    if (result === 'saved') {
+      this.loadDevices();
+    }
+  }
+
+  private isInternalConfigV2Active(): boolean {
+    if (
+      !this.featureEnablementService.isInternalConfigV2Enabled() ||
+      !this.envUniverseService.isGoogleInternal()
+    ) {
+      return false;
+    }
+    const universe = this.route?.snapshot?.queryParamMap?.get('universe') || '';
+    return universe
+      ? universe === UNIVERSE_GOOGLE_1P
+      : this.envUniverseService.isGoogle1P();
   }
 
   /**

@@ -1,5 +1,9 @@
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
-import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {
+  ComponentFixture,
+  DeferBlockState,
+  TestBed,
+} from '@angular/core/testing';
 import {MatCheckboxHarness} from '@angular/material/checkbox/testing';
 import {MatDialog, MatDialogRef} from '@angular/material/dialog';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
@@ -7,6 +11,7 @@ import {
   ActivatedRoute,
   convertToParamMap,
   provideRouter,
+  Router,
 } from '@angular/router';
 import {
   BehaviorSubject,
@@ -54,6 +59,8 @@ import {RemoteControlService} from '../../../../shared/services/remote_control_s
 import {SnackBarService} from '../../../../shared/services/snackbar_service';
 import {BulkConfigDimensionDialog} from '../../../bulk_config/dimension_dialog/bulk_config_dimension_dialog';
 import {BulkConfigWifiDialog} from '../../../bulk_config/wifi_dialog/bulk_config_wifi_dialog';
+import {DeviceConfigV2Dialog} from '../../../device_detail/components/device_config/device_config_v2/device_config_v2_dialog';
+import {type DeviceConfigV2DialogResult} from '../../../device_detail/components/device_config/device_config_v2/device_config_v2_models';
 import {HostOverviewPage} from './host_overview';
 import {LabServerActionService} from './lab_server_action_service';
 import {ReleaseDialog} from './release_dialog/release_dialog';
@@ -165,12 +172,14 @@ describe('HostOverview Component', () => {
       'isBulkHostWifiConfigEnabled',
       'isBulkDimensionWizardEnabled',
       'isDeviceConfigEnabled',
+      'isInternalConfigV2Enabled',
     ]);
     featureEnablementSpy.isBulkHostWifiConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkDimensionWizardEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isDeviceConfigEnabled.and.returnValue(true);
+    featureEnablementSpy.isInternalConfigV2Enabled.and.returnValue(false);
 
     await TestBed.configureTestingModule({
       imports: [HostOverviewPage, NoopAnimationsModule],
@@ -682,6 +691,114 @@ describe('HostOverview Component', () => {
       onSuccess();
 
       expect(loadDevicesSpy).toHaveBeenCalledTimes(1);
+    });
+
+    describe('when internal config v2 is enabled', () => {
+      let afterClosed$: Subject<DeviceConfigV2DialogResult | undefined>;
+      let isGoogleInternalSpy: jasmine.Spy<() => boolean>;
+
+      async function renderDeferBlocks(): Promise<void> {
+        fixture.detectChanges();
+        const blocks = await fixture.getDeferBlocks();
+        for (const block of blocks) {
+          await block.render(DeferBlockState.Complete);
+        }
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+      }
+
+      beforeEach(() => {
+        const envUniverseService = TestBed.inject(EnvUniverseService);
+        isGoogleInternalSpy = spyOn(
+          envUniverseService,
+          'isGoogleInternal',
+        ).and.returnValue(true);
+        spyOn(envUniverseService, 'isGoogle1P').and.returnValue(true);
+        featureEnablementSpy.isInternalConfigV2Enabled.and.returnValue(true);
+        afterClosed$ = new Subject<DeviceConfigV2DialogResult | undefined>();
+        dialogSpy.open.and.returnValue({
+          afterClosed: () => afterClosed$.asObservable(),
+        } as unknown as MatDialogRef<
+          DeviceConfigV2Dialog,
+          DeviceConfigV2DialogResult
+        >);
+        fixture.detectChanges();
+        loadDevicesSpy.calls.reset();
+      });
+
+      it('opens DeviceConfigV2Dialog and reloads when saved', async () => {
+        component.configureDevice(mockDevice);
+        await renderDeferBlocks();
+
+        expect(dialogSpy.open).toHaveBeenCalledOnceWith(DeviceConfigV2Dialog, {
+          autoFocus: false,
+          data: {
+            deviceId: 'device-1',
+            hostName: component.host().hostName,
+          },
+        });
+        expect(deviceActionService.configureDevice).not.toHaveBeenCalled();
+        expect(loadDevicesSpy).not.toHaveBeenCalled();
+
+        afterClosed$.next('saved');
+        afterClosed$.complete();
+        fixture.detectChanges();
+
+        expect(loadDevicesSpy).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not reload when closed without saving and allows reopening', async () => {
+        component.configureDevice(mockDevice);
+        await renderDeferBlocks();
+
+        afterClosed$.next(undefined);
+        afterClosed$.complete();
+        fixture.detectChanges();
+
+        expect(loadDevicesSpy).not.toHaveBeenCalled();
+
+        afterClosed$ = new Subject<DeviceConfigV2DialogResult | undefined>();
+        component.configureDevice(mockDevice);
+        await renderDeferBlocks();
+
+        expect(dialogSpy.open).toHaveBeenCalledTimes(2);
+      });
+
+      it('ignores duplicate configureDevice calls while the dialog is open', async () => {
+        const otherDevice = {
+          ...mockDevice,
+          id: 'device-2',
+        } as unknown as DeviceSummary;
+        component.configureDevice(mockDevice);
+        await renderDeferBlocks();
+
+        component.configureDevice(otherDevice);
+        await renderDeferBlocks();
+
+        expect(dialogSpy.open).toHaveBeenCalledTimes(1);
+      });
+
+      it('falls back to DeviceActionService outside Google-internal builds', () => {
+        isGoogleInternalSpy.and.returnValue(false);
+
+        component.configureDevice(mockDevice);
+        fixture.detectChanges();
+
+        expect(dialogSpy.open).not.toHaveBeenCalled();
+        expect(deviceActionService.configureDevice).toHaveBeenCalledTimes(1);
+      });
+
+      it('falls back to DeviceActionService for a non-1P route universe', async () => {
+        const router = TestBed.inject(Router);
+        await router.navigate([], {queryParams: {'universe': 'xiaomi'}});
+
+        component.configureDevice(mockDevice);
+        fixture.detectChanges();
+
+        expect(dialogSpy.open).not.toHaveBeenCalled();
+        expect(deviceActionService.configureDevice).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('reloads when the device is prepared', () => {
