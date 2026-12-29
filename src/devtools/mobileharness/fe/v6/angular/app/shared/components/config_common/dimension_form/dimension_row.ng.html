@@ -1,8 +1,10 @@
+@let stable = stableLayout();
 <div class="dfm-row-head">
   @if (name()) {
     <div class="dfm-key">{{ name() }}</div>
   } @else {
     <input
+      #keyInput
       appAutofocus
       class="dfm-key-input"
       [class.dfm-invalid]="keyError()"
@@ -43,16 +45,27 @@
       }
     </mat-autocomplete>
   }
+  @if (stable) {
+    @let message = headerError();
+    <div
+      class="dfm-msg dfm-error"
+      [attr.role]="message ? 'alert' : null"
+      [attr.title]="message || null"
+    >
+      {{ message }}
+    </div>
+  }
   <button type="button" class="dfm-remove" (click)="removed.emit()">Remove</button>
 </div>
 
-@if (keyError()) {
+@if (!stable && keyError()) {
   <div class="dfm-error" role="alert">{{ keyError() }}</div>
 }
 
 @if (name()) {
   <app-dimension-values-input
-    [(values)]="values"
+    [values]="values()"
+    (valuesChange)="onValuesChange($event)"
     [(typedText)]="valueText"
     [(rejectedValue)]="rejectedValue"
     [ariaLabel]="'Values for ' + name()"
@@ -61,10 +74,12 @@
     [mode]="targetDeviceId() ? 'single' : 'template'"
     [isLoadingOptions]="isLoadingValueOptions()"
     [focusesOnShow]="focusesValues()"
+    [stableLayout]="stable"
+    [hideInlineError]="stable"
     (focused)="focusValues()"
     (blurred)="valuesFocus.set('left')"
   />
-  @if (!rejectedValue() && isMissingValues()) {
+  @if (!stable && !rejectedValue() && isMissingValues()) {
     <div class="dfm-error" role="alert">
       Add at least one value, or click Remove to delete this dimension.
     </div>

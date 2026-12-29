@@ -19,6 +19,7 @@
   font: inherit;
   letter-spacing: inherit;
   color: $on-surface;
+  scroll-margin-top: var(--dimension-input-scroll-margin-top, 0);
 
   &::placeholder {
     color: $outline;
@@ -48,6 +49,29 @@ mat-chip-grid {
 
   &:hover {
     background: rgba($primary, 0.08);
+  }
+}
+
+:host(.dfm-stable) {
+  .dfm-values:not(.dfm-invalid):not(:focus-within) {
+    border-color: $outline;
+
+    &:hover {
+      border-color: $on-surface;
+    }
+  }
+
+  .dfm-clear {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 12px;
+    font:
+      500 14px/20px Roboto,
+      sans-serif;
+
+    &.dfm-off {
+      visibility: hidden;
+    }
   }
 }
 

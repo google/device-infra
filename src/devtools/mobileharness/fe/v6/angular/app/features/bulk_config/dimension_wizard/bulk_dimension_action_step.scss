@@ -32,3 +32,30 @@
     font-size: 15px;
   }
 }
+
+.bd-val-msg {
+  min-height: 16px;
+  margin: 0;
+}
+
+.bd-val-off {
+  visibility: hidden;
+}
+
+.bd-val-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  letter-spacing: 0.4px;
+  color: gm3.$error;
+
+  mat-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+    line-height: 16px;
+  }
+}
