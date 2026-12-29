@@ -356,6 +356,7 @@ export class HostOverviewPage {
         : !this.envUniverseService.isGoogleOEM();
     },
     hasSelection: () => this.selectedDevices().length > 0,
+    selectionCount: () => this.selectedDevices().length,
     getSelectedTargets: () => {
       const hostName = this.localHost().hostName;
       return this.selection.selected.map((d) =>

@@ -1,0 +1,187 @@
+// GM3 layout and stability rules shared by 1P v2 batch configuration wizards.
+@use '@angular/material' as mat;
+@use '../../../shared/styles/bulk_config_theme';
+@use '../../../shared/styles/config_dialog_theme';
+
+@mixin step-layout {
+  .c1-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .c1-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .c1-label {
+    margin: 0;
+    font:
+      500 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.1px;
+    color: config_dialog_theme.$on-surface;
+  }
+
+  .c1-small-hint {
+    margin: 0;
+    font:
+      400 12px/16px Roboto,
+      sans-serif;
+    letter-spacing: 0.4px;
+    color: config_dialog_theme.$on-surface-variant;
+  }
+
+  .c1-msg-slot {
+    min-height: 16px;
+    margin: 0;
+  }
+}
+
+@mixin wizard {
+  @include bulk_config_theme.dialog;
+  @include step-layout;
+
+  :host {
+    --dialog-container-pointer-events: none;
+  }
+
+  app-config-step-bar {
+    margin-bottom: 0;
+  }
+
+  // Unpadded full-width wrapper so @container queries measure the dialog card.
+  .c1-container {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    container-type: inline-size;
+  }
+
+  // Always reserve the 8px scrollbar gutter beside 16px padding (24px total).
+  .adt-body {
+    padding-right: 16px;
+    scrollbar-gutter: stable;
+  }
+
+  .adt-body.c1-with-steps {
+    padding-top: 16px;
+    --config-table-sticky-top: -16px;
+  }
+
+  .c1-hint {
+    margin: -4px 0 12px;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+    color: config_dialog_theme.$on-surface-variant;
+  }
+
+  .c1-off {
+    visibility: hidden;
+  }
+
+  .c1-rv-section {
+    margin-top: 24px;
+  }
+
+  .c1-target-value {
+    display: grid;
+    grid-template-columns: 184px minmax(0, 1fr);
+    column-gap: 16px;
+    align-items: start;
+    margin: 0;
+    padding: 12px 0;
+    border-top: 1px solid config_dialog_theme.$outline-variant;
+    border-bottom: 1px solid config_dialog_theme.$outline-variant;
+
+    dt {
+      padding-top: 4px;
+      font:
+        500 14px/20px Roboto,
+        sans-serif;
+      letter-spacing: 0.1px;
+      color: config_dialog_theme.$on-surface;
+      overflow-wrap: anywhere;
+    }
+
+    dd {
+      margin: 0;
+      display: flex;
+      flex-flow: row wrap;
+      gap: 6px;
+      min-height: 28px;
+      align-items: center;
+    }
+  }
+
+  .c1-rv-lines {
+    margin: 12px 0 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+
+    p {
+      margin: 0;
+      min-height: 16px;
+      font:
+        400 12px/16px Roboto,
+        sans-serif;
+      letter-spacing: 0.4px;
+      color: config_dialog_theme.$on-surface-variant;
+    }
+  }
+
+  .c1-blocked-review {
+    margin-top: 16px;
+  }
+
+  .c1-status-lines {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+
+  // Keeps a button sized to its widest count label so sibling buttons stay put.
+  .c1-hold-width-label {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-variant-numeric: tabular-nums;
+
+    &::after {
+      content: attr(data-widest);
+      height: 0;
+      overflow: hidden;
+      visibility: hidden;
+    }
+  }
+
+  // Keeps a button's width fixed while showing an inline progress spinner.
+  .c1-busy-btn {
+    position: relative;
+  }
+
+  .c1-btn-label-hidden {
+    visibility: hidden;
+  }
+
+  .c1-btn-spin {
+    @include mat.progress-spinner-overrides(
+      (
+        active-indicator-color: currentColor,
+      )
+    );
+
+    position: absolute;
+    left: calc(50% - 8px);
+    top: calc(50% - 8px);
+  }
+}
