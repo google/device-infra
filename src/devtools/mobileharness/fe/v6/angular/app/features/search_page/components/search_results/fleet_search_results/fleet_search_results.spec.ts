@@ -1,6 +1,11 @@
 import {signal} from '@angular/core';
-import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {
+  ComponentFixture,
+  DeferBlockState,
+  TestBed,
+} from '@angular/core/testing';
 import {MatDialog, MatDialogRef} from '@angular/material/dialog';
+import {MatTooltip} from '@angular/material/tooltip';
 import {By} from '@angular/platform-browser';
 import {provideNoopAnimations} from '@angular/platform-browser/animations';
 
@@ -20,6 +25,7 @@ import {EnvUniverseService} from '../../../../../core/services/env_universe_serv
 import {FeatureEnablementService} from '../../../../../core/services/feature_enablement_service';
 import {ClipboardService} from '../../../../../shared/services/clipboard_service';
 import {SnackBarService} from '../../../../../shared/services/snackbar_service';
+import {BulkAccessWizardDialog} from '../../../../bulk_config/access_wizard/bulk_access_wizard_dialog';
 import {BulkConfigDimensionDialog} from '../../../../bulk_config/dimension_dialog/bulk_config_dimension_dialog';
 import {BulkDimensionWizardDialog} from '../../../../bulk_config/dimension_wizard/bulk_dimension_wizard_dialog';
 import {BulkConfigDialogResult} from '../../../../bulk_config/models/bulk_config_models';
@@ -162,6 +168,7 @@ describe('FleetSearchResultsComponent', () => {
           'isBulkHostWifiConfigEnabled',
           'isBulkDimensionWizardEnabled',
           'isDeviceConfigTemplateEnabled',
+          'isInternalConfigV2Enabled',
         ],
       );
     // Host Wi-Fi is an ATS-only action, off unless a spec turns it on.
@@ -176,6 +183,9 @@ describe('FleetSearchResultsComponent', () => {
       true,
     );
     mockFeatureEnablementService.isDeviceConfigTemplateEnabled.and.returnValue(
+      false,
+    );
+    mockFeatureEnablementService.isInternalConfigV2Enabled.and.returnValue(
       false,
     );
     mockClipboardService = jasmine.createSpyObj<ClipboardService>(
@@ -1304,6 +1314,244 @@ describe('FleetSearchResultsComponent', () => {
       expect(footerButtons.map((btn) => btn.querySelector('mat-icon'))).toEqual(
         [null, null],
       );
+    });
+
+    describe('when 1P config v2 is enabled', () => {
+      async function recreateWithSelection(
+        ids: readonly string[],
+      ): Promise<void> {
+        mockFeatureEnablementService.isInternalConfigV2Enabled.and.returnValue(
+          true,
+        );
+        mockStore.selectedItems.set(toSelectedMap(ids));
+        fixture = TestBed.createComponent(FleetSearchResultsComponent);
+        component = fixture.componentInstance;
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+      }
+
+      async function renderDeferBlocks(): Promise<void> {
+        fixture.detectChanges();
+        for (const block of await fixture.getDeferBlocks()) {
+          await block.render(DeferBlockState.Complete);
+        }
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+      }
+
+      it('moves Wi-Fi into the Configure menu and hides the standalone button', async () => {
+        await recreateWithSelection(['dev-1']);
+        const openSpy = spyOn(
+          fixture.debugElement.injector.get(MatDialog),
+          'open',
+        ).and.returnValue({
+          afterClosed: () => of(undefined),
+        } as unknown as MatDialogRef<BulkConfigWifiDialog, BulkConfigDialogResult>);
+
+        const toolbarButtons = fixture.debugElement.queryAll(
+          By.css('.rt-toolbar button'),
+        );
+        expect(
+          toolbarButtons.some((btn) =>
+            btn.nativeElement.textContent.includes('Configure Wi-Fi'),
+          ),
+        ).toBeFalse();
+        const configBtn = fixture.debugElement.query(
+          By.css('.configure-trigger-wrapper button'),
+        );
+        expect(configBtn.nativeElement.getAttribute('title')).toBeNull();
+
+        configBtn.nativeElement.click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const opButtons = Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            '.configure-menu-items button.configure-menu-op',
+          ),
+        );
+        expect(
+          opButtons.map((btn) => btn.querySelector('mat-icon')?.textContent?.trim()),
+        ).toEqual(['wifi', 'manage_accounts', 'play_circle']);
+        expect(
+          opButtons.map((btn) => btn.querySelector('span')?.textContent?.trim()),
+        ).toEqual(['Wi-Fi\u2026', 'Owners\u2026', 'Executors\u2026']);
+        expect(
+          document.querySelector('.configure-menu-section-divider'),
+        ).not.toBeNull();
+
+        opButtons[0].click();
+        fixture.detectChanges();
+
+        expect(openSpy).toHaveBeenCalledOnceWith(BulkConfigWifiDialog, {
+          autoFocus: false,
+          data: {devices: [{deviceId: 'dev-1', hostName: 'host-for-dev-1'}]},
+        });
+      });
+
+      it('omits the section divider and empty message when no dimensions exist', async () => {
+        mockConfigService.getBatchConfigOptions.and.returnValue(
+          of({enabled: true, dimensions: [], allowCustomDimensions: false}),
+        );
+        await recreateWithSelection(['dev-1']);
+
+        fixture.debugElement
+          .query(By.css('.configure-trigger-wrapper button'))
+          .nativeElement.click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        expect(
+          document.querySelectorAll('.configure-menu-items .configure-menu-op')
+            .length,
+        ).toBe(3);
+        expect(
+          document.querySelector('.configure-menu-section-divider'),
+        ).toBeNull();
+        expect(document.querySelector('.menu-empty-message')).toBeNull();
+      });
+
+      it('opens Owners through the deferred host, ignores duplicate launches, and refreshes on update', async () => {
+        await recreateWithSelection(['dev-1']);
+        const afterClosed$ = new Subject<BulkConfigDialogResult | undefined>();
+        const openSpy = spyOn(
+          fixture.debugElement.injector.get(MatDialog),
+          'open',
+        ).and.returnValue({
+          afterClosed: () => afterClosed$.asObservable(),
+        } as unknown as MatDialogRef<
+          BulkAccessWizardDialog,
+          BulkConfigDialogResult
+        >);
+        mockStore.clearSelection.calls.reset();
+        mockStore.executeSearch.calls.reset();
+
+        component.bulkConfig.openInternalDeviceAction('owners');
+        await renderDeferBlocks();
+
+        expect(openSpy).toHaveBeenCalledOnceWith(BulkAccessWizardDialog, {
+          autoFocus: false,
+          data: {
+            field: 'owners',
+            devices: [{deviceId: 'dev-1', hostName: 'host-for-dev-1'}],
+          },
+        });
+
+        component.bulkConfig.openInternalDeviceAction('executors');
+        fixture.detectChanges();
+        expect(openSpy).toHaveBeenCalledTimes(1);
+
+        afterClosed$.next({updated: true});
+        afterClosed$.complete();
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(component.bulkConfig.pendingInternalDialog()).toBeNull();
+        expect(mockStore.clearSelection).toHaveBeenCalledTimes(1);
+        expect(mockStore.executeSearch).toHaveBeenCalledTimes(1);
+      });
+
+      it('opens BulkDimensionWizardDialog with internalV2 enabled for curated and custom dimensions', async () => {
+        await recreateWithSelection(['dev-1']);
+        const openSpy = spyOn(
+          fixture.debugElement.injector.get(MatDialog),
+          'open',
+        ).and.returnValue({
+          afterClosed: () => of(undefined),
+        } as unknown as MatDialogRef<
+          BulkDimensionWizardDialog,
+          BulkConfigDialogResult
+        >);
+        const dim: ConfigurableDimension = {
+          dimensionName: 'pool',
+          dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+        };
+
+        component.bulkConfig.openDimensionDialog(dim);
+        component.bulkConfig.openDimensionDialog('required');
+
+        expect(openSpy.calls.argsFor(0)).toEqual([
+          BulkDimensionWizardDialog,
+          {
+            autoFocus: false,
+            data: {
+              devices: [{deviceId: 'dev-1', hostName: 'host-for-dev-1'}],
+              dimension: dim,
+              internalV2: true,
+            },
+          },
+        ]);
+        expect(openSpy.calls.argsFor(1)).toEqual([
+          BulkDimensionWizardDialog,
+          {
+            autoFocus: false,
+            data: {
+              devices: [{deviceId: 'dev-1', hostName: 'host-for-dev-1'}],
+              customDimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+              internalV2: true,
+            },
+          },
+        ]);
+      });
+
+      it('stays hidden on the Partner ATS fleet', async () => {
+        mockStore.fleet.set('ats');
+        await recreateWithSelection(['dev-1']);
+
+        expect(component.bulkConfig.isInternalDeviceConfigV2()).toBeFalse();
+        expect(
+          fixture.debugElement.query(By.css('.configure-trigger-wrapper')),
+        ).toBeNull();
+        expect(mockConfigService.getBatchConfigOptions).not.toHaveBeenCalled();
+      });
+
+      it('disables Configure above 1,000 selected devices with the limit tooltip', async () => {
+        const atLimit = Array.from({length: 1000}, (_, i) => `dev-${i}`);
+        await recreateWithSelection(atLimit);
+        const openSpy = spyOn(
+          fixture.debugElement.injector.get(MatDialog),
+          'open',
+        );
+
+        const wrapper = fixture.debugElement.query(
+          By.css('.configure-trigger-wrapper'),
+        );
+        const tooltip = wrapper.injector.get(MatTooltip);
+        const button = wrapper.query(By.css('button'))
+          .nativeElement as HTMLButtonElement;
+        expect(button.disabled).toBeFalse();
+        expect(tooltip.disabled).toBeTrue();
+
+        mockStore.selectedItems.set(toSelectedMap([...atLimit, 'dev-1000']));
+        fixture.detectChanges();
+
+        expect(button.disabled).toBeTrue();
+        expect(tooltip.disabled).toBeFalse();
+        expect(tooltip.message).toBe(
+          'Configure is limited to 1,000 selected devices',
+        );
+
+        component.bulkConfig.openInternalDeviceAction('wifi');
+        component.bulkConfig.openDimensionDialog('supported');
+        expect(openSpy).not.toHaveBeenCalled();
+      });
+    });
+
+    it('keeps Configure enabled above 1,000 selected devices when 1P config v2 is off', async () => {
+      const overLimit = Array.from({length: 1001}, (_, i) => `dev-${i}`);
+      mockStore.selectedItems.set(toSelectedMap(overLimit));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const wrapper = fixture.debugElement.query(
+        By.css('.configure-trigger-wrapper'),
+      );
+      expect(wrapper.query(By.css('button')).nativeElement.disabled).toBeFalse();
+      expect(wrapper.injector.get(MatTooltip).disabled).toBeTrue();
     });
   });
 
