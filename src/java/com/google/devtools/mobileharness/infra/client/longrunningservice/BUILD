@@ -28,7 +28,6 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/client/longrunningservice:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/infra/ats:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/infra/client/api/mode/ats:__subpackages__",
-        "//src/javatests/com/google/devtools/mobileharness/infra/client/api/mode/local:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/infra/client/longrunningservice:__subpackages__",
         "//src/javatests/com/google/devtools/mobileharness/infra/lab:__subpackages__",
     ],
@@ -129,10 +128,7 @@ java_library(
 java_library(
     name = "olc_server_module_factory_impl",
     srcs = ["OlcServerModuleFactoryImpl.java"],
-    visibility = [
-        "//src/java/com/google/devtools/mobileharness/infra/ats/console:__pkg__",
-        "//src/javatests/com/google/devtools/mobileharness/infra/ats/console/integration:__pkg__",
-    ],
+    visibility = ["//src/javatests/com/google/devtools/mobileharness/infra/ats/console/integration:__pkg__"],
     deps = [
         ":olc_server_module",
         ":olc_server_module_factory",
