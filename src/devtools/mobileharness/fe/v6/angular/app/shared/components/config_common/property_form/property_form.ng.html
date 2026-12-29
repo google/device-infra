@@ -1,0 +1,69 @@
+@if (readOnly()) {
+  @if (properties().length === 0) {
+    <p class="cpf-none">None</p>
+  } @else {
+    <dl class="cpf-facts">
+      @for (prop of properties(); track $index) {
+        <dt>{{ prop.key }}</dt>
+        <dd>{{ prop.value }}</dd>
+      }
+    </dl>
+  }
+} @else {
+  @let views = rowViews();
+  <p class="cpf-none" [hidden]="views.length > 0">None</p>
+  <div class="cpf-head" [hidden]="views.length === 0">
+    <span>Key</span>
+    <span>Value</span>
+    <span></span>
+  </div>
+  <div class="cpf-rows">
+    @for (row of views; track row.id) {
+      <div class="cpf-row">
+        <div class="cpf-grid">
+          <input
+            #keyInput
+            type="text"
+            class="cpf-cell"
+            [class.cpf-bad]="row.keyInvalid"
+            aria-label="Key"
+            [attr.aria-invalid]="row.keyInvalid ? 'true' : null"
+            autocomplete="off"
+            spellcheck="false"
+            [value]="row.key"
+            (input)="updateRow(row.id, 'key', keyInput.value)"
+            (blur)="markTouched(row.id)"
+          />
+          <input
+            #valueInput
+            type="text"
+            class="cpf-cell"
+            [class.cpf-bad]="row.valueInvalid"
+            aria-label="Value"
+            [attr.aria-invalid]="row.valueInvalid ? 'true' : null"
+            autocomplete="off"
+            spellcheck="false"
+            [value]="row.value"
+            (input)="updateRow(row.id, 'value', valueInput.value)"
+            (blur)="markTouched(row.id)"
+          />
+          <button
+            type="button"
+            class="cpf-remove"
+            aria-label="Remove row"
+            (click)="removeRow(row.id)"
+          >
+            <mat-icon class="material-symbols-outlined" aria-hidden="true">close</mat-icon>
+          </button>
+        </div>
+        <div class="cpf-row-msg" aria-live="polite" [attr.title]="row.message || null">
+          {{ row.message }}
+        </div>
+      </div>
+    }
+  </div>
+  <button mat-button type="button" class="cpf-add" (click)="addRow()">
+    <mat-icon class="material-symbols-outlined" aria-hidden="true">add</mat-icon>
+    Add property
+  </button>
+}
