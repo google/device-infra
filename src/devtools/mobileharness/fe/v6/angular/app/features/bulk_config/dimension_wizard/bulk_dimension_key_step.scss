@@ -261,3 +261,31 @@
   line-height: 18px;
   color: gm3.$primary;
 }
+
+:host(.bd-1p) {
+  .bk-key-input {
+    height: 48px;
+    padding: 0 16px;
+    border-color: gm3.$outline;
+
+    &:hover {
+      border-color: gm3.$on-surface;
+    }
+
+    &:focus {
+      padding: 0 15px;
+    }
+
+    &.bk-invalid {
+      border-color: gm3.$error;
+    }
+  }
+
+  .bk-use {
+    padding: 0;
+    font:
+      500 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.1px;
+  }
+}
