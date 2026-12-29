@@ -16,10 +16,33 @@ export function toEditedWifi(wifi?: DeviceWifi): DeviceWifi {
   };
 }
 
+/** A suggested Wi-Fi network offered by `WifiFormComponent`. */
+export interface WifiSuggestion {
+  readonly wifi?: DeviceWifi;
+  readonly usedOnOtherHostsCount?: number;
+  /** Whether the network uses a password when `psk` is not populated. */
+  readonly hasPsk?: boolean;
+  /** Optional trailing label overriding "Used on N other host(s)". */
+  readonly meta?: string;
+}
+
+/** Options controlling {@link describeWifiSecurity}. */
+export interface WifiSecurityOptions {
+  /** Whether the network uses a password when `psk` is not populated. */
+  readonly hasPsk?: boolean;
+  /** Whether to render "hidden" in lowercase instead of "Hidden". */
+  readonly lowercaseHidden?: boolean;
+}
+
 /** Summarizes a network's security (e.g. 'Password protected, Hidden'). */
-export function describeWifiSecurity(wifi: DeviceWifi): string {
-  const security = wifi.psk ? 'Password protected' : 'Open network';
-  return wifi.scanSsid ? `${security}, Hidden` : security;
+export function describeWifiSecurity(
+  wifi: DeviceWifi,
+  options: WifiSecurityOptions = {},
+): string {
+  const hasPassword = Boolean(wifi.psk || options.hasPsk);
+  const security = hasPassword ? 'Password protected' : 'Open network';
+  const hiddenLabel = options.lowercaseHidden ? 'hidden' : 'Hidden';
+  return wifi.scanSsid ? `${security}, ${hiddenLabel}` : security;
 }
 
 /**
