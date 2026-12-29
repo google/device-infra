@@ -81,6 +81,7 @@ import {dateUtils} from '../../../../shared/utils/date_utils';
 import {getErrorMessage} from '../../../../shared/utils/error_utils';
 import {objectUtils} from '../../../../shared/utils/object_utils';
 import {useBulkConfigActions} from '../../../bulk_config/bulk_config_actions';
+import {InternalBulkConfigDialogHost} from '../../../bulk_config/dialog_host/internal_bulk_config_dialog_host';
 import {DeviceBreakdown} from './device_breakdown/device_breakdown';
 import {FlagsDialog} from './flags_dialog/flags_dialog';
 import {LabServerActionService} from './lab_server_action_service';
@@ -193,6 +194,7 @@ const MAX_VISIBLE_PASS_THROUGH_FLAGS = 4;
     DeviceBreakdown,
     KeyDescriptionTooltipDirective,
     TooltipIfTruncatedDirective,
+    InternalBulkConfigDialogHost,
   ],
   providers: [LabServerActionService],
 })
@@ -356,6 +358,7 @@ export class HostOverviewPage {
         : !this.envUniverseService.isGoogleOEM();
     },
     hasSelection: () => this.selectedDevices().length > 0,
+    selectionCount: () => this.selectedDevices().length,
     getSelectedTargets: () => {
       const hostName = this.localHost().hostName;
       return this.selection.selected.map((d) =>

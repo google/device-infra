@@ -1,0 +1,226 @@
+@use '@angular/material' as mat;
+@use '../v2_common/bulk_v2_theme';
+@use '../../../shared/styles/common';
+@use '../../../shared/styles/config_dialog_theme';
+
+:host {
+  display: block;
+}
+
+@include bulk_v2_theme.step-layout;
+
+.bhp-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 48px;
+  padding: 0 16px;
+  border: 1px solid config_dialog_theme.$outline;
+  border-radius: 4px;
+  outline: 2px solid transparent;
+  background: config_dialog_theme.$surface;
+  color: config_dialog_theme.$on-surface;
+  font: inherit;
+  font-size: 0.875rem;
+
+  &:hover {
+    border-color: config_dialog_theme.$on-surface;
+  }
+
+  &:focus {
+    padding: 0 15px;
+    border: 2px solid config_dialog_theme.$primary;
+  }
+
+  &.bhp-invalid {
+    border-color: config_dialog_theme.$error;
+  }
+}
+
+.bhp-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: config_dialog_theme.$error;
+
+  mat-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+  }
+}
+
+$option-meta-width: 152px;
+
+.bhp-option {
+  position: relative;
+  min-height: 48px;
+  padding-inline-end: $option-meta-width + 16px;
+}
+
+.bhp-option-plain {
+  padding-inline-end: 16px;
+}
+
+.bhp-option-name,
+.bhp-key-name {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: config_dialog_theme.$on-surface;
+  overflow-wrap: anywhere;
+}
+
+.bhp-key-name {
+  font-weight: 500;
+}
+
+.bhp-option-meta {
+  position: absolute;
+  inset-inline-end: 16px;
+  top: 50%;
+  max-width: $option-meta-width;
+  overflow: hidden;
+  transform: translateY(-50%);
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.bhp-row-meta {
+  flex: none;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.bhp-table-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.bhp-table-wrap {
+  @include common.shared-scrollbar-style();
+
+  max-height: 248px;
+  overflow-y: auto;
+  border: 1px solid config_dialog_theme.$outline-variant;
+  border-radius: 12px;
+  background: config_dialog_theme.$surface;
+}
+
+.bhp-table {
+  @include mat.table-overrides(
+    (
+      background-color: transparent,
+      header-container-height: 44px,
+      header-headline-color: config_dialog_theme.$on-surface,
+      header-headline-size: 0.875rem,
+      header-headline-weight: 500,
+      header-headline-line-height: 1.25rem,
+      header-headline-tracking: 0.25px,
+      row-item-container-height: auto,
+      row-item-label-text-color: config_dialog_theme.$on-surface,
+      row-item-label-text-size: 0.875rem,
+      row-item-label-text-line-height: 1.25rem,
+      row-item-label-text-tracking: 0.25px,
+      row-item-outline-width: 0,
+    )
+  );
+
+  width: 100%;
+  border-collapse: collapse;
+
+  th {
+    height: 44px;
+    padding: 0 16px;
+    background: config_dialog_theme.$surface-container-low;
+    box-shadow: inset 0 -1px 0 config_dialog_theme.$outline-variant;
+    font-weight: 500;
+    text-align: start;
+  }
+}
+
+.bhp-col-hosts {
+  width: 240px;
+}
+
+.bhp-row {
+  cursor: pointer;
+
+  & + & {
+    border-top: 1px solid config_dialog_theme.$outline-variant;
+  }
+
+  &:hover {
+    background: rgba(config_dialog_theme.$on-surface, 0.04);
+  }
+
+  &.is-selected,
+  &.is-selected:hover {
+    background: rgba(config_dialog_theme.$primary-container, 0.45);
+  }
+}
+
+.bhp-cell {
+  padding: 8px 16px;
+  vertical-align: middle;
+}
+
+.bhp-pick {
+  display: flex;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid config_dialog_theme.$primary;
+    outline-offset: 2px;
+  }
+}
+
+.bhp-hosts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+
+.bhp-use-slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  width: 48px;
+}
+
+.bhp-use {
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  color: config_dialog_theme.$primary;
+}
+
+.bhp-check {
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  line-height: 18px;
+  color: config_dialog_theme.$primary;
+}
