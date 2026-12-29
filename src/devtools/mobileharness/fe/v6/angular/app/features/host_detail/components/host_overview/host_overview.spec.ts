@@ -53,6 +53,7 @@ import {DeviceActionService} from '../../../../shared/services/device_action_ser
 import {RemoteControlService} from '../../../../shared/services/remote_control_service';
 import {SnackBarService} from '../../../../shared/services/snackbar_service';
 import {BulkConfigDimensionDialog} from '../../../bulk_config/dimension_dialog/bulk_config_dimension_dialog';
+import {BulkDimensionWizardDialog} from '../../../bulk_config/dimension_wizard/bulk_dimension_wizard_dialog';
 import {BulkConfigWifiDialog} from '../../../bulk_config/wifi_dialog/bulk_config_wifi_dialog';
 import {HostOverviewPage} from './host_overview';
 import {LabServerActionService} from './lab_server_action_service';
@@ -165,12 +166,14 @@ describe('HostOverview Component', () => {
       'isBulkHostWifiConfigEnabled',
       'isBulkDimensionWizardEnabled',
       'isDeviceConfigEnabled',
+      'isInternalConfigV2Enabled',
     ]);
     featureEnablementSpy.isBulkHostWifiConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkDimensionWizardEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isDeviceConfigEnabled.and.returnValue(true);
+    featureEnablementSpy.isInternalConfigV2Enabled.and.returnValue(false);
 
     await TestBed.configureTestingModule({
       imports: [HostOverviewPage, NoopAnimationsModule],
@@ -1621,6 +1624,100 @@ describe('HostOverview Component', () => {
       fixture.detectChanges();
 
       expect(component.bulkConfig.dimensionConfig().error).toBeNull();
+    });
+
+    it('consolidates Wi-Fi into Configure, opens 1P v2 dimension wizard, and caps at 1,000 when 1P config v2 is enabled', async () => {
+      featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(true);
+      featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(true);
+      featureEnablementSpy.isInternalConfigV2Enabled.and.returnValue(true);
+      initComponentWithDevices([mockDevice1, mockDevice2]);
+      component.selection.select(mockDevice1);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      dialogSpy.open.and.returnValue({
+        afterClosed: () => of(undefined),
+      } as unknown as MatDialogRef<unknown, unknown>);
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(compiled.textContent).not.toContain('Configure Wi-Fi');
+      const configureBtn = compiled.querySelector<HTMLButtonElement>(
+        'button[aria-label="Configure"]',
+      );
+      expect(configureBtn).not.toBeNull();
+      expect(configureBtn!.disabled).toBeFalse();
+
+      configureBtn!.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const opButton = document.querySelector<HTMLButtonElement>(
+        '.configure-menu-items button.configure-menu-op',
+      );
+      expect(opButton?.textContent).toContain('Wi-Fi\u2026');
+      expect(
+        document.querySelector('.configure-menu-section-divider'),
+      ).not.toBeNull();
+
+      opButton!.click();
+      fixture.detectChanges();
+      expect(dialogSpy.open).toHaveBeenCalledOnceWith(BulkConfigWifiDialog, {
+        autoFocus: false,
+        data: {
+          devices: [{deviceId: 'device-1', hostName: mockHost.hostName}],
+        },
+      });
+
+      dialogSpy.open.calls.reset();
+      const curatedDim: ConfigurableDimension = {
+        dimensionName: 'pool',
+        dimensionList: DimensionList.DIMENSION_LIST_REQUIRED,
+      };
+      component.bulkConfig.openDimensionDialog(curatedDim);
+      expect(dialogSpy.open).toHaveBeenCalledOnceWith(
+        BulkDimensionWizardDialog,
+        {
+          autoFocus: false,
+          data: {
+            devices: [{deviceId: 'device-1', hostName: mockHost.hostName}],
+            dimension: curatedDim,
+            internalV2: true,
+          },
+        },
+      );
+
+      const overLimit = Array.from({length: 1001}, (_, i) => ({
+        ...mockDevice1,
+        id: `device-${i}`,
+      }));
+      component.selection.clear();
+      component.selection.select(...overLimit);
+      fixture.detectChanges();
+
+      expect(configureBtn!.disabled).toBeTrue();
+      expect(component.bulkConfig.isDeviceSelectionOverLimit()).toBeTrue();
+    });
+
+    it('hides the 1P v2 Configure menu on Partner OEM universes', async () => {
+      featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(true);
+      featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(true);
+      featureEnablementSpy.isInternalConfigV2Enabled.and.returnValue(true);
+      const envUniverseService = TestBed.inject(EnvUniverseService);
+      spyOn(envUniverseService, 'isGoogleInternal').and.returnValue(true);
+      spyOn(envUniverseService, 'isGoogleOEM').and.returnValue(true);
+
+      initComponentWithDevices([mockDevice1]);
+      component.selection.select(mockDevice1);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.bulkConfig.isInternalDeviceConfigV2()).toBeFalse();
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector(
+          'button[aria-label="Configure"]',
+        ),
+      ).toBeNull();
     });
 
     it('computes decommissionMissingCount and renders Remove Missing button only for selected MISSING devices', async () => {

@@ -51,6 +51,7 @@ import {
     MatIconModule,
     PluralPipe,
   ],
+  host: {'[class.dfm-stable]': 'stableLayout()'},
 })
 export class DimensionValuesInputComponent {
   readonly values = model.required<readonly string[]>();
@@ -84,6 +85,10 @@ export class DimensionValuesInputComponent {
   readonly isLoadingOptions = input(false);
   /** Whether the input takes the focus when it appears. */
   readonly focusesOnShow = input(false);
+  /** Whether to keep Clear values in layout and use the 1P field outline. */
+  readonly stableLayout = input(false);
+  /** Whether the parent renders paste and rejected-value errors instead. */
+  readonly hideInlineError = input(false);
 
   /** Emits when the user enters the input. */
   readonly focused = output<void>();
@@ -203,6 +208,11 @@ export class DimensionValuesInputComponent {
     this.commitTypedText(
       input.value.slice(0, start) + pasted + input.value.slice(end),
     );
+  }
+
+  /** Moves focus to the values text input. */
+  focus(): void {
+    this.valueInput()?.nativeElement.focus();
   }
 
   /** Replaces the chips and clears any draft and validation feedback. */
