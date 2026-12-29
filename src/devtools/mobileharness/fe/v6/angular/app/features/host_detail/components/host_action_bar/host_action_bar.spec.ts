@@ -1,23 +1,40 @@
 import {ChangeDetectionStrategy, Component, signal} from '@angular/core';
-import {ComponentFixture, TestBed} from '@angular/core/testing';
-import {MatDialog} from '@angular/material/dialog';
+import {
+  ComponentFixture,
+  DeferBlockBehavior,
+  DeferBlockState,
+  TestBed,
+} from '@angular/core/testing';
+import {MatDialog, MatDialogRef} from '@angular/material/dialog';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {By} from '@angular/platform-browser';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
-import {ActivatedRoute, provideRouter} from '@angular/router';
+import {
+  ActivatedRoute,
+  convertToParamMap,
+  Params,
+  provideRouter,
+  Router,
+} from '@angular/router';
 import {APP_DATA} from '@deviceinfra/app/core/models/app_data';
-import {of} from 'rxjs';
+import {of, Subject} from 'rxjs';
 import {ActionBarAction} from '../../../../core/constants/action_bar_config';
 import {
   HostOverview,
   HostOverviewPageData,
 } from '../../../../core/models/host_overview';
+import {EnvUniverseService} from '../../../../core/services/env_universe_service';
 import {Environment} from '../../../../core/services/environment';
 import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
 import {ComingSoonService} from '../../../../shared/services/coming_soon_service';
 import {SnackBarService} from '../../../../shared/services/snackbar_service';
 import {HostAdvancedOpsDialog} from '../host_advanced_ops_dialog/host_advanced_ops_dialog';
 import {HostConfig} from '../host_config/host_config';
+import {HostConfigV2Dialog} from '../host_config/host_config_v2/host_config_v2_dialog';
+import {
+  HostConfigV2DialogResult,
+  HostConfigV2SectionId,
+} from '../host_config/host_config_v2/host_config_v2_models';
 import {HostEmpty} from '../host_config/host_empty/host_empty';
 import {HostSettings} from '../host_config/host_settings/host_settings';
 import {HostWizard} from '../host_config/host_wizard/host_wizard';
@@ -101,12 +118,18 @@ describe('HostActionBar', () => {
     mockEnvironment.isGoogleInternal.and.returnValue(true);
     featureEnablementService = jasmine.createSpyObj(
       'FeatureEnablementService',
-      ['isHostConfigEnabled', 'isHostWifiConfigEnabled'],
+      [
+        'isHostConfigEnabled',
+        'isHostWifiConfigEnabled',
+        'isInternalConfigV2Enabled',
+      ],
     );
     featureEnablementService.isHostConfigEnabled.and.returnValue(true);
     featureEnablementService.isHostWifiConfigEnabled.and.returnValue(false);
+    featureEnablementService.isInternalConfigV2Enabled.and.returnValue(false);
 
     await TestBed.configureTestingModule({
+      deferBlockBehavior: DeferBlockBehavior.Manual,
       imports: [HostActionBar, MatTooltipModule, NoopAnimationsModule],
       providers: [
         {provide: MatDialog, useValue: dialog},
@@ -384,6 +407,250 @@ describe('HostActionBar', () => {
     });
   });
 
+  it('ignores open_config when internal config v2 is disabled', async () => {
+    const router = TestBed.inject(Router);
+    const navigateSpy = spyOn(router, 'navigate').and.callThrough();
+
+    await router.navigate([], {queryParams: {'open_config': 'shared'}});
+    fixture.detectChanges();
+
+    expect((await fixture.getDeferBlocks()).length).toBe(0);
+    expect(dialog.open).not.toHaveBeenCalled();
+    expect(navigateSpy).toHaveBeenCalledTimes(1);
+  });
+
+  describe('when internal config v2 is enabled', () => {
+    function stubV2Dialog(): Subject<HostConfigV2DialogResult | undefined> {
+      const afterClosed$ = new Subject<HostConfigV2DialogResult | undefined>();
+      dialog.open.and.returnValue({
+        afterClosed: () => afterClosed$.asObservable(),
+      } as MatDialogRef<HostConfigV2Dialog>);
+      return afterClosed$;
+    }
+
+    async function renderDeferredHost(): Promise<void> {
+      fixture.detectChanges();
+      for (const block of await fixture.getDeferBlocks()) {
+        await block.render(DeferBlockState.Complete);
+      }
+      fixture.detectChanges();
+      await fixture.whenStable();
+    }
+
+    beforeEach(() => {
+      featureEnablementService.isInternalConfigV2Enabled.and.returnValue(true);
+    });
+
+    it('opens HostConfigV2Dialog lazily in Google 1P and allows reopening after close', async () => {
+      const firstClosed$ = stubV2Dialog();
+
+      component.onConfiguration();
+      component.onConfiguration();
+      await renderDeferredHost();
+
+      expect(dialog.open).toHaveBeenCalledOnceWith(HostConfigV2Dialog, {
+        autoFocus: false,
+        data: {hostName: 'test-host'},
+      });
+
+      firstClosed$.next({changed: false});
+      firstClosed$.complete();
+      fixture.detectChanges();
+
+      dialog.open.calls.reset();
+      const secondClosed$ = stubV2Dialog();
+      await TestBed.inject(Router).navigate([], {
+        queryParams: {'universe': 'google_1p'},
+      });
+      component.onConfiguration();
+      await renderDeferredHost();
+
+      expect(dialog.open).toHaveBeenCalledOnceWith(HostConfigV2Dialog, {
+        autoFocus: false,
+        data: {hostName: 'test-host'},
+      });
+      secondClosed$.next({changed: true});
+      secondClosed$.complete();
+    });
+
+    it('opens the mapped section for open_config and clears the parameter', async () => {
+      const router = TestBed.inject(Router);
+      const navigateSpy = spyOn(router, 'navigate').and.callThrough();
+      const cases: ReadonlyArray<readonly [string, HostConfigV2SectionId]> = [
+        ['shared', 'defaults'],
+        ['defaults', 'defaults'],
+        ['auto', 'admins'],
+      ];
+
+      for (const [param, initialSection] of cases) {
+        dialog.open.calls.reset();
+        navigateSpy.calls.reset();
+        const closed$ = stubV2Dialog();
+
+        await router.navigate([], {queryParams: {'open_config': param}});
+        await renderDeferredHost();
+
+        expect(dialog.open).toHaveBeenCalledOnceWith(HostConfigV2Dialog, {
+          autoFocus: false,
+          data: {hostName: 'test-host', initialSection},
+        });
+        expect(navigateSpy).toHaveBeenCalledWith(
+          [],
+          jasmine.objectContaining({
+            queryParams: {'open_config': null},
+            queryParamsHandling: 'merge',
+            replaceUrl: true,
+          }),
+        );
+        closed$.next(undefined);
+        closed$.complete();
+        fixture.detectChanges();
+      }
+
+      dialog.open.calls.reset();
+      navigateSpy.calls.reset();
+      const combinedClosed$ = stubV2Dialog();
+      await router.navigate([], {
+        queryParams: {'openHostConfig': 'true', 'open_config': 'shared'},
+      });
+      await renderDeferredHost();
+      expect(dialog.open).toHaveBeenCalledOnceWith(HostConfigV2Dialog, {
+        autoFocus: false,
+        data: {hostName: 'test-host', initialSection: 'defaults'},
+      });
+      expect(navigateSpy).toHaveBeenCalledWith(
+        [],
+        jasmine.objectContaining({
+          queryParams: {'openHostConfig': null, 'open_config': null},
+          queryParamsHandling: 'merge',
+          replaceUrl: true,
+        }),
+      );
+      combinedClosed$.next(undefined);
+      combinedClosed$.complete();
+      fixture.detectChanges();
+
+      dialog.open.calls.reset();
+      await router.navigate([], {queryParams: {'open_config': 'other'}});
+      fixture.detectChanges();
+      expect((await fixture.getDeferBlocks()).length).toBe(0);
+      expect(dialog.open).not.toHaveBeenCalled();
+    });
+
+    it('routes openHostConfig=true to HostConfigV2Dialog only in Google 1P', async () => {
+      const router = TestBed.inject(Router);
+      const navigateSpy = spyOn(router, 'navigate').and.callThrough();
+      const closed$ = stubV2Dialog();
+
+      await router.navigate([], {queryParams: {'openHostConfig': 'true'}});
+      await renderDeferredHost();
+
+      expect(dialog.open).toHaveBeenCalledOnceWith(HostConfigV2Dialog, {
+        autoFocus: false,
+        data: {hostName: 'test-host'},
+      });
+      expect(navigateSpy).toHaveBeenCalledWith(
+        [],
+        jasmine.objectContaining({
+          queryParams: {'openHostConfig': null},
+          queryParamsHandling: 'merge',
+          replaceUrl: true,
+        }),
+      );
+      closed$.next(undefined);
+      closed$.complete();
+      fixture.detectChanges();
+
+      dialog.open.calls.reset();
+      navigateSpy.calls.reset();
+      const v1DialogRef = jasmine.createSpyObj('MatDialogRef', ['afterClosed']);
+      v1DialogRef.afterClosed.and.returnValue(of(undefined));
+      dialog.open.and.returnValue(v1DialogRef);
+
+      await router.navigate([], {
+        queryParams: {'openHostConfig': 'true', 'universe': 'xiaomi'},
+      });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect((await fixture.getDeferBlocks()).length).toBe(0);
+      expect(dialog.open).toHaveBeenCalledOnceWith(
+        HostConfig,
+        jasmine.any(Object),
+      );
+      expect(navigateSpy).toHaveBeenCalledWith(
+        [],
+        jasmine.objectContaining({
+          queryParams: {'openHostConfig': null},
+          queryParamsHandling: 'merge',
+          replaceUrl: true,
+        }),
+      );
+    });
+
+    it('ignores open_config and keeps existing flows outside Google 1P or in ATS Wi-Fi', async () => {
+      const router = TestBed.inject(Router);
+      const navigateSpy = spyOn(router, 'navigate').and.callThrough();
+      const dialogRefSpy = jasmine.createSpyObj('MatDialogRef', [
+        'afterClosed',
+      ]);
+      dialogRefSpy.afterClosed.and.returnValue(of(undefined));
+      dialog.open.and.returnValue(dialogRefSpy);
+
+      await router.navigate([], {
+        queryParams: {'universe': 'xiaomi', 'open_config': 'shared'},
+      });
+      fixture.detectChanges();
+      expect((await fixture.getDeferBlocks()).length).toBe(0);
+      expect(navigateSpy).toHaveBeenCalledTimes(1);
+      component.onConfiguration();
+      expect(dialog.open).toHaveBeenCalledOnceWith(
+        HostConfig,
+        jasmine.any(Object),
+      );
+
+      dialog.open.calls.reset();
+      navigateSpy.calls.reset();
+      const isInternalSpy = spyOn(
+        TestBed.inject(EnvUniverseService),
+        'isGoogleInternal',
+      ).and.returnValue(false);
+      await router.navigate([], {queryParams: {'open_config': 'auto'}});
+      fixture.detectChanges();
+      expect((await fixture.getDeferBlocks()).length).toBe(0);
+      expect(navigateSpy).toHaveBeenCalledTimes(1);
+      component.onConfiguration();
+      expect(dialog.open).toHaveBeenCalledOnceWith(
+        HostConfig,
+        jasmine.any(Object),
+      );
+
+      dialog.open.calls.reset();
+      navigateSpy.calls.reset();
+      isInternalSpy.and.returnValue(true);
+      featureEnablementService.isHostWifiConfigEnabled.and.returnValue(true);
+      await router.navigate([], {queryParams: {'open_config': 'defaults'}});
+      fixture.detectChanges();
+      expect((await fixture.getDeferBlocks()).length).toBe(0);
+      expect(navigateSpy).toHaveBeenCalledTimes(1);
+      component.onConfiguration();
+      expect(dialog.open).toHaveBeenCalledOnceWith(
+        HostWifiDialog,
+        jasmine.any(Object),
+      );
+
+      dialog.open.calls.reset();
+      navigateSpy.calls.reset();
+      featureEnablementService.isHostWifiConfigEnabled.and.returnValue(false);
+      featureEnablementService.isHostConfigEnabled.and.returnValue(false);
+      await router.navigate([], {queryParams: {'open_config': 'shared'}});
+      fixture.detectChanges();
+      expect((await fixture.getDeferBlocks()).length).toBe(0);
+      expect(navigateSpy).toHaveBeenCalledTimes(1);
+      expect(dialog.open).not.toHaveBeenCalled();
+    });
+  });
+
   describe('when the host configuration is not enabled', () => {
     beforeEach(() => {
       featureEnablementService.isHostConfigEnabled.and.returnValue(false);
@@ -437,5 +704,133 @@ describe('HostActionBar', () => {
     expect(getComputedStyle(smEl).display).toBe('none');
     expect(getComputedStyle(xlEl).display).toBe('none');
     expect(getComputedStyle(twoXlEl).display).toBe('flex');
+  });
+});
+
+describe('HostActionBar in-SPA route params', () => {
+  it('uses route paramMap hostName and forwards queryParams universe', async () => {
+    const dialog = jasmine.createSpyObj<MatDialog>('MatDialog', ['open']);
+    const comingSoonService = jasmine.createSpyObj<ComingSoonService>(
+      'ComingSoonService',
+      ['show', 'showForDevice', 'showForHost'],
+    );
+    const mockEnvironment = jasmine.createSpyObj<Environment>('Environment', [
+      'isGoogleInternal',
+    ]);
+    mockEnvironment.isGoogleInternal.and.returnValue(true);
+    const envUniverseService = jasmine.createSpyObj<EnvUniverseService>(
+      'EnvUniverseService',
+      ['isGoogleInternal', 'isGoogle1P'],
+    );
+    envUniverseService.isGoogleInternal.and.returnValue(true);
+    envUniverseService.isGoogle1P.and.returnValue(true);
+    const featureEnablementService =
+      jasmine.createSpyObj<FeatureEnablementService>(
+        'FeatureEnablementService',
+        [
+          'isHostConfigEnabled',
+          'isHostWifiConfigEnabled',
+          'isInternalConfigV2Enabled',
+        ],
+      );
+    featureEnablementService.isHostConfigEnabled.and.returnValue(true);
+    featureEnablementService.isHostWifiConfigEnabled.and.returnValue(false);
+    featureEnablementService.isInternalConfigV2Enabled.and.returnValue(true);
+    const queryParams$ = new Subject<Params>();
+
+    await TestBed.configureTestingModule({
+      deferBlockBehavior: DeferBlockBehavior.Manual,
+      imports: [HostActionBar, MatTooltipModule, NoopAnimationsModule],
+      providers: [
+        provideRouter([]),
+        {provide: MatDialog, useValue: dialog},
+        {provide: ComingSoonService, useValue: comingSoonService},
+        {provide: APP_DATA, useValue: {applicationId: 'test-app'}},
+        {provide: Environment, useValue: mockEnvironment},
+        {provide: EnvUniverseService, useValue: envUniverseService},
+        {
+          provide: FeatureEnablementService,
+          useValue: featureEnablementService,
+        },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            queryParams: queryParams$.asObservable(),
+            snapshot: {
+              paramMap: convertToParamMap({'hostName': 'host-b'}),
+              queryParamMap: convertToParamMap({}),
+            },
+          },
+        },
+      ],
+    }).compileComponents();
+
+    const navigateSpy = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(
+      true,
+    );
+    const fixture = TestBed.createComponent(HostActionBar);
+    fixture.componentRef.setInput('pageData', {
+      headerInfo: {hostName: 'test-host'},
+      overviewContent: {hostName: 'test-host', ip: '127.0.0.1'},
+    } as HostOverviewPageData);
+    fixture.detectChanges();
+
+    async function renderDeferred(): Promise<void> {
+      fixture.detectChanges();
+      for (const block of await fixture.getDeferBlocks()) {
+        await block.render(DeferBlockState.Complete);
+      }
+      fixture.detectChanges();
+      await fixture.whenStable();
+    }
+
+    const firstClosed$ = new Subject<HostConfigV2DialogResult | undefined>();
+    dialog.open.and.returnValue({
+      afterClosed: () => firstClosed$.asObservable(),
+    } as MatDialogRef<HostConfigV2Dialog>);
+    queryParams$.next({'open_config': 'shared'});
+    await renderDeferred();
+    expect(dialog.open).toHaveBeenCalledOnceWith(HostConfigV2Dialog, {
+      autoFocus: false,
+      data: {hostName: 'host-b', initialSection: 'defaults'},
+    });
+    expect(navigateSpy).toHaveBeenCalledWith(
+      [],
+      jasmine.objectContaining({
+        queryParams: {'open_config': null},
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      }),
+    );
+    firstClosed$.next(undefined);
+    firstClosed$.complete();
+    fixture.detectChanges();
+
+    dialog.open.calls.reset();
+    const secondClosed$ = new Subject<HostConfigV2DialogResult | undefined>();
+    dialog.open.and.returnValue({
+      afterClosed: () => secondClosed$.asObservable(),
+    } as MatDialogRef<HostConfigV2Dialog>);
+    queryParams$.next({'openHostConfig': 'true'});
+    await renderDeferred();
+    expect(dialog.open).toHaveBeenCalledOnceWith(HostConfigV2Dialog, {
+      autoFocus: false,
+      data: {hostName: 'host-b'},
+    });
+    secondClosed$.next(undefined);
+    secondClosed$.complete();
+    fixture.detectChanges();
+
+    dialog.open.calls.reset();
+    const v1DialogRef = jasmine.createSpyObj('MatDialogRef', ['afterClosed']);
+    v1DialogRef.afterClosed.and.returnValue(of(undefined));
+    dialog.open.and.returnValue(v1DialogRef);
+    queryParams$.next({'openHostConfig': 'true', 'universe': 'xiaomi'});
+    fixture.detectChanges();
+    expect((await fixture.getDeferBlocks()).length).toBe(0);
+    expect(dialog.open).toHaveBeenCalledOnceWith(
+      HostConfig,
+      jasmine.any(Object),
+    );
   });
 });

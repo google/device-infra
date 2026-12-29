@@ -1,0 +1,47 @@
+<app-dialog
+  width="min(100%, 480px)"
+  maxWidth="100%"
+  maxHeight="100%"
+  [dialogTitle]="data.title"
+  [showHeader]="false"
+  footerType="none"
+>
+  <div class="sc-shell">
+    <header class="sc-head">
+      <div class="sc-head-main">
+        <h2 class="sc-title">{{ data.title }}</h2>
+      </div>
+    </header>
+
+    <div class="sc-body sc-confirm-body">
+      @for (paragraph of data.paragraphs; track $index) {
+        <p class="sc-confirm-text">{{ paragraph }}</p>
+      }
+      @if (data.listItems?.length) {
+        <ul class="sc-confirm-list">
+          @for (item of data.listItems; track $index) {
+            <li>{{ item }}</li>
+          }
+        </ul>
+      }
+      @for (paragraph of data.trailingParagraphs ?? []; track $index) {
+        <p class="sc-confirm-text">{{ paragraph }}</p>
+      }
+    </div>
+
+    <footer class="sc-foot sc-confirm-foot">
+      <span class="sc-grow"></span>
+      <button mat-button type="button" (click)="cancel()">
+        {{ data.secondary || 'Go back' }}
+      </button>
+      <button
+        mat-button
+        type="button"
+        [class.adt-btn-danger]="!!data.danger"
+        (click)="confirm()"
+      >
+        {{ data.primary }}
+      </button>
+    </footer>
+  </div>
+</app-dialog>
