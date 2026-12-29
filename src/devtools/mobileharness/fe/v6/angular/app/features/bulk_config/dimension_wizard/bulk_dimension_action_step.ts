@@ -19,6 +19,10 @@ import {
   DimensionValueSuggestion,
   GetBatchConfigDimensionStateResponse,
 } from '../../../core/models/device_config_models';
+import {
+  formatCount,
+  formatCountedNoun,
+} from '../../../shared/components/config_common/config_format_utils';
 import {ConfigCurrentGroupsTableComponent} from '../../../shared/components/config_common/current_groups_table/current_groups_table';
 import {formatDimensionValues} from '../../../shared/components/config_common/dimension_form/dimension_form_utils';
 import {DimensionValuesInputComponent} from '../../../shared/components/config_common/dimension_form/dimension_values_input';
@@ -38,6 +42,7 @@ import {isSameValueSet} from './dimension_values';
   templateUrl: './bulk_dimension_action_step.ng.html',
   styleUrl: './bulk_dimension_action_step.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {'[class.bd-1p]': 'internalV2()'},
   imports: [
     BulkPanelStatus,
     ConfigCurrentGroupsTableComponent,
@@ -74,6 +79,30 @@ export class BulkDimensionActionStep {
 
   /** Whether the user has edited the initially loaded values. */
   readonly hasEditedValues = input.required<boolean>();
+  /** Whether to apply 1P configuration v2 layout, paging, and wording. */
+  readonly internalV2 = input(false);
+  /** Total number of selected devices, including blocked ones. */
+  readonly selectedCount = input(0);
+
+  private readonly updatableCount = computed(() =>
+    (this.dimensionState().groups ?? []).reduce(
+      (sum, group) => sum + (group.devices?.length ?? 0),
+      0,
+    ),
+  );
+
+  protected readonly hasBlockedDevices = computed(
+    () =>
+      this.internalV2() &&
+      this.selectedCount() > 0 &&
+      this.updatableCount() < this.selectedCount(),
+  );
+
+  protected readonly currentHeading = computed(() =>
+    this.hasBlockedDevices()
+      ? `Current values on ${formatCount(this.updatableCount())} of ${formatCountedNoun(this.selectedCount(), 'selected device')}`
+      : 'Current values on selected devices',
+  );
 
   /** Device identities and labels do not change when the user edits chips. */
   private readonly tableGroups = computed(() =>
@@ -107,8 +136,9 @@ export class BulkDimensionActionStep {
     if (!query && this.values().length > 0 && this.hasEditedValues()) {
       return {template: undefined, others: []};
     }
-    const {templateSuggestion: template, otherValueSuggestions: others = []} =
+    const {templateSuggestion, otherValueSuggestions: others = []} =
       this.dimensionState();
+    const template = this.internalV2() ? undefined : templateSuggestion;
     if (!query) return {template, others};
 
     const matches = (option: DimensionValueSuggestion) =>
