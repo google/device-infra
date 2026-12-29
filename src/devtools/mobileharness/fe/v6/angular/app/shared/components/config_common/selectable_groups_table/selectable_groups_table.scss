@@ -3,19 +3,47 @@
 @use '../../../styles/config_dialog_theme';
 
 :host {
-  @include config_dialog_theme.table;
-
   display: block;
-  border-radius: 12px;
+  min-width: 0;
   font:
     400 14px/20px Roboto,
     sans-serif;
   letter-spacing: 0.25px;
   color: config_dialog_theme.$on-surface;
+}
+
+.sgt-table-wrap {
+  @include config_dialog_theme.table;
+
+  border-radius: 12px;
 
   // Cells start at the top, next to the chips of a change.
   td {
     vertical-align: top;
+  }
+}
+
+.sgt-pager {
+  margin: 4px 0 0 -12px;
+}
+
+.sgt-caution {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-caution-container;
+
+  mat-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+    line-height: 16px;
+    color: config_dialog_theme.$caution-icon;
   }
 }
 
@@ -153,4 +181,41 @@ td.sgt-group-targets-cell {
 .sgt-group-target-id {
   min-width: 160px;
   overflow-wrap: anywhere;
+}
+
+:host(.sgt-sticky) {
+  .sgt-table-wrap {
+    overflow: clip;
+  }
+
+  .sgt-table-wrap th {
+    position: sticky;
+    top: var(--config-table-sticky-top, 0);
+    z-index: 2;
+    box-shadow: 0 1px 0 config_dialog_theme.$outline-variant;
+  }
+}
+
+:host(.sgt-stable) {
+  .sgt-targets-cell {
+    width: 240px;
+  }
+
+  .sgt-sub {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+@container (max-width: 640px) {
+  :host(.sgt-stable) {
+    .sgt-check-cell {
+      width: 44px;
+    }
+
+    .sgt-targets-cell {
+      width: 180px;
+    }
+  }
 }

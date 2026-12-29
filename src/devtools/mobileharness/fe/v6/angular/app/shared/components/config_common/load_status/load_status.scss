@@ -1,5 +1,42 @@
+@use '@angular/material' as mat;
 @use '../../../styles/config_dialog_theme';
 
 :host {
   @include config_dialog_theme.status;
+
+  &.cls-spinner {
+    gap: 12px;
+  }
+
+  &.cls-retry {
+    flex-direction: column;
+    gap: 12px;
+    padding: 0 24px;
+    text-align: center;
+  }
+}
+
+.cls-spin {
+  @include mat.progress-spinner-overrides(
+    (
+      active-indicator-color: config_dialog_theme.$primary,
+    )
+  );
+
+  flex: none;
+}
+
+.cls-retry-btn {
+  @include mat.button-overrides(
+    (
+      text-container-height: 40px,
+      text-container-shape: 20px,
+      text-horizontal-padding: 12px,
+      text-label-text-color: config_dialog_theme.$primary,
+      text-label-text-size: 14px,
+      text-label-text-weight: 500,
+      text-label-text-tracking: 0.1px,
+      text-state-layer-color: config_dialog_theme.$primary,
+    )
+  );
 }

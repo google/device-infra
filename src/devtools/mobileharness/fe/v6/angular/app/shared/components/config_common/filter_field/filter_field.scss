@@ -1,0 +1,87 @@
+@use '../../../styles/config_dialog_theme';
+
+:host {
+  box-sizing: border-box;
+  flex: 0 1 280px;
+  min-width: 160px;
+  height: 40px;
+  padding: 0 4px 0 12px;
+  border: 1px solid config_dialog_theme.$outline;
+  border-radius: 4px;
+  background: config_dialog_theme.$surface;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+
+  &:hover {
+    border-color: config_dialog_theme.$on-surface;
+  }
+
+  &:focus-within {
+    border-color: config_dialog_theme.$primary;
+    box-shadow: inset 0 0 0 1px config_dialog_theme.$primary;
+  }
+}
+
+.cff-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+  line-height: 20px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.cff-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px;
+  border: none;
+  outline: none;
+  background: transparent;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+
+  &::placeholder {
+    color: config_dialog_theme.$on-surface-variant;
+  }
+}
+
+.cff-clear {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 16px;
+  background: transparent;
+  color: config_dialog_theme.$on-surface-variant;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(config_dialog_theme.$on-surface, 0.08);
+  }
+
+  &:focus-visible {
+    outline: 2px solid config_dialog_theme.$primary;
+    outline-offset: 2px;
+  }
+
+  mat-icon {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+    line-height: 20px;
+  }
+}
+
+.cff-off {
+  visibility: hidden;
+}

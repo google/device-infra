@@ -7,13 +7,21 @@ import {ConfigLoadStatusComponent} from './load_status';
   imports: [ConfigLoadStatusComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <app-config-load-status [error]="error()">
+    <app-config-load-status
+      [error]="error()"
+      [canRetry]="canRetry()"
+      [showSpinner]="showSpinner()"
+      (retry)="retried()"
+    >
       Couldn't load the template.
     </app-config-load-status>
   `,
 })
 class TestHost {
   readonly error = signal<unknown>(undefined);
+  readonly canRetry = signal(false);
+  readonly showSpinner = signal(false);
+  readonly retried = jasmine.createSpy<() => void>('retried');
 }
 
 @Component({
@@ -77,5 +85,22 @@ describe('ConfigLoadStatusComponent', () => {
     expect(getText().length).toBeGreaterThan(
       "Couldn't load the template.".length,
     );
+  });
+
+  it('shows a spinner with role status and a Try again button when opted in', () => {
+    fixture.componentInstance.showSpinner.set(true);
+    fixture.componentInstance.canRetry.set(true);
+    fixture.detectChanges();
+
+    expect(getStatus().getAttribute('role')).toBe('status');
+    expect(getStatus().querySelector('.cls-spin')).not.toBeNull();
+
+    fixture.componentInstance.error.set(new Error('Unavailable'));
+    fixture.detectChanges();
+
+    expect(getStatus().getAttribute('role')).toBe('alert');
+    expect(getStatus().classList).toContain('cls-retry');
+    getStatus().querySelector<HTMLButtonElement>('.cls-retry-btn')!.click();
+    expect(fixture.componentInstance.retried).toHaveBeenCalledTimes(1);
   });
 });
