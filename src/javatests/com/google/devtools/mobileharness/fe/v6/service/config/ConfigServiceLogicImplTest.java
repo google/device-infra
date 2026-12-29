@@ -172,7 +172,8 @@ public final class ConfigServiceLogicImplTest {
 
     ExecutionException e =
         assertThrows(
-            ExecutionException.class, () -> configServiceLogicImpl.getDeviceConfig(request).get());
+            ExecutionException.class,
+            () -> configServiceLogicImpl.getDeviceConfig(request, Optional.empty()).get());
     assertThat(e).hasCauseThat().isInstanceOf(IllegalArgumentException.class);
   }
 

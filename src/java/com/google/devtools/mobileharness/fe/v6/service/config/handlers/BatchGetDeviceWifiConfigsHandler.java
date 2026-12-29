@@ -114,10 +114,15 @@ public final class BatchGetDeviceWifiConfigsHandler {
               : DeviceConfigChangeStatus.DEVICE_CONFIG_CHANGE_STATUS_WILL_UPDATE;
     }
 
+    DeviceWifi responseWifi =
+        evaluation.writable() || currentWifi.getPsk().isEmpty()
+            ? currentWifi
+            : currentWifi.toBuilder().clearPsk().build();
+
     return DeviceWifiConfigEntry.newBuilder()
         .setDeviceId(evaluation.deviceId())
         .setHostName(evaluation.hostName())
-        .setCurrentWifi(currentWifi)
+        .setCurrentWifi(responseWifi)
         .setStatus(status)
         .setReadOnlyReason(evaluation.readOnlyReason())
         .build();

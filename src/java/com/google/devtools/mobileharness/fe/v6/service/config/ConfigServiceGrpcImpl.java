@@ -103,7 +103,7 @@ public final class ConfigServiceGrpcImpl extends ConfigServiceGrpc.ConfigService
     FeGrpcInvoker.invokeAsync(
         request,
         responseObserver,
-        logic::getDeviceConfig,
+        req -> logic.getDeviceConfig(req, Optional.empty()),
         executor,
         ConfigServiceGrpc.getServiceDescriptor(),
         ConfigServiceGrpc.getGetDeviceConfigMethod());
@@ -157,7 +157,7 @@ public final class ConfigServiceGrpcImpl extends ConfigServiceGrpc.ConfigService
     FeGrpcInvoker.invokeAsync(
         request,
         responseObserver,
-        logic::getHostDefaultDeviceConfig,
+        req -> logic.getHostDefaultDeviceConfig(req, Optional.empty()),
         executor,
         ConfigServiceGrpc.getServiceDescriptor(),
         ConfigServiceGrpc.getGetHostDefaultDeviceConfigMethod());
@@ -169,7 +169,7 @@ public final class ConfigServiceGrpcImpl extends ConfigServiceGrpc.ConfigService
     FeGrpcInvoker.invokeAsync(
         request,
         responseObserver,
-        logic::getHostConfig,
+        req -> logic.getHostConfig(req, Optional.empty()),
         executor,
         ConfigServiceGrpc.getServiceDescriptor(),
         ConfigServiceGrpc.getGetHostConfigMethod());

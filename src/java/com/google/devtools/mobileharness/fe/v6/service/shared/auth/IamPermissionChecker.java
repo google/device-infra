@@ -18,7 +18,9 @@ package com.google.devtools.mobileharness.fe.v6.service.shared.auth;
 
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
+import java.util.Optional;
 
 /** Checks the caller's Cloud IAM access to MobileHarness device and host resources. */
 public interface IamPermissionChecker {
@@ -40,6 +42,20 @@ public interface IamPermissionChecker {
 
   /** Checks mobileharness.labdefaultdevice.config permission (owner only) for a host. */
   ListenableFuture<Boolean> canConfigHost(String hostName, UniverseScope universe);
+
+  /**
+   * Checks mobileharness.labdefaultdevice.config permission (owner only) for a host whose
+   * configuration the caller has already loaded.
+   *
+   * <p>Callers must pass {@code labConfig} only when the configuration read succeeded ({@link
+   * Optional#empty()} means the host has no stored configuration, not that the read failed).
+   * Implementations that fall back to host admins when Cloud IAM denies access read them from
+   * {@code labConfig} instead of loading the host configuration again.
+   */
+  default ListenableFuture<Boolean> canConfigHost(
+      String hostName, Optional<LabConfig> labConfig, UniverseScope universe) {
+    return canConfigHost(hostName, universe);
+  }
 
   /** Checks mobileharness.labdefaultdevice.exec permission (owner + executor) for a host. */
   ListenableFuture<Boolean> canExecHost(String hostName, UniverseScope universe);
