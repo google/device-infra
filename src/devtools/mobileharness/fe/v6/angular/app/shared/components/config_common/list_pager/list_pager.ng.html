@@ -1,0 +1,21 @@
+@if (isPaged()) {
+  <button
+    #moreButton
+    mat-button
+    type="button"
+    class="clp-btn clp-more"
+    [hidden]="remaining() <= 0"
+    (click)="showMore()"
+  >
+    {{ moreLabel() }}
+  </button>
+  <button
+    mat-button
+    type="button"
+    class="clp-btn clp-fewer"
+    [hidden]="!canShowFewer()"
+    (click)="showFewer()"
+  >
+    Show fewer
+  </button>
+}
