@@ -33,6 +33,7 @@
   font: inherit;
   letter-spacing: inherit;
   color: $on-surface;
+  scroll-margin-top: var(--dimension-input-scroll-margin-top, 0);
 
   &::placeholder {
     color: $on-surface-variant;
@@ -95,3 +96,55 @@
 }
 
 @include picker-options;
+
+:host(.dfm-stable) {
+  &[hidden] {
+    display: none;
+  }
+
+  .dfm-row-head {
+    justify-content: flex-start;
+    min-height: 32px;
+  }
+
+  &.dfm-row-new .dfm-row-head {
+    min-height: 40px;
+  }
+
+  .dfm-key {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .dfm-key-input {
+    flex: 0 1 300px;
+    min-width: 0;
+  }
+
+  .dfm-msg {
+    flex: 1 0 200px;
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .dfm-remove {
+    height: 32px;
+    margin-right: -12px;
+    padding: 0 12px;
+    border-radius: 16px;
+    font:
+      500 14px/20px Roboto,
+      sans-serif;
+  }
+}
+
+@container (max-width: 640px) {
+  :host(.dfm-stable) .dfm-key-input {
+    flex-basis: 180px;
+  }
+}

@@ -1,15 +1,28 @@
-<div class="dfm">
+@let stable = stableLayout();
+@let showCount = displaysCounts();
+<div class="dfm" [class.dfm-stable]="stable">
   @for (section of sections(); track section.dimensionList) {
     <section class="dfm-section">
-      <app-dimension-section-head [title]="section.title" [helpText]="section.helpText" />
+      <app-dimension-section-head
+        [title]="section.title"
+        [helpText]="section.helpText"
+        [showCount]="showCount"
+        [countText]="section.countText"
+        [compact]="stable"
+      />
 
       @if (section.rows.length === 0) {
         <p class="dfm-empty">{{ section.emptyLabel }}</p>
       }
 
-      @for (row of section.rows; track row.id) {
+      @for (view of section.rowViews; track view.row.id) {
+        @let row = view.row;
         @if (row.isRemoved) {
-          <div class="dfm-removed">
+          <div
+            class="dfm-removed"
+            [hidden]="view.hidden"
+            [style.min-height.px]="stable && row.removedHeight ? row.removedHeight : null"
+          >
             <div class="dfm-removed-info">
               <span class="dfm-removed-key">{{ row.name }}</span>
               <span class="dfm-removed-note">Removed when you save.</span>
@@ -18,9 +31,13 @@
           </div>
         } @else {
           <app-dimension-row
+            [hidden]="view.hidden"
+            [rowId]="row.id"
+            [stableLayout]="stable"
+            [isNew]="!!row.isNew"
             [dimensionList]="row.dimensionList"
             [keyOptions]="keyOptions()"
-            [unavailableKeys]="unavailableKeys()"
+            [unavailableKeys]="section.unavailableKeys"
             [targetDeviceId]="targetDeviceId()"
             [name]="row.name"
             [values]="row.values"
@@ -30,6 +47,10 @@
             (removed)="removeRow(row.id)"
           />
         }
+      }
+
+      @if (stable && section.rows.length > 0) {
+        <p class="dfm-nomatch" [hidden]="!section.isNoMatch">No dimensions match.</p>
       }
 
       <button
