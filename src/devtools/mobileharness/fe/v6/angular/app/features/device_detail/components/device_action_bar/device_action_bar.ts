@@ -8,6 +8,7 @@ import {
   input,
   OnInit,
   output,
+  signal,
 } from '@angular/core';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {MatDialog} from '@angular/material/dialog';
@@ -18,6 +19,10 @@ import {ActivatedRoute, Router} from '@angular/router';
 import {UrlService} from '@deviceinfra/app/core/services/url_service';
 import {throwError} from 'rxjs';
 import {catchError, take, tap} from 'rxjs/operators';
+import {
+  EnvUniverseService,
+  UNIVERSE_GOOGLE_1P,
+} from '../../../../core/services/env_universe_service';
 import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
 import {HOST_SERVICE} from '../../../../core/services/host/host_service';
 import {ConfirmDialog} from '../../../../shared/components/confirm_dialog/confirm_dialog';
@@ -36,6 +41,11 @@ import type {DeviceOverviewPageData} from '../../../../core/models/device_overvi
 import {ActionButton} from '../../../../shared/components/action_button/action_button';
 import {useDeviceActions} from '../../../../shared/composables/device_actions';
 import {ComingSoonService} from '../../../../shared/services/coming_soon_service';
+import {DeviceConfigV2DialogHost} from '../device_config/device_config_v2/device_config_v2_dialog_host';
+import type {
+  DeviceConfigV2DialogData,
+  DeviceConfigV2DialogResult,
+} from '../device_config/device_config_v2/device_config_v2_models';
 
 /**
  * Component for the action bar in the device detail page header.
@@ -49,6 +59,7 @@ import {ComingSoonService} from '../../../../shared/services/coming_soon_service
     MatMenuModule,
     MatTooltipModule,
     ActionButton,
+    DeviceConfigV2DialogHost,
   ],
   templateUrl: './device_action_bar.ng.html',
   styleUrl: './device_action_bar.scss',
@@ -154,8 +165,12 @@ export class DeviceActionBar implements OnInit {
   private readonly router = inject(Router);
   private readonly snackBar = inject(SnackBarService);
   private readonly urlService = inject(UrlService);
+  private readonly envUniverseService = inject(EnvUniverseService);
   private readonly featureEnablementService = inject(FeatureEnablementService);
   private readonly destroyRef = inject(DestroyRef);
+
+  protected readonly deviceConfigV2Data =
+    signal<DeviceConfigV2DialogData | null>(null);
 
   readonly legacyFeUrl = getLegacyFeUrl(this.appData.applicationId ?? '');
 
@@ -253,6 +268,15 @@ export class DeviceActionBar implements OnInit {
     if (!this.featureEnablementService.isDeviceConfigEnabled()) {
       return;
     }
+    if (this.isInternalConfigV2Active()) {
+      if (!this.deviceConfigV2Data()) {
+        this.deviceConfigV2Data.set({
+          deviceId: this.deviceId(),
+          hostName: this.hostName(),
+        });
+      }
+      return;
+    }
     this.deviceActions.configureDevice(
       this.deviceId(),
       this.hostName(),
@@ -269,6 +293,28 @@ export class DeviceActionBar implements OnInit {
         : undefined,
     );
   };
+
+  protected onDeviceConfigV2Closed(
+    result: DeviceConfigV2DialogResult | undefined,
+  ): void {
+    this.deviceConfigV2Data.set(null);
+    if (result === 'saved') {
+      this.deviceChanged.emit();
+    }
+  }
+
+  private isInternalConfigV2Active(): boolean {
+    if (
+      !this.featureEnablementService.isInternalConfigV2Enabled() ||
+      !this.envUniverseService.isGoogleInternal()
+    ) {
+      return false;
+    }
+    const universe = this.route.snapshot?.queryParamMap?.get('universe') || '';
+    return universe
+      ? universe === UNIVERSE_GOOGLE_1P
+      : this.envUniverseService.isGoogle1P();
+  }
 
   /**
    * Handles the screenshot action for the device.

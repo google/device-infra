@@ -13,6 +13,8 @@ import {
   BatchGetDeviceWifiConfigsResponse,
   BatchGetHostWifiConfigsRequest,
   BatchGetHostWifiConfigsResponse,
+  BatchUpdateDeviceConfigsRequest,
+  BatchUpdateDeviceConfigsResponse,
   BatchUpdateDeviceDimensionConfigsRequest,
   BatchUpdateDeviceDimensionConfigsResponse,
   BatchUpdateDeviceWifiConfigsRequest,
@@ -27,6 +29,8 @@ import {
   GetBatchConfigDimensionStateResponse,
   GetBatchConfigOptionsRequest,
   GetBatchConfigOptionsResponse,
+  GetBatchDeviceConfigStateRequest,
+  GetBatchDeviceConfigStateResponse,
   GetDeviceConfigResult,
   GetDeviceConfigTemplateDriftRequest,
   GetDeviceConfigTemplateDriftResponse,
@@ -40,6 +44,8 @@ import {
   GetRecommendedWifiResponse,
   GetWifiSuggestionsRequest,
   GetWifiSuggestionsResponse,
+  PreviewBatchDeviceConfigUpdateRequest,
+  PreviewBatchDeviceConfigUpdateResponse,
   PreviewBatchDeviceDimensionConfigUpdateRequest,
   PreviewBatchDeviceDimensionConfigUpdateResponse,
   PreviewBatchHostWifiConfigUpdateRequest,
@@ -55,9 +61,21 @@ import {
   UpdateHostWifiConfigResponse,
 } from '../../models/device_config_models';
 import {
+  ApplyHostDefaultDeviceConfigRequest,
+  ApplyHostDefaultDeviceConfigResponse,
+  BatchUpdateHostConfigsRequest,
+  BatchUpdateHostConfigsResponse,
   CheckHostConfigPermissionResult,
+  GetBatchHostConfigStateRequest,
+  GetBatchHostConfigStateResponse,
   GetHostConfigResult,
+  GetHostDefaultDeviceConfigDriftRequest,
+  GetHostDefaultDeviceConfigDriftResponse,
   GetHostDefaultDeviceConfigResponse,
+  PreviewBatchHostConfigUpdateRequest,
+  PreviewBatchHostConfigUpdateResponse,
+  SwitchHostToPerDeviceConfigRequest,
+  SwitchHostToPerDeviceConfigResponse,
   UnlockHostPropertiesResponse,
   UpdateHostConfigRequest,
   UpdateHostConfigResult,
@@ -388,6 +406,89 @@ export class HttpConfigService extends ConfigService {
     return this.http.post<UnlockHostPropertiesResponse>(
       `${this.apiUrl}/hosts/${hostName}/config:unlockHostProperties`,
       {hostName},
+    );
+  }
+
+  // ===== 1P Batch and Host Default Config Methods (1P only) =====
+
+  override getBatchDeviceConfigState(
+    request: GetBatchDeviceConfigStateRequest,
+  ): Observable<GetBatchDeviceConfigStateResponse> {
+    return this.http.post<GetBatchDeviceConfigStateResponse>(
+      `${this.apiUrl}/devices:batchGetConfigState`,
+      request,
+    );
+  }
+
+  override previewBatchDeviceConfigUpdate(
+    request: PreviewBatchDeviceConfigUpdateRequest,
+  ): Observable<PreviewBatchDeviceConfigUpdateResponse> {
+    return this.http.post<PreviewBatchDeviceConfigUpdateResponse>(
+      `${this.apiUrl}/devices:previewBatchConfigUpdate`,
+      request,
+    );
+  }
+
+  override batchUpdateDeviceConfigs(
+    request: BatchUpdateDeviceConfigsRequest,
+  ): Observable<BatchUpdateDeviceConfigsResponse> {
+    return this.http.post<BatchUpdateDeviceConfigsResponse>(
+      `${this.apiUrl}/devices:batchUpdateConfigs`,
+      request,
+    );
+  }
+
+  override getBatchHostConfigState(
+    request: GetBatchHostConfigStateRequest,
+  ): Observable<GetBatchHostConfigStateResponse> {
+    return this.http.post<GetBatchHostConfigStateResponse>(
+      `${this.apiUrl}/hosts:batchGetConfigState`,
+      request,
+    );
+  }
+
+  override previewBatchHostConfigUpdate(
+    request: PreviewBatchHostConfigUpdateRequest,
+  ): Observable<PreviewBatchHostConfigUpdateResponse> {
+    return this.http.post<PreviewBatchHostConfigUpdateResponse>(
+      `${this.apiUrl}/hosts:previewBatchConfigUpdate`,
+      request,
+    );
+  }
+
+  override batchUpdateHostConfigs(
+    request: BatchUpdateHostConfigsRequest,
+  ): Observable<BatchUpdateHostConfigsResponse> {
+    return this.http.post<BatchUpdateHostConfigsResponse>(
+      `${this.apiUrl}/hosts:batchUpdateConfigs`,
+      request,
+    );
+  }
+
+  override getHostDefaultDeviceConfigDrift(
+    request: GetHostDefaultDeviceConfigDriftRequest,
+  ): Observable<GetHostDefaultDeviceConfigDriftResponse> {
+    return this.http.post<GetHostDefaultDeviceConfigDriftResponse>(
+      `${this.apiUrl}/hosts/${encodeURIComponent(request.hostName)}/config:getDefaultDeviceConfigDrift`,
+      request,
+    );
+  }
+
+  override applyHostDefaultDeviceConfig(
+    request: ApplyHostDefaultDeviceConfigRequest,
+  ): Observable<ApplyHostDefaultDeviceConfigResponse> {
+    return this.http.post<ApplyHostDefaultDeviceConfigResponse>(
+      `${this.apiUrl}/hosts/${encodeURIComponent(request.hostName)}/config:applyDefaultDeviceConfig`,
+      request,
+    );
+  }
+
+  override switchHostToPerDeviceConfig(
+    request: SwitchHostToPerDeviceConfigRequest,
+  ): Observable<SwitchHostToPerDeviceConfigResponse> {
+    return this.http.post<SwitchHostToPerDeviceConfigResponse>(
+      `${this.apiUrl}/hosts/${encodeURIComponent(request.hostName)}/config:switchToPerDeviceConfig`,
+      request,
     );
   }
 }
