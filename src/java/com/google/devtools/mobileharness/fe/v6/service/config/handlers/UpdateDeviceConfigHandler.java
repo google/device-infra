@@ -18,6 +18,7 @@ package com.google.devtools.mobileharness.fe.v6.service.config.handlers;
 
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.util.concurrent.FluentFuture;
 import com.google.common.util.concurrent.Futures;
@@ -290,12 +291,17 @@ public final class UpdateDeviceConfigHandler {
     List<String> newOwners = incoming.getOwnerList();
     String user = username.get();
 
-    if (newOwners.contains(user)) {
+    if (ConfigUtil.containsUserPrincipal(newOwners, user)) {
       return immediateFuture(false);
     }
 
+    ImmutableList<String> groupCandidates = ConfigUtil.extractGroupPrincipals(newOwners);
+    if (groupCandidates.isEmpty()) {
+      return immediateFuture(true);
+    }
+
     return Futures.transform(
-        groupMembershipProvider.isMemberOfAny(user, newOwners),
+        groupMembershipProvider.isMemberOfAny(user, groupCandidates),
         (Boolean isMember) -> !isMember,
         executor);
   }

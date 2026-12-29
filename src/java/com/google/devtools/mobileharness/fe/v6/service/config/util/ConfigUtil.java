@@ -16,6 +16,9 @@
 
 package com.google.devtools.mobileharness.fe.v6.service.config.util;
 
+import static com.google.common.collect.ImmutableList.toImmutableList;
+
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import java.util.Collection;
 
@@ -55,5 +58,48 @@ public final class ConfigUtil {
       current = current.getCause();
     }
     return false;
+  }
+
+  private static final String USER_PRINCIPAL_PREFIX = "user:";
+  private static final String MDB_PRINCIPAL_PREFIX = "mdb:";
+
+  /** Strips a single optional {@code user:} or {@code mdb:} prefix from {@code principal}. */
+  public static String stripPrincipalPrefix(String principal) {
+    if (principal.startsWith(USER_PRINCIPAL_PREFIX)) {
+      return principal.substring(USER_PRINCIPAL_PREFIX.length());
+    }
+    if (principal.startsWith(MDB_PRINCIPAL_PREFIX)) {
+      return principal.substring(MDB_PRINCIPAL_PREFIX.length());
+    }
+    return principal;
+  }
+
+  /**
+   * Returns true if {@code principals} directly names {@code username}, either bare or with the
+   * {@code user:} prefix. Entries prefixed with {@code mdb:} represent groups and are returned by
+   * {@link #extractGroupPrincipals}.
+   */
+  public static boolean containsUserPrincipal(Collection<String> principals, String username) {
+    if (username.isEmpty()) {
+      return false;
+    }
+    return principals.stream()
+        .filter(principal -> !principal.startsWith(MDB_PRINCIPAL_PREFIX))
+        .map(ConfigUtil::stripPrincipalPrefix)
+        .anyMatch(username::equals);
+  }
+
+  /**
+   * Returns distinct, non-empty candidate group names from {@code principals} with any leading
+   * {@code mdb:} prefix stripped. Entries prefixed with {@code user:} are excluded because they
+   * grant access only to the named account itself rather than members of a group with that name.
+   */
+  public static ImmutableList<String> extractGroupPrincipals(Collection<String> principals) {
+    return principals.stream()
+        .filter(principal -> !principal.startsWith(USER_PRINCIPAL_PREFIX))
+        .map(ConfigUtil::stripPrincipalPrefix)
+        .filter(principal -> !principal.isEmpty())
+        .distinct()
+        .collect(toImmutableList());
   }
 }
