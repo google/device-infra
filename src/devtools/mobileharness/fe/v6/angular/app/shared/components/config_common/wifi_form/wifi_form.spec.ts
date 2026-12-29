@@ -281,4 +281,204 @@ describe('WifiFormComponent', () => {
 
     expect(submitted).toHaveBeenCalledTimes(1);
   });
+
+  it('supports stableLayout, maxSuggestions, hasPsk, meta, and context line', async () => {
+    await render();
+    fixture.componentRef.setInput('stableLayout', true);
+    fixture.componentRef.setInput('emptyText', 'No default Wi-Fi.');
+    fixture.componentRef.setInput('maxSuggestions', 2);
+    fixture.componentRef.setInput('showContextLine', true);
+    fixture.componentRef.setInput('contextText', 'Matches host default.');
+    fixture.componentRef.setInput('contextActionLabel', 'Use host default');
+    fixture.componentRef.setInput('suggestions', [
+      {
+        wifi: {ssid: 'corp-1', scanSsid: true},
+        hasPsk: true,
+        meta: 'Preset',
+      },
+      {wifi: {ssid: 'corp-2'}, meta: ''},
+      {wifi: {ssid: 'corp-3'}, usedOnOtherHostsCount: 2},
+    ]);
+    const onContext = jasmine.createSpy<() => void>('contextAction');
+    form.contextAction.subscribe(onContext);
+    fixture.detectChanges();
+
+    expect(form.options()).toEqual([
+      {
+        wifi: {ssid: 'corp-1', psk: '', scanSsid: true},
+        securityText: 'Password protected, hidden',
+        usedOnOtherHostsCount: 0,
+        hasPsk: true,
+        meta: 'Preset',
+      },
+      {
+        wifi: {ssid: 'corp-2', psk: '', scanSsid: false},
+        securityText: 'Open network',
+        usedOnOtherHostsCount: 0,
+        meta: '',
+      },
+    ]);
+    const supports = queryAll('.wf-support');
+    expect(supports[0].textContent?.trim()).toBe('No default Wi-Fi.');
+    expect(supports[1].textContent?.trim()).toBe(
+      'Leave empty for an open network.',
+    );
+    expect(queryAll('.wf-clear')[0].getAttribute('aria-hidden')).toBe('true');
+
+    form.patch({scanSsid: true});
+    fixture.detectChanges();
+    expect(form.problem()).toBe('Enter a network name, or clear the fields.');
+    expect(supports[0].textContent?.trim()).toBe(
+      'Enter a network name, or clear the fields.',
+    );
+    expect(supports[0].getAttribute('aria-live')).toBe('polite');
+    expect(queryAll('.wf-clear')[0].getAttribute('aria-hidden')).toBeNull();
+
+    queryAll('.wf-context-btn')[0].click();
+    expect(onContext).toHaveBeenCalledTimes(1);
+    form.focus();
+    expect(document.activeElement).toBe(getInputs()[0]);
+  });
+
+  it('keeps hasPsk suggestions without psk and requires a password when picked', async () => {
+    await render({ssid: 'host-net', psk: '', scanSsid: true});
+    fixture.componentRef.setInput('stableLayout', true);
+    fixture.componentRef.setInput('suggestions', [
+      {
+        wifi: {ssid: 'host-net', psk: '', scanSsid: true},
+        hasPsk: true,
+        meta: 'Default on this host',
+      },
+    ]);
+    fixture.detectChanges();
+
+    expect(form.options().map((option) => option.wifi.ssid)).toEqual([
+      'host-net',
+    ]);
+
+    const [ssid, psk] = getInputs();
+    ssid.focus();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const option = document.querySelector<HTMLElement>('mat-option')!;
+    expect(option.getAttribute('aria-selected')).toBe('false');
+    option.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(form.wifi()).toEqual({ssid: 'host-net', psk: '', scanSsid: true});
+    expect(form.passwordRequired()).toBeTrue();
+    expect(document.activeElement).toBe(psk);
+    expect(form.problem()).toBe('Enter the password for this network.');
+    const [ssidField, pskField] = queryAll('mat-form-field');
+    const [ssidSupport, pskSupport] = queryAll('.wf-support');
+    expect(ssidField.classList.contains('wf-field-invalid')).toBeFalse();
+    expect(ssidSupport.textContent?.trim()).toBe('');
+    expect(pskSupport.textContent?.trim()).toBe(
+      'Enter the password for this network.',
+    );
+    expect(pskField.classList.contains('wf-field-invalid')).toBeFalse();
+    expect(pskSupport.classList.contains('wf-error')).toBeFalse();
+    expect(psk.getAttribute('aria-invalid')).not.toBe('true');
+    expect(pskSupport.getAttribute('aria-live')).toBe('off');
+
+    psk.dispatchEvent(new FocusEvent('blur'));
+    fixture.detectChanges();
+    expect(pskField.classList.contains('wf-field-invalid')).toBeTrue();
+    expect(pskSupport.classList.contains('wf-error')).toBeTrue();
+    expect(psk.getAttribute('aria-invalid')).toBe('true');
+    expect(pskSupport.getAttribute('aria-live')).toBe('polite');
+
+    form.patch({psk: 'entered-pw'});
+    fixture.detectChanges();
+    expect(form.problem()).toBe('');
+    expect(pskField.classList.contains('wf-field-invalid')).toBeFalse();
+
+    form.setSsid('other-net');
+    form.patch({psk: ''});
+    fixture.detectChanges();
+    expect(form.passwordRequired()).toBeFalse();
+    expect(form.problem()).toBe('');
+    expect(pskSupport.textContent?.trim()).toBe(
+      'Leave empty for an open network.',
+    );
+  });
+
+  it('handles useWifi requirePassword, focus flagging, SSID precedence, and clear', async () => {
+    await render();
+    fixture.componentRef.setInput('stableLayout', true);
+    fixture.detectChanges();
+    const [ssid, psk] = getInputs();
+    const [, pskField] = queryAll('mat-form-field');
+
+    form.useWifi(
+      {ssid: 'corp-net', psk: 'ignored', scanSsid: true},
+      {requirePassword: true},
+    );
+    fixture.detectChanges();
+    expect(form.wifi()).toEqual({ssid: 'corp-net', psk: '', scanSsid: true});
+    expect(form.passwordRequired()).toBeTrue();
+    expect(document.activeElement).toBe(psk);
+
+    ssid.focus();
+    form.focus();
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(psk);
+    expect(pskField.classList.contains('wf-field-invalid')).toBeTrue();
+
+    // Calling useWifi again clears the prior blur/focus error.
+    form.useWifi(
+      {ssid: 'corp-net', psk: '', scanSsid: false},
+      {requirePassword: true},
+    );
+    fixture.detectChanges();
+    expect(pskField.classList.contains('wf-field-invalid')).toBeFalse();
+
+    // Missing SSID takes precedence over a missing required password.
+    form.patch({ssid: '   ', scanSsid: true});
+    fixture.detectChanges();
+    expect(form.problem()).toBe('Enter a network name, or clear the fields.');
+    form.focus();
+    expect(document.activeElement).toBe(ssid);
+
+    form.useWifi(LAB_B);
+    expect(form.passwordRequired()).toBeFalse();
+
+    form.useWifi({ssid: 'corp-net'}, {requirePassword: true});
+    form.clear();
+    expect(form.passwordRequired()).toBeFalse();
+    expect(form.problem()).toBe('');
+  });
+
+  it('shows stored-password placeholder and hides the eye toggle only in stableLayout', async () => {
+    await render({ssid: 'host-net', psk: '', scanSsid: false});
+    fixture.componentRef.setInput('hasStoredPassword', true);
+    fixture.detectChanges();
+    const [, psk] = getInputs();
+    const toggle = queryAll('button[matSuffix]')[0];
+    expect(psk.placeholder).toBe('Optional (open network)');
+    expect(toggle.classList.contains('wf-off')).toBeFalse();
+
+    fixture.componentRef.setInput('stableLayout', true);
+    fixture.detectChanges();
+    const [, pskSupport] = queryAll('.wf-support');
+    expect(psk.placeholder).toBe('Password is set');
+    expect(pskSupport.textContent?.trim()).toBe(
+      'Leave empty to keep the host\u2019s password.',
+    );
+    expect(toggle.classList.contains('wf-off')).toBeTrue();
+    expect(toggle.getAttribute('aria-hidden')).toBe('true');
+    expect(toggle.getAttribute('tabindex')).toBe('-1');
+
+    form.patch({psk: 'new-pw'});
+    fixture.detectChanges();
+    expect(psk.placeholder).toBe('');
+    expect(pskSupport.textContent?.trim()).toBe(
+      'Leave empty for an open network.',
+    );
+    expect(toggle.classList.contains('wf-off')).toBeFalse();
+    expect(toggle.getAttribute('aria-hidden')).toBeNull();
+    expect(toggle.getAttribute('tabindex')).toBeNull();
+  });
 });

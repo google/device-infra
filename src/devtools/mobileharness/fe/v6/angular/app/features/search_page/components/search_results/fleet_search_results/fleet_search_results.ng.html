@@ -310,7 +310,8 @@
       </button>
     }
     @let dimConfig = bulkConfig.dimensionConfig();
-    @if (dimConfig.enabled && bulkConfig.isWifiConfigAvailable()) {
+    @let isInternalDeviceV2 = bulkConfig.isInternalDeviceConfigV2();
+    @if (dimConfig.enabled && bulkConfig.isWifiConfigAvailable() && !isInternalDeviceV2) {
       <button
         class="rt-btn-text"
         [disabled]="dimConfig.isLoading || !!dimConfig.error"
@@ -321,21 +322,28 @@
       </button>
     }
     @if (dimConfig.enabled && bulkConfig.isDimensionConfigAvailable()) {
-      <button
-        class="rt-btn-text"
-        [class.is-loading]="dimConfig.isLoading"
-        [matMenuTriggerFor]="configureMenu"
-        [disabled]="dimConfig.isLoading"
-        title="Configure device dimensions"
+      @let isDeviceOverLimit = bulkConfig.isDeviceSelectionOverLimit();
+      <span
+        class="configure-trigger-wrapper"
+        [matTooltip]="bulkConfig.deviceSelectionLimitTooltip"
+        [matTooltipDisabled]="!isDeviceOverLimit"
       >
-        @if (dimConfig.isLoading) {
-          <mat-spinner diameter="16" class="shared-button-spinner"></mat-spinner>
-        } @else {
-          <mat-icon class="material-symbols-outlined">tune</mat-icon>
-        }
-        Configure
-        <mat-icon class="material-symbols-outlined rt-caret">arrow_drop_down</mat-icon>
-      </button>
+        <button
+          class="rt-btn-text"
+          [class.is-loading]="dimConfig.isLoading"
+          [matMenuTriggerFor]="configureMenu"
+          [disabled]="dimConfig.isLoading || isDeviceOverLimit"
+          [attr.title]="isInternalDeviceV2 ? null : 'Configure device dimensions'"
+        >
+          @if (dimConfig.isLoading) {
+            <mat-spinner diameter="16" class="shared-button-spinner"></mat-spinner>
+          } @else {
+            <mat-icon class="material-symbols-outlined">tune</mat-icon>
+          }
+          Configure
+          <mat-icon class="material-symbols-outlined rt-caret">arrow_drop_down</mat-icon>
+        </button>
+      </span>
       <mat-menu #configureMenu="matMenu" class="configure-dropdown-menu">
         @if (dimConfig.error) {
           <div class="configure-menu-error" role="alert">
@@ -357,6 +365,20 @@
           </div>
         } @else {
           <div class="configure-menu-items">
+            @let internalItems = bulkConfig.internalDeviceMenuItems();
+            @for (item of internalItems; track item.id) {
+              <button
+                mat-menu-item
+                class="configure-menu-op"
+                (click)="bulkConfig.openInternalDeviceAction(item.id)"
+              >
+                <mat-icon class="material-symbols-outlined">{{ item.icon }}</mat-icon>
+                <span>{{ item.label }}</span>
+              </button>
+            }
+            @if (internalItems.length > 0 && dimConfig.dimensions.length > 0) {
+              <mat-divider class="configure-menu-section-divider"></mat-divider>
+            }
             @for (dim of dimConfig.dimensions; track dim.dimensionList + ':' + dim.dimensionName) {
               @let isRequired = dim.dimensionList === DimensionList.DIMENSION_LIST_REQUIRED;
               <button mat-menu-item (click)="bulkConfig.openDimensionDialog(dim)">
@@ -370,7 +392,7 @@
                 </span>
               </button>
             } @empty {
-              @if (!dimConfig.allowCustom) {
+              @if (!dimConfig.allowCustom && internalItems.length === 0) {
                 <div class="menu-empty-message">No dimensions available</div>
               }
             }
