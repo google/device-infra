@@ -1,0 +1,103 @@
+@let drift = this.drift();
+@let name = drift.name;
+<section>
+  @if (showHeadings()) {
+    <h3 class="tcs-heading">{{ resolvedSummaryHeading() }}</h3>
+  }
+  <!-- What the change does to the target values, or the saved values as they are. -->
+  @if (useCustomSummary()) {
+    <dl class="tcs-target-value">
+      <dt>
+        <span class="tcs-item-label" [attr.title]="name">{{ name }}</span>
+        @if (itemHint()) {
+          <span class="tcs-item-hint">{{ itemHint() }}</span>
+        }
+      </dt>
+      <dd>
+        <app-diff-chips
+          [kept]="summaryKept()"
+          [removed]="summaryRemoved()"
+          [added]="summaryAdded()"
+          [maxPerKind]="maxChipsPerKind()"
+          [clampLines]="clampChips()"
+        />
+        @if (requiredCaution(); as caution) {
+          <div class="tcs-caution">
+            <mat-icon class="material-symbols-outlined" aria-hidden="true">warning</mat-icon>
+            <span>{{ caution }}</span>
+          </div>
+        }
+      </dd>
+    </dl>
+  } @else if (step().change; as change) {
+    <app-dimension-target-summary
+      [name]="name"
+      [isRequired]="isRequired()"
+      [kept]="change.keptValues ?? []"
+      [removed]="change.removedValues ?? []"
+      [added]="change.addedValues ?? []"
+    />
+  } @else {
+    <app-dimension-target-summary
+      [name]="name"
+      [isRequired]="isRequired()"
+      [kept]="drift.templateValues ?? []"
+    />
+  }
+</section>
+
+@if (showSelectionSection()) {
+  <section>
+    @if (showHeadings()) {
+      <h3 class="tcs-heading">Select devices to update</h3>
+      <p class="tcs-hint">{{ resolvedGroupedByText() }}</p>
+    }
+    <app-selectable-groups-table
+      [groups]="drift.groups ?? []"
+      [(selectedKeys)]="selectedDeviceKeys"
+      [changesHeader]="resolvedChangesHeader()"
+      [pageSize]="pageSize()"
+      [stickyHeader]="stickyHeader()"
+      [stableLayout]="stableLayout()"
+    >
+      <ng-template #changesCell let-group>
+        <app-diff-chips
+          [kept]="group.keptValues ?? []"
+          [removed]="group.removedValues ?? []"
+          [added]="group.addedValues ?? []"
+          [keptWord]="keptWord()"
+          [maxPerKind]="maxChipsPerKind()"
+          [clampLines]="clampChips()"
+        />
+      </ng-template>
+    </app-selectable-groups-table>
+    @if (showSelectionCount()) {
+      <p class="tcs-note" aria-live="polite">{{ selectionCountText() }}</p>
+    } @else if (selectedDeviceKeys().size === 0) {
+      <p class="tcs-note">{{ resolvedEmptySelectionText() }}</p>
+    }
+    @let customMatches = alreadyMatchesText();
+    @if (customMatches !== null) {
+      @if (customMatches) {
+        <p class="tcs-note">{{ customMatches }}</p>
+      }
+    } @else {
+      @let alreadyMatchesCount = drift.alreadyMatchesCount ?? 0;
+      @if (alreadyMatchesCount > 0) {
+        <p class="tcs-note">
+          {{ alreadyMatchesCount | plural: 'device' }} already
+          {{ alreadyMatchesCount === 1 ? 'has' : 'have' }} the template values.
+        </p>
+      }
+    }
+  </section>
+}
+
+@if (blockedCount() > 0) {
+  <app-config-blocked-targets
+    [groups]="blockedGroups()"
+    noun="device"
+    [open]="totalDeviceCount() === 0"
+    [heading]="resolvedBlockedHeading()"
+  />
+}

@@ -5,7 +5,7 @@
     multiTemplateDataRows
     class="cgt-table"
     [attr.aria-label]="valueHeader() + ' on selected ' + noun + 's'"
-    [dataSource]="rows()"
+    [dataSource]="visibleRows()"
     [trackBy]="trackGroup"
   >
     <ng-container matColumnDef="targets">
@@ -29,8 +29,14 @@
             <span>{{ targets.length | plural: noun }}</span>
             <mat-icon class="material-symbols-outlined">expand_more</mat-icon>
           </button>
-          @if (row.group.hostCount; as hostCount) {
-            <div class="cgt-sub">on {{ hostCount | plural: 'host' }}</div>
+          @if (noun === 'device') {
+            @if (stableLayout()) {
+              @if (row.hostSubtitle; as sub) {
+                <div class="cgt-sub" [attr.title]="sub.title">{{ sub.text }}</div>
+              }
+            } @else if (row.group.hostCount; as hostCount) {
+              <div class="cgt-sub">on {{ hostCount | plural: 'host' }}</div>
+            }
           }
         }
       </td>
@@ -42,7 +48,7 @@
         @let group = row.group;
         @if (group.isUnset) {
           <span class="cgt-static">{{ unsetText() }}</span>
-        } @else if (isReadOnly()) {
+        } @else if (isReadOnly() || group.hideUse) {
           <span class="cgt-static">
             <span class="cgt-value">
               <ng-container
@@ -50,6 +56,9 @@
                 [ngTemplateOutletContext]="{$implicit: group}"
               />
             </span>
+            @if (stableLayout() && !isReadOnly() && group.hideUse) {
+              <span class="cgt-use-slot" aria-hidden="true"></span>
+            }
           </span>
         } @else {
           <button
@@ -65,7 +74,15 @@
                 [ngTemplateOutletContext]="{$implicit: group}"
               />
             </span>
-            @if (group.isActive) {
+            @if (stableLayout()) {
+              <span class="cgt-use-slot">
+                @if (group.isActive) {
+                  <mat-icon class="cgt-check material-symbols-outlined">check</mat-icon>
+                } @else {
+                  <span class="cgt-use">Use</span>
+                }
+              </span>
+            } @else if (group.isActive) {
               <mat-icon class="cgt-check material-symbols-outlined">check</mat-icon>
             } @else {
               <span class="cgt-use">Use</span>
@@ -98,7 +115,7 @@
       mat-row
       *matRowDef="let row; columns: columns"
       class="cgt-row"
-      [class.is-selected]="row.group.isActive && !isReadOnly()"
+      [class.is-selected]="row.group.isActive && !isReadOnly() && !row.group.hideUse"
     ></tr>
     <tr
       mat-row
@@ -108,3 +125,11 @@
     ></tr>
   </table>
 </div>
+@if (pageSize(); as first) {
+  <app-config-list-pager
+    class="cgt-pager"
+    [count]="groups().length"
+    [first]="first"
+    [(visibleCount)]="visibleCount"
+  />
+}
