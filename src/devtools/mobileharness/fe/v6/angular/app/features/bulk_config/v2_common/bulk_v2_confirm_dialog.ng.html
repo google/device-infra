@@ -1,0 +1,36 @@
+<app-dialog
+  [dialogTitle]="data.title"
+  [showHeader]="false"
+  width="480px"
+  maxWidth="92vw"
+  maxHeight="88vh"
+>
+  <header class="c1-confirm-head">
+    <h2 class="c1-confirm-title">{{ data.title }}</h2>
+  </header>
+  <div class="c1-confirm-body">
+    @if (data.message; as message) {
+      <p class="c1-confirm-text">{{ message }}</p>
+    }
+    @if (data.items?.length) {
+      <ul class="c1-confirm-list">
+        @for (item of data.items; track item) {
+          <li>{{ item }}</li>
+        }
+      </ul>
+    }
+  </div>
+  <ng-template #actionsTemplate>
+    <button mat-button type="button" (click)="onSecondary()">
+      {{ secondaryLabel }}
+    </button>
+    <button
+      mat-button
+      type="button"
+      [class.adt-btn-danger]="data.danger"
+      (click)="onPrimary()"
+    >
+      {{ data.primaryLabel }}
+    </button>
+  </ng-template>
+</app-dialog>
