@@ -17,6 +17,7 @@
 package com.google.devtools.mobileharness.fe.v6.service.config.handlers;
 
 import static com.google.common.util.concurrent.Futures.immediateFailedFuture;
+import static com.google.common.util.concurrent.Futures.immediateFuture;
 
 import com.google.common.flogger.FluentLogger;
 import com.google.common.util.concurrent.Futures;
@@ -30,8 +31,11 @@ import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigService
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostConfigRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetHostConfigResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfigUiStatus;
+import com.google.devtools.mobileharness.fe.v6.service.shared.auth.IamPermissionChecker;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigurationProvider;
+import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
+import java.util.Optional;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
@@ -43,6 +47,8 @@ public final class GetHostConfigHandler {
   private final ConfigurationProvider configurationProvider;
   private final ConfigServiceCapabilityFactory configServiceCapabilityFactory;
   private final ConfigPusherHelper configPusherHelper;
+  private final IamPermissionChecker iamPermissionChecker;
+  private final Environment environment;
   private final ListeningExecutorService executor;
 
   @Inject
@@ -50,15 +56,19 @@ public final class GetHostConfigHandler {
       ConfigurationProvider configurationProvider,
       ConfigServiceCapabilityFactory configServiceCapabilityFactory,
       ConfigPusherHelper configPusherHelper,
+      IamPermissionChecker iamPermissionChecker,
+      Environment environment,
       ListeningExecutorService executor) {
     this.configurationProvider = configurationProvider;
     this.configServiceCapabilityFactory = configServiceCapabilityFactory;
     this.configPusherHelper = configPusherHelper;
+    this.iamPermissionChecker = iamPermissionChecker;
+    this.environment = environment;
     this.executor = executor;
   }
 
   public ListenableFuture<GetHostConfigResponse> getHostConfig(
-      GetHostConfigRequest request, UniverseScope universe) {
+      GetHostConfigRequest request, UniverseScope universe, Optional<String> username) {
     logger.atInfo().log("Getting host config for %s", request.getHostName());
     ConfigServiceCapability configServiceCapability =
         configServiceCapabilityFactory.create(universe);
@@ -68,17 +78,47 @@ public final class GetHostConfigHandler {
       return immediateFailedFuture(e);
     }
 
-    return Futures.transform(
+    return Futures.transformAsync(
         configurationProvider.getLabConfig(request.getHostName(), universe),
         labConfigResult -> {
-          HostConfigUiStatus uiStatus = configServiceCapability.calculateHostUiStatus();
-          GetHostConfigResponse.Builder responseBuilder = GetHostConfigResponse.newBuilder();
-          if (labConfigResult.config().isPresent()) {
-            LabConfig labConfig = labConfigResult.config().get();
-            uiStatus = configPusherHelper.decorateUiStatus(uiStatus, labConfig);
-            responseBuilder.setHostConfig(ConfigConverter.toFeHostConfig(labConfig));
+          HostConfigUiStatus baseUiStatus = configServiceCapability.calculateHostUiStatus();
+          if (labConfigResult.config().isEmpty()) {
+            return immediateFuture(
+                GetHostConfigResponse.newBuilder().setUiStatus(baseUiStatus).build());
           }
-          return responseBuilder.setUiStatus(uiStatus).build();
+          LabConfig labConfig = labConfigResult.config().get();
+          HostConfigUiStatus uiStatus =
+              configPusherHelper.decorateUiStatus(baseUiStatus, labConfig);
+          return Futures.transform(
+              shouldIncludePasswords(request.getHostName(), labConfig, universe, username),
+              includePasswords ->
+                  GetHostConfigResponse.newBuilder()
+                      .setHostConfig(ConfigConverter.toFeHostConfig(labConfig, includePasswords))
+                      .setUiStatus(uiStatus)
+                      .build(),
+              executor);
+        },
+        executor);
+  }
+
+  private ListenableFuture<Boolean> shouldIncludePasswords(
+      String hostName, LabConfig labConfig, UniverseScope universe, Optional<String> username) {
+    if (!ConfigConverter.hasStoredPassword(labConfig)) {
+      return immediateFuture(false);
+    }
+    if (!environment.isGoogleInternal()) {
+      return immediateFuture(true);
+    }
+    if (username.isEmpty() || hostName.isEmpty()) {
+      return immediateFuture(false);
+    }
+    return Futures.catching(
+        iamPermissionChecker.canConfigHost(hostName, universe),
+        Exception.class,
+        e -> {
+          logger.atWarning().withCause(e).log(
+              "Failed to check config permission for host %s; omitting stored passwords", hostName);
+          return false;
         },
         executor);
   }

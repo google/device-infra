@@ -37,7 +37,21 @@ java_library(
 java_library(
     name = "config_util",
     srcs = ["ConfigUtil.java"],
-    deps = ["@maven//:com_google_guava_guava"],
+    deps = [
+        "//src/devtools/mobileharness/api/query/proto:lab_query_java_proto",
+        "//src/java/com/google/wireless/qa/mobileharness/shared/constant:dimension",
+        "@maven//:com_google_guava_guava",
+    ],
+)
+
+java_library(
+    name = "config_blocked_groups",
+    srcs = ["ConfigBlockedGroups.java"],
+    deps = [
+        ":config_util",
+        "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
+        "@maven//:com_google_guava_guava",
+    ],
 )
 
 java_library(
@@ -58,8 +72,10 @@ java_library(
     name = "config_pusher_helper",
     srcs = ["ConfigPusherHelper.java"],
     deps = [
+        "//src/devtools/mobileharness/api/deviceconfig/proto:device_java_proto",
         "//src/devtools/mobileharness/api/deviceconfig/proto:lab_java_proto",
         "//src/devtools/mobileharness/fe/v6/service/proto/config:config_resources_java_proto",
+        "//src/devtools/mobileharness/fe/v6/service/proto/config:config_service_java_proto",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
     ],
 )
