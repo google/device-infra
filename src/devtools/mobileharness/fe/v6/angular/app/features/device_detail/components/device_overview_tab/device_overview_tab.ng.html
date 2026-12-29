@@ -550,3 +550,12 @@
     <p>Device data not available.</p>
   }
 </app-master-detail-layout>
+
+@if (deviceConfigV2Data(); as data) {
+  @defer (on immediate) {
+    <app-device-config-v2-dialog-host
+      [data]="data"
+      (closed)="onDeviceConfigV2Closed($event)"
+    />
+  }
+}
