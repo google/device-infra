@@ -1,0 +1,16 @@
+@use '../v2_common/bulk_v2_theme';
+
+@include bulk_v2_theme.wizard;
+
+.c1-limits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  padding-top: 8px;
+}
+
+@container (max-width: 880px) {
+  .c1-limits {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

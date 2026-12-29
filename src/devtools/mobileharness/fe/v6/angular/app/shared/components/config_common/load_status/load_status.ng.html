@@ -1,5 +1,19 @@
 @if (hasFailed()) {
-  <ng-content /> {{ errorMessage() }}
+  <span><ng-content /> {{ errorMessage() }}</span>
+  @if (canRetry()) {
+    <button mat-button type="button" class="cls-retry-btn" (click)="retry.emit()">
+      Try again
+    </button>
+  }
 } @else {
+  @if (showSpinner()) {
+    <mat-progress-spinner
+      class="cls-spin"
+      mode="indeterminate"
+      diameter="16"
+      strokeWidth="2"
+      aria-hidden="true"
+    />
+  }
   <ng-content select="[loading]">Loading&hellip;</ng-content>
 }

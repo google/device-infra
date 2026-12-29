@@ -1,0 +1,227 @@
+@let currentView = state.view();
+
+<app-bulk-v2-wizard-shell
+  [dialogTitle]="dialogTitle()"
+  noun="host"
+  [targetIds]="hostNames()"
+  [targetPrefix]="targetPrefix()"
+  [steps]="stepLabels"
+  [activeStepIndex]="activeStepIndex()"
+  [view]="currentView"
+  [loadError]="state.loadError()"
+  [blockedGroups]="activeBlockedGroups()"
+  [dockError]="state.dockError()"
+  [showBack]="phase() === 'action'"
+  [canProceed]="canProceed()"
+  [nextBusy]="state.isLoadingPreview()"
+  [hasReviewGroups]="reviewGroups().length > 0"
+  [selectedCount]="state.selectedKeys().size"
+  [changingCount]="state.changingCount()"
+  [applyDone]="state.applyDone()"
+  [applyTotal]="state.applyTotal()"
+  [updatedCount]="state.updatedCount()"
+  [failures]="state.failures()"
+  [unsureCount]="state.unsureCount()"
+  [retryCount]="retryCount()"
+  [successFacts]="successFacts()"
+  (closeRequested)="close()"
+  (stepSelected)="onStepSelected($event)"
+  (retryLoad)="reloadCurrent()"
+  (back)="onBack()"
+  (next)="onNext()"
+  (apply)="apply()"
+  (retryFailed)="retryFailed()"
+>
+  @if (currentView === 'step' && phase() === 'key') {
+    <div class="c1-stack">
+      <app-bulk-host-property-key-step
+        [keyText]="keyText()"
+        (keyTextChange)="keyText.set($event)"
+        [problem]="keyProblem()"
+        [rows]="keyRows()"
+        [otherKeys]="otherKeys()"
+        [heading]="keyHeading()"
+        [emptyText]="emptyKeysText()"
+        (submitted)="onNext()"
+      />
+
+      @if (keyBlockedGroups().length > 0) {
+        <app-config-blocked-targets
+          [groups]="keyBlockedGroups()"
+          noun="host"
+          [selectedCount]="hostNames().length"
+          [canRetry]="true"
+          [open]="state.showBlocked()"
+          (openChange)="state.showBlocked.set($event)"
+          (retry)="reloadCurrent()"
+        />
+      }
+    </div>
+  } @else if (currentView === 'step') {
+    @let key = activeKey();
+    @let isRemove = mode() === 'remove';
+    @let removeDisabled = !canRemove();
+    <div class="c1-stack" [attr.inert]="state.isLoadingPreview() ? '' : null">
+      <section class="c1-section">
+        <mat-radio-group
+          class="bw-action-radios"
+          color="primary"
+          aria-label="Action"
+          [value]="mode()"
+          (change)="onModeChange($event.value)"
+        >
+          <mat-radio-button value="set">Set value for {{ key }}</mat-radio-button>
+          <span
+            [matTooltip]="key + ' is not set on any selected host'"
+            [matTooltipDisabled]="!removeDisabled"
+          >
+            <mat-radio-button value="remove" [disabled]="removeDisabled">
+              Remove {{ key }}
+            </mat-radio-button>
+          </span>
+        </mat-radio-group>
+
+        @if (isRemove) {
+          <p class="bw-remove-note">
+            Clear {{ key }} from selected hosts. You can exclude specific hosts on the next step.
+          </p>
+          @if (removeSharedNote(); as shared) {
+            <p class="c1-small-hint">{{ shared }}</p>
+          }
+        } @else {
+          <input
+            class="bhp-input"
+            [attr.aria-label]="'Value for ' + key"
+            autocomplete="off"
+            spellcheck="false"
+            [placeholder]="hasValueSuggestions() ? 'Enter or choose a value' : 'Enter a value'"
+            [ngModel]="valueText()"
+            (ngModelChange)="onValueInput($event)"
+            [matAutocomplete]="valuePicker"
+            (keydown.enter)="onInputEnter($event)"
+          />
+          <mat-autocomplete
+            #valuePicker="matAutocomplete"
+            (optionSelected)="onValueSelected($event.option.value)"
+          >
+            @for (option of valueOptions(); track option.value) {
+              <mat-option
+                class="bhp-option"
+                [value]="option.value"
+                (mousedown)="$event.preventDefault()"
+              >
+                <span class="bhp-option-name">{{ option.value }}</span>
+                <span class="bhp-option-meta">{{ option.meta }}</span>
+              </mat-option>
+            }
+          </mat-autocomplete>
+          @let note = valueContextNote();
+          <p class="c1-small-hint c1-msg-slot" [class.c1-off]="!note">{{ note }}</p>
+        }
+      </section>
+
+      @if (currentValueRows().length > 1) {
+        <section class="c1-section">
+          <h3 class="c1-label">{{ valueHeading() }}</h3>
+          <p class="c1-small-hint">Hosts are grouped by their current {{ key }} values.</p>
+          <app-config-current-groups-table
+            noun="host"
+            [valueHeader]="'Current ' + key"
+            [groups]="currentValueRows()"
+            [isReadOnly]="isRemove"
+            [pageSize]="10"
+            [stickyHeader]="true"
+            [stableLayout]="true"
+            (used)="useValueGroup($event)"
+          >
+            <ng-template #valueCell let-group>
+              <span>{{ group.label }}</span>
+            </ng-template>
+          </app-config-current-groups-table>
+        </section>
+      }
+
+      @if (valueBlockedGroups().length > 0) {
+        <app-config-blocked-targets
+          [groups]="valueBlockedGroups()"
+          noun="host"
+          [selectedCount]="hostNames().length"
+          [canRetry]="true"
+          [open]="state.showBlocked()"
+          (openChange)="state.showBlocked.set($event)"
+          (retry)="reloadCurrent()"
+        />
+      }
+    </div>
+  } @else if (currentView === 'review') {
+    @let key = reviewKey();
+    @let groups = reviewGroups();
+    <section class="c1-section">
+      <h3 class="c1-label">Target value</h3>
+      <dl class="c1-target-value">
+        <dt>{{ key }}</dt>
+        <dd>
+          @if (reviewMode() === 'remove') {
+            <span class="bhp-unset">Not set (removed)</span>
+          } @else {
+            <app-diff-chips
+              [kept]="targetChips()"
+              [removed]="emptyList"
+              [added]="emptyList"
+              [clampLines]="true"
+            />
+          }
+        </dd>
+      </dl>
+    </section>
+
+    <section class="c1-rv-section">
+      <h3 class="bw-heading">Select hosts to update</h3>
+      @if (groups.length === 0) {
+        <p class="bw-empty">{{ emptyReviewText() }}</p>
+      } @else {
+        <p class="c1-hint">Hosts are grouped by their current {{ key }} values.</p>
+        <app-selectable-groups-table
+          [groups]="groups"
+          noun="host"
+          [changesHeader]="'Changes to current ' + key"
+          [pageSize]="10"
+          [stickyHeader]="true"
+          [stableLayout]="true"
+          [selectedKeys]="state.selectedKeys()"
+          (selectedKeysChange)="state.selectedKeys.set($event)"
+        >
+          <ng-template #changesCell let-group>
+            <app-diff-chips
+              [kept]="group.keptChips"
+              [removed]="group.removedChips"
+              [added]="group.addedChips"
+              [maxPerKind]="6"
+              [clampLines]="true"
+            />
+          </ng-template>
+        </app-selectable-groups-table>
+        <div class="c1-rv-lines">
+          <p aria-live="polite">{{ selectionLine() }}</p>
+          @if (sameText(); as same) {
+            <p>{{ same }}</p>
+          }
+        </div>
+      }
+    </section>
+
+    @if (state.reviewBlockedGroups().length > 0) {
+      <div [class.c1-blocked-review]="groups.length === 0">
+        <app-config-blocked-targets
+          [groups]="state.reviewBlockedGroups()"
+          noun="host"
+          [selectedCount]="hostNames().length"
+          [canRetry]="true"
+          [open]="state.showBlocked()"
+          (openChange)="state.showBlocked.set($event)"
+          (retry)="retryPreview()"
+        />
+      </div>
+    }
+  }
+</app-bulk-v2-wizard-shell>
