@@ -1,5 +1,5 @@
 /**
- * @fileoverview Wizard dialog for batch-configuring one dimension of the selected devices (ATS).
+ * @fileoverview Wizard dialog for batch-configuring one dimension of the selected devices.
  */
 
 import {
@@ -17,6 +17,7 @@ import {MAT_DIALOG_DATA, MatDialogRef} from '@angular/material/dialog';
 
 import {
   BatchUpdateDeviceDimensionConfigsResponse,
+  ConfigBlockedGroup,
   DeviceTarget,
   DimensionList,
   GetBatchConfigDimensionKeySuggestionsResponse,
@@ -27,6 +28,11 @@ import {CONFIG_SERVICE} from '../../../core/services/config/config_service';
 import {ApplyFailuresTableComponent} from '../../../shared/components/config_common/apply_failures_table/apply_failures_table';
 import {ApplyFailure} from '../../../shared/components/config_common/apply_failures_table/apply_failures_table_models';
 import {ApplyStatusComponent} from '../../../shared/components/config_common/apply_status/apply_status';
+import {ConfigBlockedTargetsComponent} from '../../../shared/components/config_common/blocked_targets/blocked_targets';
+import {
+  formatCount,
+  formatCountedNoun,
+} from '../../../shared/components/config_common/config_format_utils';
 import {DiffChipsComponent} from '../../../shared/components/config_common/diff_chips/diff_chips';
 import {
   isReservedDimensionValue,
@@ -54,8 +60,8 @@ import {BulkDimensionKeyStep} from './bulk_dimension_key_step';
 import {getDimensionKeyProblem, isSameValueSet} from './dimension_values';
 
 /**
- * Bulk dimension configuration wizard dialog, opened for one
- * dimension of the devices selected on an ATS page.
+ * Bulk dimension configuration wizard dialog, opened for one dimension of the
+ * selected devices.
  *
  *   For custom dimensions, choose a key before Step 1.
  *   Step 1: Choose action (set values for the dimension or remove it),
@@ -69,11 +75,13 @@ import {getDimensionKeyProblem, isSameValueSet} from './dimension_values';
   templateUrl: './bulk_dimension_wizard_dialog.ng.html',
   styleUrl: './bulk_dimension_wizard_dialog.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {'[class.bd-1p]': 'isInternalV2'},
   imports: [
     ApplyFailuresTableComponent,
     ApplyStatusComponent,
     BulkDimensionActionStep,
     BulkDimensionKeyStep,
+    ConfigBlockedTargetsComponent,
     ConfigErrorBannerComponent,
     ConfigSelectedTargetsComponent,
     ConfigStepBarComponent,
@@ -105,6 +113,10 @@ export class BulkDimensionWizardDialog {
   readonly deviceHostNames: readonly string[] = this.devices.map(
     (device) => device.hostName ?? '',
   );
+  /** Whether 1P configuration v2 layout, paging, and blocked views are active. */
+  protected readonly isInternalV2 = Boolean(this.data.internalV2);
+  /** Whether the blocked-targets disclosure is expanded across steps. */
+  protected readonly showBlocked = signal(false);
   /** Whether the user first chooses the key of a custom dimension. */
   readonly isCustom = this.data.dimension === undefined;
   private readonly dimensionList = this.data.dimension
@@ -216,6 +228,17 @@ export class BulkDimensionWizardDialog {
   private readonly currentGroups = computed(
     () => this.dimensionState().groups ?? [],
   );
+  private readonly updatableCount = computed(() =>
+    this.currentGroups().reduce(
+      (sum, group) => sum + (group.devices?.length ?? 0),
+      0,
+    ),
+  );
+  protected readonly stateBlockedGroups = computed<
+    readonly ConfigBlockedGroup[]
+  >(() =>
+    this.isInternalV2 ? (this.dimensionState().blockedGroups ?? []) : [],
+  );
 
   /** Only a homogeneous selection can prefill the editor. */
   private readonly sharedValues = computed(() => {
@@ -277,7 +300,7 @@ export class BulkDimensionWizardDialog {
     ) {
       return false;
     }
-    if (!this.isStateLoaded()) return true;
+    if (!this.isStateLoaded()) return !this.isInternalV2;
     if (this.currentGroups().length === 0) return false;
     return !this.allMatchTarget();
   });
@@ -308,6 +331,12 @@ export class BulkDimensionWizardDialog {
   /** What the change would do to the selected devices; set while on Review. */
   readonly preview = computed(() =>
     this.previewResource.hasValue() ? this.previewResource.value() : undefined,
+  );
+  protected readonly previewBlockedGroups = computed<
+    readonly ConfigBlockedGroup[]
+  >(() => (this.isInternalV2 ? (this.preview()?.blockedGroups ?? []) : []));
+  protected readonly previewBlockedCount = computed(() =>
+    countBlockedDevices(this.previewBlockedGroups()),
   );
 
   /** The values that the change on Review sets; none for a removal. */
@@ -386,6 +415,31 @@ export class BulkDimensionWizardDialog {
     if (this.preview()) return 'review';
     return this.isOnKeyStep() ? 'key' : 'action';
   });
+
+  /** Whether every selected device is blocked on the 1P Choose action step. */
+  protected readonly isAllBlocked = computed(
+    () =>
+      this.isInternalV2 &&
+      this.state() === 'action' &&
+      this.isStateLoaded() &&
+      this.updatableCount() === 0 &&
+      this.stateBlockedGroups().length > 0,
+  );
+
+  /** Always-visible selection summary under the 1P Review table. */
+  protected readonly selectionLine = computed(() => {
+    const included = this.selectedDeviceKeys().size;
+    const total = this.changingCount();
+    if (included > 0) {
+      return `${formatCount(included)} of ${formatCountedNoun(total, 'device')} selected.`;
+    }
+    return `No devices are selected, so existing devices keep their current ${this.dimensionName()}.`;
+  });
+
+  /** Widest Apply button label so toggling selection keeps button width fixed. */
+  protected readonly applyWidestLabel = computed(
+    () => `Apply to ${formatCount(Math.max(this.changingCount(), 2))} devices`,
+  );
 
   /**
    * The devices that could not be updated, as rows of a table, each with the
@@ -490,6 +544,7 @@ export class BulkDimensionWizardDialog {
       this.editedValues.set(undefined);
       this.typedText.set('');
       this.rejectedValue.set('');
+      this.showBlocked.set(false);
       this.savedReviewSelection = undefined;
       this.dimensionName.set(key);
     }
@@ -555,9 +610,27 @@ export class BulkDimensionWizardDialog {
       });
   }
 
+  /** Reloads current dimension state, for example after a blocked load failure. */
+  protected retryState(): void {
+    this.stateResource.reload();
+  }
+
+  /** Reloads the Review preview, for example after a blocked load failure. */
+  protected retryPreview(): void {
+    this.previewResource.reload();
+  }
+
   /** Closes the dialog, telling whether a device was updated. */
   close(): void {
     if (this.state() === 'applying') return;
     this.dialogRef.close(this.updatedCount() > 0 ? {updated: true} : undefined);
   }
+}
+
+/**
+ * Counts blocked devices locally so `blocked_targets.ts` stays exclusively
+ * inside `@defer` blocks for lazy chunk splitting.
+ */
+function countBlockedDevices(groups: readonly ConfigBlockedGroup[]): number {
+  return groups.reduce((sum, group) => sum + (group.devices?.length ?? 0), 0);
 }

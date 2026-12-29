@@ -1,0 +1,123 @@
+@use '@angular/material' as mat;
+@use '../v2_common/bulk_v2_theme';
+@use '../../../shared/styles/bulk_config_theme';
+@use '../../../shared/styles/config_dialog_theme';
+
+@include bulk_v2_theme.wizard;
+@include bulk_config_theme.action;
+
+.bw-cur-wifi-icon {
+  flex: none;
+  font-size: 20px;
+  width: 20px;
+  height: 20px;
+  line-height: 20px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.bw-cur-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bw-cur-ssid {
+  font-weight: 500;
+  color: config_dialog_theme.$on-surface;
+  overflow-wrap: anywhere;
+}
+
+.bw-cur-sub {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.bw-rv-target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid config_dialog_theme.$outline-variant;
+  border-radius: 12px;
+  background: config_dialog_theme.$surface-container-low;
+}
+
+.bw-rv-target-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  background: #e8f0fe;
+  color: config_dialog_theme.$primary;
+
+  &.is-remove {
+    background: config_dialog_theme.$error-container;
+    color: config_dialog_theme.$error;
+  }
+
+  mat-icon {
+    font-size: 20px;
+    width: 20px;
+    height: 20px;
+    line-height: 20px;
+  }
+}
+
+.bw-rv-target-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bw-rv-target-name {
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  color: config_dialog_theme.$on-surface;
+  overflow-wrap: anywhere;
+}
+
+.bw-rv-target-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.bw-rv-psk-val {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 12px;
+  color: config_dialog_theme.$on-surface;
+  background: config_dialog_theme.$neutral-container;
+  padding: 1px 6px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+.bw-inline-btn {
+  @include mat.button-overrides(
+    (
+      text-container-height: 20px,
+      text-container-shape: 12px,
+      text-horizontal-padding: 8px,
+      text-label-text-size: 12px,
+      text-label-text-tracking: 0.2px,
+    )
+  );
+
+  min-width: 0;
+}

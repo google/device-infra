@@ -10,13 +10,14 @@
     @let count = shared.devices?.length ?? 0;
     @let values = shared.values ?? [];
     @let isShortValue = values.length === 1 && values[0].length <= 40;
+    @let scopeLabel = hasBlockedDevices() ? 'devices that can be updated' : 'selected devices';
     @if (unset) {
       @if (count === 1) {
         Not currently set on the selected device.
       } @else {
-        Not currently set on any of the {{ count }} selected devices.
+        Not currently set on any of the {{ count }} {{ scopeLabel }}.
       }
-    } @else if (shared.matchesTemplate) {
+    } @else if (shared.matchesTemplate && !internalV2()) {
       @if (count === 1) {
         Currently matches the device config template.
       } @else {
@@ -26,19 +27,21 @@
       @if (count === 1) {
         Currently set to {{ values[0] }}.
       } @else {
-        All {{ count }} selected devices currently have {{ values[0] }}.
+        All {{ count }} {{ scopeLabel }} currently have {{ values[0] }}.
       }
     } @else if (allMatch) {
       @if (count === 1) {
         Currently set to {{ values.length === 1 ? 'this value' : 'these values' }}.
       } @else {
-        All {{ count }} selected devices currently have
+        All {{ count }} {{ scopeLabel }} currently have
         {{ values.length === 1 ? 'this value' : 'these values' }}.
       }
     } @else if (count === 1) {
       Currently set to {{ values.length | plural: 'value' }}.
     } @else {
-      All {{ count }} selected devices currently share {{ values.length | plural: 'value' }}.
+      All {{ count }} {{ scopeLabel }} currently
+      {{ internalV2() && remove ? 'have' : 'share' }}
+      {{ values.length | plural: 'value' }}.
     }
   }
 </ng-template>
@@ -48,7 +51,7 @@
     <mat-radio-group
       class="bw-action-radios"
       color="primary"
-      aria-label="Dimension action"
+      [attr.aria-label]="internalV2() ? 'Action' : 'Dimension action'"
       [value]="actionMode()"
       (change)="actionMode.set($event.value)"
     >
@@ -81,6 +84,8 @@
         [(rejectedValue)]="rejectedValue"
         [options]="choices.others"
         [templateOption]="choices.template"
+        [stableLayout]="internalV2()"
+        [hideInlineError]="internalV2()"
         mode="bulk"
       />
 
@@ -89,7 +94,39 @@
         loadingText="Checking current values on selected devices…"
         [task]="currentStatus()"
       />
-      @if (shared && !rejectedValue() && !editor.pasteError()) {
+      @if (internalV2()) {
+        @if (editor.pasteError(); as value) {
+          <p class="bd-val-msg bd-val-error" role="alert">
+            Nothing pasted. Correct the reserved value "{{ value }}" and paste again.
+          </p>
+        } @else if (rejectedValue(); as value) {
+          <p class="bd-val-msg bd-val-error" role="alert">
+            <mat-icon class="material-symbols-outlined" aria-hidden="true">error</mat-icon>
+            <span>"{{ value }}" is reserved for job matching and can't be stored as a value.</span>
+          </p>
+        } @else {
+          @let allMatch = allMatchTarget();
+          <p
+            class="bw-hint bd-val-msg"
+            [class.bd-val-off]="!shared"
+            [attr.aria-hidden]="shared ? null : 'true'"
+          >
+            @if (shared) {
+              <ng-container
+                [ngTemplateOutlet]="currentSummary"
+                [ngTemplateOutletContext]="{$implicit: allMatch}"
+              />
+              @if (allMatch) {
+                @if (hasSuggestions) {
+                  Edit or select another value.
+                } @else {
+                  {{ values().length === 1 ? 'Edit to update.' : 'Edit values to update.' }}
+                }
+              }
+            }
+          </p>
+        }
+      } @else if (shared && !rejectedValue() && !editor.pasteError()) {
         @let allMatch = allMatchTarget();
         <p class="bw-hint">
           <ng-container
@@ -110,18 +147,21 @@
 
   @if (groups.length > 1) {
     <section class="bw-section">
-      <h3 class="bw-label">Current values on selected devices</h3>
+      <h3 class="bw-label">{{ currentHeading() }}</h3>
       <p class="bw-hint">Devices are grouped by their current {{ name }} values.</p>
       <app-config-current-groups-table
         [valueHeader]="'Current ' + name"
         [groups]="currentRows()"
         [isReadOnly]="remove"
+        [pageSize]="internalV2() ? 10 : null"
+        [stickyHeader]="internalV2()"
+        [stableLayout]="internalV2()"
         (used)="valuesInput()?.replaceValues($event.values)"
       >
         <ng-template #valueCell let-group>
           <span class="bd-cur-main">
             <span class="bd-cur-values">{{ group.label }}</span>
-            @if (group.matchesTemplate) {
+            @if (group.matchesTemplate && !internalV2()) {
               <span class="bd-cur-template">
                 <mat-icon class="material-symbols-outlined">tune</mat-icon>
                 Matches device config template
