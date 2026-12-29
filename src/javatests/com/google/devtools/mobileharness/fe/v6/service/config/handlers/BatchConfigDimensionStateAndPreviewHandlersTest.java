@@ -33,10 +33,13 @@ import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceCompositeDimension;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceDimension;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceFeature;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceLocator;
+import com.google.devtools.mobileharness.api.model.proto.Lab.HostProperties;
+import com.google.devtools.mobileharness.api.model.proto.Lab.HostProperty;
 import com.google.devtools.mobileharness.api.model.proto.Lab.LabLocator;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceList;
@@ -52,12 +55,15 @@ import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchDimensionChangeGroup;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchDimensionValueGroup;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ClearDimensionValues;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigBlockedGroup;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigBlockedReason;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionList;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionValueList;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionValueSuggestion;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionStateRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.GetBatchConfigDimensionStateResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfigSection;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchDeviceDimensionConfigUpdateRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchDeviceDimensionConfigUpdateResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.ReadOnlyDevice;
@@ -191,6 +197,7 @@ public final class BatchConfigDimensionStateAndPreviewHandlersTest {
                 .build())
         .inOrder();
     assertThat(response.getReadOnlyDevicesList()).isEmpty();
+    assertThat(response.getBlockedGroupsList()).isEmpty();
   }
 
   @Test
@@ -964,6 +971,7 @@ public final class BatchConfigDimensionStateAndPreviewHandlersTest {
                 .build());
     assertThat(response.getAlreadyMatchesCount()).isEqualTo(1);
     assertThat(response.getReadOnlyDevicesList()).isEmpty();
+    assertThat(response.getBlockedGroupsList()).isEmpty();
 
     // Invalid device ID -> INVALID_ARGUMENT; unknown device -> NOT_FOUND; backend failure ->
     // INTERNAL.
@@ -1095,6 +1103,126 @@ public final class BatchConfigDimensionStateAndPreviewHandlersTest {
                         .setClearValues(ClearDimensionValues.getDefaultInstance()))
                 .build(),
             Optional.of("alice")));
+  }
+
+  @Test
+  public void stateAndPreview_1pPopulatesBlockedGroupsAcrossReasonsAndKeepsReadOnlyDevices()
+      throws Exception {
+    LabConfig sharedLab =
+        LabConfig.newBuilder()
+            .setHostName("host-shared")
+            .setHostProperties(
+                HostProperties.newBuilder()
+                    .addHostProperty(
+                        HostProperty.newBuilder().setKey("device_config_mode").setValue("host")))
+            .build();
+    LabConfig pusherLab = LabConfig.newBuilder().setHostName("host-pusher").build();
+    when(configPusherHelper.isSectionRestricted(HostConfigSection.DEVICE_CONFIG, pusherLab))
+        .thenReturn(true);
+    when(configPusherHelper.getConfigSourceUrl("host-pusher"))
+        .thenReturn("https://example.com/host-pusher");
+
+    DeviceConfig ownedConfig =
+        DeviceConfig.newBuilder()
+            .setUuid("dev-noperm")
+            .setBasicConfig(BasicDeviceConfig.newBuilder().addOwner("zeta").addOwner("alpha"))
+            .build();
+    fleet
+        .install()
+        .setLabConfig("host-shared", sharedLab)
+        .setLabConfig("host-pusher", pusherLab)
+        .failLabConfig("host-broken")
+        .addDevice("dev-noperm", "host-ok", Optional.of(ownedConfig))
+        .addDevice("dev-shared", "host-shared", Optional.empty())
+        .addDevice("dev-pusher", "host-pusher", Optional.empty())
+        .addDevice("dev-collide", "host-ok", Optional.empty())
+        .addDevice("dev-collide", "host-shared", Optional.empty())
+        .addDevice("dev-collide-broken", "host-ok", Optional.empty())
+        .addDevice("dev-collide-broken", "host-broken", Optional.empty())
+        .addDevice("bad id", "host-ok", Optional.empty())
+        .addDevice("dev-broken", "host-broken", Optional.empty())
+        .allowConfig("dev-noperm", false);
+
+    ImmutableList<DeviceTarget> targets =
+        ImmutableList.of(
+            target("dev-noperm", "host-ok"),
+            target("dev-shared", "host-shared"),
+            target("dev-pusher", "host-pusher"),
+            target("dev-collide", "host-ok"),
+            target("dev-collide-broken", "host-ok"),
+            target("dev-missing", "host-ok"),
+            target("bad id", "host-ok"),
+            target("dev-broken", "host-broken"));
+    ImmutableList<ConfigBlockedGroup> expectedGroups =
+        ImmutableList.of(
+            ConfigBlockedGroup.newBuilder()
+                .setReason(ConfigBlockedReason.CONFIG_BLOCKED_REASON_NO_PERMISSION)
+                .addContacts("alpha")
+                .addContacts("zeta")
+                .addDevices(target("dev-noperm", "host-ok"))
+                .build(),
+            ConfigBlockedGroup.newBuilder()
+                .setReason(ConfigBlockedReason.CONFIG_BLOCKED_REASON_HOST_SHARED_CONFIG)
+                .setManagingHostName("host-shared")
+                .addDevices(target("dev-shared", "host-shared"))
+                .build(),
+            ConfigBlockedGroup.newBuilder()
+                .setReason(ConfigBlockedReason.CONFIG_BLOCKED_REASON_CONFIG_PUSHER)
+                .setManagingHostName("host-pusher")
+                .setConfigSourceUrl("https://example.com/host-pusher")
+                .addDevices(target("dev-pusher", "host-pusher"))
+                .build(),
+            ConfigBlockedGroup.newBuilder()
+                .setReason(ConfigBlockedReason.CONFIG_BLOCKED_REASON_SAME_ID_ON_OTHER_HOST)
+                .setManagingHostName("host-shared")
+                .addDevices(target("dev-collide", "host-ok"))
+                .build(),
+            ConfigBlockedGroup.newBuilder()
+                .setReason(ConfigBlockedReason.CONFIG_BLOCKED_REASON_NOT_REPORTED)
+                .addDevices(target("dev-missing", "host-ok"))
+                .build(),
+            ConfigBlockedGroup.newBuilder()
+                .setReason(ConfigBlockedReason.CONFIG_BLOCKED_REASON_UNSUPPORTED_DEVICE_ID)
+                .addDevices(target("bad id", "host-ok"))
+                .build(),
+            ConfigBlockedGroup.newBuilder()
+                .setReason(ConfigBlockedReason.CONFIG_BLOCKED_REASON_LOAD_FAILED)
+                .addDevices(target("dev-broken", "host-broken"))
+                .addDevices(target("dev-collide-broken", "host-ok"))
+                .build());
+
+    GetBatchConfigDimensionStateResponse stateResponse =
+        stateHandler
+            .getBatchConfigDimensionState(
+                GetBatchConfigDimensionStateRequest.newBuilder()
+                    .addAllDevices(targets)
+                    .setDimensionName("pool")
+                    .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
+                    .build(),
+                Optional.of("alice"))
+            .get();
+    PreviewBatchDeviceDimensionConfigUpdateResponse previewResponse =
+        previewHandler
+            .previewBatchDeviceDimensionConfigUpdate(
+                PreviewBatchDeviceDimensionConfigUpdateRequest.newBuilder()
+                    .addAllDevices(targets)
+                    .setDimensionName("pool")
+                    .setDimensionList(DimensionList.DIMENSION_LIST_REQUIRED)
+                    .setTarget(
+                        TargetDimensionValues.newBuilder()
+                            .setClearValues(ClearDimensionValues.getDefaultInstance()))
+                    .build(),
+                Optional.of("alice"))
+            .get();
+
+    assertThat(stateResponse.getBlockedGroupsList())
+        .containsExactlyElementsIn(expectedGroups)
+        .inOrder();
+    assertThat(stateResponse.getReadOnlyDevicesList()).hasSize(targets.size());
+    assertThat(previewResponse.getBlockedGroupsList())
+        .containsExactlyElementsIn(expectedGroups)
+        .inOrder();
+    assertThat(previewResponse.getReadOnlyDevicesList()).hasSize(targets.size());
   }
 
   private static DeviceTarget target(String deviceId, String hostName) {
