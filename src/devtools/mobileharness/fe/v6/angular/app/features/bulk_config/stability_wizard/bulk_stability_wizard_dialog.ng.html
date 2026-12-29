@@ -1,0 +1,159 @@
+@let currentView = state.view();
+
+<app-bulk-v2-wizard-shell
+  dialogTitle="Configure stability &amp; reboot"
+  noun="device"
+  [targetIds]="targetIds()"
+  [targetHostNames]="targetHostNames()"
+  [steps]="stepLabels"
+  [activeStepIndex]="currentView === 'review' ? 1 : 0"
+  [view]="currentView"
+  [loadError]="state.loadError()"
+  [blockedGroups]="stateBlockedGroups()"
+  [dockError]="state.dockError()"
+  [canProceed]="canProceed()"
+  [nextBusy]="state.isLoadingPreview()"
+  [hasReviewGroups]="reviewGroups().length > 0"
+  [selectedCount]="state.selectedKeys().size"
+  [changingCount]="state.changingCount()"
+  [applyDone]="state.applyDone()"
+  [applyTotal]="state.applyTotal()"
+  [updatedCount]="state.updatedCount()"
+  [failures]="state.failures()"
+  [unsureCount]="state.unsureCount()"
+  [retryCount]="retryCount()"
+  [successFacts]="successFacts()"
+  [doneText]="doneText"
+  (closeRequested)="close()"
+  (stepSelected)="onStepSelected($event)"
+  (retryLoad)="reloadState()"
+  (back)="goToAction()"
+  (next)="goToReview()"
+  (apply)="apply()"
+  (retryFailed)="retryFailed()"
+>
+  @if (currentView === 'step') {
+    <div class="c1-stack" [attr.inert]="state.isLoadingPreview() ? '' : null">
+      <section class="c1-section">
+        <h3 class="c1-label">Reboot a device automatically</h3>
+        <div class="c1-limits">
+          <app-config-limit-field
+            #failsField
+            kind="fails"
+            [(value)]="failsValue"
+            [emptyText]="failsEmptyText()"
+            [defaultValue]="defaultFails()"
+            [minValue]="minValue()"
+            [maxValue]="maxValue()"
+          />
+          <app-config-limit-field
+            #testsField
+            kind="tests"
+            [(value)]="testsValue"
+            [emptyText]="testsEmptyText()"
+            [defaultValue]="defaultTests()"
+            [minValue]="minValue()"
+            [maxValue]="maxValue()"
+          />
+        </div>
+      </section>
+
+      @if (currentRows().length > 1) {
+        <section class="c1-section">
+          <h3 class="c1-label">{{ currentHeading() }}</h3>
+          <app-config-current-groups-table
+            noun="device"
+            valueHeader="Current limits"
+            [groups]="currentRows()"
+            [pageSize]="10"
+            [stickyHeader]="true"
+            [stableLayout]="true"
+            (used)="useGroup($event)"
+          >
+            <ng-template #valueCell let-group>
+              <span>{{ group.label }}</span>
+            </ng-template>
+          </app-config-current-groups-table>
+        </section>
+      }
+
+      @if (stateBlockedGroups().length > 0) {
+        <app-config-blocked-targets
+          [groups]="stateBlockedGroups()"
+          noun="device"
+          [selectedCount]="targetIds().length"
+          [canRetry]="true"
+          [open]="state.showBlocked()"
+          (openChange)="state.showBlocked.set($event)"
+          (retry)="reloadState()"
+        />
+      }
+    </div>
+  } @else if (currentView === 'review') {
+    @let groups = reviewGroups();
+    <section class="c1-section">
+      <h3 class="c1-label">Target value</h3>
+      <dl class="c1-target-value">
+        <dt>Reboot limits</dt>
+        <dd>
+          <app-diff-chips
+            [kept]="targetChips()"
+            [removed]="emptyList"
+            [added]="emptyList"
+          />
+        </dd>
+      </dl>
+    </section>
+
+    @if (groups.length === 0) {
+      @if (sameText(); as same) {
+        <p class="bw-empty">{{ same }}</p>
+      }
+    } @else {
+      <section class="c1-rv-section">
+        <h3 class="bw-heading">Select devices to update</h3>
+        <p class="c1-hint">Devices are grouped by their current limits.</p>
+        <app-selectable-groups-table
+          [groups]="groups"
+          noun="device"
+          changesHeader="Changes to current limits"
+          [pageSize]="10"
+          [stickyHeader]="true"
+          [stableLayout]="true"
+          [selectedKeys]="state.selectedKeys()"
+          (selectedKeysChange)="state.selectedKeys.set($event)"
+        >
+          <ng-template #changesCell let-group>
+            <app-diff-chips
+              [kept]="group.keptChips"
+              [removed]="group.removedChips"
+              [added]="group.addedChips"
+              [maxPerKind]="6"
+              [clampLines]="true"
+            />
+          </ng-template>
+        </app-selectable-groups-table>
+        <div class="c1-rv-lines">
+          <p aria-live="polite">{{ selectionLine() }}</p>
+          @if (sameText(); as same) {
+            <p>{{ same }}</p>
+          }
+        </div>
+      </section>
+    }
+
+    @if (state.reviewBlockedGroups().length > 0) {
+      <div [class.c1-blocked-review]="groups.length === 0">
+        <app-config-blocked-targets
+          [groups]="state.reviewBlockedGroups()"
+          noun="device"
+          [selectedCount]="targetIds().length"
+          [canRetry]="true"
+          [open]="state.showBlocked()"
+          (openChange)="state.showBlocked.set($event)"
+          (retry)="retryPreview()"
+        />
+      </div>
+    }
+  }
+</app-bulk-v2-wizard-shell>

@@ -1,0 +1,109 @@
+@let error = problem();
+@let currentRows = rows();
+
+<div class="c1-stack">
+  <section class="c1-section">
+    <label class="c1-label" for="bhp-key-input">Property key</label>
+    <input
+      id="bhp-key-input"
+      class="bhp-input"
+      [class.bhp-invalid]="!!error"
+      [attr.aria-invalid]="error ? 'true' : null"
+      aria-describedby="bhp-key-msg"
+      autocomplete="off"
+      spellcheck="false"
+      [placeholder]="placeholder()"
+      [ngModel]="keyText()"
+      (ngModelChange)="keyText.set($event)"
+      [matAutocomplete]="keyPicker"
+      (keydown.enter)="onEnter($event)"
+    />
+    <mat-autocomplete
+      #keyPicker="matAutocomplete"
+      (optionSelected)="selectKey($event.option.value)"
+    >
+      @for (option of options(); track option.key) {
+        <mat-option
+          class="bhp-option"
+          [class.bhp-option-plain]="!option.meta"
+          [value]="option.key"
+          (mousedown)="$event.preventDefault()"
+        >
+          <span class="bhp-option-name">{{ option.key }}</span>
+          @if (option.meta) {
+            <span class="bhp-option-meta">{{ option.meta }}</span>
+          }
+        </mat-option>
+      }
+    </mat-autocomplete>
+    @if (error) {
+      <p id="bhp-key-msg" class="bhp-error c1-msg-slot" role="alert">
+        <mat-icon class="material-symbols-outlined" aria-hidden="true">error</mat-icon>
+        <span>{{ error }}</span>
+      </p>
+    } @else {
+      <p id="bhp-key-msg" class="c1-small-hint c1-msg-slot">{{ keyHint }}</p>
+    }
+  </section>
+
+  @if (currentRows.length === 0) {
+    <p class="c1-small-hint">{{ emptyText() }}</p>
+  } @else {
+    <section class="c1-section">
+      <div class="bhp-table-head">
+        <h3 class="c1-label">{{ heading() }}</h3>
+        @if (countLabel(); as label) {
+          <span class="c1-small-hint">{{ label }}</span>
+        }
+      </div>
+      <div class="bhp-table-wrap">
+        <table
+          mat-table
+          class="bhp-table"
+          [attr.aria-label]="heading()"
+          [dataSource]="currentRows"
+          [trackBy]="trackKeyRow"
+        >
+          <ng-container matColumnDef="property">
+            <th mat-header-cell *matHeaderCellDef scope="col">Property</th>
+            <td mat-cell *matCellDef="let row" class="bhp-cell">
+              <button
+                type="button"
+                class="bhp-pick"
+                [attr.aria-label]="'Use ' + row.key"
+                [attr.aria-pressed]="row.isSelected"
+              >
+                <span class="bhp-key-name">{{ row.key }}</span>
+              </button>
+            </td>
+          </ng-container>
+          <ng-container matColumnDef="hosts">
+            <th mat-header-cell *matHeaderCellDef scope="col" class="bhp-col-hosts">
+              Selected hosts
+            </th>
+            <td mat-cell *matCellDef="let row" class="bhp-cell">
+              <span class="bhp-hosts">
+                <span class="bhp-row-meta">{{ row.meta }}</span>
+                <span class="bhp-use-slot" aria-hidden="true">
+                  @if (row.isSelected) {
+                    <mat-icon class="bhp-check material-symbols-outlined">check</mat-icon>
+                  } @else {
+                    <span class="bhp-use">Use</span>
+                  }
+                </span>
+              </span>
+            </td>
+          </ng-container>
+          <tr mat-header-row *matHeaderRowDef="columns; sticky: true"></tr>
+          <tr
+            mat-row
+            *matRowDef="let row; columns: columns"
+            class="bhp-row"
+            [class.is-selected]="row.isSelected"
+            (click)="selectKey(row.key)"
+          ></tr>
+        </table>
+      </div>
+    </section>
+  }
+</div>

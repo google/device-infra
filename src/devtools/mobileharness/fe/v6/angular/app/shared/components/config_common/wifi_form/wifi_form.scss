@@ -83,6 +83,125 @@
   }
 }
 
+.wf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wf-field-invalid {
+  @include mat.form-field-overrides(
+    (
+      outlined-caret-color: config_dialog_theme.$error,
+      outlined-outline-color: config_dialog_theme.$error,
+      outlined-hover-outline-color: config_dialog_theme.$error,
+      outlined-focus-outline-color: config_dialog_theme.$error,
+      outlined-label-text-color: config_dialog_theme.$error,
+      outlined-hover-label-text-color: config_dialog_theme.$error,
+      outlined-focus-label-text-color: config_dialog_theme.$error,
+    )
+  );
+}
+
+.wf-support {
+  box-sizing: border-box;
+  height: 16px;
+  padding: 0 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+
+  &.wf-error {
+    color: config_dialog_theme.$error;
+  }
+}
+
+.wf-off {
+  visibility: hidden;
+}
+
+.wf-context-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 40px;
+
+  p {
+    margin: 0;
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+    letter-spacing: 0.25px;
+    color: config_dialog_theme.$on-surface-variant;
+  }
+}
+
+.wf-context-btn {
+  @include mat.button-overrides(
+    (
+      text-container-height: 40px,
+      text-container-shape: 20px,
+      text-horizontal-padding: 12px,
+      text-label-text-color: config_dialog_theme.$primary,
+      text-label-text-size: 14px,
+      text-label-text-weight: 500,
+      text-label-text-tracking: 0.1px,
+      text-state-layer-color: config_dialog_theme.$primary,
+    )
+  );
+
+  flex: none;
+  margin-right: -12px;
+  white-space: nowrap;
+}
+
+:host(.wf-stable) {
+  gap: 4px;
+
+  .wf-fields {
+    gap: 8px 16px;
+    padding-top: 8px;
+  }
+
+  .wf-options-row {
+    gap: 16px;
+  }
+
+  .wf-hidden {
+    align-items: flex-start;
+  }
+
+  .wf-hidden-label {
+    flex-direction: column;
+    gap: 0;
+    padding-top: 8px;
+  }
+
+  .wf-clear {
+    @include mat.button-overrides(
+      (
+        text-container-height: 40px,
+        text-container-shape: 20px,
+      )
+    );
+
+    margin-right: -12px;
+  }
+}
+
+@container (max-width: 640px) {
+  :host(.wf-stable) .wf-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .wf-options-row {
   display: flex;
   align-items: center;

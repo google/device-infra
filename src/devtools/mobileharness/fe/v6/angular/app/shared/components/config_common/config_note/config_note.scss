@@ -1,0 +1,52 @@
+@use '../../../styles/config_dialog_theme';
+
+:host {
+  display: flex;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid config_dialog_theme.$outline-variant;
+  border-radius: 12px;
+  background: config_dialog_theme.$surface-container-low;
+  color: config_dialog_theme.$on-surface;
+}
+
+.cn-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+  line-height: 20px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+// Text and actions share one line when both fit; otherwise actions wrap
+// underneath and align with the text.
+.cn-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px 28px;
+}
+
+.cn-text {
+  min-width: 0;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  overflow-wrap: anywhere;
+}
+
+.cn-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: -10px -12px -8px;
+
+  &:empty {
+    display: none;
+  }
+}
