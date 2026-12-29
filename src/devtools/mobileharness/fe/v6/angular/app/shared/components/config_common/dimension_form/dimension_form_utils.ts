@@ -61,6 +61,10 @@ export interface DimensionFormRow {
   readonly isRemoved: boolean;
   /** The typed value that cannot be stored, while it is not corrected. */
   readonly rejectedValue?: string;
+  /** Whether the row was added in this editing session. */
+  readonly isNew?: boolean;
+  /** Measured height in pixels of the row before removal (stable layout). */
+  readonly removedHeight?: number;
 }
 
 /**
