@@ -122,3 +122,46 @@ app-dimension-row,
     font-size: 18px;
   }
 }
+
+.dfm-stable {
+  gap: 20px;
+  padding-top: 0;
+
+  app-dimension-row,
+  .dfm-removed {
+    margin-top: 0;
+
+    &[hidden] {
+      display: none;
+    }
+
+    &:not([hidden]) ~ app-dimension-row:not([hidden]),
+    &:not([hidden]) ~ .dfm-removed:not([hidden]) {
+      margin-top: 16px;
+    }
+  }
+
+  .dfm-removed-note {
+    font:
+      400 14px/20px Roboto,
+      sans-serif;
+  }
+
+  .dfm-undo {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 16px;
+    font:
+      500 14px/20px Roboto,
+      sans-serif;
+  }
+
+  .dfm-nomatch {
+    margin: 0 0 4px;
+    color: $on-surface-variant;
+
+    &[hidden] {
+      display: none;
+    }
+  }
+}

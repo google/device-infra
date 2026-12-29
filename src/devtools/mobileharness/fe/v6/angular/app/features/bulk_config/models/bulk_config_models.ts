@@ -19,11 +19,13 @@ export interface BulkConfigDialogData {
 }
 
 /**
- * Input data of the ATS bulk dimension wizard: the dimension to configure,
- * or the list of the custom dimension whose key the user chooses first.
+ * Input data of the bulk dimension wizard: the dimension to configure, or the
+ * list of the custom dimension whose key the user chooses first.
  */
 export type BulkDimensionWizardDialogData = {
   readonly devices: readonly DeviceTarget[];
+  /** Enables 1P configuration v2 layout, paging, and blocked-target views. */
+  readonly internalV2?: boolean;
 } & (
   | {
       readonly dimension: ConfigurableDimension;
@@ -95,12 +97,30 @@ export interface BulkDimensionConfigState {
   readonly allowCustom: boolean;
 }
 
+/** Maximum number of targets accepted by 1P v2 batch configuration RPCs. */
+export const MAX_INTERNAL_BULK_CONFIG_TARGETS = 1000;
+
+/** Leading-icon device actions offered in the 1P v2 Configure menu. */
+export type InternalBulkConfigDeviceAction = 'wifi';
+
+/** One leading-icon action item shown at the top of a 1P v2 Configure menu. */
+export interface BulkConfigMenuItem<T extends string = string> {
+  readonly id: T;
+  readonly label: string;
+  readonly icon: string;
+}
+
 /** Configuration callbacks for binding `useBulkConfigActions` to a device table view. */
 export interface BulkConfigActionsOptions {
   /** Reactive predicate indicating whether the active view is for devices on the deployment's own fleet. */
   readonly isOwnFleetDevices: () => boolean;
   /** Reactive predicate indicating whether at least one device is currently selected. */
   readonly hasSelection: () => boolean;
+  /**
+   * Reactive count of currently selected targets, used to disable 1P v2
+   * Configure above {@link MAX_INTERNAL_BULK_CONFIG_TARGETS}.
+   */
+  readonly selectionCount?: () => number;
   /** Extracts the currently selected `DeviceTarget` items when launching a bulk config dialog. */
   readonly getSelectedTargets: () => DeviceTarget[];
   /**
