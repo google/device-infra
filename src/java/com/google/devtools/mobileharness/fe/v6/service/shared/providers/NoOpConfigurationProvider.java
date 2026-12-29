@@ -25,6 +25,7 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.Device.DeviceCon
 import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
+import com.google.protobuf.FieldMask;
 import java.util.List;
 import java.util.Map;
 
@@ -71,6 +72,13 @@ public class NoOpConfigurationProvider implements ConfigurationProvider {
   @Override
   public ListenableFuture<Void> updateLabConfig(
       String hostName, LabConfig labConfig, UniverseScope universe) {
+    return immediateFailedFuture(
+        new UnsupportedOperationException("NoOpConfigurationProvider does not support updates"));
+  }
+
+  @Override
+  public ListenableFuture<Map<String, String>> updateLabConfigs(
+      Map<String, LabConfig> labConfigs, FieldMask updateMask, UniverseScope universe) {
     return immediateFailedFuture(
         new UnsupportedOperationException("NoOpConfigurationProvider does not support updates"));
   }
