@@ -39,12 +39,15 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServ
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateDeviceConfigsRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateGlobalConfigRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigRequest;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigsRequest;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigsResponse;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
 import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.devtools.mobileharness.service.deviceconfig.rpc.stub.DeviceConfigStub;
+import com.google.protobuf.FieldMask;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -249,6 +252,66 @@ public class ConfigurationProviderImpl implements ConfigurationProvider {
         deviceConfigStub.updateLabConfigAsync(request, useClientRpcAuthority),
         response -> null,
         executor);
+  }
+
+  @Override
+  public ListenableFuture<Map<String, String>> updateLabConfigs(
+      Map<String, LabConfig> labConfigs, FieldMask updateMask, UniverseScope universe) {
+    if (labConfigs.isEmpty()
+        || !configServiceCapabilityFactory.create(universe).isConfigServiceAvailable()) {
+      return immediateFuture(ImmutableMap.of());
+    }
+    List<List<Map.Entry<String, LabConfig>>> chunks =
+        Lists.partition(ImmutableList.copyOf(labConfigs.entrySet()), MAX_UPDATE_BATCH_SIZE);
+    ListenableFuture<ImmutableMap<String, String>> result = immediateFuture(ImmutableMap.of());
+    for (List<Map.Entry<String, LabConfig>> chunk : chunks) {
+      result =
+          Futures.transformAsync(
+              result,
+              accumulatedErrors ->
+                  Futures.transform(
+                      updateLabConfigsChunk(chunk, updateMask),
+                      chunkErrors ->
+                          ImmutableMap.<String, String>builder()
+                              .putAll(accumulatedErrors)
+                              .putAll(chunkErrors)
+                              .buildKeepingLast(),
+                      directExecutor()),
+              executor);
+    }
+    return Futures.transform(result, map -> map, directExecutor());
+  }
+
+  private ListenableFuture<Map<String, String>> updateLabConfigsChunk(
+      List<Map.Entry<String, LabConfig>> chunk, FieldMask updateMask) {
+    UpdateLabConfigsRequest.Builder requestBuilder =
+        UpdateLabConfigsRequest.newBuilder().setClient(CLIENT);
+    if (updateMask.getPathsCount() > 0) {
+      requestBuilder.setUpdateMask(updateMask);
+    }
+    for (Map.Entry<String, LabConfig> entry : chunk) {
+      requestBuilder.addLabConfig(entry.getValue().toBuilder().setHostName(entry.getKey()));
+    }
+    return FluentFuture.from(
+            deviceConfigStub.updateLabConfigsAsync(requestBuilder.build(), useClientRpcAuthority))
+        .transform(UpdateLabConfigsResponse::getErrorMessageMap, executor)
+        .catching(
+            Exception.class,
+            e -> {
+              logger.atWarning().withCause(e).log(
+                  "Failed to update lab config chunk of %d hosts", chunk.size());
+              String message =
+                  e.getMessage() != null && !e.getMessage().isEmpty()
+                      ? e.getMessage()
+                      : "Failed to update lab configuration.";
+              ImmutableMap.Builder<String, String> errors =
+                  ImmutableMap.builderWithExpectedSize(chunk.size());
+              for (Map.Entry<String, LabConfig> entry : chunk) {
+                errors.put(entry.getKey(), message);
+              }
+              return errors.buildKeepingLast();
+            },
+            executor);
   }
 
   @Override
