@@ -291,6 +291,10 @@ public abstract class Command {
 
   public static final boolean DEFAULT_SHOW_FULL_RESULT_IN_EXCEPTION = false;
 
+  /** Placeholder substituted for sensitive arguments in redacted command output. */
+  public static final String REDACTED_ARGUMENT =
+      com.google.devtools.mobileharness.shared.util.command.backend.Command.REDACTED_ARGUMENT;
+
   /**
    * Constructs a command. The first element is the executable and the rest are the arguments.
    *
@@ -328,7 +332,7 @@ public abstract class Command {
 
   /**
    * Returns a command that behaves equivalently to this command, but with the specified arguments
-   * in place of the current arguments.
+   * in place of the current arguments. Clears {@link #getSensitiveArgumentIndices()}.
    */
   @CheckReturnValue
   public Command args(String... arguments) {
@@ -337,16 +341,16 @@ public abstract class Command {
 
   /**
    * Returns a command that behaves equivalently to this command, but with the specified arguments
-   * in place of the current arguments.
+   * in place of the current arguments. Clears {@link #getSensitiveArgumentIndices()}.
    */
   @CheckReturnValue
   public Command args(List<String> arguments) {
-    return toBuilder().arguments(arguments).build();
+    return toBuilder().arguments(arguments).sensitiveArgumentIndices(ImmutableSet.of()).build();
   }
 
   /**
    * Returns a command that behaves equivalently to this command, but with the specified arguments
-   * appended to the current arguments.
+   * appended to the current arguments. Preserves {@link #getSensitiveArgumentIndices()}.
    */
   @CheckReturnValue
   public Command argsAppended(String... appendedArguments) {
@@ -355,16 +359,67 @@ public abstract class Command {
 
   /**
    * Returns a command that behaves equivalently to this command, but with the specified arguments
-   * appended to the current arguments.
+   * appended to the current arguments. Preserves {@link #getSensitiveArgumentIndices()}.
    */
   @CheckReturnValue
   public Command argsAppended(List<String> appendedArguments) {
-    return args(
+    return toBuilder()
+        .arguments(
+            ImmutableList.<String>builderWithExpectedSize(
+                    getArguments().size() + appendedArguments.size())
+                .addAll(getArguments())
+                .addAll(appendedArguments)
+                .build())
+        .build();
+  }
+
+  /**
+   * Returns a command that behaves equivalently to this command, with the specified sensitive
+   * arguments appended to the current arguments.
+   *
+   * <p>Sensitive arguments are passed verbatim to the subprocess, and only the command text is
+   * redacted: marked arguments are replaced with {@link #REDACTED_ARGUMENT} in {@link
+   * #getRedactedCommand()} and {@link #toString()} (and therefore in command history, logs, and
+   * {@link CommandException} command text/metadata). Captured stdout and stderr in {@link
+   * CommandResult} or {@link CommandExecutionException} are not redacted, so callers must still
+   * ensure the subprocess does not echo sensitive arguments.
+   *
+   * <p>Calling {@link #args(String...)} or {@link #args(List)} replaces all arguments and clears
+   * sensitive argument markers; {@link #argsAppended(String...)} and {@link #argsAppended(List)}
+   * preserve existing markers.
+   */
+  @CheckReturnValue
+  public Command sensitiveArgsAppended(String... appendedSensitiveArguments) {
+    return sensitiveArgsAppended(ImmutableList.copyOf(appendedSensitiveArguments));
+  }
+
+  /**
+   * Returns a command that behaves equivalently to this command, with the specified sensitive
+   * arguments appended to the current arguments.
+   *
+   * <p>See {@link #sensitiveArgsAppended(String...)} for redaction scope and interactions with
+   * {@link #args(List)} and {@link #argsAppended(List)}.
+   */
+  @CheckReturnValue
+  public Command sensitiveArgsAppended(List<String> appendedSensitiveArguments) {
+    ImmutableList<String> existingArgs = getArguments();
+    ImmutableList<String> newArgs =
         ImmutableList.<String>builderWithExpectedSize(
-                getArguments().size() + appendedArguments.size())
-            .addAll(getArguments())
-            .addAll(appendedArguments)
-            .build());
+                existingArgs.size() + appendedSensitiveArguments.size())
+            .addAll(existingArgs)
+            .addAll(appendedSensitiveArguments)
+            .build();
+    ImmutableSet.Builder<Integer> sensitiveIndices =
+        ImmutableSet.<Integer>builderWithExpectedSize(
+                getSensitiveArgumentIndices().size() + appendedSensitiveArguments.size())
+            .addAll(getSensitiveArgumentIndices());
+    for (int i = existingArgs.size(); i < newArgs.size(); i++) {
+      sensitiveIndices.add(i);
+    }
+    return toBuilder()
+        .arguments(newArgs)
+        .sensitiveArgumentIndices(sensitiveIndices.build())
+        .build();
   }
 
   /**
@@ -1056,9 +1111,21 @@ public abstract class Command {
   public abstract String getExecutable();
 
   /**
-   * See {@link #of(String...)} and {@link #args(String...)} and {@link #argsAppended(String...)}.
+   * Returns the raw (unredacted) arguments of this command.
+   *
+   * <p>Use {@link #getRedactedCommand()} or {@link #toString()} when logging or displaying the
+   * command.
+   *
+   * <p>See {@link #of(String...)}, {@link #args(String...)}, {@link #argsAppended(String...)}, and
+   * {@link #sensitiveArgsAppended(String...)}.
    */
   public abstract ImmutableList<String> getArguments();
+
+  /**
+   * Returns 0-based indices into {@link #getArguments()} marked as sensitive via {@link
+   * #sensitiveArgsAppended(String...)} or {@link #sensitiveArgsAppended(List)}.
+   */
+  public abstract ImmutableSet<Integer> getSensitiveArgumentIndices();
 
   /** See {@link #timeout(Timeout)}. */
   public abstract Optional<Timeout> getTimeout();
@@ -1120,21 +1187,46 @@ public abstract class Command {
   /** See {@link #showFullResultInException(boolean)}. */
   public abstract boolean getShowFullResultInException();
 
-  /** Returns the command including its executable and arguments. */
+  /**
+   * Returns the raw (unredacted) command including its executable and arguments.
+   *
+   * <p>Use {@link #getRedactedCommand()} or {@link #toString()} when logging or displaying the
+   * command.
+   */
   @Memoized
   public ImmutableList<String> getCommand() {
     return ImmutableList.<String>builder().add(getExecutable()).addAll(getArguments()).build();
   }
 
   /**
-   * Prints this command including its executable and arguments.
+   * Returns the command including its executable and arguments, replacing any arguments at {@link
+   * #getSensitiveArgumentIndices()} with {@link #REDACTED_ARGUMENT}.
+   */
+  @Memoized
+  public ImmutableList<String> getRedactedCommand() {
+    ImmutableSet<Integer> sensitiveIndices = getSensitiveArgumentIndices();
+    if (sensitiveIndices.isEmpty()) {
+      return getCommand();
+    }
+    ImmutableList<String> args = getArguments();
+    ImmutableList.Builder<String> redacted = ImmutableList.builderWithExpectedSize(args.size() + 1);
+    redacted.add(getExecutable());
+    for (int i = 0; i < args.size(); i++) {
+      redacted.add(sensitiveIndices.contains(i) ? REDACTED_ARGUMENT : args.get(i));
+    }
+    return redacted.build();
+  }
+
+  /**
+   * Prints this command including its executable and arguments, replacing any arguments marked
+   * sensitive with {@link #REDACTED_ARGUMENT}.
    *
    * <p>{@inheritDoc}
    */
   @Memoized
   @Override
   public String toString() {
-    return String.join(" ", getCommand());
+    return String.join(" ", getRedactedCommand());
   }
 
   /**
@@ -1168,6 +1260,8 @@ public abstract class Command {
     abstract Builder executable(String executable);
 
     abstract Builder arguments(List<String> arguments);
+
+    abstract Builder sensitiveArgumentIndices(Set<Integer> sensitiveArgumentIndices);
 
     abstract Builder timeout(Timeout timeout);
 
@@ -1213,6 +1307,7 @@ public abstract class Command {
   private static Builder newBuilder() {
     return new AutoValue_Command.Builder()
         .arguments(ImmutableList.of())
+        .sensitiveArgumentIndices(ImmutableSet.of())
         .successfulStartCondition(DEFAULT_SUCCESS_START_CONDITION)
         .successExitCodes(ImmutableSet.of(DEFAULT_SUCCESS_EXIT_CODE))
         .extraEnvironment(ImmutableMap.of())

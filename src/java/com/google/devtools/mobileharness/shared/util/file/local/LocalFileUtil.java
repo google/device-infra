@@ -2298,13 +2298,13 @@ public class LocalFileUtil {
             .toString();
     try {
       prepareDir(targetDirPath);
-      ImmutableList.Builder<String> commandBuilder = ImmutableList.<String>builder().add("unzip");
+      Command command = Command.of("unzip");
       if (password != null && !password.isEmpty()) {
-        commandBuilder.add("-P").add(password);
+        command = command.argsAppended("-P").sensitiveArgsAppended(password);
       }
-      commandBuilder.add("-o").add(absZipFilePath);
-      Command command =
-          Command.of(commandBuilder.build())
+      command =
+          command
+              .argsAppended("-o", absZipFilePath)
               .workDir(absTargetDirPath /*for b/28160125 */)
               .successExitCodes(0, 1);
       if (timeout != null) {

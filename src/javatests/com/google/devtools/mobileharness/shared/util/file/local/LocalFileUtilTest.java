@@ -16,6 +16,7 @@
 
 package com.google.devtools.mobileharness.shared.util.file.local;
 
+import static com.google.common.base.Throwables.getStackTraceAsString;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -31,6 +32,7 @@ import com.google.devtools.mobileharness.api.model.error.BasicErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.shared.util.command.Command;
 import com.google.devtools.mobileharness.shared.util.command.CommandExecutor;
+import com.google.devtools.mobileharness.shared.util.command.CommandFailureException;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.io.BufferedWriter;
 import java.io.File;
@@ -914,6 +916,44 @@ public final class LocalFileUtilTest {
   }
 
   @Test
+  public void unzipFile_encryptedZipWithPassword_extractsContents() throws Exception {
+    String password = "synthetic-zip-password";
+    Path srcFile = writeFile(tempDir().resolve("secret.txt"), "encrypted-content");
+    Path zip = writeEncryptedZipFile(tempDir().resolve("encrypted.zip"), srcFile, password);
+    Path dstDir = tempDir().resolve("unzipped_encrypted");
+
+    fileUtil.unzipFile(zip.toString(), dstDir.toString(), /* timeout= */ null, password);
+
+    assertThat(Files.readString(dstDir.resolve("secret.txt"))).isEqualTo("encrypted-content");
+  }
+
+  @Test
+  public void unzipFile_encryptedZipWrongPassword_redactsPasswordInExceptionChain()
+      throws Exception {
+    String correctPassword = "synthetic-correct-password";
+    String wrongPassword = "synthetic-wrong-password";
+    Path srcFile = writeFile(tempDir().resolve("secret.txt"), "encrypted-content");
+    Path zip = writeEncryptedZipFile(tempDir().resolve("encrypted.zip"), srcFile, correctPassword);
+    Path dstDir = tempDir().resolve("unzipped_wrong_pw");
+
+    MobileHarnessException thrown =
+        assertThrows(
+            MobileHarnessException.class,
+            () ->
+                fileUtil.unzipFile(
+                    zip.toString(), dstDir.toString(), /* timeout= */ null, wrongPassword));
+
+    assertThat(thrown.getErrorId()).isEqualTo(BasicErrorId.LOCAL_FILE_UNZIP_ERROR);
+    String stackTrace = getStackTraceAsString(thrown);
+    assertThat(stackTrace).doesNotContain(wrongPassword);
+    assertThat(stackTrace).contains("unzip -P <redacted>");
+    assertThat(thrown).hasCauseThat().isInstanceOf(CommandFailureException.class);
+    CommandFailureException commandException = (CommandFailureException) thrown.getCause();
+    assertThat(commandException.getMetadata("command").orElse("")).contains("unzip -P <redacted>");
+    assertThat(commandException.getMetadata("command").orElse("")).doesNotContain(wrongPassword);
+  }
+
+  @Test
   public void unzipFiles_matchingNames_extractsRequestedFilesOnly() throws Exception {
     Path zip =
         writeZipEntries(
@@ -1252,6 +1292,20 @@ public final class LocalFileUtilTest {
   private static Path writeZipFile(Path zipFile, String entryName, String content)
       throws IOException {
     return writeZipEntries(zipFile, ImmutableMap.of(entryName, content));
+  }
+
+  @CanIgnoreReturnValue
+  private static Path writeEncryptedZipFile(Path zipFile, Path sourceFile, String password)
+      throws IOException, MobileHarnessException, InterruptedException {
+    Files.createDirectories(zipFile.getParent());
+    new CommandExecutor()
+        .exec(
+            Command.of("zip", "-j")
+                .argsAppended("-P")
+                .sensitiveArgsAppended(password)
+                .argsAppended(
+                    zipFile.toAbsolutePath().toString(), sourceFile.toAbsolutePath().toString()));
+    return zipFile;
   }
 
   @CanIgnoreReturnValue
