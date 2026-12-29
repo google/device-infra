@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableMap;
@@ -42,6 +43,8 @@ import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServ
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateGlobalConfigResponse;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigRequest;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigResponse;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigsRequest;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.DeviceConfigServiceProto.UpdateLabConfigsResponse;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.GlobalConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapability;
@@ -49,6 +52,7 @@ import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigService
 import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.devtools.mobileharness.service.deviceconfig.rpc.stub.DeviceConfigStub;
+import com.google.protobuf.FieldMask;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -341,6 +345,130 @@ public final class ConfigurationProviderImplTest {
       expectedErrors.put("dev" + i, "chunk 2 deadline exceeded");
     }
     expectedErrors.put("dev" + (2 * chunkSize + 2), "chunk 3 storage error");
+    assertThat(errors).containsExactlyEntriesIn(expectedErrors);
+  }
+
+  @Test
+  public void updateLabConfigs_emptyOrUnavailable_returnsEmptyMap() throws Exception {
+    FieldMask mask = FieldMask.newBuilder().addPaths("host_properties").build();
+    assertThat(configurationProvider.updateLabConfigs(ImmutableMap.of(), mask, UNIVERSE).get())
+        .isEmpty();
+
+    when(configServiceCapability.isConfigServiceAvailable()).thenReturn(false);
+    assertThat(
+            configurationProvider
+                .updateLabConfigs(
+                    ImmutableMap.of("host1", LabConfig.getDefaultInstance()), mask, UNIVERSE)
+                .get())
+        .isEmpty();
+    verifyNoInteractions(deviceConfigStub);
+  }
+
+  @Test
+  public void updateLabConfigs_googleInternal_chunksSetsHostNameMaskAndAuthority()
+      throws Exception {
+    when(environment.isGoogleInternal()).thenReturn(true);
+    ConfigurationProviderImpl internalProvider =
+        new ConfigurationProviderImpl(
+            deviceConfigStub, executor, configServiceCapabilityFactory, environment);
+
+    int totalHosts = ConfigurationProviderImpl.MAX_UPDATE_BATCH_SIZE + 5;
+    Map<String, LabConfig> largeBatch = new LinkedHashMap<>();
+    for (int i = 0; i < totalHosts; i++) {
+      largeBatch.put("host" + i, LabConfig.newBuilder().setHostName("stale").build());
+    }
+    FieldMask mask = FieldMask.newBuilder().addPaths("default_device_config.owner").build();
+    when(deviceConfigStub.updateLabConfigsAsync(any(), eq(true)))
+        .thenAnswer(invocation -> {
+          UpdateLabConfigsRequest req = invocation.getArgument(0);
+          UpdateLabConfigsResponse.Builder builder = UpdateLabConfigsResponse.newBuilder();
+          if (req.getLabConfigCount() == 5) {
+            builder.putErrorMessage("host104", "second chunk failure");
+          }
+          return immediateFuture(builder.build());
+        });
+
+    Map<String, String> errors =
+        internalProvider.updateLabConfigs(largeBatch, mask, UNIVERSE).get();
+
+    assertThat(errors).containsExactly("host104", "second chunk failure");
+    ArgumentCaptor<UpdateLabConfigsRequest> captor =
+        ArgumentCaptor.forClass(UpdateLabConfigsRequest.class);
+    verify(deviceConfigStub, times(2)).updateLabConfigsAsync(captor.capture(), eq(true));
+    UpdateLabConfigsRequest first = captor.getAllValues().get(0);
+    UpdateLabConfigsRequest second = captor.getAllValues().get(1);
+    assertThat(first.getLabConfigCount())
+        .isEqualTo(ConfigurationProviderImpl.MAX_UPDATE_BATCH_SIZE);
+    assertThat(first.getLabConfig(0).getHostName()).isEqualTo("host0");
+    assertThat(first.getClient()).isEqualTo("mobileharness-fe");
+    assertThat(first.getUpdateMask()).isEqualTo(mask);
+    assertThat(second.getLabConfigCount()).isEqualTo(5);
+    assertThat(second.getLabConfig(4).getHostName()).isEqualTo("host104");
+    assertThat(second.getUpdateMask()).isEqualTo(mask);
+  }
+
+  @Test
+  public void updateLabConfigs_emptyMask_omitsUpdateMask() throws Exception {
+    when(deviceConfigStub.updateLabConfigsAsync(any(), eq(false)))
+        .thenReturn(immediateFuture(UpdateLabConfigsResponse.getDefaultInstance()));
+
+    Map<String, String> errors =
+        configurationProvider
+            .updateLabConfigs(
+                ImmutableMap.of("host1", LabConfig.getDefaultInstance()),
+                FieldMask.getDefaultInstance(),
+                UNIVERSE)
+            .get();
+
+    assertThat(errors).isEmpty();
+    ArgumentCaptor<UpdateLabConfigsRequest> captor =
+        ArgumentCaptor.forClass(UpdateLabConfigsRequest.class);
+    verify(deviceConfigStub).updateLabConfigsAsync(captor.capture(), eq(false));
+    assertThat(captor.getValue().hasUpdateMask()).isFalse();
+    assertThat(captor.getValue().getLabConfig(0).getHostName()).isEqualTo("host1");
+  }
+
+  @Test
+  public void updateLabConfigs_chunkRpcFailure_preservesEarlierAndContinuesLaterChunks()
+      throws Exception {
+    int chunkSize = ConfigurationProviderImpl.MAX_UPDATE_BATCH_SIZE;
+    int totalHosts = 2 * chunkSize + 3;
+    Map<String, LabConfig> largeBatch = new LinkedHashMap<>();
+    for (int i = 0; i < totalHosts; i++) {
+      largeBatch.put("host" + i, LabConfig.getDefaultInstance());
+    }
+    when(deviceConfigStub.updateLabConfigsAsync(any(), eq(false)))
+        .thenAnswer(invocation -> {
+          UpdateLabConfigsRequest req = invocation.getArgument(0);
+          String firstHost = req.getLabConfig(0).getHostName();
+          if (firstHost.equals("host" + chunkSize)) {
+            return immediateFailedFuture(new RuntimeException("chunk 2 deadline exceeded"));
+          }
+          if (firstHost.equals("host0")) {
+            return immediateFuture(
+                UpdateLabConfigsResponse.newBuilder()
+                    .putErrorMessage("host0", "chunk 1 validation error")
+                    .build());
+          }
+          return immediateFuture(
+              UpdateLabConfigsResponse.newBuilder()
+                  .putErrorMessage("host" + (2 * chunkSize + 2), "chunk 3 storage error")
+                  .build());
+        });
+
+    Map<String, String> errors =
+        configurationProvider
+            .updateLabConfigs(
+                largeBatch, FieldMask.newBuilder().addPaths("host_properties").build(), UNIVERSE)
+            .get();
+
+    verify(deviceConfigStub, times(3)).updateLabConfigsAsync(any(), eq(false));
+    Map<String, String> expectedErrors = new LinkedHashMap<>();
+    expectedErrors.put("host0", "chunk 1 validation error");
+    for (int i = chunkSize; i < 2 * chunkSize; i++) {
+      expectedErrors.put("host" + i, "chunk 2 deadline exceeded");
+    }
+    expectedErrors.put("host" + (2 * chunkSize + 2), "chunk 3 storage error");
     assertThat(errors).containsExactlyEntriesIn(expectedErrors);
   }
 
