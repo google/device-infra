@@ -35,9 +35,11 @@ message WifiConfig {
   // The network name (SSID). Relevant for 'pre-configured' and 'custom'.
   string ssid = 2;
   // The password (PSK) for the network. Relevant for 'custom'.
-  string psk = 3;
+  string psk = 3 [debug_redact = true];
   // Whether the network is hidden (does not broadcast its SSID).
   bool scan_ssid = 4;
+  // Whether a non-empty password (PSK) is stored for this network.
+  bool has_psk = 5;
 }
 
 // Represents a recommended Wi-Fi network configuration.
@@ -45,7 +47,7 @@ message RecommendedWifi {
   // The network name (SSID).
   string ssid = 1;
   // The password (PSK) for the network.
-  string psk = 2;
+  string psk = 2 [debug_redact = true];
 }
 
 // Settings related to device stability and reboot behavior during testing.
@@ -134,8 +136,12 @@ message DeviceDiscoverySettings {
   message OverSshDevice {
     string ip_address = 1;
     string username = 2;
-    string password = 3;
+    string password = 3 [debug_redact = true];
     string ssh_device_type = 4;
+    // SSH port in the range 1 to 65535. Defaults to 22 when unset.
+    optional int32 port = 5;
+    // Whether a non-empty SSH password is stored for this entry.
+    bool has_password = 6;
   }
   repeated string monitored_device_uuids = 1;
   repeated string testbed_uuids = 2;
@@ -237,4 +243,11 @@ message HostConfigUpdateScope {
 // Options for the update request.
 message UpdateOptions {
   bool override_self_lockout = 1;
+  // Allows saving a change that opens configuration or test execution to all
+  // users when `check_public_access` is true.
+  bool override_public_access = 2;
+  // When true, rejects a change that opens configuration or test execution to
+  // all users with PUBLIC_ACCESS_DETECTED unless `override_public_access` is
+  // also set.
+  bool check_public_access = 3;
 }

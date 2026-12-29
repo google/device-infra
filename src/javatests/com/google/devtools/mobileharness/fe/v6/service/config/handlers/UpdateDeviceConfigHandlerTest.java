@@ -25,13 +25,19 @@ import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Device;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
+import com.google.devtools.mobileharness.api.model.proto.Device.DeviceLocator;
+import com.google.devtools.mobileharness.api.model.proto.Lab.LabLocator;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInfo;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapability;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
@@ -51,6 +57,7 @@ import com.google.devtools.mobileharness.fe.v6.service.shared.DeviceDataLoader;
 import com.google.devtools.mobileharness.fe.v6.service.shared.DeviceDataLoader.DeviceData;
 import com.google.devtools.mobileharness.fe.v6.service.shared.DeviceDataLoader.ManagementMode;
 import com.google.devtools.mobileharness.fe.v6.service.shared.auth.GroupMembershipProvider;
+import com.google.devtools.mobileharness.fe.v6.service.shared.auth.IamPermissionChecker;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigResult;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.ConfigurationProvider;
 import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
@@ -83,6 +90,7 @@ public final class UpdateDeviceConfigHandlerTest {
   @Bind @Mock private ConfigurationProvider configurationProvider;
   @Bind @Mock private DeviceDataLoader deviceDataLoader;
   @Bind @Mock private GroupMembershipProvider groupMembershipProvider;
+  @Bind @Mock private IamPermissionChecker iamPermissionChecker;
   @Mock private ConfigServiceCapability configServiceCapability;
   @Bind @Mock private ConfigServiceCapabilityFactory configServiceCapabilityFactory;
   @Bind @Mock private Environment environment;
@@ -612,6 +620,110 @@ public final class UpdateDeviceConfigHandlerTest {
   }
 
   @Test
+  public void updateDeviceConfig_selfLockout_userPrefixedOwner_returnsSuccess() throws Exception {
+    String deviceId = "test_device";
+    UpdateDeviceConfigRequest request =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .setConfig(
+                DeviceConfig.newBuilder()
+                    .setPermissions(PermissionInfo.newBuilder().addOwners("user:user1")))
+            .setSection(DeviceConfigSection.PERMISSIONS)
+            .build();
+    Device.DeviceConfig existingConfig = Device.DeviceConfig.getDefaultInstance();
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                DeviceData.create(
+                    DeviceInfo.getDefaultInstance(),
+                    existingConfig,
+                    ManagementMode.PER_DEVICE,
+                    Optional.empty(),
+                    Optional.of(existingConfig))));
+    when(configurationProvider.getDeviceConfig(deviceId, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingConfig))));
+    when(configurationProvider.updateDeviceConfig(eq(deviceId), any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateVoidFuture());
+
+    UpdateDeviceConfigResponse response =
+        updateDeviceConfigHandler
+            .updateDeviceConfig(request, SELF_UNIVERSE, Optional.of("user1"))
+            .get();
+
+    assertThat(response.getSuccess()).isTrue();
+    verifyNoInteractions(groupMembershipProvider);
+  }
+
+  @Test
+  public void updateDeviceConfig_selfLockout_mdbPrefixedGroup_stripsPrefix() throws Exception {
+    String deviceId = "test_device";
+    UpdateDeviceConfigRequest request =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .setConfig(
+                DeviceConfig.newBuilder()
+                    .setPermissions(PermissionInfo.newBuilder().addOwners("mdb:team1")))
+            .setSection(DeviceConfigSection.PERMISSIONS)
+            .build();
+    Device.DeviceConfig existingConfig = Device.DeviceConfig.getDefaultInstance();
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                DeviceData.create(
+                    DeviceInfo.getDefaultInstance(),
+                    existingConfig,
+                    ManagementMode.PER_DEVICE,
+                    Optional.empty(),
+                    Optional.of(existingConfig))));
+    when(groupMembershipProvider.isMemberOfAny("user1", ImmutableList.of("team1")))
+        .thenReturn(immediateFuture(true));
+    when(configurationProvider.getDeviceConfig(deviceId, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingConfig))));
+    when(configurationProvider.updateDeviceConfig(eq(deviceId), any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateVoidFuture());
+
+    UpdateDeviceConfigResponse response =
+        updateDeviceConfigHandler
+            .updateDeviceConfig(request, SELF_UNIVERSE, Optional.of("user1"))
+            .get();
+
+    assertThat(response.getSuccess()).isTrue();
+  }
+
+  @Test
+  public void updateDeviceConfig_selfLockout_userPrefixedOtherAccount_skipsGroupLookup()
+      throws Exception {
+    String deviceId = "test_device";
+    UpdateDeviceConfigRequest request =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .setConfig(
+                DeviceConfig.newBuilder()
+                    .setPermissions(PermissionInfo.newBuilder().addOwners("user:team1")))
+            .setSection(DeviceConfigSection.PERMISSIONS)
+            .build();
+    Device.DeviceConfig existingConfig = Device.DeviceConfig.getDefaultInstance();
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                DeviceData.create(
+                    DeviceInfo.getDefaultInstance(),
+                    existingConfig,
+                    ManagementMode.PER_DEVICE,
+                    Optional.empty(),
+                    Optional.of(existingConfig))));
+
+    UpdateDeviceConfigResponse response =
+        updateDeviceConfigHandler
+            .updateDeviceConfig(request, SELF_UNIVERSE, Optional.of("user1"))
+            .get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.SELF_LOCKOUT_DETECTED);
+    verifyNoInteractions(groupMembershipProvider);
+  }
+
+  @Test
   public void updateDeviceConfig_selfLockout_notPermissionsSection_returnsSuccess()
       throws Exception {
     String deviceId = "test_device";
@@ -914,5 +1026,411 @@ public final class UpdateDeviceConfigHandlerTest {
     FeServiceException fe = (FeServiceException) e.getCause();
     assertThat(fe.getCode()).isEqualTo(Status.Code.INTERNAL);
     assertThat(fe.getMessage()).contains("Unexpected backend failure");
+  }
+
+  @Test
+  // BasicDeviceConfig.default_wifi is the active storage field for device Wi-Fi configuration.
+  @SuppressWarnings("deprecation")
+  public void updateDeviceConfig_sectionsAndHostName_updatesSelectedAndRejectsUnknown()
+      throws Exception {
+    String deviceId = "dev-1";
+    Device.DeviceConfig existing =
+        Device.DeviceConfig.newBuilder()
+            .setUuid(deviceId)
+            .setBasicConfig(
+                BasicDeviceConfig.newBuilder()
+                    .addOwner("alice")
+                    .setMaxConsecutiveFail(Int32Value.of(5)))
+            .build();
+    when(deviceDataLoader.loadDeviceData(deviceId, "host-1", SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                perDeviceData(deviceId, "host-1", Optional.of(existing), Optional.empty())));
+    when(configurationProvider.getDeviceConfig(deviceId, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existing))));
+    when(configurationProvider.updateDeviceConfig(eq(deviceId), any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateVoidFuture());
+
+    UpdateDeviceConfigRequest request =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .setHostName("host-1")
+            .setSection(DeviceConfigSection.PERMISSIONS)
+            .addSections(DeviceConfigSection.WIFI)
+            .addSections(DeviceConfigSection.STABILITY)
+            .addSections(DeviceConfigSection.WIFI)
+            .setConfig(
+                DeviceConfig.newBuilder()
+                    .setPermissions(PermissionInfo.newBuilder().addOwners("ignored"))
+                    .setWifi(WifiConfig.newBuilder().setType("custom").setSsid("new-net"))
+                    .setSettings(StabilitySettings.newBuilder().setMaxConsecutiveFail(2)))
+            .build();
+
+    UpdateDeviceConfigResponse response =
+        updateDeviceConfigHandler
+            .updateDeviceConfig(request, SELF_UNIVERSE, Optional.of("alice"))
+            .get();
+    assertThat(response.getSuccess()).isTrue();
+    ArgumentCaptor<Device.DeviceConfig> captor = ArgumentCaptor.forClass(Device.DeviceConfig.class);
+    verify(configurationProvider)
+        .updateDeviceConfig(eq(deviceId), captor.capture(), eq(SELF_UNIVERSE));
+    assertThat(captor.getValue().getBasicConfig().getOwnerList()).containsExactly("alice");
+    assertThat(captor.getValue().getBasicConfig().getDefaultWifi().getSsid()).isEqualTo("new-net");
+    assertThat(captor.getValue().getBasicConfig().getMaxConsecutiveFail().getValue()).isEqualTo(2);
+
+    UpdateDeviceConfigResponse unknown =
+        updateDeviceConfigHandler
+            .updateDeviceConfig(
+                UpdateDeviceConfigRequest.newBuilder()
+                    .setId(deviceId)
+                    .addSections(DeviceConfigSection.WIFI)
+                    .addSections(DeviceConfigSection.DEVICE_CONFIG_SECTION_UNKNOWN)
+                    .build(),
+                SELF_UNIVERSE,
+                Optional.of("alice"))
+            .get();
+    assertThat(unknown.getError().getCode()).isEqualTo(UpdateError.Code.VALIDATION_ERROR);
+  }
+
+  @Test
+  // BasicDeviceConfig.default_wifi is the active storage field for device Wi-Fi configuration.
+  @SuppressWarnings("deprecation")
+  public void updateDeviceConfig_copyHostDefaultWifi_gatesOnHostPermissionAndScrubsPsk()
+      throws Exception {
+    when(environment.isGoogleInternal()).thenReturn(true);
+    String deviceId = "dev-1";
+    LabConfig labConfig = labConfigWithDefaultWifi("host-1", "host-net", "host-psk", "team-a");
+    Device.DeviceConfig existing =
+        Device.DeviceConfig.newBuilder()
+            .setUuid(deviceId)
+            .setBasicConfig(BasicDeviceConfig.newBuilder().addOwner("alice"))
+            .build();
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                perDeviceData(deviceId, "host-1", Optional.of(existing), Optional.of(labConfig))));
+    when(configurationProvider.getDeviceConfig(deviceId, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existing))));
+    UpdateDeviceConfigRequest request =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .addSections(DeviceConfigSection.WIFI)
+            .setCopyHostDefaultWifi(true)
+            .setConfig(
+                DeviceConfig.newBuilder()
+                    .setWifi(WifiConfig.newBuilder().setType("custom").setSsid("ignored")))
+            .build();
+
+    // Empty username, denied, and IAM error all return PERMISSION_DENIED without writing.
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(request, SELF_UNIVERSE, Optional.empty())
+                .get()
+                .getError()
+                .getCode())
+        .isEqualTo(UpdateError.Code.PERMISSION_DENIED);
+    when(iamPermissionChecker.canConfigHost("host-1", Optional.of(labConfig), SELF_UNIVERSE))
+        .thenReturn(immediateFuture(false))
+        .thenReturn(immediateFailedFuture(new RuntimeException("iam down")))
+        .thenReturn(immediateFuture(true))
+        .thenReturn(immediateFuture(true));
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(request, SELF_UNIVERSE, Optional.of("alice"))
+                .get()
+                .getError()
+                .getCode())
+        .isEqualTo(UpdateError.Code.PERMISSION_DENIED);
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(request, SELF_UNIVERSE, Optional.of("alice"))
+                .get()
+                .getError()
+                .getCode())
+        .isEqualTo(UpdateError.Code.PERMISSION_DENIED);
+    verify(configurationProvider, never()).updateDeviceConfig(any(), any(), any());
+
+    when(configurationProvider.updateDeviceConfig(eq(deviceId), any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateVoidFuture())
+        .thenReturn(immediateFailedFuture(new RuntimeException("write failed: host-psk")));
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(request, SELF_UNIVERSE, Optional.of("alice"))
+                .get()
+                .getSuccess())
+        .isTrue();
+    ArgumentCaptor<Device.DeviceConfig> captor = ArgumentCaptor.forClass(Device.DeviceConfig.class);
+    verify(configurationProvider)
+        .updateDeviceConfig(eq(deviceId), captor.capture(), eq(SELF_UNIVERSE));
+    assertThat(captor.getValue().getBasicConfig().getDefaultWifi().getSsid()).isEqualTo("host-net");
+    assertThat(captor.getValue().getBasicConfig().getDefaultWifi().getPsk()).isEqualTo("host-psk");
+
+    ListenableFuture<UpdateDeviceConfigResponse> failedFuture =
+        updateDeviceConfigHandler.updateDeviceConfig(request, SELF_UNIVERSE, Optional.of("alice"));
+    ExecutionException thrown = assertThrows(ExecutionException.class, failedFuture::get);
+    assertThat(thrown).hasCauseThat().hasMessageThat().doesNotContain("host-psk");
+  }
+
+  @Test
+  public void updateDeviceConfig_unstoredWithProtectedHostWifi_requiresHostPermToChangeOwners()
+      throws Exception {
+    when(environment.isGoogleInternal()).thenReturn(true);
+    String deviceId = "dev-new";
+    LabConfig labConfig = labConfigWithDefaultWifi("host-1", "host-net", "host-psk", "team-a");
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                perDeviceData(deviceId, "host-1", Optional.empty(), Optional.of(labConfig))));
+    when(configurationProvider.getDeviceConfig(deviceId, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.empty())));
+    when(configurationProvider.updateDeviceConfig(eq(deviceId), any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateVoidFuture());
+    when(iamPermissionChecker.canConfigHost("host-1", Optional.of(labConfig), SELF_UNIVERSE))
+        .thenReturn(immediateFuture(false));
+
+    UpdateDeviceConfigRequest changeOwners =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .addSections(DeviceConfigSection.PERMISSIONS)
+            .setConfig(
+                DeviceConfig.newBuilder()
+                    .setPermissions(PermissionInfo.newBuilder().addOwners("alice")))
+            .build();
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(changeOwners, SELF_UNIVERSE, Optional.of("alice"))
+                .get()
+                .getError()
+                .getCode())
+        .isEqualTo(UpdateError.Code.PERMISSION_DENIED);
+    verify(configurationProvider, never()).updateDeviceConfig(any(), any(), any());
+
+    // Replacing Wi-Fi in the same save does not retain the host default Wi-Fi password.
+    UpdateDeviceConfigRequest replaceWifiToo =
+        changeOwners.toBuilder().addSections(DeviceConfigSection.WIFI).build();
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(replaceWifiToo, SELF_UNIVERSE, Optional.of("alice"))
+                .get()
+                .getSuccess())
+        .isTrue();
+
+    // Keeping the host default owners does not require host permission.
+    UpdateDeviceConfigRequest keepOwners =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .addSections(DeviceConfigSection.PERMISSIONS)
+            .setOptions(UpdateOptions.newBuilder().setOverrideSelfLockout(true))
+            .setConfig(
+                DeviceConfig.newBuilder()
+                    .setPermissions(
+                        PermissionInfo.newBuilder().addOwners("team-a").addExecutors("bob")))
+            .build();
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(keepOwners, SELF_UNIVERSE, Optional.of("alice"))
+                .get()
+                .getSuccess())
+        .isTrue();
+
+    when(configurationProvider.updateDeviceConfig(eq(deviceId), any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateFailedFuture(new RuntimeException("write failed: host-psk")));
+    ListenableFuture<UpdateDeviceConfigResponse> failedKeepOwners =
+        updateDeviceConfigHandler.updateDeviceConfig(
+            keepOwners, SELF_UNIVERSE, Optional.of("alice"));
+    ExecutionException thrown = assertThrows(ExecutionException.class, failedKeepOwners::get);
+    assertThat(thrown).hasCauseThat().hasMessageThat().doesNotContain("host-psk");
+  }
+
+  @Test
+  public void updateDeviceConfig_checkPublicAccess_isOptInAndCombinesWithSelfLockout()
+      throws Exception {
+    String deviceId = "dev-1";
+    Device.DeviceConfig owned =
+        Device.DeviceConfig.newBuilder()
+            .setUuid(deviceId)
+            .setBasicConfig(BasicDeviceConfig.newBuilder().addOwner("alice"))
+            .build();
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                perDeviceData(deviceId, "host-1", Optional.of(owned), Optional.empty())));
+    when(configurationProvider.getDeviceConfig(deviceId, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(owned))));
+    when(configurationProvider.updateDeviceConfig(eq(deviceId), any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateVoidFuture());
+
+    UpdateDeviceConfigRequest.Builder clearOwners =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .setSection(DeviceConfigSection.PERMISSIONS)
+            .setConfig(DeviceConfig.getDefaultInstance());
+
+    // Opt-in disabled preserves v1 behavior.
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(
+                    clearOwners
+                        .setOptions(UpdateOptions.newBuilder().setOverrideSelfLockout(true))
+                        .build(),
+                    SELF_UNIVERSE,
+                    Optional.of("alice"))
+                .get()
+                .getSuccess())
+        .isTrue();
+
+    // Opt-in enabled requires both overrides when clearing the caller's ownership.
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(
+                    clearOwners
+                        .setOptions(UpdateOptions.newBuilder().setCheckPublicAccess(true))
+                        .build(),
+                    SELF_UNIVERSE,
+                    Optional.of("alice"))
+                .get()
+                .getError()
+                .getCode())
+        .isEqualTo(UpdateError.Code.CONFIRMATION_REQUIRED);
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(
+                    clearOwners
+                        .setOptions(
+                            UpdateOptions.newBuilder()
+                                .setCheckPublicAccess(true)
+                                .setOverrideSelfLockout(true))
+                        .build(),
+                    SELF_UNIVERSE,
+                    Optional.of("alice"))
+                .get()
+                .getError()
+                .getCode())
+        .isEqualTo(UpdateError.Code.PUBLIC_ACCESS_DETECTED);
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(
+                    clearOwners
+                        .setOptions(
+                            UpdateOptions.newBuilder()
+                                .setCheckPublicAccess(true)
+                                .setOverrideSelfLockout(true)
+                                .setOverridePublicAccess(true))
+                        .build(),
+                    SELF_UNIVERSE,
+                    Optional.of("alice"))
+                .get()
+                .getSuccess())
+        .isTrue();
+
+    // Clearing the last executor on an ownerless device returns PUBLIC_ACCESS_DETECTED alone.
+    Device.DeviceConfig ownerless =
+        Device.DeviceConfig.newBuilder()
+            .setUuid(deviceId)
+            .setBasicConfig(BasicDeviceConfig.newBuilder().addExecutor("bob"))
+            .build();
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(
+                perDeviceData(deviceId, "host-1", Optional.of(ownerless), Optional.empty())));
+    when(configurationProvider.getDeviceConfig(deviceId, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(ownerless))));
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(
+                    clearOwners
+                        .setOptions(UpdateOptions.newBuilder().setCheckPublicAccess(true))
+                        .build(),
+                    SELF_UNIVERSE,
+                    Optional.of("alice"))
+                .get()
+                .getError()
+                .getCode())
+        .isEqualTo(UpdateError.Code.PUBLIC_ACCESS_DETECTED);
+    assertThat(
+            updateDeviceConfigHandler
+                .updateDeviceConfig(
+                    clearOwners
+                        .setOptions(
+                            UpdateOptions.newBuilder()
+                                .setCheckPublicAccess(true)
+                                .setOverridePublicAccess(true))
+                        .build(),
+                    SELF_UNIVERSE,
+                    Optional.of("alice"))
+                .get()
+                .getSuccess())
+        .isTrue();
+  }
+
+  @Test
+  public void updateDeviceConfig_checkPublicAccess_unstoredUnclaimedAddingExecutor_succeeds()
+      throws Exception {
+    String deviceId = "dev-unclaimed";
+    when(deviceDataLoader.loadDeviceData(deviceId, SELF_UNIVERSE))
+        .thenReturn(
+            immediateFuture(perDeviceData(deviceId, "host-1", Optional.empty(), Optional.empty())));
+    when(configurationProvider.getDeviceConfig(deviceId, SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.empty())));
+    when(configurationProvider.updateDeviceConfig(eq(deviceId), any(), eq(SELF_UNIVERSE)))
+        .thenReturn(immediateVoidFuture());
+
+    UpdateDeviceConfigRequest request =
+        UpdateDeviceConfigRequest.newBuilder()
+            .setId(deviceId)
+            .setSection(DeviceConfigSection.PERMISSIONS)
+            .setOptions(UpdateOptions.newBuilder().setCheckPublicAccess(true))
+            .setConfig(
+                DeviceConfig.newBuilder()
+                    .setPermissions(
+                        PermissionInfo.newBuilder()
+                            .addOwners("mobileharness-device-default-owner")
+                            .addExecutors("bob")))
+            .build();
+
+    UpdateDeviceConfigResponse response =
+        updateDeviceConfigHandler
+            .updateDeviceConfig(request, SELF_UNIVERSE, Optional.of("alice"))
+            .get();
+
+    assertThat(response.getSuccess()).isTrue();
+    verifyNoInteractions(groupMembershipProvider);
+  }
+
+  private static DeviceData perDeviceData(
+      String deviceId,
+      String hostName,
+      Optional<Device.DeviceConfig> stored,
+      Optional<LabConfig> labConfig) {
+    DeviceInfo info =
+        DeviceInfo.newBuilder()
+            .setDeviceLocator(
+                DeviceLocator.newBuilder()
+                    .setId(deviceId)
+                    .setLabLocator(LabLocator.newBuilder().setHostName(hostName)))
+            .build();
+    return DeviceData.create(
+        info,
+        stored.orElse(Device.DeviceConfig.getDefaultInstance()),
+        ManagementMode.PER_DEVICE,
+        labConfig,
+        stored);
+  }
+
+  // BasicDeviceConfig.default_wifi is the active storage field for device Wi-Fi configuration.
+  @SuppressWarnings("deprecation")
+  private static LabConfig labConfigWithDefaultWifi(
+      String hostName, String ssid, String psk, String owner) {
+    return LabConfig.newBuilder()
+        .setHostName(hostName)
+        .setDefaultDeviceConfig(
+            BasicDeviceConfig.newBuilder()
+                .addOwner(owner)
+                .setDefaultWifi(
+                    com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.WifiConfig
+                        .newBuilder()
+                        .setSsid(ssid)
+                        .setPsk(psk)))
+        .build();
   }
 }
