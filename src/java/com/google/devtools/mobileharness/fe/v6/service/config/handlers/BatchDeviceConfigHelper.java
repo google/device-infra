@@ -17,6 +17,7 @@
 package com.google.devtools.mobileharness.fe.v6.service.config.handlers;
 
 import static com.google.common.base.Strings.isNullOrEmpty;
+import static com.google.common.base.Strings.nullToEmpty;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
@@ -41,7 +42,11 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInf
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery.Mask.DeviceInfoMask;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceConfigUtil;
+import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigBlockedGroups;
+import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigBlockedGroups.BlockedDevice;
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigPusherHelper;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigBlockedGroup;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigBlockedReason;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.HostConfigSection;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.UpdateError;
@@ -142,6 +147,10 @@ public final class BatchDeviceConfigHelper {
 
     public abstract UpdateError.Code errorCode();
 
+    public abstract ConfigBlockedReason blockedReason();
+
+    public abstract String managingHostName();
+
     static DeviceEvaluation createWritable(
         String deviceId, String hostName, Optional<DeviceConfig> rawIndividualConfig) {
       return new AutoValue_BatchDeviceConfigHelper_DeviceEvaluation(
@@ -151,7 +160,9 @@ public final class BatchDeviceConfigHelper {
           rawIndividualConfig,
           true,
           "",
-          UpdateError.Code.CODE_UNSPECIFIED);
+          UpdateError.Code.CODE_UNSPECIFIED,
+          ConfigBlockedReason.CONFIG_BLOCKED_REASON_UNSPECIFIED,
+          "");
     }
 
     static DeviceEvaluation createReadOnly(
@@ -160,8 +171,34 @@ public final class BatchDeviceConfigHelper {
         DeviceConfig effectiveDeviceConfig,
         String reason,
         UpdateError.Code code) {
+      return createReadOnly(
+          deviceId,
+          hostName,
+          effectiveDeviceConfig,
+          reason,
+          code,
+          ConfigBlockedReason.CONFIG_BLOCKED_REASON_UNSPECIFIED,
+          "");
+    }
+
+    static DeviceEvaluation createReadOnly(
+        String deviceId,
+        String hostName,
+        DeviceConfig effectiveDeviceConfig,
+        String reason,
+        UpdateError.Code code,
+        ConfigBlockedReason blockedReason,
+        String managingHostName) {
       return new AutoValue_BatchDeviceConfigHelper_DeviceEvaluation(
-          deviceId, hostName, effectiveDeviceConfig, Optional.empty(), false, reason, code);
+          deviceId,
+          hostName,
+          effectiveDeviceConfig,
+          Optional.empty(),
+          false,
+          reason,
+          code,
+          blockedReason,
+          managingHostName);
     }
   }
 
@@ -261,6 +298,41 @@ public final class BatchDeviceConfigHelper {
                             Futures.getDone(deviceConfigsFuture)),
                     executor))
         .transformAsync(loaded -> checkPermissions(loaded, username), executor);
+  }
+
+  /**
+   * Groups non-writable entries in {@code evaluations} into deterministically sorted {@link
+   * ConfigBlockedGroup}s.
+   */
+  public ImmutableList<ConfigBlockedGroup> buildBlockedGroups(List<DeviceEvaluation> evaluations) {
+    return ConfigBlockedGroups.groupDevices(
+        evaluations.stream()
+            .filter(evaluation -> !evaluation.writable())
+            .map(this::toBlockedDevice)
+            .collect(toImmutableList()));
+  }
+
+  private BlockedDevice toBlockedDevice(DeviceEvaluation evaluation) {
+    DeviceTarget target =
+        DeviceTarget.newBuilder()
+            .setDeviceId(evaluation.deviceId())
+            .setHostName(evaluation.hostName())
+            .build();
+    return switch (evaluation.blockedReason()) {
+      case CONFIG_BLOCKED_REASON_NO_PERMISSION ->
+          BlockedDevice.forNoPermission(
+              target, evaluation.effectiveDeviceConfig().getBasicConfig().getOwnerList());
+      case CONFIG_BLOCKED_REASON_HOST_SHARED_CONFIG ->
+          BlockedDevice.forHostSharedConfig(target, evaluation.managingHostName());
+      case CONFIG_BLOCKED_REASON_CONFIG_PUSHER ->
+          BlockedDevice.forConfigPusher(
+              target,
+              evaluation.managingHostName(),
+              nullToEmpty(configPusherHelper.getConfigSourceUrl(evaluation.managingHostName())));
+      case CONFIG_BLOCKED_REASON_SAME_ID_ON_OTHER_HOST ->
+          BlockedDevice.forSameIdOnOtherHost(target, evaluation.managingHostName());
+      default -> BlockedDevice.forReason(target, evaluation.blockedReason());
+    };
   }
 
   /**
@@ -438,7 +510,11 @@ public final class BatchDeviceConfigHelper {
       Optional<ImmutableMap<String, DeviceConfig>> deviceConfigs) {
     if (labDevices.isEmpty()) {
       return immediateFuture(
-          readOnlyForAll(targets, REASON_DEVICE_INFO_LOAD_FAILED, UpdateError.Code.UNKNOWN));
+          readOnlyForAll(
+              targets,
+              REASON_DEVICE_INFO_LOAD_FAILED,
+              UpdateError.Code.UNKNOWN,
+              ConfigBlockedReason.CONFIG_BLOCKED_REASON_LOAD_FAILED));
     }
     ImmutableList<LabDevice> allLabDevices = labDevices.get();
     ImmutableList<Optional<LabDevice>> matchedByTarget =
@@ -510,7 +586,9 @@ public final class BatchDeviceConfigHelper {
               target.getHostName(),
               DeviceConfig.getDefaultInstance(),
               REASON_DEVICE_NOT_FOUND,
-              UpdateError.Code.VALIDATION_ERROR));
+              UpdateError.Code.VALIDATION_ERROR,
+              ConfigBlockedReason.CONFIG_BLOCKED_REASON_NOT_REPORTED,
+              ""));
     }
     String resolvedHost = matchedLabDevice.get().hostName();
     ConfigResult<LabConfig> labConfigResult =
@@ -524,7 +602,9 @@ public final class BatchDeviceConfigHelper {
               resolvedHost,
               DeviceConfig.getDefaultInstance(),
               REASON_HOST_CONFIG_LOAD_FAILED,
-              UpdateError.Code.UNKNOWN));
+              UpdateError.Code.UNKNOWN,
+              ConfigBlockedReason.CONFIG_BLOCKED_REASON_LOAD_FAILED,
+              ""));
     }
     Optional<LabConfig> labConfig = labConfigResult.config();
     if (labConfig.isPresent() && DeviceDataLoader.isHostManaged(labConfig.get())) {
@@ -537,7 +617,9 @@ public final class BatchDeviceConfigHelper {
                   .setBasicConfig(labConfig.get().getDefaultDeviceConfig())
                   .build(),
               REASON_HOST_MANAGED,
-              UpdateError.Code.VALIDATION_ERROR));
+              UpdateError.Code.VALIDATION_ERROR,
+              ConfigBlockedReason.CONFIG_BLOCKED_REASON_HOST_SHARED_CONFIG,
+              resolvedHost));
     }
     if (!BatchDeviceConfigUtil.isValidDeviceUuid(deviceId)) {
       return LoadedDevice.readOnly(
@@ -546,7 +628,9 @@ public final class BatchDeviceConfigHelper {
               resolvedHost,
               DeviceConfig.getDefaultInstance(),
               REASON_INVALID_DEVICE_ID,
-              UpdateError.Code.VALIDATION_ERROR));
+              UpdateError.Code.VALIDATION_ERROR,
+              ConfigBlockedReason.CONFIG_BLOCKED_REASON_UNSUPPORTED_DEVICE_ID,
+              ""));
     }
     Optional<DeviceConfig> rawIndividualConfig =
         deviceConfigs.flatMap(configs -> Optional.ofNullable(configs.get(deviceId)));
@@ -560,7 +644,9 @@ public final class BatchDeviceConfigHelper {
               resolvedHost,
               effectiveConfig,
               REASON_CONFIG_PUSHER,
-              UpdateError.Code.VALIDATION_ERROR));
+              UpdateError.Code.VALIDATION_ERROR,
+              ConfigBlockedReason.CONFIG_BLOCKED_REASON_CONFIG_PUSHER,
+              resolvedHost));
     }
     Optional<DeviceEvaluation> siblingRestriction =
         checkCollidingHostRestrictions(
@@ -575,7 +661,9 @@ public final class BatchDeviceConfigHelper {
               resolvedHost,
               DeviceConfig.getDefaultInstance(),
               REASON_DEVICE_CONFIG_LOAD_FAILED,
-              UpdateError.Code.UNKNOWN));
+              UpdateError.Code.UNKNOWN,
+              ConfigBlockedReason.CONFIG_BLOCKED_REASON_LOAD_FAILED,
+              ""));
     }
     return LoadedDevice.candidate(deviceId, resolvedHost, rawIndividualConfig);
   }
@@ -607,7 +695,9 @@ public final class BatchDeviceConfigHelper {
                 effectiveConfig,
                 String.format(
                     "%s on colliding host %s", REASON_HOST_CONFIG_LOAD_FAILED, sibling.hostName()),
-                UpdateError.Code.UNKNOWN));
+                UpdateError.Code.UNKNOWN,
+                ConfigBlockedReason.CONFIG_BLOCKED_REASON_LOAD_FAILED,
+                ""));
       }
       Optional<LabConfig> siblingConfig = siblingConfigResult.config();
       if (siblingConfig.isPresent() && DeviceDataLoader.isHostManaged(siblingConfig.get())) {
@@ -617,7 +707,9 @@ public final class BatchDeviceConfigHelper {
                 resolvedHost,
                 effectiveConfig,
                 String.format("%s on colliding host %s", REASON_HOST_MANAGED, sibling.hostName()),
-                UpdateError.Code.VALIDATION_ERROR));
+                UpdateError.Code.VALIDATION_ERROR,
+                ConfigBlockedReason.CONFIG_BLOCKED_REASON_SAME_ID_ON_OTHER_HOST,
+                sibling.hostName()));
       }
       if (siblingConfig.isPresent()
           && configPusherHelper.isSectionRestricted(
@@ -628,7 +720,9 @@ public final class BatchDeviceConfigHelper {
                 resolvedHost,
                 effectiveConfig,
                 String.format("%s on colliding host %s", REASON_CONFIG_PUSHER, sibling.hostName()),
-                UpdateError.Code.VALIDATION_ERROR));
+                UpdateError.Code.VALIDATION_ERROR,
+                ConfigBlockedReason.CONFIG_BLOCKED_REASON_SAME_ID_ON_OTHER_HOST,
+                sibling.hostName()));
       }
     }
     return Optional.empty();
@@ -654,7 +748,9 @@ public final class BatchDeviceConfigHelper {
             hostName,
             writable.effectiveDeviceConfig(),
             REASON_NO_PERMISSION,
-            UpdateError.Code.PERMISSION_DENIED);
+            UpdateError.Code.PERMISSION_DENIED,
+            ConfigBlockedReason.CONFIG_BLOCKED_REASON_NO_PERMISSION,
+            "");
     if (environment.isGoogleInternal() && username.isEmpty()) {
       return immediateFuture(noPermission);
     }
@@ -673,7 +769,10 @@ public final class BatchDeviceConfigHelper {
   }
 
   private static ImmutableList<LoadedDevice> readOnlyForAll(
-      ImmutableList<DeviceTarget> targets, String reason, UpdateError.Code code) {
+      ImmutableList<DeviceTarget> targets,
+      String reason,
+      UpdateError.Code code,
+      ConfigBlockedReason blockedReason) {
     return targets.stream()
         .map(target ->
             LoadedDevice.readOnly(
@@ -682,7 +781,9 @@ public final class BatchDeviceConfigHelper {
                     target.getHostName(),
                     DeviceConfig.getDefaultInstance(),
                     reason,
-                    code)))
+                    code,
+                    blockedReason,
+                    "")))
         .collect(toImmutableList());
   }
 

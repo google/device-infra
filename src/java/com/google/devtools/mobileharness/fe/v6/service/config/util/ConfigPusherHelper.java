@@ -40,4 +40,12 @@ public interface ConfigPusherHelper {
    * @return true if the config was modified (unlocked), false otherwise.
    */
   boolean unlockHostProperties(LabConfig.Builder builder);
+
+  /**
+   * Returns a link to the Config Pusher source files for {@code hostName}, or an empty string when
+   * no link is available.
+   */
+  default String getConfigSourceUrl(String hostName) {
+    return "";
+  }
 }
