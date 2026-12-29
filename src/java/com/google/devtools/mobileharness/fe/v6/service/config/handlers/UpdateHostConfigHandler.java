@@ -20,12 +20,14 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.util.concurrent.Futures.immediateFuture;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.util.concurrent.FluentFuture;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Basic.BasicDeviceConfig;
+import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.DetectorSpecs;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.LabConfig;
 import com.google.devtools.mobileharness.api.deviceconfig.proto.Lab.OverSshDevice;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
@@ -109,10 +111,19 @@ public final class UpdateHostConfigHandler {
         .callAsync(
             () -> {
               Optional<UpdateHostConfigResponse> lockoutResponse = lockoutCheckFuture.get();
-              if (lockoutResponse.isPresent()) {
-                return immediateFuture(lockoutResponse.get());
+              if (!request.getOptions().getCheckPublicAccess()) {
+                if (lockoutResponse.isPresent()) {
+                  return immediateFuture(lockoutResponse.get());
+                }
+                return saveUpdatedConfig(request, existingConfigFuture.get(), universe);
               }
-              return saveUpdatedConfig(request, existingConfigFuture.get(), universe);
+              ConfigResult<LabConfig> existingResult = existingConfigFuture.get();
+              Optional<UpdateHostConfigResponse> accessResponse =
+                  resolveAccessCheckResponse(request, lockoutResponse, existingResult);
+              if (accessResponse.isPresent()) {
+                return immediateFuture(accessResponse.get());
+              }
+              return saveUpdatedConfig(request, existingResult, universe);
             },
             executor);
   }
@@ -128,6 +139,19 @@ public final class UpdateHostConfigHandler {
           throw new IllegalArgumentException(
               String.format(
                   "Configuration path '%s' is not supported in the ATS environment.", path));
+        }
+      }
+    }
+
+    if (!request.getScope().hasUpdateMask()
+        || isPathInFieldMask("device_discovery", request.getScope().getUpdateMask())) {
+      for (DeviceDiscoverySettings.OverSshDevice sshDevice :
+          request.getConfig().getDeviceDiscovery().getOverSshDevicesList()) {
+        if (sshDevice.hasPort() && (sshDevice.getPort() < 1 || sshDevice.getPort() > 65535)) {
+          throw new IllegalArgumentException(
+              String.format(
+                  "SSH port %d for device '%s' must be between 1 and 65535.",
+                  sshDevice.getPort(), sshDevice.getIpAddress()));
         }
       }
     }
@@ -237,14 +261,93 @@ public final class UpdateHostConfigHandler {
     List<String> newHostAdmins = request.getConfig().getPermissions().getHostAdminsList();
     String user = username.get();
 
-    if (newHostAdmins.contains(user)) {
+    if (ConfigUtil.containsUserPrincipal(newHostAdmins, user)) {
       return immediateFuture(false);
     }
 
+    ImmutableList<String> groupCandidates = ConfigUtil.extractGroupPrincipals(newHostAdmins);
+    if (groupCandidates.isEmpty()) {
+      return immediateFuture(true);
+    }
+
     return Futures.transform(
-        groupMembershipProvider.isMemberOfAny(user, newHostAdmins),
+        groupMembershipProvider.isMemberOfAny(user, groupCandidates),
         (Boolean isMember) -> !isMember,
         executor);
+  }
+
+  private Optional<UpdateHostConfigResponse> resolveAccessCheckResponse(
+      UpdateHostConfigRequest request,
+      Optional<UpdateHostConfigResponse> lockoutResponse,
+      ConfigResult<LabConfig> existingResult) {
+    boolean selfLockout = lockoutResponse.isPresent();
+    if (selfLockout && existingResult.isAvailable()) {
+      ImmutableSet<String> existingOwners =
+          existingResult
+              .config()
+              .map(config -> ImmutableSet.copyOf(config.getDefaultDeviceConfig().getOwnerList()))
+              .orElse(ImmutableSet.of());
+      if (ImmutableSet.copyOf(request.getConfig().getPermissions().getHostAdminsList())
+          .equals(existingOwners)) {
+        selfLockout = false;
+      }
+    }
+    boolean needsPublicAccess =
+        !request.getOptions().getOverridePublicAccess()
+            && opensPublicAccess(request, existingResult.config());
+    if (selfLockout && needsPublicAccess) {
+      return Optional.of(
+          errorResponse(
+              UpdateError.Code.CONFIRMATION_REQUIRED,
+              "Confirm both removing your own access and opening access to all users before"
+                  + " saving."));
+    }
+    if (selfLockout) {
+      return lockoutResponse;
+    }
+    if (needsPublicAccess) {
+      return Optional.of(
+          errorResponse(
+              UpdateError.Code.PUBLIC_ACCESS_DETECTED,
+              "This change opens access to all users. Use 'override_public_access' to proceed if"
+                  + " this is intentional."));
+    }
+    return Optional.empty();
+  }
+
+  private boolean opensPublicAccess(
+      UpdateHostConfigRequest request, Optional<LabConfig> existingConfigOpt) {
+    if (environment.isAts()) {
+      return false;
+    }
+    FieldMask mask =
+        request.getScope().hasUpdateMask()
+            ? request.getScope().getUpdateMask()
+            : FieldMask.newBuilder().addPaths("permissions").addPaths("device_config").build();
+    BasicDeviceConfig existing =
+        existingConfigOpt
+            .map(LabConfig::getDefaultDeviceConfig)
+            .orElse(BasicDeviceConfig.getDefaultInstance());
+    HostConfig incoming = request.getConfig();
+    List<String> afterOwners = existing.getOwnerList();
+    if (isPathInFieldMask("permissions.host_admins", mask) && incoming.hasPermissions()) {
+      afterOwners = incoming.getPermissions().getHostAdminsList();
+    } else if (isPathInFieldMask("device_config.permissions.owners", mask)) {
+      afterOwners = incoming.getDeviceConfig().getPermissions().getOwnersList();
+    }
+    List<String> afterExecutors =
+        isPathInFieldMask("device_config.permissions.executors", mask)
+            ? incoming.getDeviceConfig().getPermissions().getExecutorsList()
+            : existing.getExecutorList();
+    return ConfigUtil.opensPublicAccess(
+        existing.getOwnerList(), existing.getExecutorList(), afterOwners, afterExecutors);
+  }
+
+  private static UpdateHostConfigResponse errorResponse(UpdateError.Code code, String message) {
+    return UpdateHostConfigResponse.newBuilder()
+        .setSuccess(false)
+        .setError(UpdateError.newBuilder().setCode(code).setMessage(message))
+        .build();
   }
 
   /**
@@ -419,20 +522,30 @@ public final class UpdateHostConfigHandler {
         .clearOverSsh()
         .addAllOverSsh(
             discovery.getOverSshDevicesList().stream()
-                .map(d ->
-                    OverSshDevice.newBuilder()
-                        .setIpAddress(d.getIpAddress())
-                        .setUsername(d.getUsername())
-                        .setPassword(d.getPassword())
-                        .setSshDeviceType(d.getSshDeviceType())
-                        .build())
+                .map(UpdateHostConfigHandler::toInternalOverSshDevice)
                 .collect(toImmutableList()));
-    if (discovery.getManekiSpecsList().isEmpty()) {
+    DetectorSpecs updatedDetectorSpecs =
+        ConfigConverter.toInternalDetectorSpecs(
+            builder.getDetectorSpecs(), discovery.getManekiSpecsList());
+    if (updatedDetectorSpecs.equals(DetectorSpecs.getDefaultInstance())) {
       builder.clearDetectorSpecs();
     } else {
-      builder.setDetectorSpecs(
-          ConfigConverter.toInternalDetectorSpecs(discovery.getManekiSpecsList()));
+      builder.setDetectorSpecs(updatedDetectorSpecs);
     }
+  }
+
+  private static OverSshDevice toInternalOverSshDevice(
+      DeviceDiscoverySettings.OverSshDevice sshDevice) {
+    OverSshDevice.Builder sshBuilder =
+        OverSshDevice.newBuilder()
+            .setIpAddress(sshDevice.getIpAddress())
+            .setUsername(sshDevice.getUsername())
+            .setPassword(sshDevice.getPassword())
+            .setSshDeviceType(sshDevice.getSshDeviceType());
+    if (sshDevice.hasPort()) {
+      sshBuilder.setPort(sshDevice.getPort());
+    }
+    return sshBuilder.build();
   }
 
   private BasicDeviceConfig updateBasicConfig(

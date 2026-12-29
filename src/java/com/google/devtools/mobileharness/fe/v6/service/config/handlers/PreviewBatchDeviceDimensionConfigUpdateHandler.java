@@ -38,6 +38,7 @@ import com.google.devtools.mobileharness.fe.v6.service.config.util.BatchDeviceCo
 import com.google.devtools.mobileharness.fe.v6.service.config.util.ConfigServiceCapabilityFactory;
 import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.BatchDimensionChangeGroup;
+import com.google.devtools.mobileharness.fe.v6.service.proto.config.ConfigBlockedGroup;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DeviceTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.DimensionList;
 import com.google.devtools.mobileharness.fe.v6.service.proto.config.PreviewBatchDeviceDimensionConfigUpdateRequest;
@@ -202,10 +203,11 @@ public final class PreviewBatchDeviceDimensionConfigUpdateHandler {
             })
             .collect(toImmutableList());
 
-    return buildResponse(selectedDevices, ImmutableList.of(), targetValues, targetCanon);
+    return buildResponse(
+        selectedDevices, ImmutableList.of(), ImmutableList.of(), targetValues, targetCanon);
   }
 
-  private static PreviewBatchDeviceDimensionConfigUpdateResponse build1pResponse(
+  private PreviewBatchDeviceDimensionConfigUpdateResponse build1pResponse(
       List<DeviceEvaluation> evaluations,
       String dimensionName,
       DimensionList dimensionList,
@@ -236,13 +238,16 @@ public final class PreviewBatchDeviceDimensionConfigUpdateHandler {
                     .setReadOnlyReason(evaluation.readOnlyReason())
                     .build())
             .collect(toImmutableList());
+    ImmutableList<ConfigBlockedGroup> blockedGroups =
+        batchDeviceConfigHelper.buildBlockedGroups(distinctEvaluations);
 
-    return buildResponse(writable, readOnlyDevices, targetValues, targetCanon);
+    return buildResponse(writable, readOnlyDevices, blockedGroups, targetValues, targetCanon);
   }
 
   private static PreviewBatchDeviceDimensionConfigUpdateResponse buildResponse(
       ImmutableList<DeviceValues> updatableDevices,
       ImmutableList<ReadOnlyDevice> readOnlyDevices,
+      ImmutableList<ConfigBlockedGroup> blockedGroups,
       ImmutableList<String> targetValues,
       ImmutableList<String> targetCanon) {
     ImmutableList<DeviceValues> changing =
@@ -269,6 +274,7 @@ public final class PreviewBatchDeviceDimensionConfigUpdateHandler {
         .addAllGroups(groups)
         .setAlreadyMatchesCount(updatableDevices.size() - changing.size())
         .addAllReadOnlyDevices(readOnlyDevices)
+        .addAllBlockedGroups(blockedGroups)
         .build();
   }
 

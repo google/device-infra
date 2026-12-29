@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -69,6 +70,7 @@ import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
 import com.google.protobuf.FieldMask;
 import com.google.protobuf.Int32Value;
+import com.google.protobuf.UnknownFieldSet;
 import io.grpc.Status;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
@@ -890,6 +892,262 @@ public final class UpdateHostConfigHandlerTest {
   }
 
   @Test
+  public void updateHostConfig_deviceDiscovery_copiesSshPortWhenSetAndLeavesUnset()
+      throws Exception {
+    String hostName = "host";
+    DeviceDiscoverySettings discovery =
+        DeviceDiscoverySettings.newBuilder()
+            .addOverSshDevices(
+                DeviceDiscoverySettings.OverSshDevice.newBuilder()
+                    .setIpAddress("10.0.0.1")
+                    .setUsername("user1")
+                    .setSshDeviceType("EmbeddedLinuxDevice")
+                    .setPort(1))
+            .addOverSshDevices(
+                DeviceDiscoverySettings.OverSshDevice.newBuilder()
+                    .setIpAddress("10.0.0.2")
+                    .setUsername("user2")
+                    .setSshDeviceType("EmbeddedLinuxDevice")
+                    .setPort(2222))
+            .addOverSshDevices(
+                DeviceDiscoverySettings.OverSshDevice.newBuilder()
+                    .setIpAddress("10.0.0.3")
+                    .setUsername("user3")
+                    .setSshDeviceType("EmbeddedLinuxDevice")
+                    .setPort(65535))
+            .addOverSshDevices(
+                DeviceDiscoverySettings.OverSshDevice.newBuilder()
+                    .setIpAddress("10.0.0.4")
+                    .setUsername("user4")
+                    .setSshDeviceType("EmbeddedLinuxDevice"))
+            .build();
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setConfig(HostConfig.newBuilder().setDeviceDiscovery(discovery))
+            .setScope(createScope("device_discovery"))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isTrue();
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq(hostName), captor.capture(), any(UniverseScope.class));
+    LabConfig result = captor.getValue();
+    assertThat(result.getOverSshCount()).isEqualTo(4);
+    assertThat(result.getOverSsh(0).getPort()).isEqualTo(1);
+    assertThat(result.getOverSsh(1).getPort()).isEqualTo(2222);
+    assertThat(result.getOverSsh(2).getPort()).isEqualTo(65535);
+    assertThat(result.getOverSsh(3).hasPort()).isFalse();
+  }
+
+  @Test
+  public void updateHostConfig_deviceDiscovery_zeroSshPort_returnsValidationError()
+      throws Exception {
+    UpdateHostConfigRequest request = createSshPortRequest(0, createScope("device_discovery"));
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.VALIDATION_ERROR);
+    assertThat(response.getError().getMessage()).contains("1 and 65535");
+    verify(configurationProvider, never())
+        .updateLabConfig(anyString(), any(LabConfig.class), any(UniverseScope.class));
+  }
+
+  @Test
+  public void updateHostConfig_deviceDiscovery_negativeSshPort_returnsValidationError()
+      throws Exception {
+    UpdateHostConfigRequest request = createSshPortRequest(-1, createScope("device_discovery"));
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.VALIDATION_ERROR);
+    verify(configurationProvider, never())
+        .updateLabConfig(anyString(), any(LabConfig.class), any(UniverseScope.class));
+  }
+
+  @Test
+  public void updateHostConfig_deviceDiscovery_sshPortAboveMax_returnsValidationError()
+      throws Exception {
+    UpdateHostConfigRequest request = createSshPortRequest(65536, createScope("device_discovery"));
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.VALIDATION_ERROR);
+    verify(configurationProvider, never())
+        .updateLabConfig(anyString(), any(LabConfig.class), any(UniverseScope.class));
+  }
+
+  @Test
+  public void updateHostConfig_noUpdateMask_invalidSshPort_returnsValidationError()
+      throws Exception {
+    UpdateHostConfigRequest request =
+        createSshPortRequest(0, HostConfigUpdateScope.getDefaultInstance());
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isFalse();
+    assertThat(response.getError().getCode()).isEqualTo(UpdateError.Code.VALIDATION_ERROR);
+    verify(configurationProvider, never())
+        .updateLabConfig(anyString(), any(LabConfig.class), any(UniverseScope.class));
+  }
+
+  @Test
+  public void updateHostConfig_otherSectionMask_ignoresInvalidSshPort() throws Exception {
+    UpdateHostConfigRequest request = createSshPortRequest(0, createScope("host_properties"));
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isTrue();
+    verify(configurationProvider)
+        .updateLabConfig(eq("host"), any(LabConfig.class), any(UniverseScope.class));
+  }
+
+  @Test
+  public void updateHostConfig_deviceDiscovery_updateManekiSpecs_preservesUnknownFields()
+      throws Exception {
+    String hostName = "host";
+    UnknownFieldSet detectorUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(98, UnknownFieldSet.Field.newBuilder().addVarint(11).build())
+            .build();
+    UnknownFieldSet manekiUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(99, UnknownFieldSet.Field.newBuilder().addVarint(22).build())
+            .build();
+    LabConfig existingLabConfig =
+        LabConfig.newBuilder()
+            .setHostName(hostName)
+            .setDetectorSpecs(
+                DetectorSpecs.newBuilder()
+                    .setUnknownFields(detectorUnknown)
+                    .setManekiDetectorSpecs(
+                        DetectorSpecs.ManekiDetectorSpecs.newBuilder()
+                            .setUnknownFields(manekiUnknown)
+                            .addManekiAndroidDeviceDiscoverySpec(
+                                DetectorSpecs.ManekiDetectorSpecs.ManekiAndroidDeviceDiscoverySpec
+                                    .newBuilder()
+                                    .setMacAddress("old-mac"))))
+            .build();
+    when(configurationProvider.getLabConfig(eq(hostName), any(UniverseScope.class)))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingLabConfig))));
+
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setDeviceDiscovery(
+                        DeviceDiscoverySettings.newBuilder()
+                            .addManekiSpecs(
+                                ManekiSpec.newBuilder()
+                                    .setType("xbox")
+                                    .setMacAddress("AA:BB:CC:DD:EE:FF"))))
+            .setScope(createScope("device_discovery"))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isTrue();
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq(hostName), captor.capture(), any(UniverseScope.class));
+    DetectorSpecs result = captor.getValue().getDetectorSpecs();
+    assertThat(result.getUnknownFields()).isEqualTo(detectorUnknown);
+    assertThat(result.getManekiDetectorSpecs().getUnknownFields()).isEqualTo(manekiUnknown);
+    assertThat(result.getManekiDetectorSpecs().getManekiAndroidDeviceDiscoverySpecList()).isEmpty();
+    assertThat(result.getManekiDetectorSpecs().getManekiXboxDeviceDiscoverySpecCount())
+        .isEqualTo(1);
+  }
+
+  @Test
+  public void updateHostConfig_deviceDiscovery_clearManekiSpecs_preservesUnknownFields()
+      throws Exception {
+    String hostName = "host";
+    UnknownFieldSet detectorUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(98, UnknownFieldSet.Field.newBuilder().addVarint(11).build())
+            .build();
+    UnknownFieldSet manekiUnknown =
+        UnknownFieldSet.newBuilder()
+            .addField(99, UnknownFieldSet.Field.newBuilder().addVarint(22).build())
+            .build();
+    LabConfig existingLabConfig =
+        LabConfig.newBuilder()
+            .setHostName(hostName)
+            .setDetectorSpecs(
+                DetectorSpecs.newBuilder()
+                    .setUnknownFields(detectorUnknown)
+                    .setManekiDetectorSpecs(
+                        DetectorSpecs.ManekiDetectorSpecs.newBuilder()
+                            .setUnknownFields(manekiUnknown)
+                            .addManekiAndroidDeviceDiscoverySpec(
+                                DetectorSpecs.ManekiDetectorSpecs.ManekiAndroidDeviceDiscoverySpec
+                                    .newBuilder()
+                                    .setMacAddress("old-mac"))))
+            .build();
+    when(configurationProvider.getLabConfig(eq(hostName), any(UniverseScope.class)))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(existingLabConfig))));
+
+    UpdateHostConfigRequest request =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName(hostName)
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setDeviceDiscovery(DeviceDiscoverySettings.getDefaultInstance()))
+            .setScope(createScope("device_discovery"))
+            .build();
+
+    UpdateHostConfigResponse response =
+        updateHostConfigHandler.updateHostConfig(request, SELF_UNIVERSE, Optional.empty()).get();
+
+    assertThat(response.getSuccess()).isTrue();
+    ArgumentCaptor<LabConfig> captor = ArgumentCaptor.forClass(LabConfig.class);
+    verify(configurationProvider)
+        .updateLabConfig(eq(hostName), captor.capture(), any(UniverseScope.class));
+    LabConfig result = captor.getValue();
+    assertThat(result.hasDetectorSpecs()).isTrue();
+    assertThat(result.getDetectorSpecs().getUnknownFields()).isEqualTo(detectorUnknown);
+    assertThat(result.getDetectorSpecs().getManekiDetectorSpecs().getUnknownFields())
+        .isEqualTo(manekiUnknown);
+    assertThat(
+            result
+                .getDetectorSpecs()
+                .getManekiDetectorSpecs()
+                .getManekiAndroidDeviceDiscoverySpecList())
+        .isEmpty();
+  }
+
+  private static UpdateHostConfigRequest createSshPortRequest(
+      int port, HostConfigUpdateScope scope) {
+    return UpdateHostConfigRequest.newBuilder()
+        .setHostName("host")
+        .setConfig(
+            HostConfig.newBuilder()
+                .setDeviceDiscovery(
+                    DeviceDiscoverySettings.newBuilder()
+                        .addOverSshDevices(
+                            DeviceDiscoverySettings.OverSshDevice.newBuilder()
+                                .setIpAddress("10.0.0.1")
+                                .setUsername("user")
+                                .setSshDeviceType("EmbeddedLinuxDevice")
+                                .setPort(port))))
+        .setScope(scope)
+        .build();
+  }
+
+  @Test
   public void updateHostConfig_isSelfLockout_nonPermissionSection_success() throws Exception {
     UpdateHostConfigRequest request =
         UpdateHostConfigRequest.newBuilder()
@@ -1296,5 +1554,172 @@ public final class UpdateHostConfigHandlerTest {
         .contains(
             "please make sure the provided user IDs in Host Permissions or Device Executors are"
                 + " correct");
+  }
+
+  @Test
+  public void updateHostConfig_selfLockout_handlesUserAndMdbPrefixes() throws Exception {
+    UpdateHostConfigRequest userPrefixed =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName("host-1")
+            .setScope(createScope("permissions"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setPermissions(HostPermissions.newBuilder().addHostAdmins("user:alice")))
+            .build();
+    assertThat(
+            updateHostConfigHandler
+                .updateHostConfig(userPrefixed, SELF_UNIVERSE, Optional.of("alice"))
+                .get()
+                .getSuccess())
+        .isTrue();
+    verify(groupMembershipProvider, never()).isMemberOfAny(anyString(), any());
+
+    UpdateHostConfigRequest otherUserOnly =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName("host-1")
+            .setScope(createScope("permissions"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setPermissions(HostPermissions.newBuilder().addHostAdmins("user:bob")))
+            .build();
+    assertThat(
+            updateHostConfigHandler
+                .updateHostConfig(otherUserOnly, SELF_UNIVERSE, Optional.of("alice"))
+                .get()
+                .getError()
+                .getCode())
+        .isEqualTo(UpdateError.Code.SELF_LOCKOUT_DETECTED);
+    verify(groupMembershipProvider, never()).isMemberOfAny(anyString(), any());
+
+    when(groupMembershipProvider.isMemberOfAny("alice", ImmutableList.of("team-a")))
+        .thenReturn(immediateFuture(true));
+    UpdateHostConfigRequest mdbPrefixed =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName("host-1")
+            .setScope(createScope("permissions"))
+            .setConfig(
+                HostConfig.newBuilder()
+                    .setPermissions(
+                        HostPermissions.newBuilder()
+                            .addHostAdmins("user:bob")
+                            .addHostAdmins("mdb:team-a")))
+            .build();
+    assertThat(
+            updateHostConfigHandler
+                .updateHostConfig(mdbPrefixed, SELF_UNIVERSE, Optional.of("alice"))
+                .get()
+                .getSuccess())
+        .isTrue();
+  }
+
+  @Test
+  public void updateHostConfig_checkPublicAccess_isOptInAndCombinesWithSelfLockout()
+      throws Exception {
+    LabConfig owned =
+        LabConfig.newBuilder()
+            .setHostName("host-1")
+            .setDefaultDeviceConfig(BasicDeviceConfig.newBuilder().addOwner("alice"))
+            .build();
+    when(configurationProvider.getLabConfig("host-1", SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(owned))));
+    UpdateHostConfigRequest.Builder clearAdmins =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName("host-1")
+            .setScope(createScope("permissions"))
+            .setConfig(
+                HostConfig.newBuilder().setPermissions(HostPermissions.getDefaultInstance()));
+
+    assertThat(
+            updateHostConfigHandler
+                .updateHostConfig(
+                    clearAdmins
+                        .setOptions(UpdateOptions.newBuilder().setOverrideSelfLockout(true))
+                        .build(),
+                    SELF_UNIVERSE,
+                    Optional.of("alice"))
+                .get()
+                .getSuccess())
+        .isTrue();
+    assertThat(
+            updateHostConfigHandler
+                .updateHostConfig(
+                    clearAdmins
+                        .setOptions(UpdateOptions.newBuilder().setCheckPublicAccess(true))
+                        .build(),
+                    SELF_UNIVERSE,
+                    Optional.of("alice"))
+                .get()
+                .getError()
+                .getCode())
+        .isEqualTo(UpdateError.Code.CONFIRMATION_REQUIRED);
+    assertThat(
+            updateHostConfigHandler
+                .updateHostConfig(
+                    clearAdmins
+                        .setOptions(
+                            UpdateOptions.newBuilder()
+                                .setCheckPublicAccess(true)
+                                .setOverrideSelfLockout(true))
+                        .build(),
+                    SELF_UNIVERSE,
+                    Optional.of("alice"))
+                .get()
+                .getError()
+                .getCode())
+        .isEqualTo(UpdateError.Code.PUBLIC_ACCESS_DETECTED);
+    assertThat(
+            updateHostConfigHandler
+                .updateHostConfig(
+                    clearAdmins
+                        .setOptions(
+                            UpdateOptions.newBuilder()
+                                .setCheckPublicAccess(true)
+                                .setOverrideSelfLockout(true)
+                                .setOverridePublicAccess(true))
+                        .build(),
+                    SELF_UNIVERSE,
+                    Optional.of("alice"))
+                .get()
+                .getSuccess())
+        .isTrue();
+
+    LabConfig adminless =
+        LabConfig.newBuilder()
+            .setHostName("host-1")
+            .setDefaultDeviceConfig(BasicDeviceConfig.newBuilder().addExecutor("bob"))
+            .build();
+    when(configurationProvider.getLabConfig("host-1", SELF_UNIVERSE))
+        .thenReturn(immediateFuture(ConfigResult.available(Optional.of(adminless))));
+    UpdateHostConfigRequest.Builder clearExecutors =
+        UpdateHostConfigRequest.newBuilder()
+            .setHostName("host-1")
+            .setScope(createScope("device_config.permissions"))
+            .setConfig(HostConfig.newBuilder().setDeviceConfig(DeviceConfig.getDefaultInstance()));
+    assertThat(
+            updateHostConfigHandler
+                .updateHostConfig(
+                    clearExecutors
+                        .setOptions(UpdateOptions.newBuilder().setCheckPublicAccess(true))
+                        .build(),
+                    SELF_UNIVERSE,
+                    Optional.of("alice"))
+                .get()
+                .getError()
+                .getCode())
+        .isEqualTo(UpdateError.Code.PUBLIC_ACCESS_DETECTED);
+    assertThat(
+            updateHostConfigHandler
+                .updateHostConfig(
+                    clearExecutors
+                        .setOptions(
+                            UpdateOptions.newBuilder()
+                                .setCheckPublicAccess(true)
+                                .setOverridePublicAccess(true))
+                        .build(),
+                    SELF_UNIVERSE,
+                    Optional.of("alice"))
+                .get()
+                .getSuccess())
+        .isTrue();
   }
 }
