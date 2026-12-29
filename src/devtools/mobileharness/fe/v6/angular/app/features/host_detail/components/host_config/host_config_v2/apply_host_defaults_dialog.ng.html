@@ -1,0 +1,173 @@
+@let currentPhase = phase();
+<app-dialog
+  width="min(100%, 896px)"
+  maxWidth="100%"
+  maxHeight="100%"
+  dialogTitle="Apply defaults to devices"
+  [showHeader]="false"
+  footerType="none"
+>
+  <div class="sc-shell" [class.sc-body-scrolled]="isScrolled()">
+    <header class="sc-head">
+      <div class="sc-head-main">
+        <h2 class="sc-title">Apply defaults to devices</h2>
+        <p class="sc-sub sc-sub-clamp" [attr.title]="data.hostName">{{ data.hostName }}</p>
+      </div>
+      <button
+        type="button"
+        class="sc-close"
+        aria-label="Close"
+        [disabled]="currentPhase === 'applying'"
+        (click)="leave()"
+      >
+        <mat-icon class="material-symbols-outlined" aria-hidden="true">close</mat-icon>
+      </button>
+    </header>
+
+    <div #bodyEl class="sc-body" (scroll)="onBodyScroll()">
+      @switch (currentPhase) {
+        @case ('loading') {
+          <app-config-load-status [showSpinner]="true">
+            <span loading>Loading devices&hellip;</span>
+          </app-config-load-status>
+        }
+        @case ('error') {
+          <app-config-load-status [error]="loadError()" [canRetry]="true" (retry)="load()">
+            Couldn&rsquo;t load the devices.
+          </app-config-load-status>
+        }
+        @case ('select') {
+          @if (!isAlone()) {
+            <div class="ahd-intro">
+              <h3 class="ahd-intro-title">Select devices to update</h3>
+              <p class="ahd-intro-hint">
+                Each new default is followed by the devices with other values, grouped by what they
+                have now.
+              </p>
+            </div>
+          }
+          @for (part of parts(); track part.change.item.key) {
+            <app-template-change-step
+              class="ahd-item"
+              [step]="part.step"
+              [selectedDeviceKeys]="selectedFor(part.change.item.key)"
+              (selectedDeviceKeysChange)="onSelectionChange(part.change.item.key, $event)"
+              [summaryHeading]="part.summaryHeading"
+              [showHeadings]="isAlone()"
+              [groupedByText]="part.groupedByText"
+              [changesHeader]="part.changesHeader"
+              [emptySelectionText]="part.emptySelectionText"
+              alreadyMatchesText=""
+              [showSelectionCount]="true"
+              [itemHint]="part.itemHint"
+              [keptWord]="part.keptWord"
+              [maxChipsPerKind]="6"
+              [clampChips]="true"
+              [pageSize]="10"
+              [stickyHeader]="true"
+              [stableLayout]="true"
+              [blockedGroups]="part.blockedGroups"
+            />
+          }
+        }
+        @case ('applying') {
+          <app-apply-status kind="applying">
+            <span headline>{{ applyingHeadline() }}</span>
+            <span support>This usually takes a few seconds.</span>
+          </app-apply-status>
+        }
+        @case ('result') {
+          @if (resultView(); as res) {
+            @if (res.failures.length === 0) {
+              <app-apply-status kind="ok">
+                <span headline>{{ res.updatedHeadline }}</span>
+                @if (res.singleNote) {
+                  <span support>{{ res.singleNote }}</span>
+                }
+                @if (res.itemRows.length > 0) {
+                  <dl class="ahd-results ahd-results-status">
+                    @for (row of res.itemRows; track $index) {
+                      <dt>{{ row.label }}</dt>
+                      <dd>{{ row.text }}</dd>
+                    }
+                  </dl>
+                }
+              </app-apply-status>
+            } @else {
+              <div class="ahd-fail-body">
+                <app-config-error-banner>
+                  <span headline>{{ res.failureHeadline }}</span>
+                  {{ res.updatedDetail }}
+                </app-config-error-banner>
+                @if (res.itemRows.length > 0) {
+                  <dl class="ahd-results">
+                    @for (row of res.itemRows; track $index) {
+                      <dt>{{ row.label }}</dt>
+                      <dd>{{ row.text }}</dd>
+                    }
+                  </dl>
+                }
+                <app-apply-failures-table
+                  [failures]="res.failures"
+                  noun="device"
+                  [withHost]="false"
+                  missingHostText="Not reported"
+                  hostHeader="Host name"
+                  [pageSize]="50"
+                  [showCopy]="true"
+                />
+              </div>
+            }
+          }
+        }
+      }
+    </div>
+
+    @if (dockError()) {
+      <app-config-error-banner [docked]="true">
+        <span headline>Couldn&rsquo;t confirm the update</span>
+        The service didn&rsquo;t answer. Your selection is still here.
+      </app-config-error-banner>
+    }
+
+    @if (currentPhase !== 'applying') {
+      <footer class="sc-foot">
+        @if (currentPhase === 'result' && resultView(); as res) {
+          <span class="sc-grow"></span>
+          @if (res.retryIds.length > 0) {
+            <button mat-button type="button" (click)="leave()">Done</button>
+            <button mat-flat-button type="button" (click)="run(res.retryIds)">
+              {{ res.retryLabel }}
+            </button>
+          } @else {
+            <button mat-flat-button type="button" (click)="leave()">Done</button>
+          }
+        } @else {
+          @if (data.hasBack) {
+            <button mat-button type="button" (click)="leave()">{{ exitLabel() }}</button>
+            <span class="sc-grow"></span>
+          } @else {
+            <span class="sc-grow"></span>
+            <button mat-button type="button" (click)="leave()">{{ exitLabel() }}</button>
+          }
+          @if (currentPhase === 'select') {
+            <button
+              mat-flat-button
+              type="button"
+              class="ahd-apply-btn"
+              [disabled]="pickedCount() === 0"
+              (click)="run()"
+            >
+              <span class="ahd-hold">
+                <span class="ahd-hold-sizer" aria-hidden="true">{{ widestApplyLabel() }}</span>
+                <span class="ahd-hold-label">{{ applyLabel() }}</span>
+              </span>
+            </button>
+          } @else {
+            <button mat-flat-button type="button" disabled>Apply to 0 devices</button>
+          }
+        }
+      </footer>
+    }
+  </div>
+</app-dialog>

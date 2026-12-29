@@ -1,0 +1,105 @@
+@use '@angular/material' as mat;
+@use '../../../styles/config_dialog_theme';
+
+:host {
+  display: grid;
+  grid-template-columns: minmax(min(100%, 300px), 1fr) auto;
+  column-gap: 4px;
+  min-width: 0;
+
+  @include mat.form-field-overrides(
+    (
+      outlined-caret-color: config_dialog_theme.$primary,
+      outlined-focus-outline-color: config_dialog_theme.$primary,
+      outlined-focus-label-text-color: config_dialog_theme.$primary,
+      outlined-outline-color: config_dialog_theme.$outline,
+      outlined-hover-outline-color: config_dialog_theme.$on-surface,
+      outlined-label-text-color: config_dialog_theme.$on-surface-variant,
+      outlined-input-text-color: config_dialog_theme.$on-surface,
+      outlined-input-text-placeholder-color:
+        config_dialog_theme.$on-surface-variant,
+      outlined-container-shape: 4px,
+      container-height: 48px,
+      container-vertical-padding: 14px,
+      container-text-size: 14px,
+      container-text-line-height: 20px,
+      container-text-tracking: 0.25px,
+    )
+  );
+
+  &.clf-compact {
+    grid-template-columns: minmax(min(100%, 300px), 320px) auto;
+    justify-content: start;
+  }
+}
+
+.clf-field {
+  width: 100%;
+  min-width: 0;
+
+  &.clf-invalid {
+    @include mat.form-field-overrides(
+      (
+        outlined-caret-color: config_dialog_theme.$error,
+        outlined-outline-color: config_dialog_theme.$error,
+        outlined-hover-outline-color: config_dialog_theme.$error,
+        outlined-focus-outline-color: config_dialog_theme.$error,
+        outlined-label-text-color: config_dialog_theme.$error,
+        outlined-hover-label-text-color: config_dialog_theme.$error,
+        outlined-focus-label-text-color: config_dialog_theme.$error,
+      )
+    );
+  }
+}
+
+.clf-label {
+  font-family: Roboto, sans-serif;
+  font-weight: 400;
+}
+
+.clf-default {
+  @include mat.button-overrides(
+    (
+      text-container-height: 40px,
+      text-container-shape: 20px,
+      text-horizontal-padding: 12px,
+      text-label-text-color: config_dialog_theme.$primary,
+      text-label-text-size: 14px,
+      text-label-text-weight: 500,
+      text-label-text-tracking: 0.1px,
+      text-state-layer-color: config_dialog_theme.$primary,
+      text-disabled-label-text-color: rgba(config_dialog_theme.$on-surface, 0.38),
+    )
+  );
+
+  flex: none;
+  margin-top: 4px;
+  white-space: nowrap;
+}
+
+.clf-support {
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  height: 16px;
+  margin-top: 4px;
+  padding: 0 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface-variant;
+
+  &.clf-error {
+    color: config_dialog_theme.$error;
+  }
+}
+
+@container (max-width: 420px) {
+  :host,
+  :host(.clf-compact) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}

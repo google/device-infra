@@ -1,0 +1,101 @@
+@let err = errorText();
+<app-dialog
+  width="min(100%, 560px)"
+  maxWidth="100%"
+  maxHeight="100%"
+  [dialogTitle]="title"
+  [showHeader]="false"
+  footerType="none"
+>
+  <div class="sc-shell">
+    <header class="sc-head">
+      <div class="sc-head-main">
+        <h2 class="sc-title">{{ title }}</h2>
+        <p class="sc-sub">This fills in the form. Nothing changes until you save.</p>
+      </div>
+      <button
+        type="button"
+        class="sc-close"
+        aria-label="Close"
+        [disabled]="isBusy()"
+        (click)="close()"
+      >
+        <mat-icon class="material-symbols-outlined" aria-hidden="true">close</mat-icon>
+      </button>
+    </header>
+
+    <div class="sc-body">
+      <div class="cc-field">
+        <mat-form-field
+          appearance="outline"
+          floatLabel="always"
+          subscriptSizing="dynamic"
+          [class.cc-field-invalid]="!!err"
+        >
+          <mat-label>{{ fieldLabel }}</mat-label>
+          <input
+            #sourceInput
+            matInput
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            [value]="source()"
+            [disabled]="isBusy()"
+            [attr.aria-describedby]="supportId"
+            [attr.aria-invalid]="err ? 'true' : null"
+            (input)="onSourceInput(sourceInput.value)"
+            (keydown.enter)="onSourceEnter($event)"
+          />
+        </mat-form-field>
+        <div
+          class="cc-support"
+          [id]="supportId"
+          [class.cc-error]="!!err"
+          [attr.aria-live]="err ? 'polite' : 'off'"
+          [attr.title]="err || null"
+        >
+          {{ err }}
+        </div>
+      </div>
+
+      <div class="cc-parts" role="group" aria-label="What to copy">
+        @for (part of data.parts; track part.key) {
+          <div class="cc-part">
+            <mat-checkbox
+              [checked]="chosen().has(part.key)"
+              [disabled]="isBusy()"
+              (change)="onTogglePart(part.key, $event.checked)"
+            >
+              {{ part.label }}
+            </mat-checkbox>
+          </div>
+        }
+      </div>
+    </div>
+
+    <footer class="sc-foot">
+      <span class="sc-grow"></span>
+      <button mat-button type="button" [disabled]="isBusy()" (click)="close()">
+        Cancel
+      </button>
+      <button
+        mat-flat-button
+        type="button"
+        [class.sc-busy]="isBusy()"
+        [disabled]="!canSubmit()"
+        (click)="submit()"
+      >
+        <span class="sc-btn-label">Copy</span>
+        @if (isBusy()) {
+          <mat-progress-spinner
+            class="sc-btn-spinner"
+            mode="indeterminate"
+            diameter="16"
+            strokeWidth="2"
+            aria-hidden="true"
+          />
+        }
+      </button>
+    </footer>
+  </div>
+</app-dialog>

@@ -36,6 +36,7 @@ import {
   UiState,
 } from '../../../../core/models/device_overview';
 import {DEVICE_SERVICE} from '../../../../core/services/device/device_service';
+import {UNIVERSE_GOOGLE_1P} from '../../../../core/services/env_universe_service';
 import {Environment} from '../../../../core/services/environment';
 import {FeatureEnablementService} from '../../../../core/services/feature_enablement_service';
 import {DeviceErrorDialog} from '../../../../shared/components/device_error_dialog/device_error_dialog';
@@ -52,6 +53,11 @@ import {useDeviceActions} from '../../../../shared/composables/device_actions';
 import {KeyDescriptionTooltipDirective} from '../../../../shared/directives/key_description_tooltip/key_description_tooltip';
 import {dateUtils} from '../../../../shared/utils/date_utils';
 import {objectUtils} from '../../../../shared/utils/object_utils';
+import {DeviceConfigV2DialogHost} from '../device_config/device_config_v2/device_config_v2_dialog_host';
+import type {
+  DeviceConfigV2DialogData,
+  DeviceConfigV2DialogResult,
+} from '../device_config/device_config_v2/device_config_v2_models';
 import {TestbedConfigViewer} from '../testbed_config_viewer/testbed_config_viewer';
 
 interface HealthStateUI {
@@ -89,6 +95,7 @@ interface DimensionItem {
     DiagnoseInAssistant,
     InfoCard,
     KeyDescriptionTooltipDirective,
+    DeviceConfigV2DialogHost,
   ],
   templateUrl: './device_overview_tab.ng.html',
   styleUrl: './device_overview_tab.scss',
@@ -98,9 +105,12 @@ export class DeviceOverviewTab implements OnInit, OnDestroy, OnChanges {
   private readonly dialog = inject(MatDialog);
   private readonly deviceService = inject(DEVICE_SERVICE);
   private readonly environment = inject(Environment);
+  private readonly featureEnablementService = inject(FeatureEnablementService);
   private readonly route = inject(ActivatedRoute);
 
   protected readonly deviceActions = useDeviceActions();
+  protected readonly deviceConfigV2Data =
+    signal<DeviceConfigV2DialogData | null>(null);
 
   @Input({required: true}) device!: DeviceOverview;
   @Input() isGoogle1p = true;
@@ -112,9 +122,8 @@ export class DeviceOverviewTab implements OnInit, OnDestroy, OnChanges {
   /** The source of the dimensions that come from the device configuration. */
   readonly DEVICE_CONFIG_SOURCE = DEVICE_CONFIG_DIMENSION_SOURCE;
   /** Whether the dimensions of the device configuration have an Edit button. */
-  readonly canEditDimensions = inject(
-    FeatureEnablementService,
-  ).isDeviceDimensionsConfigEnabled();
+  readonly canEditDimensions =
+    this.featureEnablementService.isDeviceDimensionsConfigEnabled();
 
   navList: NavItem[] = [];
 
@@ -579,11 +588,42 @@ export class DeviceOverviewTab implements OnInit, OnDestroy, OnChanges {
 
   onEditPermission(event: MouseEvent) {
     event.stopPropagation();
+    if (this.isInternalConfigV2Active()) {
+      if (!this.deviceConfigV2Data()) {
+        this.deviceConfigV2Data.set({
+          deviceId: this.device.id,
+          hostName: this.device.host.name,
+          initialSection: 'permissions',
+        });
+      }
+      return;
+    }
     this.deviceActions.configureDevice(
       this.device.id,
       this.device.host.name,
       this.device.host.ip,
       this.universe,
     );
+  }
+
+  protected onDeviceConfigV2Closed(
+    result: DeviceConfigV2DialogResult | undefined,
+  ): void {
+    this.deviceConfigV2Data.set(null);
+    if (result === 'saved') {
+      this.deviceChanged.emit();
+    }
+  }
+
+  private isInternalConfigV2Active(): boolean {
+    if (
+      !this.isGoogle1p ||
+      !this.environment.isGoogleInternal() ||
+      !this.featureEnablementService.isInternalConfigV2Enabled()
+    ) {
+      return false;
+    }
+    const universe = this.route.snapshot?.queryParamMap?.get('universe') || '';
+    return !universe || universe === UNIVERSE_GOOGLE_1P;
   }
 }
