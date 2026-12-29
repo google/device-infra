@@ -35,6 +35,7 @@ const MAX_KEY_OPTIONS = 50;
   templateUrl: './bulk_dimension_key_step.ng.html',
   styleUrl: './bulk_dimension_key_step.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {'[class.bd-1p]': 'internalV2()'},
   imports: [
     BulkPanelStatus,
     FormsModule,
@@ -59,6 +60,8 @@ export class BulkDimensionKeyStep {
   readonly status = input.required<PanelStatus>();
   /** Why the typed key cannot be configured; empty if it can. */
   readonly problem = input.required<DimensionKeyProblem>();
+  /** Whether to apply 1P configuration v2 field sizing and action styling. */
+  readonly internalV2 = input(false);
 
   /** Emits when the user presses Enter in the key input. */
   readonly proceed = output<void>();

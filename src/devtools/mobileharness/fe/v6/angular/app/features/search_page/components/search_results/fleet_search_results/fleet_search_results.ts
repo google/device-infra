@@ -111,6 +111,7 @@ export class FleetSearchResultsComponent {
         (row) => row.id ?? '',
       ).filter(Boolean),
     hasSelection: () => this.store.selectedItems().size > 0,
+    selectionCount: () => this.store.selectedItems().size,
     getSelectedTargets: () =>
       Array.from(this.store.selectedItems().values(), extractDeviceTarget),
     onUpdated: () => {
