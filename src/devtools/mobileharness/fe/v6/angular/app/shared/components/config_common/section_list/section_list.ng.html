@@ -1,0 +1,132 @@
+@let active = activeSection();
+@let isReadOnly = readOnly();
+<div class="csl-body">
+  <nav class="csl-rail" aria-label="Sections">
+    @for (section of sections(); track section.id) {
+      @let isLocked = !!section.locked && !isReadOnly;
+      @let isEditable = !section.locked && !isReadOnly;
+      @let hasProblem = isEditable && (section.problemCount ?? 0) > 0;
+      @let isDirty = isEditable && !!section.dirty;
+      <button
+        type="button"
+        class="csl-rail-item"
+        [class.csl-locked]="isLocked"
+        [attr.data-section]="section.id"
+        [attr.aria-current]="active?.id === section.id ? 'true' : null"
+        [attr.aria-label]="isLocked ? section.label + ', managed by Config Pusher' : null"
+        (click)="selectSection(section.id)"
+      >
+        <mat-icon class="csl-rail-icon material-symbols-outlined" aria-hidden="true">
+          {{ section.icon }}
+        </mat-icon>
+        <span class="csl-rail-label">{{ section.label }}</span>
+        @if (isLocked) {
+          <mat-icon class="csl-rail-lock material-symbols-outlined" aria-hidden="true">
+            lock
+          </mat-icon>
+        } @else {
+          <span class="csl-rail-state">
+            @if (hasProblem) {
+              <mat-icon class="csl-state-error material-symbols-outlined" aria-hidden="true">
+                error
+              </mat-icon>
+            } @else if (isDirty) {
+              <span class="csl-dot" title="Unsaved changes"></span>
+            }
+          </span>
+        }
+      </button>
+    }
+  </nav>
+
+  <div #pane class="csl-pane" [class.csl-scrolled]="isScrolled()" (scroll)="onPaneScroll()">
+    <div class="csl-pane-in">
+      @if (active) {
+        <div class="csl-pane-head">
+          <div class="csl-head-start"><ng-content select="[headStart]" /></div>
+          <h3 #paneHeading class="csl-pane-title" tabindex="-1">
+            {{ active.heading || active.label }}
+          </h3>
+          @if (isActiveEditable()) {
+            @let canUndo = !!active.dirty;
+            <button
+              mat-button
+              type="button"
+              class="csl-text-btn csl-undo"
+              [class.csl-off]="!canUndo"
+              [attr.aria-hidden]="canUndo ? null : 'true'"
+              [attr.tabindex]="canUndo ? null : -1"
+              [attr.aria-label]="'Undo changes in ' + active.label"
+              (click)="onUndo(active.id)"
+            >
+              <mat-icon class="material-symbols-outlined" aria-hidden="true">undo</mat-icon>
+              Undo changes
+            </button>
+          }
+          <div class="csl-head-end"><ng-content select="[headEnd]" /></div>
+          <div class="csl-head-filter"><ng-content select="[headFilter]" /></div>
+        </div>
+      }
+      <div class="csl-note"><ng-content select="[note]" /></div>
+      <div class="csl-pane-main"><ng-content /></div>
+    </div>
+  </div>
+</div>
+
+<div class="csl-dock"><ng-content select="[dock]" /></div>
+
+@if (showFooter()) {
+  <div class="csl-foot">
+    @if (hasEditableSection()) {
+      @let currentStatus = status();
+      <div class="csl-foot-status" role="status">
+        @if (currentStatus.kind === 'problem') {
+          <button
+            mat-button
+            type="button"
+            class="csl-text-btn csl-fix-btn"
+            (click)="onFixProblem()"
+          >
+            <mat-icon class="material-symbols-outlined" aria-hidden="true">error</mat-icon>
+            <span class="csl-btn-label">{{ currentStatus.text }}</span>
+          </button>
+        } @else {
+          <span class="csl-foot-text">{{ currentStatus.text }}</span>
+        }
+      </div>
+      <button
+        mat-button
+        type="button"
+        class="csl-text-btn"
+        [disabled]="saving()"
+        (click)="cancel.emit()"
+      >
+        Cancel
+      </button>
+      <button
+        mat-flat-button
+        type="button"
+        class="csl-filled-btn"
+        [class.csl-busy]="saving()"
+        [disabled]="isSaveDisabled()"
+        (click)="save.emit()"
+      >
+        <span class="csl-save-label">Save</span>
+        @if (saving()) {
+          <mat-progress-spinner
+            class="csl-spinner"
+            mode="indeterminate"
+            diameter="16"
+            strokeWidth="2"
+            aria-hidden="true"
+          />
+        }
+      </button>
+    } @else {
+      <span class="csl-grow"></span>
+      <button mat-flat-button type="button" class="csl-filled-btn" (click)="cancel.emit()">
+        Close
+      </button>
+    }
+  </div>
+}
