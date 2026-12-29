@@ -1,0 +1,51 @@
+@use '../../../shared/styles/config_dialog_theme';
+
+@include config_dialog_theme.base;
+
+:host {
+  --dialog-container-pointer-events: none;
+  --dialog-container-align: center;
+  --dialog-footer-padding: 16px 24px 20px;
+  --dialog-footer-border-top: none;
+}
+
+.c1-confirm-head {
+  flex-shrink: 0;
+  padding: 24px 24px 16px;
+}
+
+.c1-confirm-title {
+  margin: 0;
+  font:
+    400 24px/32px Roboto,
+    sans-serif;
+  color: config_dialog_theme.$on-surface;
+}
+
+.c1-confirm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 24px;
+  overflow-y: auto;
+}
+
+.c1-confirm-text {
+  margin: 0;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.c1-confirm-list {
+  margin: 0;
+  padding-left: 20px;
+  list-style: disc;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+}

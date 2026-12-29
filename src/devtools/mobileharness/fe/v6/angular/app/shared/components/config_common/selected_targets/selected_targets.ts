@@ -15,6 +15,7 @@ import {
 import {MatIconModule} from '@angular/material/icon';
 
 import {PluralPipe} from '../../../pipes/plural_pipe';
+import {ConfigCopyListButtonComponent} from '../copy_list_button/copy_list_button';
 
 /**
  * Tells how many devices or hosts are selected ("For 20 selected hosts"). The
@@ -25,7 +26,7 @@ import {PluralPipe} from '../../../pipes/plural_pipe';
   templateUrl: './selected_targets.ng.html',
   styleUrl: './selected_targets.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatIconModule, PluralPipe],
+  imports: [ConfigCopyListButtonComponent, MatIconModule, PluralPipe],
 })
 export class ConfigSelectedTargetsComponent {
   /** Device IDs or host names. */
@@ -36,6 +37,10 @@ export class ConfigSelectedTargetsComponent {
   readonly prefix = input('For');
   /** What is selected. */
   readonly noun = input<'device' | 'host'>('device');
+  /** Drawer layout: monospace chips (default) or a lazily rendered ID grid. */
+  readonly layout = input<'chips' | 'grid'>('chips');
+  /** Whether to show a copy-all button beneath the opened drawer. */
+  readonly showCopy = input(false);
 
   /** Display labels for the chips, adding hostName when an ID repeats. */
   readonly items = computed(() => {
@@ -62,6 +67,19 @@ export class ConfigSelectedTargetsComponent {
   /** Whether the IDs are listed. */
   readonly isOpen = signal(false);
 
+  /** Whether the drawer has been opened at least once (for lazy grid mode). */
+  protected readonly hasOpened = signal(false);
+
+  protected readonly copyWord = computed(() =>
+    this.noun() === 'host' ? 'host name' : 'device ID',
+  );
+
   /** ID of the list, for the button that opens it. */
   readonly listId = inject(_IdGenerator).getId('config-selected-targets-');
+
+  protected toggle(): void {
+    const next = !this.isOpen();
+    if (next) this.hasOpened.set(true);
+    this.isOpen.set(next);
+  }
 }

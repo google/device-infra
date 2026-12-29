@@ -10,6 +10,7 @@ import {
   computed,
   contentChild,
   input,
+  linkedSignal,
   output,
   signal,
   TemplateRef,
@@ -19,6 +20,11 @@ import {MatTableModule} from '@angular/material/table';
 
 import {PluralPipe} from '../../../pipes/plural_pipe';
 import {
+  ConfigListPagerComponent,
+  initialPageCount,
+} from '../list_pager/list_pager';
+import {
+  getGroupHostSubtitle,
   getTargetHost,
   getTargetId,
   getTargetKey,
@@ -39,7 +45,17 @@ import {CurrentGroup} from './current_groups_table_models';
   templateUrl: './current_groups_table.ng.html',
   styleUrl: './current_groups_table.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatIconModule, MatTableModule, NgTemplateOutlet, PluralPipe],
+  imports: [
+    ConfigListPagerComponent,
+    MatIconModule,
+    MatTableModule,
+    NgTemplateOutlet,
+    PluralPipe,
+  ],
+  host: {
+    '[class.cgt-sticky]': 'stickyHeader()',
+    '[class.cgt-stable]': 'stableLayout()',
+  },
 })
 export class ConfigCurrentGroupsTableComponent<TGroup extends CurrentGroup> {
   /** The groups, in the order to show them. */
@@ -52,6 +68,15 @@ export class ConfigCurrentGroupsTableComponent<TGroup extends CurrentGroup> {
   readonly unsetText = input('Not set');
   /** Whether the values are shown without the Use action. */
   readonly isReadOnly = input(false);
+  /** Optional initial group count before paging with Show N more. */
+  readonly pageSize = input<number | null>(null);
+  /** Whether the header row sticks inside a scrolling ancestor. */
+  readonly stickyHeader = input(false);
+  /**
+   * Whether to apply 1P column widths, a fixed 48px Use slot, and wrapping
+   * target rows.
+   */
+  readonly stableLayout = input(false);
 
   /** Emits the group whose value the user wants to use. */
   readonly used = output<TGroup>();
@@ -74,12 +99,47 @@ export class ConfigCurrentGroupsTableComponent<TGroup extends CurrentGroup> {
   /** The groups with whether their devices or hosts are listed. */
   readonly rows = computed(() => {
     const expanded = this.expandedGroups();
-    return this.groups().map((group) => ({
-      group,
-      targets: getTargets(group),
-      isExpanded: expanded.has(getGroupKey(group)),
-    }));
+    const useStableSub = this.stableLayout() && this.noun() === 'device';
+    return this.groups().map((group) => {
+      const targets = getTargets(group);
+      return {
+        group,
+        targets,
+        isExpanded: expanded.has(getGroupKey(group)),
+        hostSubtitle: useStableSub
+          ? getGroupHostSubtitle(group, targets)
+          : null,
+      };
+    });
   });
+
+  private readonly pageSource = computed(
+    () => ({
+      keys: this.groups().map(getGroupKey),
+      first: this.pageSize(),
+    }),
+    {
+      equal: (a, b) =>
+        a.first === b.first &&
+        a.keys.length === b.keys.length &&
+        a.keys.every((key, i) => key === b.keys[i]),
+    },
+  );
+
+  protected readonly visibleCount = linkedSignal<
+    {readonly keys: readonly string[]; readonly first: number | null},
+    number
+  >({
+    source: this.pageSource,
+    computation: ({keys, first}) =>
+      first === null ? keys.length : initialPageCount(keys.length, first),
+  });
+
+  protected readonly visibleRows = computed(() =>
+    this.pageSize() === null
+      ? this.rows()
+      : this.rows().slice(0, this.visibleCount()),
+  );
 
   /** Preserve focus when expansion or editing rebuilds the row wrappers. */
   readonly trackGroup = (index: number, row: {group: TGroup}) =>
