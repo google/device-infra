@@ -1,0 +1,12 @@
+<button
+  mat-button
+  type="button"
+  class="clb-btn"
+  [attr.aria-label]="ariaLabel() || null"
+  (click)="copy()"
+>
+  @if (showIcon()) {
+    <mat-icon class="material-symbols-outlined" aria-hidden="true">content_copy</mat-icon>
+  }
+  {{ resolvedLabel() }}
+</button>

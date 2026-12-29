@@ -15,6 +15,7 @@ import {
 import type {
   DeviceDiscoverySettings,
   ManekiSpec,
+  OverSshDevice,
 } from '@deviceinfra/app/core/models/host_config_models';
 import {EntryChip} from '../../../../../../shared/components/config_common/entry_chip/entry_chip';
 import {
@@ -104,7 +105,7 @@ export class DeviceDiscovery {
       emptyMessage: string;
       addButtonLabel: string;
       columns: MetadataColumn[];
-      list: Array<Record<string, string> | ManekiSpec>;
+      list: Array<Record<string, string> | ManekiSpec | OverSshDevice>;
     }> = [
       {
         key: 'overSshDevices' as MetadataKey,
@@ -192,7 +193,7 @@ export class DeviceDiscovery {
 
   onMetadataChange(
     key: MetadataKey,
-    newList: Array<Record<string, string> | ManekiSpec>,
+    newList: Array<Record<string, string> | ManekiSpec | OverSshDevice>,
   ) {
     const newDeviceDiscovery = {
       ...this.deviceDiscovery(),
