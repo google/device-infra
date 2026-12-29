@@ -1,5 +1,6 @@
 // GM3 light tokens used by the ATS configuration dialogs.
 $on-surface: #1f1f1f;
+$on-surface-variant: #444746;
 $outline: #747775;
 $primary: #0b57d0;
 
@@ -8,6 +9,28 @@ $primary: #0b57d0;
   align-items: center;
   gap: 6px;
   margin-bottom: 12px;
+
+  &.dfm-compact {
+    min-height: 32px;
+    margin-bottom: 4px;
+
+    .dfm-section-title {
+      font:
+        500 14px/20px Roboto,
+        sans-serif;
+      letter-spacing: 0.1px;
+    }
+  }
+}
+
+.dfm-count {
+  margin-left: auto;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  font-variant-numeric: tabular-nums;
+  color: $on-surface-variant;
 }
 
 .dfm-section-title {

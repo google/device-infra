@@ -1,5 +1,6 @@
 @let state = this.state();
 @let showsSteps = state === 'key' || state === 'action' || state === 'review';
+@let showsStepBar = showsSteps && !isAllBlocked();
 @let name = dimensionName();
 @let remove = isReviewRemove();
 
@@ -9,6 +10,7 @@
   maxWidth="92vw"
   maxHeight="88vh"
   [disableClose]="state === 'applying'"
+  [footerType]="isInternalV2 && state === 'applying' ? 'none' : 'normal'"
   [interceptClose]="true"
   (closeRequested)="close()"
 >
@@ -18,11 +20,13 @@
         [prefix]="state === 'key' ? 'For' : isRequired ? 'Required dimension for' : 'Supported dimension for'"
         [ids]="deviceIds"
         [hostNames]="deviceHostNames"
+        [layout]="isInternalV2 ? 'grid' : 'chips'"
+        [showCopy]="isInternalV2"
       />
     </div>
   }
 
-  @if (showsSteps) {
+  @if (showsStepBar) {
     <app-config-step-bar
       [steps]="stepLabels"
       [activeIndex]="stepIndex()"
@@ -31,146 +35,223 @@
     />
   }
 
-  <div class="adt-body">
-    @switch (state) {
-      @case ('key') {
-        <app-bulk-dimension-key-step
-          [(keyText)]="keyText"
-          [isRequired]="isRequired"
-          [deviceCount]="deviceIds.length"
-          [suggestions]="keysResponse().suggestions ?? []"
-          [status]="keysStatus"
-          [problem]="keyProblem()"
-          (proceed)="goToActionWithKey()"
-        />
-      }
-      @case ('action') {
-        @if (previewError(); as error) {
-          <app-config-error-banner>
-            Failed to check device dimension status: {{ error }}
-          </app-config-error-banner>
-        }
-        <app-bulk-dimension-action-step
-          [(actionMode)]="actionMode"
-          [attr.inert]="isLoadingPreview() ? '' : null"
-          [values]="values()"
-          (valuesChange)="editedValues.set($event)"
-          [hasEditedValues]="editedValues() !== undefined"
-          [typedText]="typedText()"
-          (typedTextChange)="editText($event)"
-          [(rejectedValue)]="rejectedValue"
-          [name]="name"
-          [dimensionState]="dimensionState()"
-          [currentStatus]="stateStatus"
-          [allMatchTarget]="allMatchTarget()"
-          [canRemove]="canRemove()"
-        />
-      }
-      @case ('review') {
-        @let groups = preview()?.groups ?? [];
-        @let alreadyMatchesCount = preview()?.alreadyMatchesCount ?? 0;
-        @if (applyError(); as error) {
-          <app-config-error-banner>
-            <span headline>Could not confirm the update</span>
-            {{ error }}
-          </app-config-error-banner>
-        }
-        <section class="bw-section">
-          <h3 class="bw-heading">Target value</h3>
-          <app-dimension-target-summary
-            [name]="name"
+  <div class="bd-1p-container">
+    <div class="adt-body" [class.bd-with-steps]="showsStepBar">
+      @switch (state) {
+        @case ('key') {
+          <app-bulk-dimension-key-step
+            [(keyText)]="keyText"
             [isRequired]="isRequired"
-            [kept]="reviewValues()"
-            [unsetText]="remove ? 'Not set (removed)' : ''"
+            [deviceCount]="deviceIds.length"
+            [suggestions]="keysResponse().suggestions ?? []"
+            [status]="keysStatus"
+            [problem]="keyProblem()"
+            [internalV2]="isInternalV2"
+            (proceed)="goToActionWithKey()"
           />
-        </section>
-
-        <section class="bw-section">
-          <h3 class="bw-heading">Select devices to update</h3>
-          @if (groups.length > 0) {
-            <p class="bw-hint">Devices are grouped by their current {{ name }} values.</p>
-            <app-selectable-groups-table
-              [changesHeader]="'Changes to current ' + name"
-              [groups]="groups"
-              [(selectedKeys)]="selectedDeviceKeys"
-            >
-              <ng-template #changesCell let-group>
-                <app-diff-chips
-                  [kept]="group.keptValues ?? []"
-                  [removed]="group.removedValues ?? []"
-                  [added]="group.addedValues ?? []"
-                />
-              </ng-template>
-            </app-selectable-groups-table>
-            @if (selectedDeviceKeys().size === 0) {
-              <p class="bw-note">
-                No devices are selected, so existing devices keep their current {{ name }}.
-              </p>
+        }
+        @case ('action') {
+          @if (isAllBlocked()) {
+            @defer (on immediate) {
+              <app-config-blocked-targets
+                [groups]="stateBlockedGroups()"
+                noun="device"
+                [selectedCount]="deviceIds.length"
+                variant="all-blocked"
+                [canRetry]="true"
+                (retry)="retryState()"
+              />
             }
-            @if (alreadyMatchesCount > 0) {
-              <p class="bw-note">
-                {{ alreadyMatchesCount | plural: 'selected device' }} already
-                {{ alreadyMatchesCount === 1 ? 'has' : 'have' }}
+          } @else {
+            @if (!isInternalV2 && previewError(); as error) {
+              <app-config-error-banner>
+                Failed to check device dimension status: {{ error }}
+              </app-config-error-banner>
+            }
+            <app-bulk-dimension-action-step
+              [(actionMode)]="actionMode"
+              [attr.inert]="isLoadingPreview() ? '' : null"
+              [values]="values()"
+              (valuesChange)="editedValues.set($event)"
+              [hasEditedValues]="editedValues() !== undefined"
+              [typedText]="typedText()"
+              (typedTextChange)="editText($event)"
+              [(rejectedValue)]="rejectedValue"
+              [name]="name"
+              [dimensionState]="dimensionState()"
+              [currentStatus]="stateStatus"
+              [allMatchTarget]="allMatchTarget()"
+              [canRemove]="canRemove()"
+              [internalV2]="isInternalV2"
+              [selectedCount]="deviceIds.length"
+            />
+            @if (stateBlockedGroups().length > 0) {
+              <div class="bd-blocked-action">
+                @defer (on immediate) {
+                  <app-config-blocked-targets
+                    [groups]="stateBlockedGroups()"
+                    noun="device"
+                    [selectedCount]="deviceIds.length"
+                    [canRetry]="true"
+                    [(open)]="showBlocked"
+                    (retry)="retryState()"
+                  />
+                }
+              </div>
+            }
+          }
+        }
+        @case ('review') {
+          @let groups = preview()?.groups ?? [];
+          @let alreadyMatchesCount = preview()?.alreadyMatchesCount ?? 0;
+          @if (!isInternalV2 && applyError(); as error) {
+            <app-config-error-banner>
+              <span headline>Could not confirm the update</span>
+              {{ error }}
+            </app-config-error-banner>
+          }
+          <section class="bw-section">
+            <h3 class="bw-heading">Target value</h3>
+            <app-dimension-target-summary
+              [name]="name"
+              [isRequired]="isRequired"
+              [kept]="reviewValues()"
+              [unsetText]="remove ? 'Not set (removed)' : ''"
+            />
+          </section>
+
+          <section class="bw-section">
+            <h3 class="bw-heading">Select devices to update</h3>
+            @if (groups.length > 0) {
+              <p class="bw-hint">Devices are grouped by their current {{ name }} values.</p>
+              <app-selectable-groups-table
+                [changesHeader]="'Changes to current ' + name"
+                [groups]="groups"
+                [pageSize]="isInternalV2 ? 10 : null"
+                [stickyHeader]="isInternalV2"
+                [stableLayout]="isInternalV2"
+                [(selectedKeys)]="selectedDeviceKeys"
+              >
+                <ng-template #changesCell let-group>
+                  <app-diff-chips
+                    [kept]="group.keptValues ?? []"
+                    [removed]="group.removedValues ?? []"
+                    [added]="group.addedValues ?? []"
+                    [maxPerKind]="isInternalV2 ? 6 : null"
+                    [clampLines]="isInternalV2"
+                  />
+                </ng-template>
+              </app-selectable-groups-table>
+              @if (isInternalV2) {
+                <p class="bw-note" aria-live="polite">{{ selectionLine() }}</p>
+              } @else if (selectedDeviceKeys().size === 0) {
+                <p class="bw-note">
+                  No devices are selected, so existing devices keep their current {{ name }}.
+                </p>
+              }
+              @if (alreadyMatchesCount > 0) {
+                <p class="bw-note">
+                  {{ alreadyMatchesCount | plural: 'selected device' }} already
+                  {{ alreadyMatchesCount === 1 ? 'has' : 'have' }}
+                  @if (remove) {
+                    {{ name }} unset.
+                  } @else {
+                    {{ reviewValues().length === 1 ? 'this value' : 'these values' }}.
+                  }
+                </p>
+              }
+            } @else if (isInternalV2 && alreadyMatchesCount !== deviceIds.length) {
+              <p class="bw-empty">No selected devices can be updated.</p>
+            } @else {
+              <p class="bw-empty">
+                @if (alreadyMatchesCount === 1) {
+                  The selected device already has
+                } @else {
+                  All {{ alreadyMatchesCount | plural: 'selected device' }} already have
+                }
                 @if (remove) {
                   {{ name }} unset.
                 } @else {
-                  {{ reviewValues().length === 1 ? 'this value' : 'these values' }}.
+                  {{ reviewValues().length === 1 ? 'this' : 'these' }} {{ name }}
+                  {{ reviewValues().length === 1 ? 'value' : 'values' }}.
                 }
               </p>
             }
-          } @else {
-            <p class="bw-empty">
-              @if (alreadyMatchesCount === 1) {
-                The selected device already has
-              } @else {
-                All {{ alreadyMatchesCount | plural: 'selected device' }} already have
-              }
-              @if (remove) {
-                {{ name }} unset.
-              } @else {
-                {{ reviewValues().length === 1 ? 'this' : 'these' }} {{ name }}
-                {{ reviewValues().length === 1 ? 'value' : 'values' }}.
-              }
-            </p>
-          }
-        </section>
-      }
-      @case ('applying') {
-        <app-apply-status kind="applying">
-          <span headline>Applying to {{ selectedDeviceKeys().size | plural: 'device' }}</span>
-          <span support>This usually takes a few seconds.</span>
-        </app-apply-status>
-      }
-      @case ('done') {
-        @if (failures().length > 0) {
-          <app-config-error-banner>
-            <span headline>{{ failures().length | plural: 'device' }} could not be updated</span>
-            Updated {{ updatedCount() | plural: 'device' }}.
-          </app-config-error-banner>
-          <app-apply-failures-table [failures]="failures()" />
-        } @else {
-          @let alreadyMatchesCount = preview()?.alreadyMatchesCount ?? 0;
-          <app-apply-status kind="ok">
-            <span headline>{{ updatedCount() | plural: 'device' }} updated</span>
-            <span support>
-              @if (alreadyMatchesCount > 0) {
-                {{ alreadyMatchesCount | plural: 'device' }} already matched.
-              }
-              @if (excludedCount() > 0) {
-                {{ excludedCount() | plural: 'device' }}
-                {{ excludedCount() === 1 ? 'was' : 'were' }} excluded.
-              }
-              @if (alreadyMatchesCount + excludedCount() === 0) {
-                @if (remove) {
-                  Removed {{ name }} from every updated device.
-                } @else {
-                  Every updated device now has the new {{ name }} values.
+            @if (previewBlockedGroups().length > 0) {
+              <div class="bd-blocked-review">
+                @defer (on immediate) {
+                  <app-config-blocked-targets
+                    [groups]="previewBlockedGroups()"
+                    noun="device"
+                    [selectedCount]="deviceIds.length"
+                    [canRetry]="true"
+                    [(open)]="showBlocked"
+                    (retry)="retryPreview()"
+                  />
                 }
-              }
-            </span>
+              </div>
+            }
+          </section>
+        }
+        @case ('applying') {
+          <app-apply-status kind="applying">
+            <span headline>Applying to {{ selectedDeviceKeys().size | plural: 'device' }}</span>
+            <span support>This usually takes a few seconds.</span>
           </app-apply-status>
         }
+        @case ('done') {
+          @if (failures().length > 0) {
+            <app-config-error-banner>
+              <span headline>{{ failures().length | plural: 'device' }} could not be updated</span>
+              Updated {{ updatedCount() | plural: 'device' }}.
+            </app-config-error-banner>
+            <app-apply-failures-table
+              [failures]="failures()"
+              [hostHeader]="isInternalV2 ? 'Host name' : 'Host Name'"
+              [missingHostText]="isInternalV2 ? 'Not reported' : ''"
+              [pageSize]="isInternalV2 ? 50 : null"
+              [showCopy]="isInternalV2"
+            />
+          } @else {
+            @let alreadyMatchesCount = preview()?.alreadyMatchesCount ?? 0;
+            @let blockedCount = previewBlockedCount();
+            <app-apply-status kind="ok">
+              <span headline>{{ updatedCount() | plural: 'device' }} updated</span>
+              <span support>
+                @if (alreadyMatchesCount > 0) {
+                  {{ alreadyMatchesCount | plural: 'device' }} already matched.
+                }
+                @if (excludedCount() > 0) {
+                  {{ excludedCount() | plural: 'device' }}
+                  {{ excludedCount() === 1 ? 'was' : 'were' }} excluded.
+                }
+                @if (blockedCount > 0) {
+                  {{ blockedCount | plural: 'device' }} can&rsquo;t be updated.
+                }
+                @if (alreadyMatchesCount + excludedCount() + blockedCount === 0) {
+                  @if (remove) {
+                    Removed {{ name }} from every updated device.
+                  } @else {
+                    Every updated device now has the new {{ name }} values.
+                  }
+                }
+              </span>
+            </app-apply-status>
+          }
+        }
       }
+    </div>
+
+    @if (isInternalV2 && state === 'action' && !isAllBlocked() && previewError(); as error) {
+      <app-config-error-banner [docked]="true">
+        Failed to check device dimension status: {{ error }}
+      </app-config-error-banner>
+    }
+    @if (isInternalV2 && state === 'review' && applyError(); as error) {
+      <app-config-error-banner [docked]="true">
+        <span headline>Could not confirm the update</span>
+        {{ error }}
+      </app-config-error-banner>
     }
   </div>
 
@@ -191,15 +272,19 @@
         @if (isCustom) {
           <button mat-button type="button" class="adt-btn-start" (click)="goToKey()">Back</button>
         }
-        <button mat-button type="button" (click)="close()">Cancel</button>
-        <button
-          mat-flat-button
-          type="button"
-          [disabled]="!canProceed() || isLoadingPreview()"
-          (click)="goToReview()"
-        >
-          Next
-        </button>
+        @if (isAllBlocked()) {
+          <button mat-flat-button type="button" (click)="close()">Close</button>
+        } @else {
+          <button mat-button type="button" (click)="close()">Cancel</button>
+          <button
+            mat-flat-button
+            type="button"
+            [disabled]="!canProceed() || isLoadingPreview()"
+            (click)="goToReview()"
+          >
+            Next
+          </button>
+        }
       }
       @case ('review') {
         <button mat-button type="button" class="adt-btn-start" (click)="goToAction()">Back</button>
@@ -211,7 +296,13 @@
             [disabled]="!canApply()"
             (click)="apply()"
           >
-            Apply to {{ selectedDeviceKeys().size | plural: 'device' }}
+            @if (isInternalV2) {
+              <span class="bd-hold-width-label" [attr.data-widest]="applyWidestLabel()">
+                Apply to {{ selectedDeviceKeys().size | plural: 'device' }}
+              </span>
+            } @else {
+              Apply to {{ selectedDeviceKeys().size | plural: 'device' }}
+            }
           </button>
         } @else {
           <button mat-flat-button type="button" (click)="close()">Close</button>
