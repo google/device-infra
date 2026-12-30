@@ -165,6 +165,7 @@ java_library(
     srcs = ["HostCellMapper.java"],
     deps = [
         "//src/devtools/mobileharness/fe/v6/service/proto/search:search_common_java_proto",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/host/util:device_health_breakdowns",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:device_utilization_counts",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:fleet_index_builder",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:fleet_snapshot",

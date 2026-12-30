@@ -172,7 +172,7 @@ public final class FleetGroupByKeyCataloger {
             .stream()
             .filter(desc -> indexedKeys.contains(desc.id()))
             .collect(toImmutableList());
-    HostKeyLists keys = KeyCatalogs.hostKeys(corpus, hostCounts);
+    HostKeyLists keys = KeyCatalogs.hostKeys(corpus, hostCounts).withoutColumnOnly();
 
     return build(
         corpus,
