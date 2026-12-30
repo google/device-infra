@@ -131,7 +131,7 @@ public final class FleetGroupSearcher {
       FleetGroupSort sort,
       FleetPageRequest page) {
     FleetIndex index = corpus.index();
-    ImmutableList<String> keys = cappedGroupByKeys(index, groupByKeys);
+    ImmutableList<String> keys = cappedGroupByKeys(corpus, groupByKeys);
 
     FleetGroupedResults.Builder result = FleetGroupedResults.newBuilder();
     for (String keyId : keys) {
@@ -221,9 +221,9 @@ public final class FleetGroupSearcher {
       FleetColumnSort sort,
       FleetPageRequest page) {
     ImmutableList<GroupEntry> entries = decodeGroupId(groupId);
-    if (entries.isEmpty()) {
-      // A missing, malformed, or foreign group id names no group, so it expands to no rows rather
-      // than falling back to the whole base filtered set.
+    if (entries.isEmpty() || entries.stream().anyMatch(entry -> corpus.isColumnOnly(entry.key()))) {
+      // A missing, malformed, column-only, or foreign group id names no group, so it expands to no
+      // rows rather than falling back to the whole base filtered set.
       return emptyFlatResults(corpus, columnKeys);
     }
 
@@ -361,16 +361,19 @@ public final class FleetGroupSearcher {
     return shown.build();
   }
 
-  /** Keeps only keys known in this fleet and caps the list at {@link #MAX_GROUP_BY_KEYS}. */
+  /**
+   * Keeps only groupable keys known in this fleet and caps the list at {@link #MAX_GROUP_BY_KEYS}.
+   */
   private static ImmutableList<String> cappedGroupByKeys(
-      FleetIndex index, List<String> groupByKeys) {
+      SearchCorpus corpus, List<String> groupByKeys) {
+    FleetIndex index = corpus.index();
     ImmutableList.Builder<String> kept = ImmutableList.builder();
     int count = 0;
     for (String keyId : groupByKeys) {
       if (count >= MAX_GROUP_BY_KEYS) {
         break;
       }
-      if (index.keyIds().contains(keyId)) {
+      if (index.keyIds().contains(keyId) && !corpus.isColumnOnly(keyId)) {
         kept.add(keyId);
         count++;
       }

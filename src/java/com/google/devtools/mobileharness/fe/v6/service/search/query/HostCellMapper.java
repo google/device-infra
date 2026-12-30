@@ -23,6 +23,7 @@ import com.google.common.base.Ascii;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Iterables;
+import com.google.devtools.mobileharness.fe.v6.service.host.util.DeviceHealthBreakdowns;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Cell;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Column;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.HostRef;
@@ -50,6 +51,8 @@ import javax.inject.Inject;
  *   <li>{@code host_field::connectivity} as a {@link StatusCell} with semantic color indicator;
  *   <li>the standalone ATS device utilization as a {@link UtilizationCell} of the host's busy, idle
  *       and other device counts, which the frontend renders like the summary page's;
+ *   <li>the device breakdown as a {@link TextCell} that counts the host's devices in each health
+ *       category, those that are not In Service first;
  *   <li>all remaining host fields and host properties as comma-joined {@link TextCell}s.
  * </ul>
  */
@@ -79,6 +82,13 @@ public final class HostCellMapper {
     }
     if (keyId.equals(AtsHostKeys.DEVICE_UTILIZATION.id())) {
       return Cell.newBuilder().setUtilization(utilizationCell(host)).build();
+    }
+    if (keyId.equals(HostKeys.DEVICE_BREAKDOWN.id())) {
+      return Cell.newBuilder()
+          .setText(
+              textCell(
+                  ImmutableList.of(DeviceHealthBreakdowns.summarize(host.deviceHealthBreakdown()))))
+          .build();
     }
     return Cell.newBuilder().setText(textCell(displayValues(host, keyId, snapshot))).build();
   }

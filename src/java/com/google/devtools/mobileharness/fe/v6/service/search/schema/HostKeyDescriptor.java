@@ -67,6 +67,12 @@ public abstract class HostKeyDescriptor implements KeyDescriptor {
   @Override
   public abstract boolean isIntComparable();
 
+  /**
+   * Whether host search offers this key only as a result column, which it can sort by, and never as
+   * a filter or group-by key, because its value only ranks what the column shows.
+   */
+  public abstract boolean isColumnOnly();
+
   /** Whether this descriptor represents a native host field. */
   public boolean isHostField() {
     return !isHostProperty();
@@ -86,7 +92,8 @@ public abstract class HostKeyDescriptor implements KeyDescriptor {
         .setAliases(ImmutableSet.of())
         .setIsLongTail(false)
         .setIsHostProperty(false)
-        .setIsIntComparable(false);
+        .setIsIntComparable(false)
+        .setIsColumnOnly(false);
   }
 
   /** Builder for {@link HostKeyDescriptor}. */
@@ -115,6 +122,8 @@ public abstract class HostKeyDescriptor implements KeyDescriptor {
     public abstract Builder setIsHostProperty(boolean isHostProperty);
 
     public abstract Builder setIsIntComparable(boolean isIntComparable);
+
+    public abstract Builder setIsColumnOnly(boolean isColumnOnly);
 
     public abstract HostKeyDescriptor build();
   }
