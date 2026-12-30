@@ -256,16 +256,17 @@ public class TestXmlParser {
     NodeList childNodes = testCase.getChildNodes();
     boolean failed = false;
     boolean errored = false;
-    Set<String> messages = new LinkedHashSet<>();
+    Set<String> errorMessages = new LinkedHashSet<>();
+    Set<String> failureMessages = new LinkedHashSet<>();
     for (int j = 0; j < childNodes.getLength(); j++) {
       Node childNode = childNodes.item(j);
       String nodeName = childNode.getNodeName();
       if (nodeName.equals(XmlConstantsHelper.getElementError())) {
         errored = true;
-        messages.add(formatFailureOrErrorNode(childNode));
+        errorMessages.add(formatFailureOrErrorNode(childNode));
       } else if (nodeName.equals(XmlConstantsHelper.getElementFailure())) {
         failed = true;
-        messages.add(formatFailureOrErrorNode(childNode));
+        failureMessages.add(formatFailureOrErrorNode(childNode));
       }
     }
     if (errored) {
@@ -277,7 +278,7 @@ public class TestXmlParser {
                   isMoblyTest
                       ? ExtErrorId.MOBLY_TEST_CASE_ERROR
                       : BasicErrorId.TEST_RESULT_ERRORED_IN_TEST_XML,
-                  joinFailureOrErrorMessages(messages)));
+                  joinFailureOrErrorMessages(errorMessages, failureMessages)));
     } else if (failed) {
       testInfo
           .resultWithCause()
@@ -287,7 +288,7 @@ public class TestXmlParser {
                   isMoblyTest
                       ? ExtErrorId.MOBLY_TEST_CASE_FAILURE
                       : BasicErrorId.TEST_RESULT_FAILED_IN_TEST_XML,
-                  joinFailureOrErrorMessages(messages)));
+                  joinFailureOrErrorMessages(errorMessages, failureMessages)));
     } else {
       testInfo.resultWithCause().setPass(/* logChangedResult= */ !reduceProperties);
     }
@@ -308,9 +309,13 @@ public class TestXmlParser {
     return message + "\n" + textContent;
   }
 
-  private static String joinFailureOrErrorMessages(Set<String> messages) {
+  private static String joinFailureOrErrorMessages(
+      Set<String> errorMessages, Set<String> failureMessages) {
+    // Emit errors before failures so the error causing TestResult.ERROR is not dropped by caps.
+    Set<String> orderedMessages = new LinkedHashSet<>(errorMessages);
+    orderedMessages.addAll(failureMessages);
     List<String> nonEmptyMessages = new ArrayList<>();
-    for (String message : messages) {
+    for (String message : orderedMessages) {
       if (!message.isEmpty()) {
         nonEmptyMessages.add(message);
       }
@@ -340,7 +345,7 @@ public class TestXmlParser {
     if (omitted > 0) {
       joined
           .append(FAILURE_MESSAGE_SEPARATOR)
-          .append(String.format("... and %d more failure(s)", omitted));
+          .append(String.format("... and %d more failure/error(s)", omitted));
     }
     return joined.toString();
   }
@@ -617,23 +622,24 @@ public class TestXmlParser {
     boolean failed = false;
     boolean errored = false;
     boolean skipped = false;
-    Set<String> messages = new LinkedHashSet<>();
+    Set<String> errorMessages = new LinkedHashSet<>();
+    Set<String> failureMessages = new LinkedHashSet<>();
     for (int j = 0; j < childNodes.getLength(); j++) {
       Node childNode = childNodes.item(j);
       String nodeName = childNode.getNodeName();
       if (nodeName.equals(XmlConstantsHelper.getElementError())) {
         errored = true;
-        messages.add(formatFailureOrErrorNode(childNode));
+        errorMessages.add(formatFailureOrErrorNode(childNode));
       } else if (nodeName.equals(XmlConstantsHelper.getElementFailure())) {
         failed = true;
-        messages.add(formatFailureOrErrorNode(childNode));
+        failureMessages.add(formatFailureOrErrorNode(childNode));
       } else if (nodeName.equals(XmlConstantsHelper.getElementSkipped())) {
         skipped = true;
       }
     }
     if (errored || failed) {
       ErrorId errorId;
-      String combinedMessage = joinFailureOrErrorMessages(messages);
+      String combinedMessage = joinFailureOrErrorMessages(errorMessages, failureMessages);
       if (errored) {
         errorId =
             isMoblyTest
