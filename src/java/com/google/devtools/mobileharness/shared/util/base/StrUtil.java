@@ -609,5 +609,39 @@ public final class StrUtil {
     return builder.toString();
   }
 
+  /**
+   * Gets the size of the text in UTF-8, without encoding it. Unlike Guava's {@code
+   * Utf8.encodedLength}, doesn't throw on text cut inside a character.
+   */
+  public static long utf8Length(String text) {
+    return utf8Length(text, Long.MAX_VALUE);
+  }
+
+  /**
+   * Same as {@link #utf8Length(String)}, but stops counting once the size reaches {@code cap}. A
+   * result of {@code cap} or more only means that the size is at least {@code cap}.
+   */
+  public static long utf8Length(String text, long cap) {
+    int len = text.length();
+    long bytes = 0;
+    for (int i = 0; i < len && bytes < cap; i++) {
+      char c = text.charAt(i);
+      if (c < 0x80) {
+        bytes++;
+      } else if (c < 0x800) {
+        bytes += 2;
+      } else if (!Character.isSurrogate(c)) {
+        bytes += 3;
+      } else if (i + 1 < len && Character.isSurrogatePair(c, text.charAt(i + 1))) {
+        bytes += 4;
+        i++;
+      } else {
+        // Half of a surrogate pair, which is encoded as '?'.
+        bytes++;
+      }
+    }
+    return bytes;
+  }
+
   private StrUtil() {}
 }

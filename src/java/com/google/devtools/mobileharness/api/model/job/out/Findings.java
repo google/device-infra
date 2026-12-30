@@ -23,6 +23,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.common.metrics.stability.converter.ErrorModelConverter;
 import com.google.devtools.common.metrics.stability.model.ErrorId;
+import com.google.devtools.common.metrics.stability.model.proto.ErrorIdProto;
 import com.google.devtools.common.metrics.stability.model.proto.ExceptionProto.ExceptionDetail;
 import com.google.devtools.common.metrics.stability.model.proto.ExceptionProto.FlattenedExceptionDetail;
 import com.google.devtools.common.metrics.stability.util.ErrorIdComparator;
@@ -32,24 +33,58 @@ import com.google.devtools.mobileharness.api.model.proto.Diagnostic.Finding.Seve
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.wireless.qa.mobileharness.shared.log.LogCollector;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.logging.Level;
 import javax.annotation.Nullable;
+import javax.annotation.concurrent.GuardedBy;
 
 /**
  * Findings of the job/test occur during the execution.
+ *
+ * <p>Findings are sent in RPCs and persisted with the job/test, so their size and their number,
+ * both per error ID and severity and in total, are limited. Surplus findings are dropped: the
+ * {@code add} methods still return them, so that callers can add metadata as usual, but they aren't
+ * part of the job/test.
  *
  * <p>TODO: This class doesn't integrate with {@code TouchableTiming}. We should either integrate
  * with it or remove TouchableTiming(preferred).
  */
 public class Findings {
 
+  /**
+   * Maximum number of findings with the same error ID and severity. Much smaller than {@link
+   * #MAX_FINDINGS} so that a noisy error can't crowd out the others. Counted per severity so that a
+   * SEVERE finding isn't dropped because of earlier warnings. Also keeps the findings of one error
+   * ID and severity under 1 MiB, the most that some clients store for a test.
+   */
+  private static final int MAX_FINDINGS_PER_ERROR_ID = 10;
+
+  /**
+   * Keeps the record of a job/test under 10 MiB, the usual size limit of a database cell. A {@link
+   * Finding} takes up to about 88 KiB there, or 200 KiB if it is a WARNING, which is stored both as
+   * a finding and as a warning.
+   */
+  private static final int MAX_FINDINGS = 50;
+
+  /** Part of {@link #MAX_FINDINGS}, so that a SEVERE finding isn't dropped for coming late. */
+  private static final int RESERVED_FOR_SEVERE = 10;
+
+  /** Limits the size of the job/test log, which is persisted together with the findings. */
+  private static final int MAX_LOGGED_DROPPED_ERROR_IDS = 50;
+
   /** Job/Test findings. */
   private final ConcurrentLinkedDeque<Finding> findings = new ConcurrentLinkedDeque<>();
 
   /** The log of the job/test. */
   private final LogCollector<?> log;
+
+  /** Error IDs whose drop has been logged. Null, to save memory, until a finding is dropped. */
+  @GuardedBy("this")
+  @Nullable
+  private Set<ErrorIdProto.ErrorId> droppedErrorIds;
 
   /** Creates the findings segment of a job/test. */
   public Findings(LogCollector<?> log) {
@@ -69,19 +104,25 @@ public class Findings {
   /**
    * Records a finding.
    *
-   * @return the finding that was added.
+   * @return the finding
    */
   @CanIgnoreReturnValue
   @VisibleForTesting
   Finding add(Finding finding) {
-    findings.add(finding);
+    synchronized (this) {
+      if (!isLimitReached(finding.getSeverity(), finding.getErrorId())) {
+        findings.add(finding);
+        return finding;
+      }
+    }
+    logDropped(finding.getErrorId());
     return finding;
   }
 
   /**
    * Records the finding.
    *
-   * @return the finding that was added.
+   * @return the finding
    */
   @CanIgnoreReturnValue
   public Finding add(Diagnostic.Finding findingProto) {
@@ -91,7 +132,7 @@ public class Findings {
   /**
    * Records the exception as a finding.
    *
-   * @return the finding that was added.
+   * @return the finding
    */
   @CanIgnoreReturnValue
   public Finding add(Severity severity, FlattenedExceptionDetail flattenedExceptionDetail) {
@@ -101,7 +142,7 @@ public class Findings {
   /**
    * Records the exception as a finding.
    *
-   * @return the finding that was added.
+   * @return the finding
    */
   @CanIgnoreReturnValue
   public Finding add(Severity severity, ExceptionDetail exceptionDetail) {
@@ -111,7 +152,7 @@ public class Findings {
   /**
    * Records the exception as a finding.
    *
-   * @return the finding that was added.
+   * @return the finding
    */
   @CanIgnoreReturnValue
   public Finding add(Severity severity, MobileHarnessException e) {
@@ -122,23 +163,21 @@ public class Findings {
    * Records a finding with the given {@link
    * com.google.devtools.mobileharness.api.model.error.ErrorId} and message.
    *
-   * @return the finding that was added.
+   * @return the finding
    */
   @CanIgnoreReturnValue
   public Finding add(
       Severity severity,
       com.google.devtools.mobileharness.api.model.error.ErrorId errorId,
       String errorMessage) {
-    return add(
-        severity,
-        ErrorModelConverter.toExceptionDetail(new MobileHarnessException(errorId, errorMessage)));
+    return add(severity, errorId, errorMessage, /* cause= */ null);
   }
 
   /**
    * Records a finding with the given {@link
    * com.google.devtools.mobileharness.api.model.error.ErrorId}, message and cause exception.
    *
-   * @return the finding that was added.
+   * @return the finding
    */
   @CanIgnoreReturnValue
   public Finding add(
@@ -284,6 +323,45 @@ public class Findings {
   /** Returns whether the finding list with the given severity is empty. */
   public boolean isEmpty(Severity severity) {
     return findings.stream().noneMatch(finding -> finding.getSeverity().equals(severity));
+  }
+
+  /** Returns whether a finding with the given severity and error ID would exceed a limit. */
+  private boolean isLimitReached(Severity severity, ErrorIdProto.ErrorId errorId) {
+    int maxFindings =
+        severity == Severity.SEVERE ? MAX_FINDINGS : MAX_FINDINGS - RESERVED_FOR_SEVERE;
+    // Counting each time is cheap since there are at most MAX_FINDINGS findings, and leaves no
+    // counters to keep in sync when findings are cleared.
+    return findings.size() >= maxFindings
+        || findings.stream()
+                .filter(finding ->
+                    finding.getSeverity().equals(severity)
+                        && ErrorIdComparator.equal(finding.getErrorId(), errorId))
+                .count()
+            >= MAX_FINDINGS_PER_ERROR_ID;
+  }
+
+  /**
+   * Logs that findings with the given error ID are dropped, once per error ID and for at most
+   * {@link #MAX_LOGGED_DROPPED_ERROR_IDS} error IDs.
+   */
+  private void logDropped(ErrorIdProto.ErrorId errorId) {
+    synchronized (this) {
+      if (droppedErrorIds == null) {
+        droppedErrorIds = new HashSet<>();
+      }
+      if (droppedErrorIds.size() >= MAX_LOGGED_DROPPED_ERROR_IDS || !droppedErrorIds.add(errorId)) {
+        return;
+      }
+    }
+    log.atWarning().log(
+        "Dropping findings with error ID %s: at most %d findings per error ID and severity and %d"
+            + " in total are kept, the last %d of them only for SEVERE ones. Only the first %d"
+            + " dropped error IDs are logged.",
+        errorId.getName(),
+        MAX_FINDINGS_PER_ERROR_ID,
+        MAX_FINDINGS,
+        RESERVED_FOR_SEVERE,
+        MAX_LOGGED_DROPPED_ERROR_IDS);
   }
 
   private void log(Severity severity, Throwable throwable, @Nullable FluentLogger logger) {
