@@ -212,7 +212,7 @@ public final class ReportIntegrityCollectorDecoratorTest {
   public void setUp_noApkConfigured_skipsDeviceInfoApk() throws Exception {
     decorator.setUp(SetupContext.create(testInfo));
 
-    verify(apkInstaller, never()).installApk(any(), any(), any());
+    verify(apkInstaller, never()).installApk(any(Device.class), any(), any());
     verify(androidInstrumentationUtil, never())
         .instrument(any(), anyInt(), any(AndroidInstrumentationSetting.class), any());
   }
@@ -271,7 +271,7 @@ public final class ReportIntegrityCollectorDecoratorTest {
 
     decorator.setUp(SetupContext.create(testInfo));
 
-    verify(apkInstaller, never()).installApk(any(), any(), any());
+    verify(apkInstaller, never()).installApk(any(Device.class), any(), any());
     assertThat(testProperties.get("cts:build_vb_meta_digest")).isEqualTo("vbmeta_digest_value");
   }
 
