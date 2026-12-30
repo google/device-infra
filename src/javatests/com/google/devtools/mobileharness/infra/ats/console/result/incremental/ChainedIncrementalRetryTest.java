@@ -152,7 +152,7 @@ public final class ChainedIncrementalRetryTest {
   public void chainedKilledRetries_mergesAllDeltasAndSchedulesRemainingWork() throws Exception {
     Path xtsRootDir =
         prepareXtsRoot(
-            ImmutableList.of("CtsModDone", "CtsModRetry", "CtsModUntouched"),
+            ImmutableList.of("CtsModDone", "CtsModInitError", "CtsModRetry", "CtsModUntouched"),
             ImmutableList.of("MoblyPending"));
     Path resultsDir = XtsDirUtil.getXtsResultsDir(xtsRootDir, "cts");
 
@@ -177,6 +177,7 @@ public final class ChainedIncrementalRetryTest {
         s1TfStore,
         TEST_FINGERPRINT,
         "arm64-v8a CtsModDone:1",
+        "arm64-v8a CtsModInitError:1",
         "arm64-v8a CtsModRetry:1",
         "arm64-v8a CtsModUntouched:1");
     IncrementalStoreTestHelper.writeModuleRecord(
@@ -184,6 +185,12 @@ public final class ChainedIncrementalRetryTest {
         "arm64-v8a",
         "CtsModDone",
         ImmutableMap.of("android.test.DoneTest#testDone", TestStatus.PASS));
+    // Fails before its tests run. S2 reruns the whole module, so S3 must not see this failure.
+    IncrementalStoreTestHelper.writeModuleRecord(
+        s1TfStore,
+        "arm64-v8a",
+        "CtsModInitError",
+        ImmutableMap.of("android.test.InitTest#initializationError", TestStatus.FAIL));
     IncrementalStoreTestHelper.writeModuleRecord(
         s1TfStore,
         "arm64-v8a",
@@ -222,7 +229,16 @@ public final class ChainedIncrementalRetryTest {
 
     Path s2TfStore = s2StoreDir.resolve(XtsConstants.STATIC_XTS_JOB_NAME);
     IncrementalStoreTestHelper.writeInvocationPb(
-        s2TfStore, null, "arm64-v8a CtsModRetry:1", "arm64-v8a CtsModUntouched:1");
+        s2TfStore,
+        null,
+        "arm64-v8a CtsModInitError:1",
+        "arm64-v8a CtsModRetry:1",
+        "arm64-v8a CtsModUntouched:1");
+    IncrementalStoreTestHelper.writeModuleRecord(
+        s2TfStore,
+        "arm64-v8a",
+        "CtsModInitError",
+        ImmutableMap.of("android.test.InitTest#testInit", TestStatus.PASS));
     IncrementalStoreTestHelper.writeModuleRecord(
         s2TfStore,
         "arm64-v8a",
@@ -251,6 +267,9 @@ public final class ChainedIncrementalRetryTest {
     SubPlan s3SubPlan = loadTfSubPlan(s3TfJobs);
     assertThat(s3SubPlan.getExcludeFiltersMultimap())
         .valuesForKey("arm64-v8a CtsModDone")
+        .containsExactly(SubPlan.ALL_TESTS_IN_MODULE);
+    assertThat(s3SubPlan.getExcludeFiltersMultimap())
+        .valuesForKey("arm64-v8a CtsModInitError")
         .containsExactly(SubPlan.ALL_TESTS_IN_MODULE);
     assertThat(s3SubPlan.getExcludeFiltersMultimap())
         .valuesForKey("arm64-v8a CtsModRetry")
@@ -283,9 +302,10 @@ public final class ChainedIncrementalRetryTest {
     assertThat(parsedXml.getBuild().getBuildFingerprint()).isEqualTo(TEST_FINGERPRINT);
     assertThat(parsedXml.getIsRetryResult()).isTrue();
     assertThat(parsedXml.getModuleInfoList().stream().map(Module::getName))
-        .containsExactly("CtsModDone", "CtsModRetry", "CtsModUntouched", "MoblyPending");
+        .containsExactly(
+            "CtsModDone", "CtsModInitError", "CtsModRetry", "CtsModUntouched", "MoblyPending");
     assertThat(parsedXml.getModuleInfoList().stream().allMatch(Module::getDone)).isTrue();
-    assertThat(parsedXml.getSummary().getPassed()).isEqualTo(5);
+    assertThat(parsedXml.getSummary().getPassed()).isEqualTo(6);
     assertThat(parsedXml.getSummary().getFailed()).isEqualTo(0);
 
     Module retryMod =
@@ -356,6 +376,13 @@ public final class ChainedIncrementalRetryTest {
     Path s1DynamicStore = s1StoreDir.resolve(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
     IncrementalStoreTestHelper.writeInvocationPb(
         s1DynamicStore, TEST_FINGERPRINT, "arm64-v8a " + MCTS_MODULE + ":1");
+    // Fails before its tests run. S2 reruns the whole module, so its report must not have this
+    // failure.
+    IncrementalStoreTestHelper.writeModuleRecord(
+        s1DynamicStore,
+        "arm64-v8a",
+        MCTS_MODULE,
+        ImmutableMap.of("android.test.MctsTest#initializationError", TestStatus.FAIL));
 
     // Session 2: retries S1 without test-report.properties. Dynamic MCTS must stay enabled via
     // session_metadata.pb fallback, subplan test filters must remain scoped, and S1's store

@@ -75,9 +75,21 @@ public final class RetryResultMergerHelper {
    * in {@code delta} absent from {@code baseline} are retained, interrupted {@code done=false}
    * modules are merged per-test, and a {@code done=false, total_tests=0} module in {@code delta}
    * never replaces or downgrades a {@code baseline} module with {@code done=true}.
+   *
+   * <p>If {@code delta} finished a module in {@code fullyRetriedModules} and has tests for it, the
+   * module is taken from {@code delta} as is. Otherwise a failure that no longer exists, for
+   * example {@code initializationError}, could never be cleared.
+   *
+   * @param fullyRetriedModules IDs of the modules that the retry reran with all their tests
    */
-  public static Result mergeBaselineAndDelta(Result baseline, @Nullable Result delta) {
-    return mergeResults(baseline, delta, /* subPlanFilters= */ null, MergePolicy.INCREMENTAL);
+  public static Result mergeBaselineAndDelta(
+      Result baseline, @Nullable Result delta, List<String> fullyRetriedModules) {
+    return mergeResults(
+        baseline,
+        delta,
+        /* subPlanFilters= */ null,
+        MergePolicy.INCREMENTAL,
+        ImmutableSet.copyOf(fullyRetriedModules));
   }
 
   /**
@@ -98,7 +110,11 @@ public final class RetryResultMergerHelper {
       @Nullable Result retryResult,
       boolean useTfRetry) {
     return mergeResults(
-        previousResult, retryResult, subPlanFilters, MergePolicy.legacyRetry(useTfRetry));
+        previousResult,
+        retryResult,
+        subPlanFilters,
+        MergePolicy.legacyRetry(useTfRetry),
+        /* fullyRetriedModules= */ ImmutableSet.of());
   }
 
   private RetryResultMergerHelper() {}
@@ -136,7 +152,8 @@ public final class RetryResultMergerHelper {
       Result baseline,
       @Nullable Result delta,
       @Nullable SubPlanFilters subPlanFilters,
-      MergePolicy policy) {
+      MergePolicy policy,
+      Set<String> fullyRetriedModules) {
     if (policy.isLegacyRetry() && (delta == null || subPlanFilters == null)) {
       logger.atInfo().log("No tests were retried, marking all tests as cached");
       Result.Builder mergedResult = markTestsCached(baseline).toBuilder().setIsRetryResult(true);
@@ -212,7 +229,8 @@ public final class RetryResultMergerHelper {
 
     for (Module moduleFromBaseline : baseline.getModuleInfoList()) {
       mergedResult.addModuleInfo(
-          createMergedModule(moduleFromBaseline, modulesFromDelta, subPlanFilters, policy));
+          createMergedModule(
+              moduleFromBaseline, modulesFromDelta, subPlanFilters, policy, fullyRetriedModules));
     }
 
     // Add modules present in delta but absent from baseline (subject to policy).
@@ -312,7 +330,8 @@ public final class RetryResultMergerHelper {
       Module moduleFromBaseline,
       Map<String, Module> modulesFromDelta,
       @Nullable SubPlanFilters subPlanFilters,
-      MergePolicy policy) {
+      MergePolicy policy,
+      Set<String> fullyRetriedModules) {
     String moduleId = AbiUtil.createId(moduleFromBaseline.getAbi(), moduleFromBaseline.getName());
     boolean moduleFoundInDelta = modulesFromDelta.containsKey(moduleId);
     if (!moduleFromBaseline.getIsNonTfModule() && policy.useTfRetry() && moduleFoundInDelta) {
@@ -368,7 +387,11 @@ public final class RetryResultMergerHelper {
       }
       return markTestsInModuleCached(moduleFromBaseline);
     }
-    if (moduleFromDelta.getSkipped()) {
+    boolean fullyRetried =
+        fullyRetriedModules.contains(moduleId)
+            && moduleFromDelta.getDone()
+            && !isEmptyDeltaModule(moduleFromDelta);
+    if (fullyRetried || moduleFromDelta.getSkipped()) {
       return moduleFromDelta;
     }
     return doMergeModule(

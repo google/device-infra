@@ -193,7 +193,9 @@ public class PreviousResultLoader {
 
     if (baseline.isPresent()) {
       // A baseline already carries the parent's filters, so skip re-injecting them from metadata.
-      result = RetryResultMergerHelper.mergeBaselineAndDelta(baseline.get(), result);
+      result =
+          RetryResultMergerHelper.mergeBaselineAndDelta(
+              baseline.get(), result, metadata.getFullyRetriedModulesList());
     } else {
       result = injectMetadataFilters(result, metadata);
     }

@@ -16,9 +16,10 @@
 
 package com.google.devtools.mobileharness.platform.android.xts.suite.retry;
 
-import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.extensions.proto.ProtoTruth.assertThat;
 
+import com.google.common.collect.ImmutableList;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Attribute;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.BuildInfo;
@@ -40,6 +41,7 @@ public final class RetryResultMergerHelperTest {
 
   private static final Metric CACHED_METRIC =
       Metric.newBuilder().setKey(XmlConstants.METRIC_CACHED_KEY).setContent("true").build();
+  private static final ImmutableList<String> NO_MODULES = ImmutableList.of();
 
   @Test
   public void markTestsCached_tagsAllTestsIdempotentlyWithoutMutatingMetadata() {
@@ -98,7 +100,7 @@ public final class RetryResultMergerHelperTest {
                     .addTestCase(testCase("CaseB", test("t2", "pass"))))
             .build();
 
-    Result merged = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, delta);
+    Result merged = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, delta, NO_MODULES);
 
     Module conflict = merged.getModuleInfo(0);
     assertThat(conflict.getDone()).isTrue();
@@ -140,6 +142,37 @@ public final class RetryResultMergerHelperTest {
   }
 
   @Test
+  public void mergeBaselineAndDelta_replacesOnlyFinishedFullyRetriedModules() {
+    Result.Builder baseline = Result.newBuilder();
+    for (String name : ImmutableList.of("CtsFull", "CtsFullKilled", "CtsFullEmpty", "CtsPartial")) {
+      baseline.addModuleInfo(
+          tfModule(name, /* done= */ true)
+              .addTestCase(testCase("FooTest", test("initializationError", "fail"))));
+    }
+    TestCase retried = testCase("FooTest", test("t1", "pass"));
+    Result delta =
+        Result.newBuilder()
+            .addModuleInfo(tfModule("CtsFull", /* done= */ true).addTestCase(retried))
+            .addModuleInfo(tfModule("CtsFullKilled", /* done= */ false).addTestCase(retried))
+            .addModuleInfo(tfModule("CtsFullEmpty", /* done= */ true))
+            .addModuleInfo(tfModule("CtsPartial", /* done= */ true).addTestCase(retried))
+            .build();
+
+    Result merged =
+        RetryResultMergerHelper.mergeBaselineAndDelta(
+            baseline.build(),
+            delta,
+            ImmutableList.of(
+                "arm64-v8a CtsFull", "arm64-v8a CtsFullKilled", "arm64-v8a CtsFullEmpty"));
+
+    ReportProto.Test staleFailure = test("initializationError", "fail", CACHED_METRIC);
+    assertThat(merged.getModuleInfo(0)).isEqualTo(delta.getModuleInfo(0));
+    assertThat(merged.getModuleInfo(1).getTestCase(0).getTestList()).contains(staleFailure);
+    assertThat(merged.getModuleInfo(2).getTestCase(0).getTestList()).contains(staleFailure);
+    assertThat(merged.getModuleInfo(3).getTestCase(0).getTestList()).contains(staleFailure);
+  }
+
+  @Test
   public void mergeBaselineAndDelta_retainsNewlyPlannedUnexecutedModuleFromDelta() {
     Result baseline =
         Result.newBuilder()
@@ -154,9 +187,9 @@ public final class RetryResultMergerHelperTest {
             .addModuleInfo(tfModule("CtsMctsMod", /* done= */ false).setTotalTests(0))
             .build();
 
-    Result merged = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, delta);
+    Result merged = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, delta, NO_MODULES);
 
-    assertThat(merged.getModuleInfoList().stream().map(Module::getName).collect(toImmutableList()))
+    assertThat(merged.getModuleInfoList().stream().map(Module::getName))
         .containsExactly("CtsStaticMod", "CtsMctsMod")
         .inOrder();
     assertThat(merged.getSummary())
@@ -211,7 +244,7 @@ public final class RetryResultMergerHelperTest {
                     .setReason(retryReason))
             .build();
 
-    Result merged = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, delta);
+    Result merged = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, delta, NO_MODULES);
 
     // Done baseline module is never downgraded by an empty incomplete delta.
     Module doneMod = merged.getModuleInfo(0);
@@ -273,7 +306,7 @@ public final class RetryResultMergerHelperTest {
                     .addTestCase(testCase("MoblyCase", test("t2", "pass"))))
             .build();
 
-    Result merged = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, delta);
+    Result merged = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, delta, NO_MODULES);
 
     Module tfMod = merged.getModuleInfo(0);
     assertThat(tfMod.getDone()).isFalse();
@@ -321,7 +354,7 @@ public final class RetryResultMergerHelperTest {
                     .setTotalTests(1))
             .build();
 
-    Result merged = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, delta);
+    Result merged = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, delta, NO_MODULES);
 
     assertThat(merged.getSummary())
         .isEqualTo(
@@ -393,7 +426,7 @@ public final class RetryResultMergerHelperTest {
                     .addTestCase(testCase("FooTest", test("tFail", "pass"))))
             .build();
 
-    Result merged = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, delta);
+    Result merged = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, delta, NO_MODULES);
 
     assertThat(merged.getIsRetryResult()).isTrue();
     assertThat(merged.getModuleFilterList()).containsExactly("CtsModA");
@@ -449,9 +482,11 @@ public final class RetryResultMergerHelperTest {
                     .addTestCase(testCase("FooTest", test("t1", "pass"))))
             .build();
 
-    Result mergedFromNull = RetryResultMergerHelper.mergeBaselineAndDelta(baseline, null);
+    Result mergedFromNull =
+        RetryResultMergerHelper.mergeBaselineAndDelta(baseline, null, NO_MODULES);
     Result mergedFromDefault =
-        RetryResultMergerHelper.mergeBaselineAndDelta(baseline, Result.getDefaultInstance());
+        RetryResultMergerHelper.mergeBaselineAndDelta(
+            baseline, Result.getDefaultInstance(), NO_MODULES);
 
     assertThat(mergedFromDefault).isEqualTo(mergedFromNull);
     assertThat(mergedFromNull.getIsRetryResult()).isTrue();
@@ -480,7 +515,8 @@ public final class RetryResultMergerHelperTest {
             .build();
 
     Result merged =
-        RetryResultMergerHelper.mergeBaselineAndDelta(Result.getDefaultInstance(), delta);
+        RetryResultMergerHelper.mergeBaselineAndDelta(
+            Result.getDefaultInstance(), delta, NO_MODULES);
 
     assertThat(merged.getIsRetryResult()).isFalse();
     assertThat(merged.hasRunHistory()).isFalse();

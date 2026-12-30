@@ -61,6 +61,10 @@ message IncrementalSessionMetadata {
   // SubPlan non-Tradefed exclude filters snapshot.
   repeated string subplan_non_tf_exclude_filters = 10;
 
+  // IDs ("<abi> <name>") of the modules that this retry reruns with all their
+  // tests. Specific to this retry, never inherited from its parent.
+  repeated string fully_retried_modules = 11;
+
   // SubPlan Tradefed strict include filters snapshot (from --subplan or SVR
   // subplan).
   repeated string subplan_tf_strict_include_filters = 12;

@@ -16,7 +16,11 @@
 
 package com.google.devtools.mobileharness.infra.ats.common.jobcreator;
 
+import static com.google.common.collect.ImmutableList.toImmutableList;
+
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.SetMultimap;
 import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.common.SessionHandlerHelper;
@@ -32,6 +36,8 @@ import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
+import java.util.stream.Stream;
 
 /** Builds and atomically persists {@link IncrementalSessionMetadata} for ATS Console sessions. */
 final class ConsoleSessionMetadataRecorder {
@@ -41,7 +47,8 @@ final class ConsoleSessionMetadataRecorder {
   static void recordIfEnabled(
       SessionRequestInfo sessionRequestInfo,
       ImmutableList<JobInfo> tradefedJobs,
-      ImmutableList<JobInfo> nonTradefedJobs)
+      ImmutableList<JobInfo> nonTradefedJobs,
+      Optional<SubPlan> retrySubPlan)
       throws MobileHarnessException {
     if (!sessionRequestInfo.hasIncrementalResultStoreDir()) {
       return;
@@ -50,7 +57,7 @@ final class ConsoleSessionMetadataRecorder {
         Path.of(sessionRequestInfo.getIncrementalResultStoreDir())
             .resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME);
     IncrementalSessionMetadata metadata =
-        buildSessionMetadata(sessionRequestInfo, tradefedJobs, nonTradefedJobs);
+        buildSessionMetadata(sessionRequestInfo, tradefedJobs, nonTradefedJobs, retrySubPlan);
     try {
       IncrementalSessionMetadataUtil.writeIfAbsent(metadata, metadataPath);
     } catch (IOException e) {
@@ -64,7 +71,8 @@ final class ConsoleSessionMetadataRecorder {
   private static IncrementalSessionMetadata buildSessionMetadata(
       SessionRequestInfo sessionRequestInfo,
       ImmutableList<JobInfo> tradefedJobs,
-      ImmutableList<JobInfo> nonTradefedJobs)
+      ImmutableList<JobInfo> nonTradefedJobs,
+      Optional<SubPlan> retrySubPlan)
       throws MobileHarnessException {
     ImmutableList<String> expectedTfJobNames =
         IncrementalSessionMetadataJobUtil.resolveExpectedTfJobNames(tradefedJobs);
@@ -99,7 +107,39 @@ final class ConsoleSessionMetadataRecorder {
         .addAllSubplanNonTfIncludeFilters(parentMetadata.getSubplanNonTfIncludeFiltersList())
         .addAllSubplanNonTfExcludeFilters(parentMetadata.getSubplanNonTfExcludeFiltersList())
         .addAllSubplanTfStrictIncludeFilters(parentMetadata.getSubplanTfStrictIncludeFiltersList())
+        .addAllFullyRetriedModules(
+            retrySubPlan
+                .filter(subPlan -> !mayLimitTestsInModule(sessionRequestInfo))
+                .map(ConsoleSessionMetadataRecorder::getFullyRetriedModules)
+                .orElse(ImmutableList.of()))
         .build();
+  }
+
+  /** Whether an option on the command itself may limit a module to some of its tests. */
+  private static boolean mayLimitTestsInModule(SessionRequestInfo sessionRequestInfo) {
+    return sessionRequestInfo.hasTestName()
+        || sessionRequestInfo.getExcludeFiltersCount() > 0
+        || sessionRequestInfo.getModuleArgsCount() > 0
+        || sessionRequestInfo.getExtraArgsCount() > 0;
+  }
+
+  private static ImmutableList<String> getFullyRetriedModules(SubPlan subPlan) {
+    SetMultimap<String, String> tfIncludeFilters = subPlan.getIncludeFiltersMultimap();
+    tfIncludeFilters.putAll(subPlan.getStrictIncludeFiltersMultimap());
+    return Stream.concat(
+            getFullyIncludedModules(tfIncludeFilters, subPlan.getExcludeFiltersMultimap()),
+            getFullyIncludedModules(
+                subPlan.getNonTfIncludeFiltersMultimap(), subPlan.getNonTfExcludeFiltersMultimap()))
+        .collect(toImmutableList());
+  }
+
+  private static Stream<String> getFullyIncludedModules(
+      SetMultimap<String, String> includeFilters, SetMultimap<String, String> excludeFilters) {
+    return includeFilters.keySet().stream()
+        .filter(module ->
+            includeFilters.get(module).equals(ImmutableSet.of(SubPlan.ALL_TESTS_IN_MODULE))
+                && !excludeFilters.containsKey(module))
+        .sorted();
   }
 
   private static IncrementalSessionMetadata readParentMetadata(

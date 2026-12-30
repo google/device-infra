@@ -83,7 +83,7 @@ public class ConsoleJobCreator extends XtsJobCreator {
       ImmutableList<JobInfo> nonTradefedJobs)
       throws MobileHarnessException {
     ConsoleSessionMetadataRecorder.recordIfEnabled(
-        sessionRequestInfo, tradefedJobs, nonTradefedJobs);
+        sessionRequestInfo, tradefedJobs, nonTradefedJobs, getRetrySubPlan(sessionRequestInfo));
     seedBaselineIfRetry(sessionRequestInfo);
   }
 

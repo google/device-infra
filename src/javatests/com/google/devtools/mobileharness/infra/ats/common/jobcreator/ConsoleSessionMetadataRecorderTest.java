@@ -32,11 +32,13 @@ import com.google.devtools.mobileharness.infra.ats.console.result.incremental.In
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata.PlannedModule;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
+import com.google.devtools.mobileharness.platform.android.xts.suite.subplan.SubPlan;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.out.Properties;
 import com.google.wireless.qa.mobileharness.shared.model.job.out.Timing;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -63,7 +65,10 @@ public final class ConsoleSessionMetadataRecorderTest {
                 .setXtsRootDir(xtsRootDir.toString()));
 
     ConsoleSessionMetadataRecorder.recordIfEnabled(
-        sessionRequestInfo, ImmutableList.of(mockJobWithProperties()), ImmutableList.of());
+        sessionRequestInfo,
+        ImmutableList.of(mockJobWithProperties()),
+        ImmutableList.of(),
+        Optional.empty());
 
     try (var entries = Files.list(xtsRootDir)) {
       assertThat(entries).isEmpty();
@@ -127,7 +132,8 @@ public final class ConsoleSessionMetadataRecorderTest {
     ConsoleSessionMetadataRecorder.recordIfEnabled(
         sessionRequestInfo,
         ImmutableList.of(unnamedTfJob, mctsTfJob),
-        ImmutableList.of(abiParamMoblyJob, hostMoblyJob));
+        ImmutableList.of(abiParamMoblyJob, hostMoblyJob),
+        Optional.empty());
 
     Path metadataPath = storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME);
     IncrementalSessionMetadata expected =
@@ -157,7 +163,10 @@ public final class ConsoleSessionMetadataRecorderTest {
         SessionRequestInfoUtil.buildAndValidate(
             sessionRequestInfo.toBuilder().setTestPlan("cts-on-gsi").setCommandLineArgs("other"));
     ConsoleSessionMetadataRecorder.recordIfEnabled(
-        differentRequest, ImmutableList.of(mockJobWithProperties()), ImmutableList.of());
+        differentRequest,
+        ImmutableList.of(mockJobWithProperties()),
+        ImmutableList.of(),
+        Optional.empty());
     assertThat(IncrementalSessionMetadataUtil.readFromFile(metadataPath)).isEqualTo(expected);
   }
 
@@ -182,7 +191,8 @@ public final class ConsoleSessionMetadataRecorderTest {
                 ConsoleSessionMetadataRecorder.recordIfEnabled(
                     sessionRequestInfo,
                     ImmutableList.of(mockJobWithProperties()),
-                    ImmutableList.of()));
+                    ImmutableList.of(),
+                    Optional.empty()));
     assertThat(exception.getErrorId()).isEqualTo(ExtErrorId.TEST_RECORD_WRITE_PROTO_FILE_ERROR);
   }
 
@@ -225,7 +235,8 @@ public final class ConsoleSessionMetadataRecorderTest {
         retryRequest,
         ImmutableList.of(
             mockJobWithProperties(XtsConstants.XTS_JOB_NAME, XtsConstants.STATIC_XTS_JOB_NAME)),
-        ImmutableList.of());
+        ImmutableList.of(),
+        Optional.empty());
 
     IncrementalSessionMetadata actual =
         IncrementalSessionMetadataUtil.readFromFile(
@@ -269,7 +280,10 @@ public final class ConsoleSessionMetadataRecorderTest {
             MobileHarnessException.class,
             () ->
                 ConsoleSessionMetadataRecorder.recordIfEnabled(
-                    retryRequest, ImmutableList.of(mockJobWithProperties()), ImmutableList.of()));
+                    retryRequest,
+                    ImmutableList.of(mockJobWithProperties()),
+                    ImmutableList.of(),
+                    Optional.empty()));
     assertThat(exception.getErrorId()).isEqualTo(ExtErrorId.TEST_RECORD_READ_PROTO_FILE_ERROR);
     assertThat(
             Files.exists(
@@ -304,12 +318,80 @@ public final class ConsoleSessionMetadataRecorderTest {
             MobileHarnessException.class,
             () ->
                 ConsoleSessionMetadataRecorder.recordIfEnabled(
-                    retryRequest, ImmutableList.of(mockJobWithProperties()), ImmutableList.of()));
+                    retryRequest,
+                    ImmutableList.of(mockJobWithProperties()),
+                    ImmutableList.of(),
+                    Optional.empty()));
     assertThat(exception.getErrorId()).isEqualTo(ExtErrorId.TEST_RECORD_READ_PROTO_FILE_ERROR);
     assertThat(
             Files.exists(
                 childStoreDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME)))
         .isFalse();
+  }
+
+  @Test
+  public void recordIfEnabled_retry_recordsOnlyModulesRetriedWithAllTests() throws Exception {
+    SubPlan subPlan = new SubPlan();
+    subPlan.addIncludeFilter("arm64-v8a CtsFull");
+    subPlan.addStrictIncludeFilter("arm64-v8a CtsFullStrict");
+    subPlan.addIncludeFilter("arm64-v8a CtsSomeTests");
+    subPlan.addIncludeFilter("arm64-v8a CtsSomeTests FooTest#t1");
+    subPlan.addIncludeFilter("arm64-v8a CtsExcluded");
+    subPlan.addExcludeFilter("arm64-v8a CtsExcluded");
+    subPlan.addNonTfIncludeFilter("arm64-v8a MoblyFull");
+
+    assertThat(recordRetry(SessionRequestInfo.newBuilder(), subPlan).getFullyRetriedModulesList())
+        .containsExactly("arm64-v8a CtsFull", "arm64-v8a CtsFullStrict", "arm64-v8a MoblyFull");
+  }
+
+  @Test
+  public void recordIfEnabled_retryCommandWithExcludeFilterOrModuleArg_recordsNoFullyRetriedModule()
+      throws Exception {
+    SubPlan subPlan = new SubPlan();
+    subPlan.addIncludeFilter("arm64-v8a CtsFull");
+
+    IncrementalSessionMetadata withFilter =
+        recordRetry(
+            SessionRequestInfo.newBuilder().addExcludeFilters("CtsFull FooTest#t1"), subPlan);
+    IncrementalSessionMetadata withModuleArg =
+        recordRetry(
+            SessionRequestInfo.newBuilder().addModuleArgs("CtsFull:include-annotation:Foo"),
+            subPlan);
+
+    assertThat(withFilter.getFullyRetriedModulesList()).isEmpty();
+    assertThat(withModuleArg.getFullyRetriedModulesList()).isEmpty();
+  }
+
+  /** Records a retry whose parent has a fully retried module, and returns the metadata. */
+  private IncrementalSessionMetadata recordRetry(
+      SessionRequestInfo.Builder retryRequest, SubPlan subPlan) throws Exception {
+    Path xtsRootDir = folder.newFolder().toPath();
+    Path resultsDir = xtsRootDir.resolve("android-cts/results");
+    IncrementalSessionMetadataUtil.writeIfAbsent(
+        IncrementalSessionMetadata.newBuilder()
+            .setCommandLineArgs("cts")
+            .setTestPlan("cts")
+            .addFullyRetriedModules("arm64-v8a CtsRetriedByParent")
+            .build(),
+        IncrementalSessionMetadataUtil.sessionMetadataPath(
+            resultsDir.resolve("2026.01.01_00.00.00")));
+    Path storeDir = resultsDir.resolve("2026.01.01_01.00.00/incremental");
+
+    ConsoleSessionMetadataRecorder.recordIfEnabled(
+        SessionRequestInfoUtil.buildAndValidate(
+            retryRequest
+                .setTestPlan("retry")
+                .setCommandLineArgs("retry --retry 0")
+                .setRetrySessionResultDirName("2026.01.01_00.00.00")
+                .setXtsType("cts")
+                .setXtsRootDir(xtsRootDir.toString())
+                .setIncrementalResultStoreDir(storeDir.toString())),
+        ImmutableList.of(mockJobWithProperties()),
+        ImmutableList.of(),
+        Optional.of(subPlan));
+
+    return IncrementalSessionMetadataUtil.readFromFile(
+        storeDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME));
   }
 
   private static JobInfo mockJobWithProperties(String... keyValues) {

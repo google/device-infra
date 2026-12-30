@@ -654,7 +654,11 @@ public class SessionResultHandlerUtil {
       if (baseline.isPresent()) {
         finalReport =
             RetryResultMergerHelper.mergeBaselineAndDelta(
-                baseline.get(), mergedReport.orElse(null));
+                baseline.get(),
+                mergedReport.orElse(null),
+                sessionMetadata
+                    .orElse(IncrementalSessionMetadata.getDefaultInstance())
+                    .getFullyRetriedModulesList());
         previousResult = baseline.get();
       } else if (testReportHasNonTfModule
           || !SessionHandlerHelper.useTfRetry(

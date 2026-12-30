@@ -1241,6 +1241,11 @@ public abstract class XtsJobCreator {
     return retryContext;
   }
 
+  /** Returns the retry subplan the jobs of the session request were created from, if any. */
+  protected Optional<SubPlan> getRetrySubPlan(SessionRequestInfo sessionRequestInfo) {
+    return Optional.ofNullable(retryContexts.get(sessionRequestInfo)).map(RetryContext::subPlan);
+  }
+
   protected static ImmutableSet<String> getNonTfModules(Map<String, Configuration> configsMap) {
     return configsMap.values().stream()
         .map(config -> config.getMetadata().getXtsModule())
