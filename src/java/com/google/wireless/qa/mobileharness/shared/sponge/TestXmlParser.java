@@ -41,9 +41,11 @@ import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -79,6 +81,10 @@ public class TestXmlParser {
 
   private static final String ATTR_FAILURE_OR_ERROR_MESSAGE = "message";
   private static final String ATTR_FAILURE_OR_ERROR_TYPE = "type";
+
+  private static final int MAX_JOINED_FAILURE_MESSAGES = 20;
+  private static final int MAX_JOINED_FAILURE_MESSAGE_CHARS = 65_536;
+  private static final String FAILURE_MESSAGE_SEPARATOR = "\n\n";
 
   private final LocalFileUtil localFileUtil;
 
@@ -250,18 +256,16 @@ public class TestXmlParser {
     NodeList childNodes = testCase.getChildNodes();
     boolean failed = false;
     boolean errored = false;
-    Optional<String> failureMessage = Optional.empty();
-    Optional<String> errorMessage = Optional.empty();
+    Set<String> messages = new LinkedHashSet<>();
     for (int j = 0; j < childNodes.getLength(); j++) {
       Node childNode = childNodes.item(j);
       String nodeName = childNode.getNodeName();
       if (nodeName.equals(XmlConstantsHelper.getElementError())) {
         errored = true;
-        errorMessage = Optional.of(childNode.getTextContent());
-        break;
+        messages.add(formatFailureOrErrorNode(childNode));
       } else if (nodeName.equals(XmlConstantsHelper.getElementFailure())) {
         failed = true;
-        failureMessage = Optional.of(childNode.getTextContent());
+        messages.add(formatFailureOrErrorNode(childNode));
       }
     }
     if (errored) {
@@ -273,7 +277,7 @@ public class TestXmlParser {
                   isMoblyTest
                       ? ExtErrorId.MOBLY_TEST_CASE_ERROR
                       : BasicErrorId.TEST_RESULT_ERRORED_IN_TEST_XML,
-                  errorMessage.get()));
+                  joinFailureOrErrorMessages(messages)));
     } else if (failed) {
       testInfo
           .resultWithCause()
@@ -283,10 +287,62 @@ public class TestXmlParser {
                   isMoblyTest
                       ? ExtErrorId.MOBLY_TEST_CASE_FAILURE
                       : BasicErrorId.TEST_RESULT_FAILED_IN_TEST_XML,
-                  failureMessage.get()));
+                  joinFailureOrErrorMessages(messages)));
     } else {
       testInfo.resultWithCause().setPass(/* logChangedResult= */ !reduceProperties);
     }
+  }
+
+  private static String formatFailureOrErrorNode(Node node) {
+    String message =
+        node instanceof Element element
+            ? Strings.nullToEmpty(element.getAttribute(ATTR_FAILURE_OR_ERROR_MESSAGE)).trim()
+            : "";
+    String textContent = Strings.nullToEmpty(node.getTextContent());
+    if (textContent.trim().isEmpty()) {
+      return message;
+    }
+    if (message.isEmpty() || textContent.contains(message)) {
+      return textContent;
+    }
+    return message + "\n" + textContent;
+  }
+
+  private static String joinFailureOrErrorMessages(Set<String> messages) {
+    List<String> nonEmptyMessages = new ArrayList<>();
+    for (String message : messages) {
+      if (!message.isEmpty()) {
+        nonEmptyMessages.add(message);
+      }
+    }
+    if (nonEmptyMessages.isEmpty()) {
+      return "";
+    }
+    // Always keep the first message intact to preserve existing single-failure behavior.
+    StringBuilder joined = new StringBuilder(nonEmptyMessages.get(0));
+    int included = 1;
+    for (int i = 1; i < nonEmptyMessages.size() && i < MAX_JOINED_FAILURE_MESSAGES; i++) {
+      int remainingChars =
+          MAX_JOINED_FAILURE_MESSAGE_CHARS - joined.length() - FAILURE_MESSAGE_SEPARATOR.length();
+      if (remainingChars <= 0) {
+        break;
+      }
+      String message = nonEmptyMessages.get(i);
+      joined.append(FAILURE_MESSAGE_SEPARATOR);
+      included++;
+      if (message.length() > remainingChars) {
+        joined.append(message, 0, remainingChars).append("\n... (truncated)");
+        break;
+      }
+      joined.append(message);
+    }
+    int omitted = nonEmptyMessages.size() - included;
+    if (omitted > 0) {
+      joined
+          .append(FAILURE_MESSAGE_SEPARATOR)
+          .append(String.format("... and %d more failure(s)", omitted));
+    }
+    return joined.toString();
   }
 
   /**
@@ -558,33 +614,45 @@ public class TestXmlParser {
   private SpongeTestCase extractSpongeTestCaseFromXmlNode(Node testCase) {
     SpongeTestCase spongeTestCase = createSpongeNodeFromXmlNode(testCase, SpongeTestCase::new);
     NodeList childNodes = testCase.getChildNodes();
+    boolean failed = false;
+    boolean errored = false;
+    boolean skipped = false;
+    Set<String> messages = new LinkedHashSet<>();
     for (int j = 0; j < childNodes.getLength(); j++) {
       Node childNode = childNodes.item(j);
-      if (childNode.getNodeName().equals(XmlConstantsHelper.getElementFailure())
-          || childNode.getNodeName().equals(XmlConstantsHelper.getElementError())) {
-        ErrorId errorId;
-        if (childNode.getNodeName().equals(XmlConstantsHelper.getElementFailure())) {
-          errorId =
-              isMoblyTest
-                  ? ExtErrorId.MOBLY_TEST_CASE_FAILURE
-                  : BasicErrorId.TEST_RESULT_FAILED_IN_TEST_XML;
-          spongeTestCase.setFailure(childNode.getTextContent(), "", errorId.name());
-        } else {
-          errorId =
-              isMoblyTest
-                  ? ExtErrorId.MOBLY_TEST_CASE_ERROR
-                  : BasicErrorId.TEST_RESULT_ERRORED_IN_TEST_XML;
-          spongeTestCase.setError(childNode.getTextContent(), "", errorId.name());
-        }
-        spongeTestCase.addProperty(
-            Property.create("test_error_code", String.valueOf(errorId.code())));
-        spongeTestCase.addProperty(Property.create("test_error_name", errorId.name()));
-        spongeTestCase.addProperty(Property.create("test_error_type", errorId.type().name()));
-        break;
-      } else if (childNode.getNodeName().equals(XmlConstantsHelper.getElementSkipped())) {
-        spongeTestCase.setSkipped();
-        break;
+      String nodeName = childNode.getNodeName();
+      if (nodeName.equals(XmlConstantsHelper.getElementError())) {
+        errored = true;
+        messages.add(formatFailureOrErrorNode(childNode));
+      } else if (nodeName.equals(XmlConstantsHelper.getElementFailure())) {
+        failed = true;
+        messages.add(formatFailureOrErrorNode(childNode));
+      } else if (nodeName.equals(XmlConstantsHelper.getElementSkipped())) {
+        skipped = true;
       }
+    }
+    if (errored || failed) {
+      ErrorId errorId;
+      String combinedMessage = joinFailureOrErrorMessages(messages);
+      if (errored) {
+        errorId =
+            isMoblyTest
+                ? ExtErrorId.MOBLY_TEST_CASE_ERROR
+                : BasicErrorId.TEST_RESULT_ERRORED_IN_TEST_XML;
+        spongeTestCase.setError(combinedMessage, "", errorId.name());
+      } else {
+        errorId =
+            isMoblyTest
+                ? ExtErrorId.MOBLY_TEST_CASE_FAILURE
+                : BasicErrorId.TEST_RESULT_FAILED_IN_TEST_XML;
+        spongeTestCase.setFailure(combinedMessage, "", errorId.name());
+      }
+      spongeTestCase.addProperty(
+          Property.create("test_error_code", String.valueOf(errorId.code())));
+      spongeTestCase.addProperty(Property.create("test_error_name", errorId.name()));
+      spongeTestCase.addProperty(Property.create("test_error_type", errorId.type().name()));
+    } else if (skipped) {
+      spongeTestCase.setSkipped();
     }
     return spongeTestCase;
   }
