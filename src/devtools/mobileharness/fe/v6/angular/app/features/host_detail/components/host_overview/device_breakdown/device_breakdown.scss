@@ -9,9 +9,10 @@ $tone-recovering: #f0a030;
 $tone-blocked: #e8807a;
 
 // The gap between two segments of the bar, and the smallest gap between two
-// labels of the legend.
+// labels of the legend, in the card and in compact mode.
 $segment-gap: 2px;
 $label-gap: 16px;
+$compact-label-gap: 10px;
 
 :host {
   display: flex;
@@ -118,6 +119,33 @@ $label-gap: 16px;
 .device-breakdown-count {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+// A table cell: a thinner bar, and a legend of counts in smaller type whose
+// categories the tooltips name. The vertical padding keeps the bar clear of the
+// cell edges.
+:host(.compact) {
+  gap: 4px;
+  padding: 2px 0;
+  font-size: 0.75rem;
+  line-height: 1rem;
+
+  .device-breakdown-bar {
+    height: 6px;
+  }
+
+  .device-breakdown-item:not(:last-child) .device-breakdown-label {
+    margin-right: $compact-label-gap - $segment-gap;
+  }
+
+  .device-breakdown-label {
+    gap: 4px;
+  }
+
+  .device-breakdown-dot {
+    width: 6px;
+    height: 6px;
+  }
 }
 
 // The color of a segment and of the dot of its legend item, by the presentation

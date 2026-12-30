@@ -24,8 +24,10 @@ $fixed-column-widths: (
   'host_field::device_count': 120px,
   // The utilization bar's minimum width (search_cell.scss) plus the padding.
   'host_field::device_utilization': 284px,
+  // The device breakdown's minimum width (search_cell.scss) plus the padding.
+  'host_field::device_breakdown': 240px,
   'host_property::host_os': 100px,
-  'host_config::wifi_ssid': 180px,
+  'host_config::wifi_ssid': 180px
 );
 
 // A column key with each ':' replaced by '-', as in the second `col-` class

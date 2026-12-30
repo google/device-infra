@@ -18,6 +18,8 @@ syntax = "proto3";
 
 package devtools.mobileharness.fe.v6.service.proto.search;
 
+import "src/devtools/mobileharness/fe/v6/service/proto/host/host_resources.proto";
+
 option java_package = "com.google.devtools.mobileharness.fe.v6.service.proto.search";
 option java_multiple_files = true;
 option java_outer_classname = "SearchCommonProto";
@@ -105,7 +107,8 @@ message Row {
 // The backend decides which cell type to use for each column (e.g. the Result
 // column uses StatusCell, the Test ID column uses LinkCell). The frontend
 // renders generically: switch(cell.kind) → Text/Link/Status/Chips/MultiLink/
-// Utilization. No column-specific rendering logic in the frontend.
+// Utilization/DeviceBreakdown. No column-specific rendering logic in the
+// frontend.
 message Cell {
   oneof kind {
     TextCell text = 1;
@@ -114,6 +117,11 @@ message Cell {
     ChipsCell chips = 4;
     MultiLinkCell multi_link = 5;
     UtilizationCell utilization = 6;
+    // How many of a host's devices are in each health category, rendered like
+    // the Device Breakdown of the host page, which uses the same message. Used
+    // for the Device Breakdown column of host search.
+    devtools.mobileharness.fe.v6.service.proto.host.DeviceHealthBreakdown
+        device_breakdown = 7;
   }
 }
 

@@ -17,6 +17,7 @@
 package com.google.devtools.mobileharness.fe.v6.service.search.query;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.extensions.proto.ProtoTruth.assertThat;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -31,6 +32,7 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceLis
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabData;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.DeviceHealthBreakdown;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Cell;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Column;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.CoverageInfo.DisplayCase;
@@ -201,6 +203,54 @@ public final class HostSearchTest {
     Cell labC = descending.getRows(2).getCells(1);
     assertThat(labC.getKindCase()).isEqualTo(Cell.KindCase.UTILIZATION);
     assertThat(labC.getUtilization()).isEqualTo(UtilizationCell.getDefaultInstance());
+  }
+
+  @Test
+  public void flat_deviceBreakdownColumn_rendersBreakdownCellsSortedByDevicesNotInService() {
+    // The synthetic devices are initializing, so none of them is In Service: lab-a has two devices
+    // that are not In Service, lab-b one, and lab-c no devices.
+    ImmutableList<String> columns =
+        ImmutableList.of("host_field::host_name", "host_field::device_breakdown");
+
+    FleetFlatResults descending =
+        flatSearcher.searchFlat(
+            corpus,
+            ImmutableList.of(),
+            columns,
+            FleetColumnSort.newBuilder()
+                .setKey("host_field::device_breakdown")
+                .setAscending(false)
+                .build(),
+            FleetPageRequest.getDefaultInstance());
+    FleetFlatResults ascending =
+        flatSearcher.searchFlat(
+            corpus,
+            ImmutableList.of(),
+            columns,
+            FleetColumnSort.newBuilder()
+                .setKey("host_field::device_breakdown")
+                .setAscending(true)
+                .build(),
+            FleetPageRequest.getDefaultInstance());
+
+    assertThat(rowIds(descending)).containsExactly("lab-a", "lab-b", "lab-c").inOrder();
+    assertThat(rowIds(ascending)).containsExactly("lab-c", "lab-b", "lab-a").inOrder();
+    assertThat(descending.getColumns(1).getDisplayName()).isEqualTo("Device Breakdown");
+    // The cell carries the host page's breakdown of the host's devices.
+    Cell labA = descending.getRows(0).getCells(1);
+    assertThat(labA.getKindCase()).isEqualTo(Cell.KindCase.DEVICE_BREAKDOWN);
+    assertThat(labA.getDeviceBreakdown().getTotal()).isEqualTo(2);
+    assertThat(labA.getDeviceBreakdown().getBucketsList())
+        .comparingExpectedFieldsOnly()
+        .containsExactly(
+            DeviceHealthBreakdown.Bucket.newBuilder()
+                .setTitle("In Transition")
+                .setCount(2)
+                .build());
+    // A host without devices still gets a breakdown cell, one without devices.
+    Cell labC = descending.getRows(2).getCells(1);
+    assertThat(labC.getKindCase()).isEqualTo(Cell.KindCase.DEVICE_BREAKDOWN);
+    assertThat(labC.getDeviceBreakdown()).isEqualToDefaultInstance();
   }
 
   @Test
@@ -555,11 +605,16 @@ public final class HostSearchTest {
             "host_field::host_ip",
             "host_field::connectivity",
             "host_field::device_count",
+            "host_field::device_breakdown",
             "host_field::lab_server_version");
     // The device count column is offered and named; host catalog entries do not show coverage.
     FleetColumnCatalogEntry deviceCount = entryByKey(builtin, "host_field::device_count");
     assertThat(deviceCount.getDisplayName()).isEqualTo("Device Count");
     assertThat(deviceCount.getCoverage().getDisplayCase()).isEqualTo(DisplayCase.NOT_SHOWN);
+    // The device breakdown column is offered with the description of what it shows.
+    FleetColumnCatalogEntry deviceBreakdown = entryByKey(builtin, "host_field::device_breakdown");
+    assertThat(deviceBreakdown.getDisplayName()).isEqualTo("Device Breakdown");
+    assertThat(deviceBreakdown.getDescription()).contains("not In Service");
   }
 
   @Test

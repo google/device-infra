@@ -358,8 +358,9 @@ message DeviceSummary {
 }
 
 // How many of a host's devices are in each health category, for the Device
-// Breakdown in the Host Detail Overview card. Devices are classified the same
-// way as for the device page and fleet search.
+// Breakdown in the Host Detail Overview card and the Device Breakdown column of
+// host search. Devices are classified the same way as for the device page and
+// fleet search.
 message DeviceHealthBreakdown {
   // Per-status device count within a health bucket.
   message StatusBreakdown {

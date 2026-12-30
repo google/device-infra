@@ -50,6 +50,8 @@ import javax.inject.Inject;
  *   <li>{@code host_field::connectivity} as a {@link StatusCell} with semantic color indicator;
  *   <li>the standalone ATS device utilization as a {@link UtilizationCell} of the host's busy, idle
  *       and other device counts, which the frontend renders like the summary page's;
+ *   <li>the device breakdown as the host page's {@code DeviceHealthBreakdown}, which the frontend
+ *       renders like the host page's;
  *   <li>all remaining host fields and host properties as comma-joined {@link TextCell}s.
  * </ul>
  */
@@ -79,6 +81,9 @@ public final class HostCellMapper {
     }
     if (keyId.equals(AtsHostKeys.DEVICE_UTILIZATION.id())) {
       return Cell.newBuilder().setUtilization(utilizationCell(host)).build();
+    }
+    if (keyId.equals(HostKeys.DEVICE_BREAKDOWN.id())) {
+      return Cell.newBuilder().setDeviceBreakdown(host.deviceHealthBreakdown()).build();
     }
     return Cell.newBuilder().setText(textCell(displayValues(host, keyId, snapshot))).build();
   }

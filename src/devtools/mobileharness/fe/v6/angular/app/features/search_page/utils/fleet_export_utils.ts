@@ -9,7 +9,10 @@ import {
   setSafeHref,
 } from '../../../shared/utils/safe_dom';
 import {FleetScope} from '../models';
-import {formatUtilizationText} from './search_cell_utils';
+import {
+  formatDeviceBreakdownText,
+  formatUtilizationText,
+} from './search_cell_utils';
 
 /** Returns the singular or plural display noun for the active fleet entity. */
 export function getEntityNoun(entity: string, plural: boolean): string {
@@ -52,6 +55,10 @@ export function extractCellText(cell?: Cell): string {
 
   if (cell.utilization) {
     return formatUtilizationText(cell.utilization);
+  }
+
+  if (cell.deviceBreakdown) {
+    return formatDeviceBreakdownText(cell.deviceBreakdown);
   }
 
   return '';

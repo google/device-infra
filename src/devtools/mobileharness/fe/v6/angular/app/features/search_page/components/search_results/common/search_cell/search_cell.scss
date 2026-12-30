@@ -98,6 +98,13 @@
   min-width: 260px;
 }
 
+// The host page's Device Breakdown in compact mode. The minimum width keeps
+// room for the bar and a one-line legend of three or four counts, however
+// narrow the table makes the column.
+.device-breakdown-cell {
+  min-width: 216px;
+}
+
 .tjs-list-item {
   white-space: nowrap;
 }

@@ -13,6 +13,10 @@ import {BucketTooltipPipe} from './bucket_tooltip_pipe';
  * under their segments when they fit on one line. It shows a loading state
  * until it gets a breakdown.
  *
+ * The compact mode fits a table cell, such as host search's Device Breakdown
+ * column: it leaves out the total and shows only each category's count in the
+ * legend, while the tooltips still name the categories and their statuses.
+ *
  * The backend supplies the categories, their order, counts, shares, and
  * per-status breakdown; this component only formats them for display. The
  * stylesheet maps the presentation intent of a category to its color and lays
@@ -30,8 +34,14 @@ import {BucketTooltipPipe} from './bucket_tooltip_pipe';
     MatProgressBarModule,
     MatTooltipModule,
   ],
+  host: {
+    '[class.compact]': "mode() === 'compact'",
+  },
 })
 export class DeviceBreakdown {
   /** The breakdown to show, or undefined while the host's devices load. */
   readonly breakdown = input.required<DeviceHealthBreakdown | undefined>();
+
+  /** `card` for the host page's Overview card, `compact` for a table cell. */
+  readonly mode = input<'card' | 'compact'>('card');
 }

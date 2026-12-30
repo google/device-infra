@@ -1,5 +1,5 @@
 /**
- * @fileoverview Generic search table cell renderer dispatching on protobuf `Cell` `oneof` variants (`text`, `link`, `status`, `chips`, `multiLink`, `utilization`).
+ * @fileoverview Generic search table cell renderer dispatching on protobuf `Cell` `oneof` variants (`text`, `link`, `status`, `chips`, `multiLink`, `utilization`, `deviceBreakdown`).
  */
 
 import {
@@ -23,6 +23,7 @@ import {
 import {OverflowChipListComponent} from '../../../../../../shared/components/overflow_chip_list/overflow_chip_list';
 import {TooltipIfTruncatedDirective} from '../../../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
 import {UtilizationBar} from '../../../../../home/components/utilization_bar';
+import {DeviceBreakdown} from '../../../../../host_detail/components/host_overview/device_breakdown/device_breakdown';
 import {CellKind} from '../../../../models';
 import {
   computeCellKind,
@@ -38,6 +39,7 @@ import {
   styleUrl: './search_cell.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    DeviceBreakdown,
     NavLink,
     MatTooltipModule,
     TooltipIfTruncatedDirective,

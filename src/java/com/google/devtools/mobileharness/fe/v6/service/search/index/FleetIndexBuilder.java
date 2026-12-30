@@ -35,7 +35,9 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceLis
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabData;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
+import com.google.devtools.mobileharness.fe.v6.service.host.util.DeviceHealthBreakdowns;
 import com.google.devtools.mobileharness.fe.v6.service.host.util.HostConnectivityStatuses;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.DeviceHealthBreakdown;
 import com.google.devtools.mobileharness.fe.v6.service.search.pull.DimensionOverlayRaw.DeviceKey;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.AtsHostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
@@ -75,6 +77,7 @@ public final class FleetIndexBuilder {
   private static final ImmutableSet<String> HOST_ONLY_KEY_IDS =
       ImmutableSet.of(
           HostKeys.DEVICE_COUNT.id(),
+          HostKeys.DEVICE_BREAKDOWN.id(),
           AtsHostKeys.RUN_TARGETS.id(),
           AtsHostKeys.POOLS.id(),
           AtsHostKeys.DEVICE_UTILIZATION.id());
@@ -297,6 +300,13 @@ public final class FleetIndexBuilder {
     values.put(
         HostKeys.DEVICE_COUNT.id(),
         ImmutableList.of(String.valueOf(deviceList.getDeviceInfoCount())));
+    // The host page's Device Breakdown, which sorts and compares by the devices not In Service.
+    DeviceHealthBreakdown deviceHealthBreakdown =
+        DeviceHealthBreakdowns.create(deviceList.getDeviceInfoList());
+    values.put(
+        HostKeys.DEVICE_BREAKDOWN.id(),
+        ImmutableList.of(
+            String.valueOf(DeviceHealthBreakdowns.countNotInService(deviceHealthBreakdown))));
 
     for (Map.Entry<String, String> entry : hostProperties.entrySet()) {
       if (entry.getKey().equals("host_os")) {
@@ -310,7 +320,8 @@ public final class FleetIndexBuilder {
         hostName,
         values.buildKeepingLast(),
         deviceList.getDeviceInfoCount(),
-        enrichment.flatMap(HostEnrichment::deviceUtilization));
+        enrichment.flatMap(HostEnrichment::deviceUtilization),
+        deviceHealthBreakdown);
   }
 
   private static DeviceRecord buildDeviceRecord(

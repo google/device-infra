@@ -2,6 +2,8 @@
  * @fileoverview Common data models 100% strictly matched with search_common.proto.
  */
 
+import type {DeviceHealthBreakdown} from './host_overview';
+
 /** Structured text segment for rich suggestion rendering. */
 export declare interface TextSegment {
   text: string;
@@ -47,6 +49,12 @@ export declare interface Cell {
   chips?: ChipsCell;
   multiLink?: MultiLinkCell;
   utilization?: UtilizationCell;
+  /**
+   * How many of a host's devices are in each health category, the same
+   * breakdown as the host page's Device Breakdown. `{}` for a host without
+   * devices (proto3 JSON).
+   */
+  deviceBreakdown?: DeviceHealthBreakdown;
 }
 
 /** Plain text cell. */

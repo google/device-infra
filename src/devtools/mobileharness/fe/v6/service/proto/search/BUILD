@@ -31,6 +31,7 @@ package(
 proto_library(
     name = "search_common_proto",
     srcs = ["search_common.proto"],
+    deps = ["//src/devtools/mobileharness/fe/v6/service/proto/host:host_resources_proto"],
 )
 
 java_proto_library(

@@ -3,6 +3,7 @@
  */
 
 import type {DeviceUtilization} from '../../../core/models/home';
+import type {DeviceHealthBreakdown} from '../../../core/models/host_overview';
 import {
   Cell,
   Column,
@@ -22,6 +23,7 @@ export function computeCellKind(c?: Cell | null): CellKind {
   if (c.status) return 'status';
   // A set message is present under both JSON printers (`{}` when all zero).
   if (c.utilization) return 'utilization';
+  if (c.deviceBreakdown) return 'deviceBreakdown';
   if (c.chips?.values && c.chips.values.length > 0) return 'chips';
   if (c.multiLink?.entries && c.multiLink.entries.length > 0) {
     return 'multiLink';
@@ -56,6 +58,19 @@ export function formatUtilizationText(cell: UtilizationCell): string {
     `Idle ${cell.idle ?? 0} (${metrics.idlePct}%)`,
     `Others ${cell.others ?? 0} (${metrics.othersPct}%)`,
   ].join(', ');
+}
+
+/**
+ * Formats a device breakdown as plain text with the count of each health
+ * category in the order of the breakdown, e.g.
+ * `In Service 20, Needs Manual Repair 3, In Transition 1`, or `No devices`.
+ */
+export function formatDeviceBreakdownText(
+  breakdown: DeviceHealthBreakdown,
+): string {
+  const buckets = breakdown.buckets ?? [];
+  if (!breakdown.total || buckets.length === 0) return 'No devices';
+  return buckets.map((bucket) => `${bucket.title} ${bucket.count}`).join(', ');
 }
 
 /** Mapping of protobuf Indicator enum values to CSS status classes. */

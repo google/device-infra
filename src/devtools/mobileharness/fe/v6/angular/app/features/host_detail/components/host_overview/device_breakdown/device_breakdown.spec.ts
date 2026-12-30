@@ -43,7 +43,7 @@ const BREAKDOWN: DeviceHealthBreakdown = {
 @Component({
   template: `
     <div [style.width.px]="width()">
-      <app-device-breakdown [breakdown]="breakdown()" />
+      <app-device-breakdown [breakdown]="breakdown()" [mode]="mode()" />
     </div>
   `,
   imports: [DeviceBreakdown],
@@ -51,6 +51,7 @@ const BREAKDOWN: DeviceHealthBreakdown = {
 class TestHost {
   readonly breakdown = signal<DeviceHealthBreakdown | undefined>(BREAKDOWN);
   readonly width = signal(900);
+  readonly mode = signal<'card' | 'compact'>('card');
 }
 
 describe('DeviceBreakdown', () => {
@@ -118,6 +119,16 @@ describe('DeviceBreakdown', () => {
     expect(textOf(query('.device-breakdown-empty')!)).toBe('No devices');
     expect(query('.device-breakdown-total')).toBeNull();
     expect(query('.device-breakdown-bar')).toBeNull();
+  });
+
+  it('leaves the card-mode labels without an aria label, since they show the title', () => {
+    render(BREAKDOWN);
+
+    expect(
+      queryAll('.device-breakdown-label').map((label) =>
+        label.hasAttribute('aria-label'),
+      ),
+    ).toEqual([false, false, false]);
   });
 
   it('shows the total', () => {
@@ -255,6 +266,59 @@ describe('DeviceBreakdown', () => {
     expect(
       queryAll('.device-breakdown-label').map((label) => label.tabIndex),
     ).toEqual([0, 0, 0]);
+  });
+
+  describe('compact mode', () => {
+    beforeEach(() => {
+      fixture.componentInstance.mode.set('compact');
+    });
+
+    it('leaves out the total and lists only the counts', () => {
+      render(BREAKDOWN, 240);
+
+      expect(query('app-device-breakdown')!.classList).toContain('compact');
+      expect(query('.device-breakdown-total')).toBeNull();
+      expect(queryAll('.device-breakdown-item').map(textOf)).toEqual([
+        '9',
+        '2',
+        '3',
+      ]);
+    });
+
+    it('names the category of each count in its label and tooltip', () => {
+      render(BREAKDOWN, 240);
+
+      const labels = fixture.debugElement.queryAll(
+        By.css('.device-breakdown-label'),
+      );
+      expect(
+        labels.map((label) => label.nativeElement.getAttribute('aria-label')),
+      ).toEqual(['9 In Service', '2 In Transition', '3 Needs Manual Repair']);
+      expect(
+        labels.map((label) => label.injector.get(MatTooltip).message),
+      ).toEqual([
+        'In Service: 9 of 14 (64%), 6 Idle, 3 Busy',
+        'In Transition: 2 of 14 (14%), 1 Init, 1 Dirty',
+        'Needs Manual Repair: 3 of 14 (21%), 2 Missing, 1 Failed',
+      ]);
+    });
+
+    it('draws a thinner bar and keeps the legend on one line in a table cell', () => {
+      render(BREAKDOWN, 216);
+
+      expect(query('.device-breakdown-bar')!.offsetHeight).toBe(6);
+      const tops = queryAll('.device-breakdown-label').map(
+        (label) => label.getBoundingClientRect().top,
+      );
+      expect(new Set(tops).size).toBe(1);
+    });
+
+    it('shows the muted empty text for a host without devices', () => {
+      render({}, 240);
+
+      expect(textOf(query('.device-breakdown-empty')!)).toBe('No devices');
+      expect(query('.device-breakdown-bar')).toBeNull();
+    });
   });
 
   describe('legend layout', () => {

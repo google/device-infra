@@ -65,6 +65,13 @@
       [utilization]="utilization()"
     />
   }
+  @case ('deviceBreakdown') {
+    <app-device-breakdown
+      class="device-breakdown-cell"
+      mode="compact"
+      [breakdown]="cell()!.deviceBreakdown!"
+    />
+  }
   @default {
     <span class="rt-empty">-</span>
   }

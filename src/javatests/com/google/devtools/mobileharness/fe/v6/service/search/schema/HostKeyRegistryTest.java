@@ -53,6 +53,17 @@ public final class HostKeyRegistryTest {
   }
 
   @Test
+  public void deviceBreakdown_isACommonHostFieldComparedAsAnInteger() {
+    assertThat(registry.getKey("host_field::device_breakdown")).hasValue(HostKeys.DEVICE_BREAKDOWN);
+    assertThat(registry.displayName("host_field::device_breakdown")).hasValue("Device Breakdown");
+    assertThat(HostKeys.DEVICE_BREAKDOWN.isHostField()).isTrue();
+    // It compares by the number of the host's devices that are not In Service.
+    assertThat(HostKeys.DEVICE_BREAKDOWN.isIntComparable()).isTrue();
+    // It is synthesized from the device list, so it asks GetLabInfo for no host field.
+    assertThat(HostKeys.DEVICE_BREAKDOWN.labInfoSources()).isEmpty();
+  }
+
+  @Test
   public void excludesOnePAndPartnerKeys() {
     assertThat(registry.getKey("host_field::release_status")).isEmpty();
     assertThat(registry.getKey("host_field::lab_type")).isEmpty();

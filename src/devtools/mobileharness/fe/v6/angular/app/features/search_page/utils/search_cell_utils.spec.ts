@@ -1,6 +1,7 @@
 import {Indicator} from '../../../core/models/search';
 import {
   computeCellKind,
+  formatDeviceBreakdownText,
   formatPaginationRange,
   formatUtilizationText,
   getRowsSelectionState,
@@ -16,6 +17,20 @@ describe('search_cell_utils', () => {
       expect(computeCellKind(cell)).toBe('utilization');
       // ESF omits zero counts, so a host without devices arrives as `{}`.
       expect(computeCellKind({utilization: {}})).toBe('utilization');
+    });
+
+    it('classifies device breakdown cells, also for a host without devices', () => {
+      const cell = {
+        deviceBreakdown: {
+          total: 2,
+          buckets: [
+            {title: 'In Service', count: 2, uiState: 'HEALTHY' as const},
+          ],
+        },
+      };
+      expect(computeCellKind(cell)).toBe('deviceBreakdown');
+      // proto3 JSON prints the breakdown of a host without devices as `{}`.
+      expect(computeCellKind({deviceBreakdown: {}})).toBe('deviceBreakdown');
     });
   });
 
@@ -43,6 +58,28 @@ describe('search_cell_utils', () => {
       );
       expect(formatUtilizationText({})).toBe(
         'Busy 0 (0%), Idle 0 (0%), Others 0 (0%)',
+      );
+    });
+  });
+
+  describe('formatDeviceBreakdownText', () => {
+    it('lists the count of each category in the order of the breakdown', () => {
+      expect(
+        formatDeviceBreakdownText({
+          total: 24,
+          buckets: [
+            {title: 'In Service', count: 20, uiState: 'HEALTHY'},
+            {title: 'Needs Manual Repair', count: 3, uiState: 'ERROR'},
+            {title: 'In Transition', count: 1, uiState: 'TRANSITIONING'},
+          ],
+        }),
+      ).toBe('In Service 20, Needs Manual Repair 3, In Transition 1');
+    });
+
+    it('says so for a host without devices', () => {
+      expect(formatDeviceBreakdownText({})).toBe('No devices');
+      expect(formatDeviceBreakdownText({total: 0, buckets: []})).toBe(
+        'No devices',
       );
     });
   });

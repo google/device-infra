@@ -54,6 +54,21 @@ describe('fleet_export_utils', () => {
         'Busy 0 (0%), Idle 6 (100%), Others 0 (0%)',
       );
     });
+
+    it('extracts the category counts of a device breakdown cell', () => {
+      expect(
+        extractCellText({
+          deviceBreakdown: {
+            total: 5,
+            buckets: [
+              {title: 'In Service', count: 4, uiState: 'HEALTHY'},
+              {title: 'Quarantined', count: 1, uiState: 'BLOCKED'},
+            ],
+          },
+        }),
+      ).toBe('In Service 4, Quarantined 1');
+      expect(extractCellText({deviceBreakdown: {}})).toBe('No devices');
+    });
   });
 
   describe('escapeCsvField', () => {

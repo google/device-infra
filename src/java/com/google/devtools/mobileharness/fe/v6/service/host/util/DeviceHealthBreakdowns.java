@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package com.google.devtools.mobileharness.fe.v6.service.host.handlers;
+package com.google.devtools.mobileharness.fe.v6.service.host.util;
 
 import com.google.common.collect.EnumMultiset;
 import com.google.common.collect.Multiset;
@@ -26,12 +26,9 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.host.DeviceHealthBr
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import javax.inject.Inject;
-import javax.inject.Singleton;
 
-/** Builder for {@link DeviceHealthBreakdown}. */
-@Singleton
-public final class DeviceHealthBreakdownBuilder {
+/** Utility class for creating {@link DeviceHealthBreakdown}. */
+public final class DeviceHealthBreakdowns {
 
   /** Health buckets in display order with their label and UI state. */
   private enum HealthBucket {
@@ -51,14 +48,13 @@ public final class DeviceHealthBreakdownBuilder {
     }
   }
 
-  @Inject
-  DeviceHealthBreakdownBuilder() {}
+  private DeviceHealthBreakdowns() {}
 
   /**
-   * Builds the {@link DeviceHealthBreakdown} of a host's devices, listing only categories that have
-   * devices in display order.
+   * Creates the {@link DeviceHealthBreakdown} of a host's devices, listing only categories that
+   * have devices in display order.
    */
-  public DeviceHealthBreakdown build(List<DeviceInfo> deviceInfos) {
+  public static DeviceHealthBreakdown create(List<DeviceInfo> deviceInfos) {
     int total = deviceInfos.size();
     if (total == 0) {
       return DeviceHealthBreakdown.getDefaultInstance();
@@ -78,6 +74,19 @@ public final class DeviceHealthBreakdownBuilder {
       builder.addBuckets(buildBucket(entry.getKey(), entry.getValue(), total));
     }
     return builder.build();
+  }
+
+  /**
+   * Returns how many of the devices in {@code breakdown} are not In Service: in transition, in auto
+   * recovery, needing manual repair, quarantined, or of unknown health.
+   */
+  public static int countNotInService(DeviceHealthBreakdown breakdown) {
+    int inService =
+        breakdown.getBucketsList().stream()
+            .filter(bucket -> bucket.getTitle().equals(HealthBucket.IN_SERVICE.title))
+            .mapToInt(DeviceHealthBreakdown.Bucket::getCount)
+            .sum();
+    return breakdown.getTotal() - inService;
   }
 
   private static HealthBucket healthBucketOf(DeviceHealth.State state) {

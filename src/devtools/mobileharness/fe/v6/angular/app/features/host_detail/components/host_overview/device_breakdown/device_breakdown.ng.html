@@ -1,4 +1,5 @@
 @let data = breakdown();
+@let compact = mode() === 'compact';
 @if (!data) {
   <div class="device-breakdown-loading" role="status">
     <span>Loading devices…</span>
@@ -13,9 +14,11 @@
 } @else {
   @let total = data.total;
   @let buckets = data.buckets ?? [];
-  <div class="device-breakdown-total">
-    {{ total | number }} total
-  </div>
+  @if (!compact) {
+    <div class="device-breakdown-total">
+      {{ total | number }} total
+    </div>
+  }
   <div class="device-breakdown-bar" aria-hidden="true">
     @for (bucket of buckets; track bucket.title) {
       <div
@@ -33,12 +36,17 @@
           class="device-breakdown-label"
           tabindex="0"
           [attr.data-ui-state]="bucket.uiState"
+          [attr.aria-label]="
+            compact ? (bucket.count | number) + ' ' + bucket.title : null
+          "
           [matTooltip]="bucket | bucketTooltip: total"
         >
           <span class="device-breakdown-dot" aria-hidden="true"></span>
           <span>
             <span class="device-breakdown-count">{{ bucket.count | number }}</span>
-            {{ bucket.title }}
+            @if (!compact) {
+              {{ bucket.title }}
+            }
           </span>
         </span>
       </li>

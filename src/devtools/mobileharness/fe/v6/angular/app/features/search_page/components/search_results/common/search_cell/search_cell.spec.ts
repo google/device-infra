@@ -250,6 +250,86 @@ describe('SearchCellComponent', () => {
     ]);
   });
 
+  it('should render device breakdown cell as the compact device breakdown', () => {
+    host.cell = {
+      deviceBreakdown: {
+        total: 12,
+        buckets: [
+          {
+            title: 'In Service',
+            count: 9,
+            uiState: 'HEALTHY',
+            percent: 75,
+            statusBreakdown: [
+              {status: 'IDLE', count: 6},
+              {status: 'BUSY', count: 3},
+            ],
+          },
+          {
+            title: 'Needs Manual Repair',
+            count: 3,
+            uiState: 'ERROR',
+            percent: 25,
+            statusBreakdown: [{status: 'MISSING', count: 3}],
+          },
+        ],
+      },
+    };
+    host.column = {
+      key: 'host_field::device_breakdown',
+      displayName: 'Device Breakdown',
+    };
+    fixture.detectChanges();
+
+    const breakdown = fixture.nativeElement.querySelector(
+      'app-device-breakdown.device-breakdown-cell.compact',
+    ) as HTMLElement;
+    expect(breakdown).toBeTruthy();
+    expect(breakdown.querySelectorAll('.device-breakdown-segment').length).toBe(
+      2,
+    );
+    // The legend shows the counts; their labels and tooltips name the categories.
+    const labels = Array.from(
+      breakdown.querySelectorAll('.device-breakdown-label'),
+    );
+    expect(labels.map((label) => label.textContent?.trim())).toEqual([
+      '9',
+      '3',
+    ]);
+    expect(labels.map((label) => label.getAttribute('aria-label'))).toEqual([
+      '9 In Service',
+      '3 Needs Manual Repair',
+    ]);
+    expect(
+      fixture.debugElement
+        .queryAll(By.css('.device-breakdown-label'))
+        .map((label) => label.injector.get(MatTooltip).message),
+    ).toEqual([
+      'In Service: 9 of 12 (75%), 6 Idle, 3 Busy',
+      'Needs Manual Repair: 3 of 12 (25%), 3 Missing',
+    ]);
+    // The total is the Device Count column's job.
+    expect(breakdown.querySelector('.device-breakdown-total')).toBeNull();
+  });
+
+  it('should render device breakdown cell of a host without devices as such', () => {
+    // proto3 JSON prints the breakdown of a host without devices as `{}`.
+    host.cell = {deviceBreakdown: {}};
+    host.column = {
+      key: 'host_field::device_breakdown',
+      displayName: 'Device Breakdown',
+    };
+    fixture.detectChanges();
+
+    const breakdown = fixture.nativeElement.querySelector(
+      'app-device-breakdown',
+    ) as HTMLElement;
+    expect(
+      breakdown.querySelector('.device-breakdown-empty')?.textContent?.trim(),
+    ).toBe('No devices');
+    expect(breakdown.querySelector('.device-breakdown-bar')).toBeNull();
+  });
+
   it('should render multilink cell as multilink-list with individual links', () => {
     host.cell = {
       multiLink: {
