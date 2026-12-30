@@ -504,7 +504,7 @@ proto_library(
     srcs = ["driver/no_op_driver_spec.proto"],
     deps = [
         ":base_spec_proto",
-        "//src/java/com/google/wireless/qa/mobileharness/shared/proto:job_proto",
+        "//src/devtools/mobileharness/api/model/proto:test_proto",
     ],
 )
 

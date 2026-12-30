@@ -28,7 +28,7 @@ import com.google.common.util.concurrent.ListeningScheduledExecutorService;
 import com.google.common.util.concurrent.SettableFuture;
 import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
-import com.google.devtools.mobileharness.api.model.proto.Test;
+import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
 import com.google.devtools.mobileharness.shared.util.concurrent.ThreadPools;
 import com.google.wireless.qa.mobileharness.shared.api.CompositeDeviceUtil;
 import com.google.wireless.qa.mobileharness.shared.api.annotation.DriverAnnotation;
@@ -37,7 +37,7 @@ import com.google.wireless.qa.mobileharness.shared.api.device.Device;
 import com.google.wireless.qa.mobileharness.shared.comm.message.event.TestMessageEvent;
 import com.google.wireless.qa.mobileharness.shared.model.job.TestInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.in.spec.SpecConfigable;
-import com.google.wireless.qa.mobileharness.shared.proto.Job.TestResult;
+import com.google.wireless.qa.mobileharness.shared.proto.Job;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.driver.NoOpDriverSpec;
 import java.time.Duration;
 import java.util.Locale;
@@ -82,7 +82,7 @@ public class NoOpDriver extends BaseDriver implements SpecConfigable<NoOpDriverS
   @GuardedBy("leaseLock")
   private ListenableFuture<?> leaseExpirationFuture;
 
-  private volatile Test.TestResult testResultFromMessage;
+  private volatile TestResult testResultFromMessage;
   private volatile MobileHarnessException testResultCauseFromMessage;
 
   @VisibleForTesting
@@ -151,7 +151,7 @@ public class NoOpDriver extends BaseDriver implements SpecConfigable<NoOpDriverS
         // 1. The result from the last test message.
         // 2. The result from job params.
         // 3. PASS.
-        Test.TestResult testResultFromMessage = this.testResultFromMessage;
+        TestResult testResultFromMessage = this.testResultFromMessage;
         MobileHarnessException testResultCauseFromMessage = this.testResultCauseFromMessage;
         if (testResultFromMessage == null) {
           if (spec.hasTestResult()) {
@@ -161,7 +161,7 @@ public class NoOpDriver extends BaseDriver implements SpecConfigable<NoOpDriverS
               testInfo
                   .resultWithCause()
                   .setNonPassing(
-                      Test.TestResult.valueOf(spec.getTestResult().name()),
+                      spec.getTestResult(),
                       new MobileHarnessException(
                           ExtErrorId.NO_OP_DRIVER_NON_PASSING_RESULT_SET_BY_PARAM,
                           String.format(
@@ -173,7 +173,7 @@ public class NoOpDriver extends BaseDriver implements SpecConfigable<NoOpDriverS
             testInfo.resultWithCause().setPass();
           }
         } else {
-          if (testResultFromMessage == Test.TestResult.PASS) {
+          if (testResultFromMessage == TestResult.PASS) {
             testInfo.resultWithCause().setPass();
           } else {
             testInfo
@@ -203,13 +203,19 @@ public class NoOpDriver extends BaseDriver implements SpecConfigable<NoOpDriverS
    */
   public static ImmutableMap<String, String> getSetResultMessage(TestResult testResult) {
     checkNotNull(testResult);
-    return ImmutableMap.of(
-        "namespace",
-        MESSAGE_NAMESPACE,
-        "type",
-        "set_result",
-        "result",
-        testResult.name().toLowerCase(Locale.ROOT));
+    return createSetResultMessage(testResult.name());
+  }
+
+  /**
+   * Gets the result setting message of the given test result.
+   *
+   * @deprecated Use {@link #getSetResultMessage(TestResult)} instead.
+   */
+  // TODO: Remove after TestMessageClientPlugin migrates and client MPM rolls out.
+  @Deprecated
+  public static ImmutableMap<String, String> getSetResultMessage(Job.TestResult testResult) {
+    checkNotNull(testResult);
+    return createSetResultMessage(testResult.name());
   }
 
   @Subscribe
@@ -234,7 +240,7 @@ public class NoOpDriver extends BaseDriver implements SpecConfigable<NoOpDriverS
         String resultString = message.get("result");
         testInfo.log().atInfo().alsoTo(logger).log("Set result to: [%s]", resultString);
         try {
-          testResultFromMessage = Test.TestResult.valueOf(resultString.toUpperCase(Locale.ROOT));
+          testResultFromMessage = TestResult.valueOf(resultString.toUpperCase(Locale.ROOT));
           testResultCauseFromMessage =
               new MobileHarnessException(
                   ExtErrorId.NO_OP_DRIVER_NON_PASSING_RESULT_SET_BY_MESSAGE,
@@ -272,5 +278,15 @@ public class NoOpDriver extends BaseDriver implements SpecConfigable<NoOpDriverS
 
   private void onLeaseExpiration() {
     wakeupFuture.set(WakeupReason.LEASE_EXPIRE);
+  }
+
+  private static ImmutableMap<String, String> createSetResultMessage(String resultName) {
+    return ImmutableMap.of(
+        "namespace",
+        MESSAGE_NAMESPACE,
+        "type",
+        "set_result",
+        "result",
+        resultName.toLowerCase(Locale.ROOT));
   }
 }

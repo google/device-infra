@@ -18,7 +18,7 @@ syntax = "proto2";
 
 package mobileharness.shared.spec;
 
-import "src/java/com/google/wireless/qa/mobileharness/shared/proto/job.proto";
+import "src/devtools/mobileharness/api/model/proto/test.proto";
 import "src/java/com/google/wireless/qa/mobileharness/shared/proto/spec/base_spec.proto";
 
 option java_package = "com.google.wireless.qa.mobileharness.shared.proto.spec.driver";
@@ -40,9 +40,10 @@ message NoOpDriverSpec {
       [(field_detail) = { help: "A group of string." }];
   optional int32 dummy_int = 4 [(field_detail) = { help: "A int." }];
 
-  optional TestResult test_result = 5 [(field_detail) = {
-    help: "The result of the NoOpDriver test. The default value is PASS."
-  }];
+  optional mobileharness.api.model.TestResult test_result = 5
+      [(field_detail) = {
+        help: "The result of the NoOpDriver test. The default value is PASS."
+      }];
 
   optional string test_result_reason = 6 [(field_detail) = {
     help: "The result reason for a non-passing test_result."
