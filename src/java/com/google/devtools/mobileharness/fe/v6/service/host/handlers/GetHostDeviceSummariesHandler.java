@@ -32,6 +32,7 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInf
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery;
 import com.google.devtools.mobileharness.fe.v6.service.device.handlers.DeviceActionsBuilder;
 import com.google.devtools.mobileharness.fe.v6.service.device.handlers.HealthAndActivityBuilder;
+import com.google.devtools.mobileharness.fe.v6.service.host.util.DeviceHealthBreakdowns;
 import com.google.devtools.mobileharness.fe.v6.service.proto.common.DeviceDimension;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.DeviceActions;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.DeviceType;
@@ -66,7 +67,6 @@ public final class GetHostDeviceSummariesHandler {
   private final SubDeviceInfoListFactory subDeviceInfoListFactory;
   private final RemoteControlEligibilityChecker remoteControlEligibilityChecker;
   private final DeviceActionsBuilder deviceActionsBuilder;
-  private final DeviceHealthBreakdownBuilder deviceHealthBreakdownBuilder;
   private final DeviceSummaryCustomizer deviceSummaryCustomizer;
   private final ListeningExecutorService executor;
 
@@ -77,7 +77,6 @@ public final class GetHostDeviceSummariesHandler {
       SubDeviceInfoListFactory subDeviceInfoListFactory,
       RemoteControlEligibilityChecker remoteControlEligibilityChecker,
       DeviceActionsBuilder deviceActionsBuilder,
-      DeviceHealthBreakdownBuilder deviceHealthBreakdownBuilder,
       DeviceSummaryCustomizer deviceSummaryCustomizer,
       ListeningExecutorService executor) {
     this.labInfoProvider = labInfoProvider;
@@ -85,7 +84,6 @@ public final class GetHostDeviceSummariesHandler {
     this.subDeviceInfoListFactory = subDeviceInfoListFactory;
     this.remoteControlEligibilityChecker = remoteControlEligibilityChecker;
     this.deviceActionsBuilder = deviceActionsBuilder;
-    this.deviceHealthBreakdownBuilder = deviceHealthBreakdownBuilder;
     this.deviceSummaryCustomizer = deviceSummaryCustomizer;
     this.executor = executor;
   }
@@ -113,7 +111,7 @@ public final class GetHostDeviceSummariesHandler {
             .collect(toImmutableList());
     return GetHostDeviceSummariesResponse.newBuilder()
         .addAllDeviceSummaries(deviceSummaries)
-        .setHealthBreakdown(deviceHealthBreakdownBuilder.build(deviceInfos))
+        .setHealthBreakdown(DeviceHealthBreakdowns.create(deviceInfos))
         .build();
   }
 

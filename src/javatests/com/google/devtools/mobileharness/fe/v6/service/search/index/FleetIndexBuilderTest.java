@@ -38,6 +38,8 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceLis
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabData;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabInfo;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
+import com.google.devtools.mobileharness.fe.v6.service.host.util.DeviceHealthBreakdowns;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.DeviceHealthBreakdown;
 import com.google.devtools.mobileharness.fe.v6.service.search.pull.DimensionOverlayRaw.DeviceKey;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceInfoSource;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyDescriptor;
@@ -131,6 +133,24 @@ public final class FleetIndexBuilderTest {
     assertThat(snapshot.hosts().get(0).values("host_field::lab_server_version"))
         .containsExactly("v42");
     assertThat(snapshot.hosts().get(1).values("host_field::lab_server_version")).isEmpty();
+
+    // Host records: the host page's device breakdown, whose value is the number of devices not In
+    // Service. lab1's idle and busy devices are in service; lab2's only device is quarantined.
+    assertThat(snapshot.hosts().get(0).deviceHealthBreakdown())
+        .isEqualTo(DeviceHealthBreakdowns.create(ImmutableList.of(device0(), device1())));
+    assertThat(snapshot.hosts().get(1).deviceHealthBreakdown())
+        .isEqualTo(DeviceHealthBreakdowns.create(ImmutableList.of(device2())));
+    assertThat(snapshot.hosts().get(0).values("host_field::device_breakdown")).containsExactly("0");
+    assertThat(snapshot.hosts().get(1).values("host_field::device_breakdown")).containsExactly("1");
+    // A host-only key, so it is not projected onto the host's devices.
+    assertThat(snapshot.devices().get(0).values("host_field::device_breakdown")).isEmpty();
+    assertThat(index.keyIds()).doesNotContain("host_field::device_breakdown");
+    // Neither host has a device that needs manual repair; the count is host-only too.
+    assertThat(snapshot.hosts().get(0).values("host_field::devices_needing_manual_repair"))
+        .containsExactly("0");
+    assertThat(snapshot.hosts().get(1).values("host_field::devices_needing_manual_repair"))
+        .containsExactly("0");
+    assertThat(index.keyIds()).doesNotContain("host_field::devices_needing_manual_repair");
 
     // Value counts are distinct-device counts, keyed by normalized (lowercased) value.
     assertThat(index.valueCount("device_field::status", "idle")).isEqualTo(2);
@@ -263,6 +283,8 @@ public final class FleetIndexBuilderTest {
     FleetIndex hostIndex = snapshot.hostIndex();
     assertThat(hostIndex.valueCount("host_field::device_count", "2")).isEqualTo(1);
     assertThat(hostIndex.valueCount("host_field::device_count", "1")).isEqualTo(1);
+    assertThat(hostIndex.valueCount("host_field::device_breakdown", "0")).isEqualTo(1);
+    assertThat(hostIndex.valueCount("host_field::device_breakdown", "1")).isEqualTo(1);
     assertThat(hostIndex.valueCount("host_field::host_name", "lab1")).isEqualTo(1);
     assertThat(hostIndex.valueCount("host_field::host_name", "lab2")).isEqualTo(1);
     assertThat(hostIndex.valueCount("host_field::host_ip", "1.1.1.1")).isEqualTo(1);
@@ -312,6 +334,9 @@ public final class FleetIndexBuilderTest {
 
     FleetIndex hostIndex = snapshot.hostIndex();
     assertThat(hostIndex.valueCount("host_field::device_count", "0")).isEqualTo(1);
+    assertThat(hostIndex.valueCount("host_field::device_breakdown", "0")).isEqualTo(1);
+    assertThat(snapshot.hosts().get(0).deviceHealthBreakdown())
+        .isEqualTo(DeviceHealthBreakdown.getDefaultInstance());
     assertThat(hostIndex.valueCount("host_field::host_name", "empty-lab")).isEqualTo(1);
     LazyPostings hostPostings = LazyPostings.forHosts(snapshot.hosts());
     assertThat(posting(hostPostings, "host_field::device_count", "0")).containsExactly(0);

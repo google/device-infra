@@ -72,6 +72,14 @@ public interface SearchCorpus {
   boolean isIdentifierKey(String keyId);
 
   /**
+   * Whether {@code keyId} is a column-only key that can be displayed and sorted as a table column
+   * but cannot be used for filtering, grouping, or value listing.
+   */
+  default boolean isColumnOnly(String keyId) {
+    return false;
+  }
+
+  /**
    * The lowercased value set the record at {@code index} carries for {@code keyId}. Used for
    * filtering, partitioning, redundancy detection, and combination counting.
    */

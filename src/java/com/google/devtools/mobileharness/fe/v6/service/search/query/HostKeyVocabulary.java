@@ -112,8 +112,12 @@ final class HostKeyVocabulary implements KeyVocabulary {
           discoveredProperty(property.get()).or(() -> registry.hostPropertyKey(property.get())));
     }
 
-    // 2. Display name or alias of a key this deployment registers, in registry order.
-    ImmutableList<KeyDescriptor> aliased = aliases.lookup(token);
+    // 2. Display name or alias of a key this deployment registers, in registry order. A column-only
+    // key is left out, because it is never a filter or group-by key.
+    ImmutableList<KeyDescriptor> aliased =
+        aliases.lookup(token).stream()
+            .filter(key -> describe(key.id()).isPresent())
+            .collect(toImmutableList());
     if (!aliased.isEmpty()) {
       return aliased;
     }
@@ -129,9 +133,13 @@ final class HostKeyVocabulary implements KeyVocabulary {
         .collect(toImmutableSet());
   }
 
+  /**
+   * Describes a key a user can filter or group by; empty for a column-only key, which host search
+   * only sorts by.
+   */
   @Override
   public Optional<KeyDescriptor> describe(String keyId) {
-    return registry.getKey(keyId).map(key -> key);
+    return registry.getKey(keyId).filter(key -> !key.isColumnOnly()).map(key -> key);
   }
 
   @Override
@@ -167,10 +175,14 @@ final class HostKeyVocabulary implements KeyVocabulary {
 
   @Override
   public Optional<KeyDescriptor> mintLongTailKey(String bareName) {
-    if (KeyTokens.isNamespaced(bareName)) {
+    if (KeyTokens.isNamespaced(bareName)
+        || aliases.lookup(bareName).stream().anyMatch(key -> describe(key.id()).isEmpty())) {
       return Optional.empty();
     }
-    return registry.hostPropertyKey(KeyTokens.normalize(bareName)).map(key -> key);
+    return registry
+        .hostPropertyKey(KeyTokens.normalize(bareName))
+        .filter(key -> !key.isColumnOnly())
+        .map(key -> key);
   }
 
   private Optional<HostKeyDescriptor> discoveredProperty(String normalizedName) {
