@@ -22,6 +22,7 @@ import static com.google.devtools.mobileharness.shared.util.command.LineCallback
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Joiner;
 import com.google.common.base.Strings;
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
@@ -52,6 +53,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import javax.inject.Inject;
 
 /** Decorator for performing OTA updates on Android Desktop devices. */
@@ -66,6 +68,8 @@ public class AndroidDesktopOtaUpdateDecorator extends SetupOnlyDecorator
 
   private static final String TEST_ARG_NEEDS_PROVISION_REPAIR = "needs_provision_repair";
   private static final String OTA_DOWNGRADE_PROP = "ro.ota.allow_downgrade";
+  private static final String OTA_DOWNGRADE_PROP_ENABLED = "1";
+  private static final String OTA_DOWNGRADE_PROP_TRUE = "true";
   private static final String IN_ZIP_SCRIPT_PATH =
       String.join(File.separator, "bin", "update_device");
   private static final String UPDATE_SUCCESS_OUTPUT =
@@ -215,7 +219,7 @@ public class AndroidDesktopOtaUpdateDecorator extends SetupOnlyDecorator
     Duration cmdTimeout = min(testInfo.timer().remainingTimeJava(), APPLY_OTA_PACKAGE_TIMEOUT);
 
     // Allow OTA downgrade since it can't be assumed that incoming builds are always newer
-    androidAdbUtil.setProperty(device.getDeviceId(), OTA_DOWNGRADE_PROP, "1");
+    allowOtaDowngrade(testInfo, device.getDeviceId());
 
     // Cancel any in-progress update, reset any pending UPDATED_NEED_REBOOT state, and
     // unmap/delete snapshots before starting a new OTA update.
@@ -281,6 +285,60 @@ public class AndroidDesktopOtaUpdateDecorator extends SetupOnlyDecorator
           "Failed to apply OTA update to Android Device.",
           otaUpdateException);
     }
+  }
+
+  private void allowOtaDowngrade(TestInfo testInfo, String deviceId)
+      throws MobileHarnessException, InterruptedException {
+    String currentValue = "";
+    try {
+      currentValue = androidAdbUtil.getProperty(deviceId, ImmutableList.of(OTA_DOWNGRADE_PROP));
+    } catch (MobileHarnessException e) {
+      testInfo
+          .log()
+          .atInfo()
+          .alsoTo(logger)
+          .log("Failed to read %s before setting it: %s", OTA_DOWNGRADE_PROP, e.getMessage());
+    }
+    if (Objects.equals(currentValue, OTA_DOWNGRADE_PROP_ENABLED)
+        || Objects.equals(currentValue, OTA_DOWNGRADE_PROP_TRUE)) {
+      testInfo
+          .log()
+          .atInfo()
+          .alsoTo(logger)
+          .log(
+              "Property %s is already set to %s; skipping setprop.",
+              OTA_DOWNGRADE_PROP, currentValue);
+      return;
+    }
+
+    // Run via `su 0` because adbd on Android Desktop devices may run as non-root shell (uid=2000),
+    // where plain `adb shell setprop` fails with permission denied.
+    String setPropCmd =
+        String.format("su 0 setprop %s %s", OTA_DOWNGRADE_PROP, OTA_DOWNGRADE_PROP_ENABLED);
+    try {
+      String output = adb.runShell(deviceId, setPropCmd);
+      if (output == null || output.isBlank()) {
+        return;
+      }
+      testInfo
+          .log()
+          .atInfo()
+          .alsoTo(logger)
+          .log(
+              "Setting %s via `%s` produced unexpected output (%s); falling back to"
+                  + " AndroidAdbUtil.setProperty.",
+              OTA_DOWNGRADE_PROP, setPropCmd, output.trim());
+    } catch (MobileHarnessException e) {
+      testInfo
+          .log()
+          .atInfo()
+          .alsoTo(logger)
+          .log(
+              "Failed to set %s via `%s`, falling back to AndroidAdbUtil.setProperty: %s",
+              OTA_DOWNGRADE_PROP, setPropCmd, e.getMessage());
+    }
+
+    androidAdbUtil.setProperty(deviceId, OTA_DOWNGRADE_PROP, OTA_DOWNGRADE_PROP_ENABLED);
   }
 
   private void resetUpdateEngineStatus(TestInfo testInfo, String deviceId)

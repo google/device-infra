@@ -29,6 +29,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
@@ -71,6 +72,8 @@ import org.mockito.junit.MockitoRule;
 public class AndroidDesktopOtaUpdateDecoratorTest {
 
   private static final String OTA_DOWNGRADE_PROP = "ro.ota.allow_downgrade";
+  private static final String SU_SET_OTA_DOWNGRADE_CMD =
+      "su 0 setprop " + OTA_DOWNGRADE_PROP + " 1";
   private static final String UPDATE_SUCCESS_OUTPUT =
       "onPayloadApplicationComplete(ErrorCode::kSuccess (0)";
   private static final Duration WAIT_FOR_DEVICE_TIMEOUT = Duration.ofMinutes(10);
@@ -163,8 +166,9 @@ public class AndroidDesktopOtaUpdateDecoratorTest {
     // Run decorator
     decorator.run(testInfo);
 
-    // Verify OTA downgrade prop was set
-    verify(androidAdbUtil).setProperty("device_id", OTA_DOWNGRADE_PROP, "1");
+    // Verify OTA downgrade prop was set via su 0
+    verify(adb).runShell("device_id", SU_SET_OTA_DOWNGRADE_CMD);
+    verify(androidAdbUtil, never()).setProperty(anyString(), anyString(), anyString());
 
     // Verify cleanup commands were run
     verify(adb).runShell("device_id", "su 0 update_engine_client --cancel");
@@ -210,8 +214,9 @@ public class AndroidDesktopOtaUpdateDecoratorTest {
     // Run decorator
     decorator.run(testInfo);
 
-    // Verify OTA downgrade prop was set
-    verify(androidAdbUtil).setProperty("device_id", OTA_DOWNGRADE_PROP, "1");
+    // Verify OTA downgrade prop was set via su 0
+    verify(adb).runShell("device_id", SU_SET_OTA_DOWNGRADE_CMD);
+    verify(androidAdbUtil, never()).setProperty(anyString(), anyString(), anyString());
 
     // Verify cleanup commands were run
     verify(adb).runShell("device_id", "su 0 update_engine_client --cancel");
@@ -279,8 +284,9 @@ public class AndroidDesktopOtaUpdateDecoratorTest {
     // Run decorator
     decorator.run(testInfo);
 
-    // Verify OTA downgrade prop was set
-    verify(androidAdbUtil).setProperty("device_id", OTA_DOWNGRADE_PROP, "1");
+    // Verify OTA downgrade prop was set via su 0
+    verify(adb).runShell("device_id", SU_SET_OTA_DOWNGRADE_CMD);
+    verify(androidAdbUtil, never()).setProperty(anyString(), anyString(), anyString());
 
     // Verify cleanup commands were run
     verify(adb).runShell("device_id", "su 0 update_engine_client --cancel");
@@ -575,6 +581,133 @@ public class AndroidDesktopOtaUpdateDecoratorTest {
 
     // Verify OTA update command still ran
     verify(cmdExecutor).run(any(Command.class));
+  }
+
+  @Test
+  public void run_otaDowngradePropAlreadySetToOne_skipsSetProp() throws Exception {
+    mockSpec(
+        getDefaultTestSpecBuilder()
+            .setWipeUserData(false)
+            .setOtaTools(otaToolsZip.getAbsolutePath())
+            .setOtaPackage(otaPackage.getAbsolutePath())
+            .build());
+    when(androidAdbUtil.getProperty("device_id", ImmutableList.of(OTA_DOWNGRADE_PROP)))
+        .thenReturn("1");
+
+    decorator.run(testInfo);
+
+    verify(adb, never()).runShell("device_id", SU_SET_OTA_DOWNGRADE_CMD);
+    verify(androidAdbUtil, never()).setProperty(anyString(), anyString(), anyString());
+    verify(cmdExecutor).run(any(Command.class));
+    verify(decoratedDriver).run(testInfo);
+  }
+
+  @Test
+  public void run_otaDowngradePropAlreadySetToTrue_skipsSetProp() throws Exception {
+    mockSpec(
+        getDefaultTestSpecBuilder()
+            .setWipeUserData(false)
+            .setOtaTools(otaToolsZip.getAbsolutePath())
+            .setOtaPackage(otaPackage.getAbsolutePath())
+            .build());
+    when(androidAdbUtil.getProperty("device_id", ImmutableList.of(OTA_DOWNGRADE_PROP)))
+        .thenReturn("true");
+
+    decorator.run(testInfo);
+
+    verify(adb, never()).runShell("device_id", SU_SET_OTA_DOWNGRADE_CMD);
+    verify(androidAdbUtil, never()).setProperty(anyString(), anyString(), anyString());
+    verify(cmdExecutor).run(any(Command.class));
+    verify(decoratedDriver).run(testInfo);
+  }
+
+  @Test
+  public void run_suSetPropFails_fallsBackToAndroidAdbUtilSetProperty() throws Exception {
+    mockSpec(
+        getDefaultTestSpecBuilder()
+            .setWipeUserData(false)
+            .setOtaTools(otaToolsZip.getAbsolutePath())
+            .setOtaPackage(otaPackage.getAbsolutePath())
+            .build());
+    when(adb.runShell("device_id", SU_SET_OTA_DOWNGRADE_CMD))
+        .thenThrow(
+            new MobileHarnessException(
+                AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_FAILURE, "su: not found"));
+
+    decorator.run(testInfo);
+
+    verify(adb).runShell("device_id", SU_SET_OTA_DOWNGRADE_CMD);
+    verify(androidAdbUtil).setProperty("device_id", OTA_DOWNGRADE_PROP, "1");
+    verify(cmdExecutor).run(any(Command.class));
+    verify(decoratedDriver).run(testInfo);
+  }
+
+  @Test
+  public void run_suSetPropReturnsOutput_fallsBackToAndroidAdbUtilSetProperty() throws Exception {
+    mockSpec(
+        getDefaultTestSpecBuilder()
+            .setWipeUserData(false)
+            .setOtaTools(otaToolsZip.getAbsolutePath())
+            .setOtaPackage(otaPackage.getAbsolutePath())
+            .build());
+    when(adb.runShell("device_id", SU_SET_OTA_DOWNGRADE_CMD))
+        .thenReturn("Failed to set property 'ro.ota.allow_downgrade' to '1'.");
+
+    decorator.run(testInfo);
+
+    verify(adb).runShell("device_id", SU_SET_OTA_DOWNGRADE_CMD);
+    verify(androidAdbUtil).setProperty("device_id", OTA_DOWNGRADE_PROP, "1");
+    verify(cmdExecutor).run(any(Command.class));
+    verify(decoratedDriver).run(testInfo);
+  }
+
+  @Test
+  public void run_bothSetPropAttemptsFail_throwsAndSetsNeedsProvisionRepair() throws Exception {
+    mockSpec(
+        getDefaultTestSpecBuilder()
+            .setWipeUserData(false)
+            .setOtaTools(otaToolsZip.getAbsolutePath())
+            .setOtaPackage(otaPackage.getAbsolutePath())
+            .build());
+    when(adb.runShell("device_id", SU_SET_OTA_DOWNGRADE_CMD))
+        .thenThrow(
+            new MobileHarnessException(
+                AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_FAILURE, "su failed"));
+    doThrow(
+            new MobileHarnessException(
+                AndroidErrorId.ANDROID_ADB_UTIL_SET_DEVICE_PROPERTY_ERROR,
+                "Failed to set property"))
+        .when(androidAdbUtil)
+        .setProperty("device_id", OTA_DOWNGRADE_PROP, "1");
+
+    var thrown = assertThrows(MobileHarnessException.class, () -> decorator.run(testInfo));
+
+    assertThat(thrown.getErrorId())
+        .isEqualTo(AndroidErrorId.ANDROID_ADB_UTIL_SET_DEVICE_PROPERTY_ERROR);
+    verify(properties).add("needs_provision_repair", "true");
+    verify(cmdExecutor, never()).run(any(Command.class));
+    verify(decoratedDriver, never()).run(testInfo);
+  }
+
+  @Test
+  public void run_getDowngradePropFails_stillSetsPropViaSu() throws Exception {
+    mockSpec(
+        getDefaultTestSpecBuilder()
+            .setWipeUserData(false)
+            .setOtaTools(otaToolsZip.getAbsolutePath())
+            .setOtaPackage(otaPackage.getAbsolutePath())
+            .build());
+    when(androidAdbUtil.getProperty("device_id", ImmutableList.of(OTA_DOWNGRADE_PROP)))
+        .thenThrow(
+            new MobileHarnessException(
+                AndroidErrorId.ANDROID_ADB_UTIL_GET_DEVICE_PROPERTY_ERROR, "getprop failed"));
+
+    decorator.run(testInfo);
+
+    verify(adb).runShell("device_id", SU_SET_OTA_DOWNGRADE_CMD);
+    verify(androidAdbUtil, never()).setProperty(anyString(), anyString(), anyString());
+    verify(cmdExecutor).run(any(Command.class));
+    verify(decoratedDriver).run(testInfo);
   }
 
   private void mockSpec(AndroidDesktopOtaUpdateDecoratorSpec spec) throws Exception {
