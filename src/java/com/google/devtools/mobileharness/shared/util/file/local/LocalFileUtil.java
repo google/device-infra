@@ -2203,7 +2203,15 @@ public class LocalFileUtil {
     // Creates the parent folder if not exist.
     prepareParentDir(filePath);
     try (BufferedOutputStream output = new BufferedOutputStream(new FileOutputStream(filePath))) {
-      long fileSize = input.transferTo(output);
+      // Avoid InputStream.transferTo here: BufferedInputStream.transferTo bypasses its internal
+      // buffer when empty and delegates directly to the underlying stream's transferTo (whose
+      // default buffer is 16 KB), defeating larger caller-configured buffer sizes.
+      byte[] buf = new byte[BUFFER_SIZE];
+      long fileSize = 0;
+      for (int len = input.read(buf); len != -1; len = input.read(buf)) {
+        output.write(buf, 0, len);
+        fileSize += len;
+      }
       output.flush();
       return fileSize;
     } catch (SecurityException | IOException e) {

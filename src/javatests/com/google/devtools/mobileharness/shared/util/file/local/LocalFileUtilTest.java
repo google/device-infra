@@ -32,6 +32,7 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.shared.util.command.Command;
 import com.google.devtools.mobileharness.shared.util.command.CommandExecutor;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
+import java.io.BufferedInputStream;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.IOException;
@@ -969,6 +970,45 @@ public final class LocalFileUtilTest {
 
     assertThat(Files.readString(dstDir.resolve("-dash.txt"))).isEqualTo("dash");
     assertThat(Files.exists(dstDir.resolve("other.txt"))).isFalse();
+  }
+
+  @Test
+  public void writeToFile_bufferedInputStreamWithLargeBuffer_preservesBufferSize()
+      throws Exception {
+    int bufferSize = 256 * 1024;
+    byte[] expected = randomBytes(bufferSize + 37 * 1024 + 13);
+    Path file = tempDir().resolve("buffered.bin");
+    List<Integer> readLengths = new ArrayList<>();
+    InputStream recordingStream =
+        new InputStream() {
+          private int offset;
+
+          @Override
+          public int read() {
+            throw new UnsupportedOperationException("Expected bulk read");
+          }
+
+          @Override
+          public int read(byte[] b, int off, int len) {
+            readLengths.add(len);
+            if (offset >= expected.length) {
+              return -1;
+            }
+            int toCopy = Math.min(len, expected.length - offset);
+            System.arraycopy(expected, offset, b, off, toCopy);
+            offset += toCopy;
+            return toCopy;
+          }
+        };
+
+    long written;
+    try (InputStream buffered = new BufferedInputStream(recordingStream, bufferSize)) {
+      written = fileUtil.writeToFile(file.toString(), buffered);
+    }
+
+    assertThat(written).isEqualTo(expected.length);
+    assertThat(Files.readAllBytes(file)).isEqualTo(expected);
+    assertThat(ImmutableSet.copyOf(readLengths)).containsExactly(bufferSize);
   }
 
   @Test
