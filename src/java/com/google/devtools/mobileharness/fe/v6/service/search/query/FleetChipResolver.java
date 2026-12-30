@@ -143,6 +143,13 @@ public final class FleetChipResolver {
             .build();
       }
       HostKeyDescriptor key = hostKey.get();
+      if (key.isColumnOnly()) {
+        return FleetResolvedFilterChip.newBuilder()
+            .setInvalid(
+                FleetInvalidFilterChip.newBuilder()
+                    .setReason("Host key cannot be used as a filter: " + keyId))
+            .build();
+      }
       ValidationResult conditionValidation = validateCondition(key, filter);
       if (!conditionValidation.isValid()) {
         return FleetResolvedFilterChip.newBuilder()
@@ -206,6 +213,13 @@ public final class FleetChipResolver {
             .build();
       }
       HostKeyDescriptor key = hostKey.get();
+      if (key.isColumnOnly()) {
+        return FleetResolvedGroupByChip.newBuilder()
+            .setInvalid(
+                FleetInvalidGroupByChip.newBuilder()
+                    .setReason("Host key cannot be used for group-by: " + rawKeyId))
+            .build();
+      }
       return FleetResolvedGroupByChip.newBuilder()
           .setValid(
               FleetValidGroupByChip.newBuilder()

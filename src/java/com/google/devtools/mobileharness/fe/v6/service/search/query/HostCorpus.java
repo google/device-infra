@@ -138,6 +138,11 @@ public final class HostCorpus implements SearchCorpus {
   }
 
   @Override
+  public boolean isColumnOnly(String keyId) {
+    return registry.getKey(keyId).map(HostKeyDescriptor::isColumnOnly).orElse(false);
+  }
+
+  @Override
   public ImmutableSet<String> valuesForKey(int index, String keyId) {
     return snapshot.hosts().get(index).normalizedValues(keyId);
   }

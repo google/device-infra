@@ -44,6 +44,7 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQuery;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult;
 import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.LabQueryResult.LabView;
 import com.google.devtools.mobileharness.fe.v6.service.device.handlers.DeviceActionsBuilder;
+import com.google.devtools.mobileharness.fe.v6.service.host.util.DeviceHealthBreakdowns;
 import com.google.devtools.mobileharness.fe.v6.service.proto.common.ActionButtonState;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.DeviceActions;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.DeviceType;
@@ -280,9 +281,7 @@ public final class GetHostDeviceSummariesHandlerTest {
     assertThat(response.getDeviceSummaries(1).getModel()).isEqualTo("iphone10");
     assertThat(response.getDeviceSummaries(1).getVersion()).isEqualTo("15");
     assertThat(response.getHealthBreakdown())
-        .isEqualTo(
-            new DeviceHealthBreakdownBuilder()
-                .build(ImmutableList.of(DEVICE_INFO, deviceInfoBusy)));
+        .isEqualTo(DeviceHealthBreakdowns.create(ImmutableList.of(DEVICE_INFO, deviceInfoBusy)));
   }
 
   @Test
