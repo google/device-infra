@@ -723,17 +723,11 @@ public class RemoteTestRunner extends BaseTestRunner<RemoteTestRunner> {
     while (true) {
       count++;
       if (response.getTestEngineStatus() == TestEngineStatus.READY
-          && (response.getResolveFileStatus() == ResolveFileStatus.RESOLVE_FILE_RESOLVED
-              || response.getResolveFileStatus()
-                  == ResolveFileStatus.RESOLVE_FILE_STATUS_UNSPECIFIED)) {
-        // TODO: Remove check for RESOLVE_FILE_STATUS_UNSPECIFIED after all labs are
-        // updated to beyond 4.339.
+          && response.getResolveFileStatus() == ResolveFileStatus.RESOLVE_FILE_RESOLVED) {
         logger.atInfo().log(
             "Test engine becomes ready, locator=[%s]",
             shortDebugString(response.getTestEngineLocator()));
-        logger.atInfo().log(
-            "Lab server side resolve file succeeded with status %s.",
-            response.getResolveFileStatus());
+        logger.atInfo().log("Lab server side resolve file succeeded.");
         return response.getTestEngineLocator();
       }
 
