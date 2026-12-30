@@ -311,6 +311,7 @@ java_library(
     name = "android_desktop_ota_update_decorator",
     srcs = ["AndroidDesktopOtaUpdateDecorator.java"],
     deps = [
+        "//src/java/com/google/devtools/deviceinfra/ext/devicemanagement/device/platform/android/realdevice:android_real_device_constants",
         "//src/java/com/google/devtools/deviceinfra/platform/android/lightning/internal/sdk/adb",
         "//src/java/com/google/devtools/mobileharness/api/model/error",
         "//src/java/com/google/devtools/mobileharness/api/testrunner/device/cache:device_cache",

@@ -129,17 +129,23 @@ public class OverTcpDeviceCache {
       return reconnectDevices;
     }
     for (String id : deviceIds) {
-      if (offlineDevices.contains(id) && !cachedDevices.contains(id)) {
-        logger.atInfo().log("Disconnecting from OFFLINE over-TCP device: %s", id);
-        try {
-          androidAdbInternalUtil.disconnect(id);
-          reconnectDevices.add(id);
-        } catch (MobileHarnessException e) {
-          // Exception can happen if device is not available.
-          // Ignore it so that other devices are not blocked.
-          logger.atWarning().withCause(e).log(
-              "%s",
-              String.format("Exception happened while disconnecting from %s, ignoring it.", id));
+      for (String serialToDisconnect : offlineDevices) {
+        if ((serialToDisconnect.contentEquals(id) || serialToDisconnect.startsWith(id.concat(":")))
+            && !cachedDevices.contains(serialToDisconnect)
+            && !cachedDevices.contains(id)) {
+          logger.atInfo().log("Disconnecting from OFFLINE over-TCP device: %s", serialToDisconnect);
+          try {
+            androidAdbInternalUtil.disconnect(serialToDisconnect);
+            reconnectDevices.add(id);
+          } catch (MobileHarnessException e) {
+            // Exception can happen if device is not available.
+            // Ignore it so that other devices are not blocked.
+            logger.atWarning().withCause(e).log(
+                "%s",
+                String.format(
+                    "Exception happened while disconnecting from %s, ignoring it.",
+                    serialToDisconnect));
+          }
         }
       }
     }

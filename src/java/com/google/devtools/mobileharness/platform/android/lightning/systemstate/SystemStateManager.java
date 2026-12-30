@@ -137,14 +137,25 @@ public class SystemStateManager {
   private BecomeRootResult becomeRootWithResult(String serial, String deviceType)
       throws MobileHarnessException, InterruptedException {
     Duration waitUntilReadyTimeout = Duration.ofMinutes(5);
+    boolean isOverTcpDevice = DeviceUtil.isOverTcpDevice(serial);
     Duration cacheDuration =
         AndroidSystemStateUtil.CHECK_ROOT_TIMEOUT
             .plus(AndroidSystemStateUtil.CHECK_ROOT_INTERVAL)
             .multipliedBy(AndroidSystemStateUtil.CHECK_ROOT_RETRY_TIMES)
-            .plus(waitUntilReadyTimeout);
+            .plus(isOverTcpDevice ? waitUntilReadyTimeout.multipliedBy(2) : waitUntilReadyTimeout);
     cacheDevice(serial, deviceType, cacheDuration);
     try {
       BecomeRootResult result = systemStateUtil.becomeRootWithResult(serial);
+      if (isOverTcpDevice && result == BecomeRootResult.BECAME_ROOTED) {
+        try {
+          adbInternalUtil.disconnect(serial);
+        } catch (MobileHarnessException e) {
+          logger.atWarning().withCause(e).log(
+              "Failed to disconnect over-TCP device %s after adb root; continuing to reconnect.",
+              serial);
+        }
+        systemStateUtil.waitForOverTcpDeviceConnection(serial, waitUntilReadyTimeout);
+      }
       systemStateUtil.waitUntilReady(serial, waitUntilReadyTimeout);
       return result;
     } finally {

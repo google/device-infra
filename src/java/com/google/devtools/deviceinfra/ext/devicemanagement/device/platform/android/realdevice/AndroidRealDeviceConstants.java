@@ -202,6 +202,12 @@ public class AndroidRealDeviceConstants {
 
   public static final String PROPERTY_NAME_REBOOT_TO_STATE = "reboot_to_state";
 
+  /**
+   * Lab-side device property storing the verified {@code ro.build.display.id} after an OTA update
+   * decorator has already rebooted the device into the new build and confirmed readiness.
+   */
+  public static final String PROPERTY_NAME_POST_OTA_VERIFIED_BUILD = "post_ota_verified_build";
+
   public static final String PROPERTY_NAME_ROOTED = "rooted";
 
   public static final String STRING_INTERNAL = "INTERNAL";

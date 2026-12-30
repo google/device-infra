@@ -30,6 +30,7 @@ java_library(
         "//src/devtools/mobileharness/platform/android/logcat/proto:logcat_monitoring_report_java_proto",
         "//src/devtools/mobileharness/platform/android/runtimestats:runtime_stats_report_java_proto",
         "//src/devtools/mobileharness/platform/android/video/proto:video_output_java_proto",
+        "//src/java/com/google/devtools/deviceinfra/ext/devicemanagement/device/platform/android/realdevice:android_real_device_constants",
         "//src/java/com/google/devtools/deviceinfra/platform/android/lightning/internal/sdk/adb",
         "//src/java/com/google/devtools/deviceinfra/platform/android/sdk/fastboot",
         "//src/java/com/google/devtools/mobileharness/api/model/error",

@@ -1355,6 +1355,14 @@ public abstract class AndroidRealDeviceDelegate {
     // Removes the device cache after tests finish, otherwise device status may be wrong. b/32101092
     invalidateCacheDevice(device.info().deviceId().controlId());
 
+    // Consume any lab-side post-OTA verified build marker once so it cannot leak to later tests.
+    String verifiedPostOtaBuild =
+        device.getProperty(AndroidRealDeviceConstants.PROPERTY_NAME_POST_OTA_VERIFIED_BUILD);
+    if (verifiedPostOtaBuild != null) {
+      device.setProperty(
+          AndroidRealDeviceConstants.PROPERTY_NAME_POST_OTA_VERIFIED_BUILD, /* value= */ null);
+    }
+
     prependedRealDeviceAfterTestProcess(testInfo);
 
     boolean needRebootForUsbTethering = false;
@@ -1407,18 +1415,49 @@ public abstract class AndroidRealDeviceDelegate {
     }
 
     if (!skipRealDeviceDefaultAfterTestProcess()) {
-      // Reboot the device if system build changed.
-      ImmutableSet<String> builds =
-          device.getDimension(Ascii.toLowerCase(AndroidProperty.BUILD.name())).stream()
-              .map(Ascii::toLowerCase)
-              .collect(toImmutableSet());
+      // Reboot the device if system build changed, unless a lab-side OTA decorator already
+      // rebooted the device into this exact verified build and security-sensitive build properties
+      // are unchanged.
+      ImmutableSet<String> builds = getLowerCaseDimension(AndroidProperty.BUILD);
       if (builds.size() == 1) {
-        if (!Ascii.equalsIgnoreCase(
-            builds.stream().findFirst().get(),
-            androidAdbUtil.getProperty(deviceId, AndroidProperty.BUILD))) {
-          logger.atInfo().log("Reboot device %s since the system build changed.", deviceId);
-          AndroidDeviceDelegateHelper.setRebootToStateProperty(device, DeviceState.DEVICE);
-          return PostTestDeviceOp.REBOOT;
+        String currentBuild = androidAdbUtil.getProperty(deviceId, AndroidProperty.BUILD);
+        if (!Ascii.equalsIgnoreCase(builds.stream().findFirst().get(), currentBuild)) {
+          if (verifiedPostOtaBuild != null
+              && Ascii.equalsIgnoreCase(verifiedPostOtaBuild, currentBuild)) {
+            ImmutableSet<String> prevBuildType = getLowerCaseDimension(AndroidProperty.BUILD_TYPE);
+            ImmutableSet<String> prevSign = getLowerCaseDimension(AndroidProperty.SIGN);
+            ImmutableSet<String> prevSecureBoot =
+                getLowerCaseDimension(AndroidProperty.SECURE_BOOT);
+            logger.atInfo().log(
+                "System build changed on device %s to verified post-OTA build %s; refreshing"
+                    + " device dimensions without rebooting.",
+                deviceId, currentBuild);
+            try {
+              androidDeviceDelegate.checkDevice();
+              enforceFlashSafetyChecksIfNeeded();
+            } catch (MobileHarnessException e) {
+              logger.atWarning().withCause(e).log(
+                  "Failed to refresh dimensions on device %s after build change; falling back to"
+                      + " reboot.",
+                  deviceId);
+              AndroidDeviceDelegateHelper.setRebootToStateProperty(device, DeviceState.DEVICE);
+              return PostTestDeviceOp.REBOOT;
+            }
+            if (!prevBuildType.equals(getLowerCaseDimension(AndroidProperty.BUILD_TYPE))
+                || !prevSign.equals(getLowerCaseDimension(AndroidProperty.SIGN))
+                || !prevSecureBoot.equals(getLowerCaseDimension(AndroidProperty.SECURE_BOOT))) {
+              logger.atInfo().log(
+                  "Security-sensitive build properties changed on device %s after OTA; rebooting"
+                      + " for full device re-setup.",
+                  deviceId);
+              AndroidDeviceDelegateHelper.setRebootToStateProperty(device, DeviceState.DEVICE);
+              return PostTestDeviceOp.REBOOT;
+            }
+          } else {
+            logger.atInfo().log("Reboot device %s since the system build changed.", deviceId);
+            AndroidDeviceDelegateHelper.setRebootToStateProperty(device, DeviceState.DEVICE);
+            return PostTestDeviceOp.REBOOT;
+          }
         }
       } else {
         logger.atWarning().log("Found different build info for device %s: %s", deviceId, builds);
@@ -1489,6 +1528,12 @@ public abstract class AndroidRealDeviceDelegate {
     return PostTestDeviceOp.NONE;
   }
 
+  private ImmutableSet<String> getLowerCaseDimension(AndroidProperty property) {
+    return device.getDimension(Ascii.toLowerCase(property.name())).stream()
+        .map(Ascii::toLowerCase)
+        .collect(toImmutableSet());
+  }
+
   /**
    * Customized operations in the device after test step which is executed before the default one.
    */
@@ -1528,6 +1573,7 @@ public abstract class AndroidRealDeviceDelegate {
           systemStateUtil.reboot(deviceId, RebootMode.BOOTLOADER);
         }
       }
+      disconnectOverTcpDeviceAfterReboot();
     } else if (Flags.enableFastbootInAndroidRealDevice.getNonNull()
         && fastboot.getDeviceSerials().contains(deviceId)) {
       switch (getRebootToState()) {
@@ -1547,6 +1593,23 @@ public abstract class AndroidRealDeviceDelegate {
           }
         }
       }
+    }
+  }
+
+  /**
+   * Disconnects the stale ADB-over-TCP socket right after triggering a reboot so the detector does
+   * not keep spawning new device runners while the remote {@code adbd} is shutting down.
+   */
+  private void disconnectOverTcpDeviceAfterReboot() throws InterruptedException {
+    if (!DeviceUtil.isOverTcpDevice(deviceId)) {
+      return;
+    }
+    try {
+      androidAdbInternalUtil.disconnect(deviceId);
+      logger.atInfo().log("Disconnected over-TCP device %s after initiating reboot.", deviceId);
+    } catch (MobileHarnessException e) {
+      logger.atWarning().withCause(e).log(
+          "Failed to disconnect over-TCP device %s after reboot; ignoring.", deviceId);
     }
   }
 
