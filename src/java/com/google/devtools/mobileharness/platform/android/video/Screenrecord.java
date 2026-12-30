@@ -188,16 +188,23 @@ public class Screenrecord implements AndroidVideoRecorder {
     }
     logger.atInfo().log("Stopping screenrecord recorder and pulling the video...");
     try {
-      // Sends SIGINT and waits for the screenrecord process to finish writing the video file.
-      androidMediaUtil.stopScreenRecord(deviceId, STOP_TIMEOUT);
-    } catch (MobileHarnessException e) {
-      logger.atWarning().withCause(e).log(
-          "Failed to gracefully stop screenrecord on device %s, force stop...", deviceId);
-      // Killing the host adb process below does not stop the screenrecord process on the device.
-      forceStopDeviceScreenrecord();
+      try {
+        // Sends SIGINT and waits for the screenrecord process to finish writing the video file.
+        androidMediaUtil.stopScreenRecord(deviceId, STOP_TIMEOUT);
+      } catch (MobileHarnessException e) {
+        logger.atWarning().withCause(e).log(
+            "Failed to gracefully stop screenrecord on device %s, force stop...", deviceId);
+        // Killing the host adb process below does not stop the screenrecord process on the device.
+        forceStopDeviceScreenrecord();
+      }
+    } catch (InterruptedException e) {
+      CommandProcess activeProcess = process;
+      process = null;
+      cleanUpAfterFailedStart(deviceId, activeProcess, e);
+      throw e;
     } finally {
       // Always kills the host adb process, even if stopping it on the device throws.
-      if (process.isAlive()) {
+      if (process != null && process.isAlive()) {
         process.killForcibly();
       }
       process = null;
@@ -220,6 +227,62 @@ public class Screenrecord implements AndroidVideoRecorder {
           "Screenrecord video file empty: " + hostVideoPath);
     }
     return ImmutableList.of(hostVideoPath);
+  }
+
+  /**
+   * Stops the running screenrecord process and removes the temporary video file on the device
+   * without pulling it to the host.
+   *
+   * <p>Cleanup is best-effort and restores the thread interrupt status if interrupted. Applies a
+   * 10-second timeout per ADB command attempt (file removal retries, so cleanup can wait longer
+   * than 10 seconds total).
+   */
+  public void discard() {
+    if (process == null) {
+      logger.atInfo().log("Screenrecord recorder is not started, skip discarding.");
+      return;
+    }
+    logger.atInfo().log("Discarding screenrecord recording on device %s...", deviceId);
+    CommandProcess activeProcess = process;
+    String activeDeviceId = deviceId;
+    process = null;
+    // Stopping and removing on the device fails on an interrupted thread.
+    boolean interrupted = Thread.interrupted();
+    try {
+      try {
+        activeProcess.killForcibly();
+      } catch (RuntimeException e) {
+        logger.atWarning().withCause(e).log(
+            "Failed to kill host screenrecord process on device %s.", activeDeviceId);
+      }
+      try {
+        // "|| true" ignores pkill exit code 1 when screenrecord has already exited.
+        var unused = adb.runShell(activeDeviceId, FORCE_STOP_CMD + " || true", CLEANUP_TIMEOUT);
+      } catch (MobileHarnessException | RuntimeException e) {
+        logger.atWarning().withCause(e).log(
+            "Failed to force stop screenrecord on device %s.", activeDeviceId);
+      } catch (InterruptedException e) {
+        interrupted = true;
+        logger.atWarning().withCause(e).log(
+            "Interrupted force stopping screenrecord on device %s.", activeDeviceId);
+      }
+      try {
+        androidFileUtil.removeFiles(activeDeviceId, DEVICE_VIDEO_PATH, CLEANUP_TIMEOUT);
+      } catch (MobileHarnessException | RuntimeException e) {
+        logger.atWarning().withCause(e).log(
+            "Failed to remove screenrecord video %s on device %s.",
+            DEVICE_VIDEO_PATH, activeDeviceId);
+      } catch (InterruptedException e) {
+        interrupted = true;
+        logger.atWarning().withCause(e).log(
+            "Interrupted removing screenrecord video %s on device %s.",
+            DEVICE_VIDEO_PATH, activeDeviceId);
+      }
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
+      }
+    }
   }
 
   /**

@@ -535,6 +535,161 @@ public final class ScreenrecordTest {
   }
 
   @Test
+  public void stop_interruptedDuringGracefulStop_cleansUpDeviceAndRethrows() throws Exception {
+    InterruptedException interrupted = new InterruptedException("interrupted");
+    doThrow(interrupted)
+        .when(androidMediaUtil)
+        .stopScreenRecord(DEVICE_ID, Screenrecord.STOP_TIMEOUT);
+    startWithDefaultSpec();
+    clearInvocations(androidFileUtil);
+
+    InterruptedException thrown = assertThrows(InterruptedException.class, () -> recorder.stop());
+
+    assertThat(thrown).isSameInstanceAs(interrupted);
+    assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    InOrder inOrder = inOrder(commandProcess, adb, androidFileUtil);
+    inOrder.verify(commandProcess).killForcibly();
+    inOrder.verify(adb).runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT);
+    inOrder
+        .verify(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+    verify(androidFileUtil, never()).pull(anyString(), anyString(), anyString());
+    assertThat(recorder.stop()).isEmpty();
+  }
+
+  @Test
+  public void stop_interruptedDuringForceStop_cleansUpDeviceAndRethrows() throws Exception {
+    stubGracefulStopFails();
+    InterruptedException interrupted = new InterruptedException("interrupted");
+    when(adb.runShell(DEVICE_ID, Screenrecord.FORCE_STOP_CMD)).thenThrow(interrupted);
+    startWithDefaultSpec();
+    clearInvocations(androidFileUtil);
+
+    InterruptedException thrown = assertThrows(InterruptedException.class, () -> recorder.stop());
+
+    assertThat(thrown).isSameInstanceAs(interrupted);
+    assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    InOrder inOrder = inOrder(commandProcess, adb, androidFileUtil);
+    inOrder.verify(commandProcess).killForcibly();
+    inOrder.verify(adb).runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT);
+    inOrder
+        .verify(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+    verify(androidFileUtil, never()).pull(anyString(), anyString(), anyString());
+    assertThat(recorder.stop()).isEmpty();
+  }
+
+  @Test
+  public void discard_killsForceStopsAndRemovesWithoutPulling() throws Exception {
+    startWithDefaultSpec();
+    clearInvocations(androidFileUtil);
+
+    recorder.discard();
+
+    InOrder inOrder = inOrder(commandProcess, adb, androidFileUtil);
+    inOrder.verify(commandProcess).killForcibly();
+    inOrder.verify(adb).runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT);
+    inOrder
+        .verify(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+    verify(androidMediaUtil, never()).stopScreenRecord(anyString(), any());
+    verify(androidFileUtil, never()).pull(anyString(), anyString(), anyString());
+    assertThat(recorder.stop()).isEmpty();
+  }
+
+  @Test
+  public void discard_notStarted_doesNothing() throws Exception {
+    recorder.discard();
+
+    verify(commandProcess, never()).killForcibly();
+    verifyNoInteractions(adb, androidMediaUtil, androidFileUtil);
+  }
+
+  @Test
+  public void discard_forceStopInterrupted_stillRemovesFileAndRestoresInterrupt() throws Exception {
+    when(adb.runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT))
+        .thenThrow(new InterruptedException("interrupted"));
+    startWithDefaultSpec();
+    clearInvocations(androidFileUtil);
+
+    recorder.discard();
+    boolean interruptedAfterDiscard = Thread.interrupted();
+
+    assertThat(interruptedAfterDiscard).isTrue();
+    verify(androidFileUtil).removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+  }
+
+  @Test
+  public void discard_killForceStopAndRemoveThrow_attemptsAllCleanupSteps() throws Exception {
+    doThrow(new IllegalStateException("kill error")).when(commandProcess).killForcibly();
+    when(adb.runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT))
+        .thenThrow(
+            new MobileHarnessException(
+                AndroidErrorId.ANDROID_ADB_SYNC_CMD_EXECUTION_FAILURE, "force stop error"));
+    doThrow(
+            new MobileHarnessException(
+                AndroidErrorId.ANDROID_FILE_UTIL_REMOVE_FILE_ERROR, "remove error"))
+        .when(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+    startWithDefaultSpec();
+    clearInvocations(androidFileUtil);
+
+    recorder.discard();
+
+    verify(commandProcess).killForcibly();
+    verify(adb).runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT);
+    verify(androidFileUtil).removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+    assertThat(recorder.stop()).isEmpty();
+  }
+
+  @Test
+  public void discard_removeFileInterrupted_restoresInterruptFlag() throws Exception {
+    doThrow(new InterruptedException("interrupted"))
+        .when(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+    startWithDefaultSpec();
+    clearInvocations(androidFileUtil);
+
+    recorder.discard();
+    boolean interruptedAfterDiscard = Thread.interrupted();
+
+    assertThat(interruptedAfterDiscard).isTrue();
+  }
+
+  @Test
+  public void discard_calledOnInterruptedThread_clearsFlagForCleanupAndRestoresIt()
+      throws Exception {
+    boolean[] interruptedDuringForceStop = {true};
+    boolean[] interruptedDuringRemove = {true};
+    doAnswer(invocation -> {
+          interruptedDuringForceStop[0] = Thread.currentThread().isInterrupted();
+          return "";
+        })
+        .when(adb)
+        .runShell(DEVICE_ID, CLEANUP_FORCE_STOP_CMD, Screenrecord.CLEANUP_TIMEOUT);
+    doAnswer(invocation -> {
+          interruptedDuringRemove[0] = Thread.currentThread().isInterrupted();
+          return null;
+        })
+        .when(androidFileUtil)
+        .removeFiles(DEVICE_ID, DEVICE_VIDEO_PATH, Screenrecord.CLEANUP_TIMEOUT);
+    startWithDefaultSpec();
+    clearInvocations(androidFileUtil);
+
+    boolean interruptedAfterDiscard;
+    Thread.currentThread().interrupt();
+    try {
+      recorder.discard();
+    } finally {
+      interruptedAfterDiscard = Thread.interrupted();
+    }
+
+    assertThat(interruptedDuringForceStop[0]).isFalse();
+    assertThat(interruptedDuringRemove[0]).isFalse();
+    assertThat(interruptedAfterDiscard).isTrue();
+  }
+
+  @Test
   public void stop_notStarted_returnsEmptyList() throws Exception {
     assertThat(recorder.stop()).isEmpty();
 
