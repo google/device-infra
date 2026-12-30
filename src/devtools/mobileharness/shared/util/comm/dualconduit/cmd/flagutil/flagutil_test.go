@@ -290,3 +290,104 @@ func TestResolveStreamWindowBytes(t *testing.T) {
 		})
 	}
 }
+
+func TestRegisterHTTPMaxRequestsPerConnection(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		env     string
+		want    uint32
+		wantErr bool
+	}{
+		{
+			name: "flag set",
+			args: []string{"--http_max_requests_per_connection=1"},
+			env:  "5",
+			want: 1,
+		},
+		{
+			name: "flag set to zero wins over env var",
+			args: []string{"--http_max_requests_per_connection=0"},
+			env:  "1",
+			want: 0,
+		},
+		{
+			name: "env var set",
+			env:  "1",
+			want: 1,
+		},
+		{
+			name: "neither set",
+			want: 0,
+		},
+		{
+			name:    "flag too large",
+			args:    []string{"--http_max_requests_per_connection=4294967296"},
+			wantErr: true,
+		},
+		{
+			name:    "env var not a number",
+			env:     "one",
+			wantErr: true,
+		},
+		{
+			name:    "env var negative",
+			env:     "-1",
+			wantErr: true,
+		},
+		{
+			name: "flag at the upper bound",
+			args: []string{"--http_max_requests_per_connection=4294967295"},
+			want: 4294967295,
+		},
+		{
+			name: "env var at the upper bound",
+			env:  "4294967295",
+			want: 4294967295,
+		},
+		{
+			name:    "env var too large",
+			env:     "4294967296",
+			wantErr: true,
+		},
+		{
+			name: "whitespace env var counts as not set",
+			env:  "   ",
+			want: 0,
+		},
+		{
+			name: "env var with surrounding spaces",
+			env:  " 7 ",
+			want: 7,
+		},
+		{
+			name: "flag wins over invalid env var",
+			args: []string{"--http_max_requests_per_connection=3"},
+			env:  "one",
+			want: 3,
+		},
+		{
+			name:    "flag too large fails even with valid env var",
+			args:    []string{"--http_max_requests_per_connection=4294967296"},
+			env:     "1",
+			wantErr: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(HTTPMaxRequestsPerConnectionEnvVar, tc.env)
+			fs := flag.NewFlagSet("test", flag.ContinueOnError)
+			resolve := RegisterHTTPMaxRequestsPerConnection(fs)
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatalf("fs.Parse(%v) unexpected error: %v", tc.args, err)
+			}
+			got, err := resolve()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("resolve() error = %v, want an error: %t", err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Errorf("resolve() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

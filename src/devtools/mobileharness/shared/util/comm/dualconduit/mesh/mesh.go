@@ -60,6 +60,30 @@ type Server struct {
 	tcpPort              int
 	httpPort             int
 	clusterDiscoveryType clusterpb.Cluster_DiscoveryType
+
+	// httpMaxRequestsPerConnection is set by WithHTTPMaxRequestsPerConnection.
+	httpMaxRequestsPerConnection uint32
+}
+
+// Option configures a Server created by New.
+type Option func(*Server)
+
+// WithHTTPMaxRequestsPerConnection limits how many requests Envoy sends on one
+// upstream connection of an HTTP conduit before it closes the connection.
+//
+// 0, the default, sets no limit: Envoy keeps idle upstream connections and
+// reuses them. A backend that closes an idle connection just as Envoy sends
+// the next request on it makes that request fail with a 503.
+//
+// 1 makes Envoy open a connection for each request, so it never holds an idle
+// connection that the backend could close. The cost is a new stream in the
+// conduit for each request.
+//
+// gRPC and TCP conduits are not affected.
+func WithHTTPMaxRequestsPerConnection(n uint32) Option {
+	return func(s *Server) {
+		s.httpMaxRequestsPerConnection = n
+	}
 }
 
 var discoveryTypes = map[string]clusterpb.Cluster_DiscoveryType{
@@ -70,7 +94,7 @@ var discoveryTypes = map[string]clusterpb.Cluster_DiscoveryType{
 }
 
 // New creates a new Server.
-func New(ctx context.Context, httpPort, tcpPort int, discoveryTypeStr string) *Server {
+func New(ctx context.Context, httpPort, tcpPort int, discoveryTypeStr string, opts ...Option) *Server {
 	// Create a cache
 	cache := cache.NewSnapshotCache(false, cache.IDHash{}, nil)
 
@@ -83,7 +107,7 @@ func New(ctx context.Context, httpPort, tcpPort int, discoveryTypeStr string) *S
 		discType = clusterpb.Cluster_STRICT_DNS
 	}
 
-	return &Server{
+	s := &Server{
 		cache:                cache,
 		server:               srv,
 		services:             make(map[string]*ServiceInfo),
@@ -91,6 +115,10 @@ func New(ctx context.Context, httpPort, tcpPort int, discoveryTypeStr string) *S
 		tcpPort:              tcpPort,
 		clusterDiscoveryType: discType,
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // RegisterEndpoint adds or updates an endpoint and pushes a new snapshot.
@@ -260,6 +288,11 @@ func (s *Server) generateSnapshot(version string) (*cache.Snapshot, error) {
 						},
 					},
 				},
+			}
+			if s.httpMaxRequestsPerConnection > 0 {
+				options.CommonHttpProtocolOptions = &corepb.HttpProtocolOptions{
+					MaxRequestsPerConnection: &wrapperspb.UInt32Value{Value: s.httpMaxRequestsPerConnection},
+				}
 			}
 			anyOptions, err := anypb.New(options)
 			if err != nil {

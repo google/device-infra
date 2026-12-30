@@ -140,3 +140,83 @@ func TestDeregisterEndpoint_GRPCKeepsListenerWithEmptyEndpoints(t *testing.T) {
 		t.Errorf("generateSnapshot() LbEndpoints after reconnect = %v, want 1 endpoint", cla.GetEndpoints())
 	}
 }
+
+// httpProtocolOptions returns the HttpProtocolOptions of cluster c, or nil if
+// the cluster has none.
+func httpProtocolOptions(t *testing.T, c *clusterpb.Cluster) *httppb.HttpProtocolOptions {
+	t.Helper()
+	rawOpts, ok := c.GetTypedExtensionProtocolOptions()["envoy.extensions.upstreams.http.v3.HttpProtocolOptions"]
+	if !ok {
+		return nil
+	}
+	var opts httppb.HttpProtocolOptions
+	if err := rawOpts.UnmarshalTo(&opts); err != nil {
+		t.Fatalf("UnmarshalTo() HttpProtocolOptions of cluster %q failed: %v", c.GetName(), err)
+	}
+	return &opts
+}
+
+// TestGenerateSnapshot_HTTPMaxRequestsPerConnection checks that the limit is
+// set on the clusters of HTTP conduits only, and only when the option asks for
+// it.
+func TestGenerateSnapshot_HTTPMaxRequestsPerConnection(t *testing.T) {
+	const (
+		httpCluster = "cluster.web.host-A"
+		grpcCluster = "cluster.foo.host-B"
+		tcpCluster  = "cluster.adb.host-C"
+	)
+	for _, tc := range []struct {
+		name string
+		opts []Option
+		// wantLimit is the limit expected on the HTTP cluster; 0 means that
+		// the cluster must not have common HTTP protocol options at all.
+		wantLimit uint32
+	}{
+		{name: "default"},
+		{name: "zero", opts: []Option{WithHTTPMaxRequestsPerConnection(0)}},
+		{name: "one", opts: []Option{WithHTTPMaxRequestsPerConnection(1)}, wantLimit: 1},
+		{name: "many", opts: []Option{WithHTTPMaxRequestsPerConnection(100)}, wantLimit: 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			srv := New(ctx, 80, 443, "strict_dns", tc.opts...)
+			for _, e := range []struct{ service, host, addr, protocol string }{
+				{"web", "host-A", "127.0.0.1:4444", "http"},
+				{"foo", "host-B", "127.0.0.1:6666", "grpc"},
+				{"adb", "host-C", "127.0.0.1:5555", "tcp"},
+			} {
+				if _, err := srv.RegisterEndpoint(ctx, e.service, e.host, e.addr, e.protocol); err != nil {
+					t.Fatalf("RegisterEndpoint(%q, %q, %q, %q) failed: %v", e.service, e.host, e.addr, e.protocol, err)
+				}
+			}
+			snap, err := srv.generateSnapshot("v1")
+			if err != nil {
+				t.Fatalf("generateSnapshot() failed: %v", err)
+			}
+			clusters := snap.GetResources(resource.ClusterType)
+			for _, name := range []string{httpCluster, grpcCluster, tcpCluster} {
+				c, ok := clusters[name].(*clusterpb.Cluster)
+				if !ok {
+					t.Fatalf("generateSnapshot() cluster %q = %T, want *clusterpb.Cluster", name, clusters[name])
+				}
+				protoOpts := httpProtocolOptions(t, c)
+				if name == tcpCluster && protoOpts != nil {
+					t.Errorf("generateSnapshot() cluster %q HttpProtocolOptions = %v, want none", name, protoOpts)
+				}
+				if name == httpCluster && protoOpts.GetExplicitHttpConfig().GetHttpProtocolOptions() == nil {
+					t.Errorf("generateSnapshot() cluster %q ExplicitHttpConfig = %v, want HTTP/1.1 protocol options", name, protoOpts.GetExplicitHttpConfig())
+				}
+				common := protoOpts.GetCommonHttpProtocolOptions()
+				if name != httpCluster || tc.wantLimit == 0 {
+					if common != nil {
+						t.Errorf("generateSnapshot() cluster %q CommonHttpProtocolOptions = %v, want none", name, common)
+					}
+					continue
+				}
+				if got := common.GetMaxRequestsPerConnection().GetValue(); got != tc.wantLimit {
+					t.Errorf("generateSnapshot() cluster %q MaxRequestsPerConnection = %d, want %d", name, got, tc.wantLimit)
+				}
+			}
+		})
+	}
+}

@@ -35,6 +35,7 @@ func main() {
 	tcpPort := flag.Int("tcp_port", 443, "The port for TCP data plane in Envoy")
 	clusterDiscoveryType := flag.String("cluster_discovery_type", "strict_dns", "The cluster discovery type for registered services in xDS (static, strict_dns, logical_dns)")
 	resolveStreamWindow := flagutil.RegisterStreamWindow(flag.CommandLine)
+	resolveHTTPMaxRequestsPerConnection := flagutil.RegisterHTTPMaxRequestsPerConnection(flag.CommandLine)
 	flag.Parse()
 
 	version.PrintBanner()
@@ -51,7 +52,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	slog.InfoContext(ctx, "Starting dualconduit-acceptor", "version", version.Version, "stream_window_mib", streamWindow>>20)
+	httpMaxRequestsPerConnection, err := resolveHTTPMaxRequestsPerConnection()
+	if err != nil {
+		slog.ErrorContext(ctx, "Invalid HTTP max requests per connection", "error", err)
+		os.Exit(1)
+	}
+
+	slog.InfoContext(ctx, "Starting dualconduit-acceptor", "version", version.Version, "stream_window_mib", streamWindow>>20, "http_max_requests_per_connection", httpMaxRequestsPerConnection)
 
 	// Initialize OpenTelemetry telemetry (traces and metrics)
 	shutdownTelemetry, err := otelutil.InitTelemetry(ctx, serviceName)
@@ -62,7 +69,7 @@ func main() {
 	}
 
 	// Initialize mesh server (xDS server)
-	meshServer := mesh.New(ctx, *httpPort, *tcpPort, *clusterDiscoveryType)
+	meshServer := mesh.New(ctx, *httpPort, *tcpPort, *clusterDiscoveryType, mesh.WithHTTPMaxRequestsPerConnection(httpMaxRequestsPerConnection))
 
 	newTransporter := func() (rsockettransport.ServerTransporter, error) {
 		serverCfg := dcontransport.ServerConfig{

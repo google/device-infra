@@ -40,6 +40,11 @@ mesh network (xDS server).
         falls back to the `DCON_STREAM_WINDOW_MIB` environment variable when
         not set on the command line) sets the per-stream receive window in MiB
         for protocol version 2 conduits.
+    *   `--http_max_requests_per_connection` (optional, default `0`; falls back
+        to the `DCON_HTTP_MAX_REQUESTS_PER_CONNECTION` environment variable
+        when not set on the command line) limits how many requests Envoy sends
+        on one upstream connection of an HTTP conduit. See
+        [HTTP](#http).
     *   `-p` publishes these ports on all host interfaces. To keep them on the
         local machine, use `-p 127.0.0.1:7878:7878 -p 127.0.0.1:18000:18000`.
 
@@ -220,6 +225,15 @@ Example:
 curl -H "Host: VIRTUAL_HOST_VALUE" http://envoy-proxy:port/path
 ```
 
+By default Envoy keeps idle connections to an HTTP service and reuses them for
+later requests. A service that closes an idle connection after a keep-alive
+time (for example, 2 seconds for gunicorn's default) can close it just as Envoy
+sends the next request on it, and that request fails with a 503. To avoid this,
+start the Acceptor with `--http_max_requests_per_connection=1`: Envoy then
+opens a connection for each request, at the cost of a new stream in the conduit
+for each request. The setting applies to all HTTP conduits of the Acceptor and
+does not change gRPC or TCP conduits.
+
 #### TCP
 
 For raw TCP traffic, the `ServiceLocator` will contain an `sni` value. Envoy
@@ -239,8 +253,8 @@ The Dialer and the Acceptor of a conduit should speak the same protocol version
 
 *   Versions `0.1.2` and older speak protocol version `0`.
 *   Versions `0.2.0` and `0.2.1` speak protocol version `1`.
-*   Versions `0.3.0` and `0.3.1` speak protocol version `2` (per-stream flow
-    control).
+*   Versions `0.3.0`, `0.3.1` and `0.3.2` speak protocol version `2`
+    (per-stream flow control).
 
 The Dialer sends its protocol version when it sets up a conduit, and the
 Acceptor compares it with its own:
