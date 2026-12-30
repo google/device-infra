@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package com.google.devtools.mobileharness.fe.v6.service.host.handlers;
+package com.google.devtools.mobileharness.fe.v6.service.host.util;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
@@ -38,18 +38,15 @@ import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
 @RunWith(JUnit4.class)
-public final class DeviceHealthBreakdownBuilderTest {
-
-  private final DeviceHealthBreakdownBuilder deviceHealthBreakdownBuilder =
-      new DeviceHealthBreakdownBuilder();
+public final class DeviceHealthBreakdownsTest {
 
   @Test
-  public void build_noDevices_returnsDefaultInstance() {
-    assertThat(deviceHealthBreakdownBuilder.build(ImmutableList.of())).isEqualToDefaultInstance();
+  public void create_noDevices_returnsDefaultInstance() {
+    assertThat(DeviceHealthBreakdowns.create(ImmutableList.of())).isEqualToDefaultInstance();
   }
 
   @Test
-  public void build_devicesInSeveralCategories_countsEachDeviceInItsCategory() {
+  public void create_devicesInSeveralCategories_countsEachDeviceInItsCategory() {
     ImmutableList<DeviceInfo> devices =
         ImmutableList.of(
             device("idle", DeviceStatus.IDLE),
@@ -60,7 +57,7 @@ public final class DeviceHealthBreakdownBuilderTest {
             device("failed", DeviceStatus.FAILED),
             device("missing", DeviceStatus.MISSING));
 
-    assertThat(deviceHealthBreakdownBuilder.build(devices))
+    assertThat(DeviceHealthBreakdowns.create(devices))
         .isEqualTo(
             DeviceHealthBreakdown.newBuilder()
                 .setTotal(7)
@@ -99,7 +96,7 @@ public final class DeviceHealthBreakdownBuilderTest {
   }
 
   @Test
-  public void build_devicesInReverseOrder_listsCategoriesInDisplayOrder() {
+  public void create_devicesInReverseOrder_listsCategoriesInDisplayOrder() {
     ImmutableList<DeviceInfo> devices =
         ImmutableList.of(
             unknownDevice("unknown"),
@@ -109,7 +106,7 @@ public final class DeviceHealthBreakdownBuilderTest {
             device("dirty", DeviceStatus.DIRTY),
             device("idle", DeviceStatus.IDLE));
 
-    assertThat(titles(deviceHealthBreakdownBuilder.build(devices)))
+    assertThat(titles(DeviceHealthBreakdowns.create(devices)))
         .containsExactly(
             "In Service",
             "In Transition",
@@ -121,9 +118,9 @@ public final class DeviceHealthBreakdownBuilderTest {
   }
 
   @Test
-  public void build_categoriesWithoutDevices_listsOnlyCategoriesWithDevices() {
+  public void create_categoriesWithoutDevices_listsOnlyCategoriesWithDevices() {
     assertThat(
-            deviceHealthBreakdownBuilder.build(
+            DeviceHealthBreakdowns.create(
                 ImmutableList.of(
                     device("idle", DeviceStatus.IDLE),
                     quarantinedDevice("quarantined"),
@@ -148,7 +145,7 @@ public final class DeviceHealthBreakdownBuilderTest {
   }
 
   @Test
-  public void build_severalStatusesInCategory_listsStatusesInProtoOrder() {
+  public void create_severalStatusesInCategory_listsStatusesInProtoOrder() {
     ImmutableList<DeviceInfo> devices =
         ImmutableList.of(
             device("lameduck", DeviceStatus.LAMEDUCK),
@@ -160,7 +157,7 @@ public final class DeviceHealthBreakdownBuilderTest {
             device("idle", DeviceStatus.IDLE),
             device("busy-2", DeviceStatus.BUSY));
 
-    DeviceHealthBreakdown breakdown = deviceHealthBreakdownBuilder.build(devices);
+    DeviceHealthBreakdown breakdown = DeviceHealthBreakdowns.create(devices);
 
     assertThat(breakdown.getBuckets(0).getStatusBreakdownList())
         .containsExactly(statusBreakdown("IDLE", 1), statusBreakdown("BUSY", 2))
