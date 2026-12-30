@@ -81,6 +81,11 @@ public final class FleetValueLister {
    */
   public FleetValueListResponse listValues(
       SearchCorpus corpus, String keyId, List<Filter> filters) {
+    if (corpus.isColumnOnly(keyId)) {
+      return FleetValueListResponse.newBuilder()
+          .setCounted(FleetCountedValueList.getDefaultInstance())
+          .build();
+    }
     FleetIndex index = corpus.index();
     Postings postings = corpus.postings();
     boolean knownKey = index.keyIds().contains(keyId);
