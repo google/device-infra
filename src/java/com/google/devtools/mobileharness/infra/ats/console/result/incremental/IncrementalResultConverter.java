@@ -417,7 +417,12 @@ public class IncrementalResultConverter {
       Optional<CompleteRecord> completeRecordOpt = tryReadCompleteRecord(files.completeFile());
       if (completeRecordOpt.isPresent()) {
         CompleteRecord completeRecord = completeRecordOpt.get();
-        session.observeComplete(completeRecord.record(), completeRecord.context());
+        // With shards Tradefed adds up the shard times in complete.pb.
+        TestRecord record =
+            files.moduleFiles().isEmpty()
+                ? completeRecord.record()
+                : completeRecord.record().toBuilder().clearEndTime().build();
+        session.observeComplete(record, completeRecord.context());
         cleanlyClosed = !hasUnreadableModuleRecord && completeRecord.clean();
       }
     }
@@ -793,7 +798,9 @@ public class IncrementalResultConverter {
   private static final class SessionAccumulator {
     private final Map<String, Boolean> planSatisfiedByModule = new LinkedHashMap<>();
     private final Map<String, ModuleAccumulator> moduleAccumulatorsById = new LinkedHashMap<>();
-    private final Map<String, String> buildInfoAttrs = new LinkedHashMap<>();
+    private final List<Map<String, String>> completeBuildInfoByJob = new ArrayList<>();
+    private final Map<String, String> invocationBuildInfoAttrs = new LinkedHashMap<>();
+    private final Map<String, String> fallbackModuleBuildInfoAttrs = new LinkedHashMap<>();
     private final Map<String, ImmutableList<String>> invocationMetadata = new LinkedHashMap<>();
     private final Map<String, ImmutableList<String>> fallbackModuleMetadata = new LinkedHashMap<>();
     private final Set<String> deviceSerials = new LinkedHashSet<>();
@@ -801,7 +808,7 @@ public class IncrementalResultConverter {
 
     void observeInvocation(TestRecord invocationRecord, Context invocationContext) {
       timestamps.observe(invocationRecord);
-      mergeBuildInfoFromContext(invocationContext, buildInfoAttrs, deviceSerials);
+      mergeBuildInfoFromContext(invocationContext, invocationBuildInfoAttrs, deviceSerials);
       mergeMetadataFromContext(invocationContext, invocationMetadata, /* skipModuleAttrs= */ false);
     }
 
@@ -812,13 +819,15 @@ public class IncrementalResultConverter {
           timestamps.observe(childRef.getInlineTestRecord());
         }
       }
-      mergeBuildInfoFromContext(moduleContext, buildInfoAttrs, deviceSerials);
+      mergeBuildInfoFromContext(moduleContext, fallbackModuleBuildInfoAttrs, deviceSerials);
       mergeMetadataFromContext(moduleContext, fallbackModuleMetadata, /* skipModuleAttrs= */ true);
     }
 
     void observeComplete(TestRecord completeRecord, Context completeContext) {
       timestamps.observe(completeRecord);
-      mergeBuildInfoFromContext(completeContext, buildInfoAttrs, deviceSerials);
+      Map<String, String> attrs = new LinkedHashMap<>();
+      mergeBuildInfoFromContext(completeContext, attrs, deviceSerials);
+      completeBuildInfoByJob.add(attrs);
       mergeMetadataFromContext(completeContext, invocationMetadata, /* skipModuleAttrs= */ false);
     }
 
@@ -850,6 +859,12 @@ public class IncrementalResultConverter {
 
     Optional<Result> buildResult(
         HostEnvironment hostEnv, boolean skipDeviceInfo, boolean includeModules, Path storeDir) {
+      Map<String, String> buildInfoAttrs = new LinkedHashMap<>();
+      completeBuildInfoByJob.stream()
+          .sorted(Comparator.comparingInt((Map<String, String> attrs) -> attrs.size()).reversed())
+          .forEach(attrs -> attrs.forEach((k, v) -> putIfAbsentOrBlank(buildInfoAttrs, k, v)));
+      invocationBuildInfoAttrs.forEach((k, v) -> putIfAbsentOrBlank(buildInfoAttrs, k, v));
+      fallbackModuleBuildInfoAttrs.forEach((k, v) -> putIfAbsentOrBlank(buildInfoAttrs, k, v));
       Map<String, ImmutableList<String>> effectiveMetadata =
           new LinkedHashMap<>(invocationMetadata);
       fallbackModuleMetadata.forEach(effectiveMetadata::putIfAbsent);

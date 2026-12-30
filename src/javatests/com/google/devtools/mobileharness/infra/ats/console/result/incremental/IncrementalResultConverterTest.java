@@ -351,11 +351,11 @@ public final class IncrementalResultConverterTest {
 
     ImmutableMap<String, String> resultAttrs = toAttrMap(result.getAttributeList());
     assertThat(resultAttrs).containsEntry(XmlConstants.START_TIME_ATTR, "1700000000000");
-    assertThat(resultAttrs).containsEntry(XmlConstants.END_TIME_ATTR, "1700000008000");
+    assertThat(resultAttrs).containsEntry(XmlConstants.END_TIME_ATTR, "1700000006000");
     assertThat(resultAttrs)
         .containsEntry(XmlConstants.START_DISPLAY_TIME_ATTR, "Tue Nov 14 22:13:20 UTC 2023");
     assertThat(resultAttrs)
-        .containsEntry(XmlConstants.END_DISPLAY_TIME_ATTR, "Tue Nov 14 22:13:28 UTC 2023");
+        .containsEntry(XmlConstants.END_DISPLAY_TIME_ATTR, "Tue Nov 14 22:13:26 UTC 2023");
     assertThat(resultAttrs)
         .containsEntry(XmlConstants.COMMAND_LINE_ARGS, "cts -m CtsMediaTestCases");
     assertThat(resultAttrs).containsEntry(XmlConstants.DEVICES_ATTR, "39011FDJH000AA");
@@ -674,7 +674,108 @@ public final class IncrementalResultConverterTest {
     assertThat(buildAttrs).containsEntry("adb_version", "1.0.42");
     ImmutableMap<String, String> resultAttrs = toAttrMap(result.getAttributeList());
     assertThat(resultAttrs).containsEntry(XmlConstants.DEVICES_ATTR, "TOKAY001,TOKAY002");
-    assertThat(resultAttrs).containsEntry(XmlConstants.END_TIME_ATTR, "39000");
+    assertThat(resultAttrs).containsEntry(XmlConstants.END_TIME_ATTR, "11000");
+  }
+
+  @Test
+  public void convert_shardedMultiJob_usesModuleEndTimeAndMergesLargestCompleteFirst()
+      throws Exception {
+    Path sessionDir = tempFolder.newFolder("sharded_multi_job").toPath();
+    Path mctsDir = Files.createDirectory(sessionDir.resolve("MCTS"));
+    Path staticDir = Files.createDirectory(sessionDir.resolve("STATIC_XTS"));
+
+    String mctsMod = "arm64-v8a MctsMod";
+    String staticMod = "arm64-v8a CtsStaticMod";
+    writeInvocationPb(mctsDir, mctsMod + ":1");
+    writeDelimitedRecord(
+        mctsDir.resolve("arm64-v8a_MctsMod_0.pb"),
+        newModuleRecord(
+            mctsMod,
+            newModuleCtx(mctsMod, "arm64-v8a", "MctsMod", "1").toBuilder()
+                .putNameBuildInfo(
+                    "DEFAULT_DEVICE",
+                    BuildInformation.BuildInfo.newBuilder()
+                        .putAttributes("cts:build_serial", "DEV_B")
+                        .putAttributes("cts:build_model", "mod_model")
+                        .build())
+                .build(),
+            newRunRecord(mctsMod, 10L, 60L, 0L, 0L, ImmutableList.of(passedTest("a.M#t1")))));
+    writeDelimitedRecord(
+        mctsDir.resolve(XtsConstants.INCREMENTAL_COMPLETE_FILE_NAME),
+        TestRecord.newBuilder()
+            .setTestRecordId("inv-mcts")
+            .setStatus(TestStatus.PASS)
+            .setEndTime(Timestamp.newBuilder().setSeconds(150L))
+            .setDescription(
+                Any.pack(
+                    Context.newBuilder()
+                        .setTestTag("cts")
+                        .putNameBuildInfo(
+                            "DEFAULT_DEVICE",
+                            BuildInformation.BuildInfo.newBuilder()
+                                .putAttributes("cts:build_serial", "DEV_B")
+                                .putAttributes("adb_version", "35.0.0")
+                                .build())
+                        .build()))
+            .build());
+
+    writeDelimitedRecord(
+        staticDir.resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME),
+        TestRecord.newBuilder()
+            .setTestRecordId("inv-static")
+            .setDescription(
+                Any.pack(
+                    Context.newBuilder()
+                        .setTestTag("cts")
+                        .putNameBuildInfo(
+                            "DEFAULT_DEVICE",
+                            BuildInformation.BuildInfo.newBuilder()
+                                .putAttributes("cts:build_fingerprint", TEST_FINGERPRINT)
+                                .putAttributes("cts:build_model", "inv_model")
+                                .build())
+                        .addMetadata(
+                            Metadata.newBuilder()
+                                .setKey(XtsConstants.PLANNED_MODULES_ATTR)
+                                .addValue(staticMod + ":1"))
+                        .build()))
+            .build());
+    writeDelimitedRecord(
+        staticDir.resolve("arm64-v8a_CtsStaticMod_0.pb"),
+        newModuleRecord(
+            staticMod,
+            newModuleCtx(staticMod, "arm64-v8a", "CtsStaticMod", "1"),
+            newRunRecord(staticMod, 12L, 90L, 0L, 0L, ImmutableList.of(passedTest("a.S#t1")))));
+    // Largest complete.pb wins shared keys while smaller complete.pb and invocation.pb fill gaps.
+    writeDelimitedRecord(
+        staticDir.resolve(XtsConstants.INCREMENTAL_COMPLETE_FILE_NAME),
+        TestRecord.newBuilder()
+            .setTestRecordId("inv-static")
+            .setStatus(TestStatus.PASS)
+            .setEndTime(Timestamp.newBuilder().setSeconds(150L))
+            .setDescription(
+                Any.pack(
+                    Context.newBuilder()
+                        .setTestTag("cts")
+                        .putNameBuildInfo(
+                            "DEFAULT_DEVICE",
+                            BuildInformation.BuildInfo.newBuilder()
+                                .putAttributes("cts:build_serial", "DEV_A")
+                                .putAttributes("cts:build_serial2", "DEV_B")
+                                .putAttributes("cts:csr_default", "csr_A")
+                                .build())
+                        .build()))
+            .build());
+
+    Result result = converter.convert(sessionDir).orElseThrow();
+
+    assertThat(toAttrMap(result.getAttributeList()))
+        .containsEntry(XmlConstants.END_TIME_ATTR, "90000");
+    ImmutableMap<String, String> buildAttrs = toAttrMap(result.getBuild().getAttributeList());
+    assertThat(buildAttrs).containsEntry("build_serial", "DEV_A");
+    assertThat(buildAttrs).containsEntry("build_serial2", "DEV_B");
+    assertThat(buildAttrs).containsEntry("csr_default", "csr_A");
+    assertThat(buildAttrs).containsEntry("adb_version", "35.0.0");
+    assertThat(buildAttrs).containsEntry("build_model", "inv_model");
   }
 
   @Test
