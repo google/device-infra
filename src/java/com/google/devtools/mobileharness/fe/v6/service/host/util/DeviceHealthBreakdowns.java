@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
-package com.google.devtools.mobileharness.fe.v6.service.host.handlers;
+package com.google.devtools.mobileharness.fe.v6.service.host.util;
+
+import static java.util.stream.Collectors.joining;
 
 import com.google.common.collect.EnumMultiset;
 import com.google.common.collect.Multiset;
@@ -26,12 +28,10 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.host.DeviceHealthBr
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import javax.inject.Inject;
-import javax.inject.Singleton;
+import java.util.stream.Stream;
 
-/** Builder for {@link DeviceHealthBreakdown}. */
-@Singleton
-public final class DeviceHealthBreakdownBuilder {
+/** Utility class for creating {@link DeviceHealthBreakdown}. */
+public final class DeviceHealthBreakdowns {
 
   /** Health buckets in display order with their label and UI state. */
   private enum HealthBucket {
@@ -51,14 +51,13 @@ public final class DeviceHealthBreakdownBuilder {
     }
   }
 
-  @Inject
-  DeviceHealthBreakdownBuilder() {}
+  private DeviceHealthBreakdowns() {}
 
   /**
-   * Builds the {@link DeviceHealthBreakdown} of a host's devices, listing only categories that have
-   * devices in display order.
+   * Creates the {@link DeviceHealthBreakdown} of a host's devices, listing only categories that
+   * have devices in display order.
    */
-  public DeviceHealthBreakdown build(List<DeviceInfo> deviceInfos) {
+  public static DeviceHealthBreakdown create(List<DeviceInfo> deviceInfos) {
     int total = deviceInfos.size();
     if (total == 0) {
       return DeviceHealthBreakdown.getDefaultInstance();
@@ -78,6 +77,62 @@ public final class DeviceHealthBreakdownBuilder {
       builder.addBuckets(buildBucket(entry.getKey(), entry.getValue(), total));
     }
     return builder.build();
+  }
+
+  /**
+   * Returns how many of the devices in {@code breakdown} are not In Service: in transition, in auto
+   * recovery, needing manual repair, quarantined, or of unknown health.
+   */
+  public static int countNotInService(DeviceHealthBreakdown breakdown) {
+    int inService =
+        breakdown.getBucketsList().stream()
+            .filter(bucket -> bucket.getTitle().equals(HealthBucket.IN_SERVICE.title))
+            .mapToInt(DeviceHealthBreakdown.Bucket::getCount)
+            .sum();
+    return breakdown.getTotal() - inService;
+  }
+
+  /**
+   * Describes {@code breakdown} in one line: the count and title of each category, with In Service
+   * split into idle and busy devices as the device page titles them. The categories that are not In
+   * Service come first, in display order, so a narrow cell still shows them, for example {@code 4
+   * Needs Manual Repair, 1 Quarantined, 2 In Service (Idle), 1 In Service (Busy)}. {@code No
+   * devices} for a host without devices.
+   */
+  public static String summarize(DeviceHealthBreakdown breakdown) {
+    if (breakdown.getTotal() == 0) {
+      return "No devices";
+    }
+    return Stream.concat(
+            breakdown.getBucketsList().stream()
+                .filter(bucket -> !isInService(bucket))
+                .map(bucket -> bucket.getCount() + " " + bucket.getTitle()),
+            breakdown.getBucketsList().stream()
+                .filter(DeviceHealthBreakdowns::isInService)
+                .flatMap(DeviceHealthBreakdowns::inServiceParts))
+        .collect(joining(", "));
+  }
+
+  private static boolean isInService(DeviceHealthBreakdown.Bucket bucket) {
+    return bucket.getTitle().equals(HealthBucket.IN_SERVICE.title);
+  }
+
+  private static Stream<String> inServiceParts(DeviceHealthBreakdown.Bucket bucket) {
+    // A device In Service is busy exactly when its status is BUSY, as DeviceHealth decides.
+    int busy =
+        bucket.getStatusBreakdownList().stream()
+            .filter(status -> status.getStatus().equals(DeviceStatus.BUSY.name()))
+            .mapToInt(DeviceHealthBreakdown.StatusBreakdown::getCount)
+            .sum();
+    int idle = bucket.getCount() - busy;
+    Stream.Builder<String> parts = Stream.builder();
+    if (idle > 0) {
+      parts.add(idle + " " + DeviceHealth.TITLE_IN_SERVICE_IDLE);
+    }
+    if (busy > 0) {
+      parts.add(busy + " " + DeviceHealth.TITLE_IN_SERVICE_BUSY);
+    }
+    return parts.build();
   }
 
   private static HealthBucket healthBucketOf(DeviceHealth.State state) {

@@ -44,6 +44,7 @@ import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeyRe
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.DeviceKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.HostKeyDescriptor;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.HostKeyRegistry;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.HostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.search.schema.KeyDisplay;
 import io.grpc.Status;
 import org.junit.Test;
@@ -526,6 +527,25 @@ public final class FleetChipResolverTest {
     assertThat(response.getGroupByChips(2).hasInvalid()).isTrue();
     assertThat(response.getGroupByChips(2).getInvalid().getReason())
         .contains("Unknown device group-by key: host_field::device_count");
+  }
+
+  @Test
+  public void hostColumnOnlyKey_rejectedAsFilterAndGroupBy() {
+    FleetChipResolverRequest req =
+        FleetChipResolverRequest.newBuilder()
+            .setEntity(SearchEntity.SEARCH_ENTITY_HOST)
+            .addFilters(simple(HostKeys.DEVICE_BREAKDOWN.id(), "2"))
+            .addGroupByKeys(HostKeys.DEVICE_BREAKDOWN.id())
+            .build();
+
+    FleetChipResolverResponse response = resolver.resolve(req);
+
+    assertThat(response.getFilterChips(0).hasInvalid()).isTrue();
+    assertThat(response.getFilterChips(0).getInvalid().getReason())
+        .contains("Host key cannot be used as a filter: host_field::device_breakdown");
+    assertThat(response.getGroupByChips(0).hasInvalid()).isTrue();
+    assertThat(response.getGroupByChips(0).getInvalid().getReason())
+        .contains("Host key cannot be used for group-by: host_field::device_breakdown");
   }
 
   @Test

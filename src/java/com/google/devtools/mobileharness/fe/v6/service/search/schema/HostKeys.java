@@ -22,9 +22,10 @@ import com.google.common.collect.ImmutableList;
  * Standard open-source host key descriptors for MobileHarness host search.
  *
  * <p>Contains Group 1 (Universal Common Host Keys). Each key declares its {@code GetLabInfo} lab
- * sources, which give both the mask contribution and the raw extraction. {@code device_count} has
- * no source because it is synthesized from the device list. Display transforms, such as bucketing a
- * lab status into a connectivity label, are a key-level combiner concern handled at index time.
+ * sources, which give both the mask contribution and the raw extraction. {@code device_count} and
+ * {@code device_breakdown} have no source because they are synthesized from the device list.
+ * Display transforms, such as bucketing a lab status into a connectivity label, are a key-level
+ * combiner concern handled at index time.
  *
  * <p>Display names are the host-search labels (spec §0 host table). When a host attribute is also
  * shown in device search, {@link DeviceKeys} projects it with a device-search name; the projection
@@ -99,9 +100,34 @@ public final class HostKeys {
           .setIsIntComparable(true)
           .build();
 
+  /**
+   * How many of the host's devices are in each health category, as the host page's Device Breakdown
+   * shows them. A column only: it sorts by the number of the host's devices that are not In
+   * Service, and is never offered as a filter or group-by key. Synthesized from the device list, so
+   * it contributes no mask. Host search only.
+   */
+  public static final HostKeyDescriptor DEVICE_BREAKDOWN =
+      HostKeyDescriptor.builder()
+          .setId(PREFIX_HOST_FIELD + "device_breakdown")
+          .setDisplay(
+              KeyDisplay.of("Device Breakdown")
+                  .withDescription(
+                      "How many of the host's devices are In Service, In Transition, In Auto"
+                          + " Recovery, Needs Manual Repair, Quarantined or Unknown. Sorted by the"
+                          + " number of devices that are not In Service."))
+          .setIsColumnOnly(true)
+          .build();
+
   /** Standard Group 1 common host keys (present in every deployment). */
   public static final ImmutableList<HostKeyDescriptor> COMMON_HOST_KEYS =
-      ImmutableList.of(HOST_NAME, HOST_IP, CONNECTIVITY, HOST_OS, LAB_SERVER_VERSION, DEVICE_COUNT);
+      ImmutableList.of(
+          HOST_NAME,
+          HOST_IP,
+          CONNECTIVITY,
+          HOST_OS,
+          LAB_SERVER_VERSION,
+          DEVICE_COUNT,
+          DEVICE_BREAKDOWN);
 
   /**
    * Builds a long-tail host-property key for {@code key} discovered from data. The registry mints

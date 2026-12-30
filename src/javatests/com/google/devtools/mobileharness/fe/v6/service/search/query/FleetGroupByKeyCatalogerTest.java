@@ -361,7 +361,7 @@ public final class FleetGroupByKeyCatalogerTest {
     FleetGroupByKeySection builtin = section(response, "Built-in fields");
     // host_name (lab-a, lab-b), host_ip (1.1.1.1, 2.2.2.2), and device_count (2, 1) all produce 2
     // groups; connectivity ("Lab Server Connectivity", "Running" on both hosts) produces 1 group
-    // and is kept with count 1.
+    // and is kept with count 1. device_breakdown is a column only, so it is not offered.
     assertThat(keys(builtin))
         .containsExactly(
             "host_field::device_count",

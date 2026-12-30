@@ -90,9 +90,18 @@ public final class FleetFilterEngine {
     return result;
   }
 
-  /** Record-index set for one filter. A filter with no mode set imposes no constraint. */
+  /**
+   * Record-index set for one filter. A filter with no mode set imposes no constraint; a filter on a
+   * column-only key fails closed and matches no records.
+   */
   private static BitSet matchFilter(SearchCorpus corpus, Filter filter) {
+    if (filter.getModeCase() == Filter.ModeCase.MODE_NOT_SET) {
+      return allRecords(corpus.recordCount());
+    }
     String keyId = filter.getKey();
+    if (corpus.isColumnOnly(keyId)) {
+      return new BitSet();
+    }
     return switch (filter.getModeCase()) {
       case SIMPLE -> matchSimple(corpus, keyId, filter.getSimple());
       case COMPLEX -> matchComplex(corpus, keyId, filter.getComplex());
