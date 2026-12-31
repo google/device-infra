@@ -64,6 +64,8 @@ import com.google.devtools.mobileharness.shared.util.command.Command;
 import com.google.devtools.mobileharness.shared.util.command.CommandExecutor;
 import com.google.devtools.mobileharness.shared.util.command.CommandFailureException;
 import com.google.devtools.mobileharness.shared.util.command.CommandProcess;
+import com.google.devtools.mobileharness.shared.util.command.CommandProcessKiller;
+import com.google.devtools.mobileharness.shared.util.command.CommandProcessKiller.KillOptions;
 import com.google.devtools.mobileharness.shared.util.command.CommandResult;
 import com.google.devtools.mobileharness.shared.util.command.CommandStartException;
 import com.google.devtools.mobileharness.shared.util.command.CommandTimeoutException;
@@ -145,11 +147,15 @@ public class TradefedTest extends BaseDriver
 
   private static final Duration KILL_TF_AFTER_FINISH_TIME = Duration.ofMinutes(4L);
 
-  /** Time for Tradefed to exit by itself after being killed, before its descendants are killed. */
-  private static final Duration KILL_TF_DESCENDANTS_DELAY = Duration.ofSeconds(10L);
-
-  /** Time for Tradefed to exit after its descendants are killed, before it is killed forcibly. */
-  private static final Duration KILL_TF_FORCIBLY_DELAY = Duration.ofMinutes(1L);
+  private static final KillOptions KILL_TF_OPTIONS =
+      KillOptions.builder()
+          // Time for Tradefed to exit by itself after being killed, before its descendants are
+          // killed.
+          .setKillDescendantsDelay(Duration.ofSeconds(10L))
+          // Time for Tradefed to exit after its descendants are killed, before it is killed
+          // forcibly.
+          .setKillForciblyDelay(Duration.ofMinutes(1L))
+          .build();
 
   private static final String TF_AGENT_RESOURCE_PATH =
       "/com/google/devtools/mobileharness/platform/android/xts/agent/tradefed_invocation_agent_deploy.jar";
@@ -159,6 +165,7 @@ public class TradefedTest extends BaseDriver
       ImmutableSet.of("DEVICE_UNAVAILABLE", "DEVICE_UNRESPONSIVE", "ERROR_AFTER_FLASHING");
 
   private final CommandExecutor cmdExecutor;
+  private final CommandProcessKiller commandProcessKiller;
   private final LocalFileUtil localFileUtil;
   private final SystemUtil systemUtil;
   private final Adb adb;
@@ -194,6 +201,7 @@ public class TradefedTest extends BaseDriver
       Device device,
       TestInfo testInfo,
       CommandExecutor cmdExecutor,
+      CommandProcessKiller commandProcessKiller,
       LocalFileUtil localFileUtil,
       SystemUtil systemUtil,
       Adb adb,
@@ -209,6 +217,7 @@ public class TradefedTest extends BaseDriver
       AndroidDesktopDeviceHelper androidDesktopDeviceHelper) {
     super(device, testInfo);
     this.cmdExecutor = cmdExecutor;
+    this.commandProcessKiller = commandProcessKiller;
     this.localFileUtil = localFileUtil;
     this.systemUtil = systemUtil;
     this.adb = adb;
@@ -693,8 +702,7 @@ public class TradefedTest extends BaseDriver
         // In ATS server, Tradefed runs tests in another Tradefed subprocess. Older xTS Tradefed
         // neither kills that subprocess reliably on SIGTERM nor exits before it ends, so kill
         // descendants if Tradefed does not exit on its own.
-        process.killWithDescendantsAndThenKillForcibly(
-            KILL_TF_DESCENDANTS_DELAY, KILL_TF_FORCIBLY_DELAY);
+        commandProcessKiller.killWithDescendants(process, KILL_TF_OPTIONS);
       }
     }
 

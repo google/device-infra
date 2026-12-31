@@ -44,6 +44,8 @@ import com.google.devtools.mobileharness.shared.util.command.Command;
 import com.google.devtools.mobileharness.shared.util.command.CommandExecutor;
 import com.google.devtools.mobileharness.shared.util.command.CommandFailureException;
 import com.google.devtools.mobileharness.shared.util.command.CommandProcess;
+import com.google.devtools.mobileharness.shared.util.command.CommandProcessKiller;
+import com.google.devtools.mobileharness.shared.util.command.CommandProcessKiller.KillOptions;
 import com.google.devtools.mobileharness.shared.util.command.CommandResult;
 import com.google.devtools.mobileharness.shared.util.command.CommandStartException;
 import com.google.devtools.mobileharness.shared.util.command.CommandTimeoutException;
@@ -109,6 +111,7 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
   private final TestDiagnosticsHelper testDiagnosticsHelper;
   private final TestComponentsDirUtil testComponentsDirUtil;
   private final CommandExecutor executor;
+  private final CommandProcessKiller commandProcessKiller;
 
   @Nullable protected String testbedName;
 
@@ -127,10 +130,20 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
   // Please check that removing it is correct, and remove this comment along with it.
   // @VisibleForTesting
   MoblyTest(Device device, TestInfo testInfo, CommandExecutor executor) {
+    this(device, testInfo, executor, new CommandProcessKiller());
+  }
+
+  @VisibleForTesting
+  MoblyTest(
+      Device device,
+      TestInfo testInfo,
+      CommandExecutor executor,
+      CommandProcessKiller commandProcessKiller) {
     super(device, testInfo);
     this.localFileUtil = new LocalFileUtil();
     this.systemUtil = new SystemUtil();
     this.executor = executor;
+    this.commandProcessKiller = commandProcessKiller;
     this.testDiagnosticsHelper = new TestDiagnosticsHelper();
     this.testComponentsDirUtil = new TestComponentsDirUtil();
   }
@@ -585,8 +598,9 @@ public class MoblyTest extends BaseDriver implements MoblyTestSpec {
         logger.atInfo().log(
             "Stopping Mobly process with SIGINT (cleanup timeout: %s)", cleanupTimeout);
         try {
-          moblyProcess.killWithDescendantsAndThenKillForcibly(
-              CommandProcess.KillOptions.builder()
+          commandProcessKiller.killWithDescendants(
+              moblyProcess,
+              KillOptions.builder()
                   .setInitialSignal(SystemUtil.KillSignal.SIGINT.value())
                   .setKillDescendantsDelay(cleanupTimeout)
                   .setKillForciblyDelay(Duration.ZERO)
