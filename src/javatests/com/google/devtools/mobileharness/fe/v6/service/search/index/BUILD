@@ -28,6 +28,8 @@ java_library(
         "//src/devtools/mobileharness/api/model/proto:device_java_proto",
         "//src/devtools/mobileharness/api/model/proto:lab_java_proto",
         "//src/devtools/mobileharness/api/query/proto:lab_query_java_proto",
+        "//src/devtools/mobileharness/fe/v6/service/proto/host:host_resources_java_proto",
+        "//src/java/com/google/devtools/mobileharness/fe/v6/service/host/util:device_health_breakdowns",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:composite_fleet_index",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:composite_postings",
         "//src/java/com/google/devtools/mobileharness/fe/v6/service/search/index:core_fleet_raw_data",
