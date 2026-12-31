@@ -119,6 +119,10 @@ import java.util.function.Predicate;
  *
  * <h3>Callback</h3>
  *
+ * <p>Callbacks run on background threads managed by {@link CommandExecutor}. See {@link
+ * CommandExecutor} for details on how logging and execution contexts are propagated to callback
+ * threads.
+ *
  * <p>
  *
  * <h4 id="line-callback">1. Stdout/stderr line callback</h4>

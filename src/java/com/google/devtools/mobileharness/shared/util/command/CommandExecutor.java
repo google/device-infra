@@ -57,6 +57,34 @@ import javax.annotation.concurrent.NotThreadSafe;
  * <p>Command executor has command base environment, command default, command default work directory
  * and command default redirect stderr which you can specify.
  *
+ * <h3 id="log-context">Log Context Propagation</h3>
+ *
+ * <p>When a command runs with the default shared thread pool and default timer, {@link
+ * CommandExecutor} propagates thread-local logging and execution contexts from the caller to
+ * background worker threads as follows:
+ *
+ * <ul>
+ *   <li>{@code InvocationContext}: Propagated unconditionally by the default thread pool and
+ *       default timer to output callbacks ({@link Command#onStdout}, {@link Command#onStderr}),
+ *       start conditions ({@link Command#successfulStartCondition}), exit callbacks ({@link
+ *       Command#onExit}), timeout callbacks ({@link Command#onTimeout}), and asynchronous
+ *       executions ({@link #asyncRun}, {@link #asyncExec}), including when {@link
+ *       Builder#useDefaultThreadPool(boolean) useDefaultThreadPool(false)} is used.
+ *   <li>{@code TestContext}: Propagated to stdout/stderr readers ({@link Command#onStdout}, {@link
+ *       Command#onStderr}, {@link Command#successfulStartCondition}) and the post-run exit callback
+ *       ({@link Command#onExit}) of {@link #start(Command)}, {@link #exec(Command)}, and {@link
+ *       #run(Command)}, regardless of the configured thread pool. It is not propagated by {@link
+ *       #asyncRun} or {@link #asyncExec} (including to their callbacks) or to {@link
+ *       Command#onTimeout} on the default thread pool (or any async custom thread pool that does
+ *       not propagate it).
+ * </ul>
+ *
+ * <p>If a custom executor is supplied via {@link Builder#setThreadPool} or {@link
+ * Builder#setTimer}, {@link CommandExecutor} does not decorate it, so {@code InvocationContext}
+ * propagation depends on the supplied executor, while {@code TestContext} continues to propagate
+ * only for {@link #start(Command)}, {@link #exec(Command)}, and {@link #run(Command)}
+ * stdout/stderr/exit callbacks.
+ *
  * @see Command
  */
 public class CommandExecutor {
@@ -70,7 +98,8 @@ public class CommandExecutor {
 
     /**
      * Sets the thread pool used by the command executor. By default, it is a shared thread pool for
-     * {@link CommandExecutor}s which always propagates trace context.
+     * {@link CommandExecutor}s which propagates {@code InvocationContext}. When a custom thread
+     * pool is provided, {@link CommandExecutor} does not decorate it.
      */
     @CanIgnoreReturnValue
     public Builder setThreadPool(ListeningExecutorService threadPool) {
@@ -78,7 +107,11 @@ public class CommandExecutor {
       return this;
     }
 
-    /** Sets the thread pool used by the command executor with a shared default one. */
+    /**
+     * Sets the thread pool used by the command executor with a shared default one.
+     *
+     * <p>The default thread pool always propagates {@code InvocationContext}.
+     */
     @CanIgnoreReturnValue
     public Builder useDefaultThreadPool(boolean propagateTraceContext) {
       return setThreadPool(
@@ -89,7 +122,9 @@ public class CommandExecutor {
 
     /**
      * Sets the timer used by the command executor. By default, it is a shared timer for {@link
-     * CommandExecutor}s.
+     * CommandExecutor}s which propagates {@code InvocationContext} to timeout tasks (so {@link
+     * Command#onTimeout} receives {@code InvocationContext} when paired with a propagating thread
+     * pool). When a custom timer is provided, {@link CommandExecutor} does not decorate it.
      */
     @CanIgnoreReturnValue
     public Builder setTimer(ListeningScheduledExecutorService timer) {
