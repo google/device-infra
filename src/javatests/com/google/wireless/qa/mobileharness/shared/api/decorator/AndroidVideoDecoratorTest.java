@@ -17,6 +17,7 @@
 package com.google.wireless.qa.mobileharness.shared.api.decorator;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -33,6 +34,7 @@ import com.google.devtools.mobileharness.api.model.job.out.Result;
 import com.google.devtools.mobileharness.api.model.job.out.Result.ResultTypeWithCause;
 import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
 import com.google.devtools.mobileharness.platform.android.systemsetting.AndroidSystemSettingUtil;
+import com.google.devtools.mobileharness.platform.android.video.AndroidVideoRecorder.RecordStartResult;
 import com.google.devtools.mobileharness.platform.android.video.EmulatorConsoleRecorder;
 import com.google.devtools.mobileharness.platform.android.video.Screenrecord;
 import com.google.devtools.mobileharness.platform.android.video.ScreenshotRecorder;
@@ -52,7 +54,9 @@ import com.google.wireless.qa.mobileharness.shared.model.job.out.Log.Api;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidVideoDecoratorSpec;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -74,6 +78,10 @@ public final class AndroidVideoDecoratorTest {
   private static final Duration REMAINING_TIME = Duration.ofMinutes(30);
   private static final String SCREENSHOT_FILE = "screenshots/screenshot_00000001.jpg";
   private static final String EMULATOR_VIDEO_FILE = "emulator_video_1.webm";
+  private static final Instant DEFAULT_START_TIME = Instant.ofEpochSecond(1_700_000_000L);
+  private static final RecordStartResult DEFAULT_START_RESULT =
+      RecordStartResult.started(DEFAULT_START_TIME);
+  private static final Instant DEFAULT_END_TIME = Instant.ofEpochSecond(1_700_000_010L);
 
   private static final AndroidVideoDecoratorSpec DEFAULT_SPEC =
       AndroidVideoDecoratorSpec.getDefaultInstance();
@@ -123,6 +131,7 @@ public final class AndroidVideoDecoratorTest {
   @Mock private Screenrecord screenrecord;
   @Mock private AndroidSystemSettingUtil systemSettingUtil;
   @Mock private LocalFileUtil localFileUtil;
+  @Mock private Clock clock;
   @Mock private Log log;
   @Mock private Api api;
   @Mock private Result result;
@@ -150,6 +159,12 @@ public final class AndroidVideoDecoratorTest {
     // A single-device test is its own root test.
     when(testInfo.getRootTest()).thenReturn(testInfo);
     when(testInfo.getGenFileDir()).thenReturn(genDir.toString());
+    when(clock.instant()).thenReturn(DEFAULT_END_TIME);
+    when(screenshotRecorder.start(any(), any(), any(), any(), any()))
+        .thenReturn(DEFAULT_START_RESULT);
+    when(emulatorConsoleRecorder.start(any(), any(), any(), any(), any()))
+        .thenReturn(DEFAULT_START_RESULT);
+    when(screenrecord.start(any(), any(), any(), any(), any())).thenReturn(DEFAULT_START_RESULT);
   }
 
   @Test
@@ -320,6 +335,78 @@ public final class AndroidVideoDecoratorTest {
         .isAtMost(videoOutput.getEndTime().getSeconds());
     assertThat(videoOutput.getGeneratedFileNamesList())
         .containsExactly(Screenrecord.VIDEO_FILE_NAME);
+  }
+
+  @Test
+  public void run_screenrecord_usesRecorderStartTimeAndEndTimeBeforeStop() throws Exception {
+    Instant launchTime = Instant.ofEpochSecond(1_700_000_000L, 123_456_789);
+    Instant endTime = Instant.ofEpochSecond(1_700_000_010L, 987_654_321);
+    setUpDecorator(FakeAndroidRealDevice.class, HD_SCREEN_RECORD_SPEC);
+    when(screenrecord.start(any(), any(), any(), any(), any()))
+        .thenReturn(RecordStartResult.started(launchTime));
+    when(clock.instant()).thenReturn(endTime);
+    when(screenrecord.stop())
+        .thenAnswer(invocation -> {
+          when(clock.instant()).thenReturn(endTime.plusSeconds(10));
+          return ImmutableList.of(genDir.resolve(Screenrecord.VIDEO_FILE_NAME));
+        });
+
+    decorator.run(testInfo);
+
+    VideoOutput videoOutput = readVideoOutput();
+    Instant recordedStart =
+        Instant.ofEpochSecond(
+            videoOutput.getStartTime().getSeconds(), videoOutput.getStartTime().getNanos());
+    assertThat(recordedStart).isEqualTo(launchTime);
+    Instant recordedEnd =
+        Instant.ofEpochSecond(
+            videoOutput.getEndTime().getSeconds(), videoOutput.getEndTime().getNanos());
+    assertThat(recordedEnd).isEqualTo(endTime);
+  }
+
+  @Test
+  public void run_primaryStartFails_fallbackUsesFallbackRecorderStartTime() throws Exception {
+    Instant fallbackLaunchTime = Instant.ofEpochSecond(1_700_000_005L, 500_000_000);
+    setUpDecorator(FakeAndroidRealDevice.class, HD_SCREEN_RECORD_SPEC);
+    when(screenrecord.start(any(), any(), any(), any(), any()))
+        .thenThrow(
+            new MobileHarnessException(
+                AndroidErrorId.ANDROID_VIDEO_DECORATOR_SCREENRECORD_EXITED_EARLY, "fail"));
+    when(screenshotRecorder.start(any(), any(), any(), any(), any()))
+        .thenReturn(RecordStartResult.started(fallbackLaunchTime));
+    when(screenshotRecorder.stop()).thenReturn(ImmutableList.of(genDir.resolve(SCREENSHOT_FILE)));
+
+    decorator.run(testInfo);
+
+    VideoOutput videoOutput = readVideoOutput();
+    Instant recordedStart =
+        Instant.ofEpochSecond(
+            videoOutput.getStartTime().getSeconds(), videoOutput.getStartTime().getNanos());
+    assertThat(recordedStart).isEqualTo(fallbackLaunchTime);
+  }
+
+  @Test
+  public void run_primaryStartInterrupted_skipsStopAndVideoOutput() throws Exception {
+    setUpDecorator(FakeAndroidRealDevice.class, HD_SCREEN_RECORD_SPEC);
+    when(screenrecord.start(any(), any(), any(), any(), any()))
+        .thenThrow(new InterruptedException("interrupted"));
+
+    assertThrows(InterruptedException.class, () -> decorator.run(testInfo));
+
+    verify(screenrecord, never()).stop();
+    assertThat(videoOutputExists()).isFalse();
+  }
+
+  @Test
+  public void run_primaryAlreadyRunning_skipsStopAndVideoOutput() throws Exception {
+    setUpDecorator(FakeAndroidRealDevice.class, HD_SCREEN_RECORD_SPEC);
+    when(screenrecord.start(any(), any(), any(), any(), any()))
+        .thenReturn(RecordStartResult.alreadyRunning());
+
+    decorator.run(testInfo);
+
+    verify(screenrecord, never()).stop();
+    assertThat(videoOutputExists()).isFalse();
   }
 
   @Test
@@ -558,7 +645,8 @@ public final class AndroidVideoDecoratorTest {
         emulatorConsoleRecorder,
         screenrecord,
         systemSettingUtil,
-        localFileUtil);
+        localFileUtil,
+        clock);
   }
 
   /**

@@ -34,6 +34,7 @@ import com.google.common.base.Ticker;
 import com.google.common.primitives.Bytes;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.platform.android.video.AndroidVideoRecorder.RecordStartResult;
 import com.google.devtools.mobileharness.shared.util.command.Command;
 import com.google.devtools.mobileharness.shared.util.command.CommandResult;
 import com.google.devtools.mobileharness.shared.util.command.Timeout;
@@ -46,7 +47,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.Delayed;
 import java.util.concurrent.ScheduledExecutorService;
@@ -71,11 +74,13 @@ public final class ScreenshotRecorderTest {
 
   private static final AndroidVideoDecoratorSpec SPEC =
       AndroidVideoDecoratorSpec.getDefaultInstance();
+  private static final Instant START_TIME = Instant.ofEpochSecond(100);
 
   @Rule public final MockitoRule mocks = MockitoJUnit.rule();
   @Rule public final TemporaryFolder tempFolder = new TemporaryFolder();
 
   @Mock private Adb adb;
+  @Mock private Clock clock;
   @Mock private ScheduledExecutorService executorService;
 
   @Captor private ArgumentCaptor<Command> commandCaptor;
@@ -95,7 +100,9 @@ public final class ScreenshotRecorderTest {
     when(executorService.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class)))
         .thenAnswer(invocation -> scheduledFuture);
     when(executorService.awaitTermination(anyLong(), any(TimeUnit.class))).thenReturn(true);
-    recorder = ScreenshotRecorder.createForTesting(adb, localFileUtil, fakeTicker, executorService);
+    when(clock.instant()).thenReturn(START_TIME);
+    recorder =
+        ScreenshotRecorder.createForTesting(adb, localFileUtil, fakeTicker, clock, executorService);
   }
 
   private static final class FakeTicker extends Ticker {
@@ -191,7 +198,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void start_preparesHostDirectoryAndSchedulesFirstCaptureImmediately() throws Exception {
-    recorder.start("localhost:12345", "fake-test-id", genDir, SPEC);
+    var unused = recorder.start("localhost:12345", "fake-test-id", genDir, SPEC);
 
     assertThat(Files.isDirectory(screenshotsDir)).isTrue();
     verify(executorService).schedule(any(Runnable.class), eq(0L), eq(MILLISECONDS));
@@ -199,7 +206,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void capture_streamsScreenshotFromDevice() throws Exception {
-    recorder.start("localhost:12345", "fake-test-id", genDir, SPEC);
+    var unused = recorder.start("localhost:12345", "fake-test-id", genDir, SPEC);
     stubAdbScreencapBytes(createPngBytes(100, 200, Color.RED));
 
     runScheduledCapture();
@@ -217,7 +224,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void capture_warningBeforePng_recordsFrame() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
     // On devices with multiple displays, screencap prints a warning before the PNG data.
     stubAdbScreencapBytes(
         Bytes.concat(
@@ -237,7 +244,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void capture_fasterThanMinInterval_waitsForRestOfInterval() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
     stubAdbScreencapBytes(createPngBytes(100, 200, Color.RED), Duration.ofMillis(50));
 
     runScheduledCapture();
@@ -252,7 +259,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void capture_slowerThanMinInterval_schedulesNextCaptureImmediately() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
     stubAdbScreencapBytes(
         createPngBytes(100, 200, Color.RED),
         ScreenshotRecorder.MIN_CAPTURE_INTERVAL.plusMillis(100));
@@ -266,7 +273,7 @@ public final class ScreenshotRecorderTest {
   @Test
   public void capture_failure_backsOffBeforeNextCapture() throws Exception {
     doThrow(mock(MobileHarnessException.class)).when(adb).run(any(Command.class));
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
 
     runScheduledCapture();
 
@@ -279,7 +286,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void capture_runtimeException_keepsRecording() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
     doThrow(new IllegalStateException("unexpected")).when(adb).run(any(Command.class));
     runScheduledCapture();
 
@@ -297,7 +304,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void captureAndStop_deduplicatesIdenticalFramesAndWritesFfconcat() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
     byte[] redPng = createPngBytes(200, 400, Color.RED);
     byte[] bluePng = createPngBytes(200, 400, Color.BLUE);
 
@@ -336,9 +343,9 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void stop_cancelsPendingCaptureAndShutsDownExecutor() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unusedStart = recorder.start("device_id", "test_id", genDir, SPEC);
 
-    var unused = recorder.stop();
+    var unusedStop = recorder.stop();
 
     assertThat(scheduledFuture.isCancelled()).isTrue();
     verify(executorService).shutdownNow();
@@ -348,7 +355,7 @@ public final class ScreenshotRecorderTest {
   public void stop_whenInterrupted_stillFinalizesFfconcat() throws Exception {
     when(executorService.awaitTermination(anyLong(), any(TimeUnit.class)))
         .thenThrow(new InterruptedException());
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
     stubAdbScreencapBytes(createPngBytes(200, 400, Color.RED));
     runScheduledCapture();
     fakeTicker.advance(Duration.ofSeconds(1));
@@ -374,7 +381,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void stop_showsLastFrameForAtLeastMinimumDuration() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
     stubAdbScreencapBytes(createPngBytes(200, 400, Color.RED));
     runScheduledCapture();
     fakeTicker.advance(Duration.ofMillis(100));
@@ -394,7 +401,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void captureAndStop_writesDurationsWithMicrosecondPrecision() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
     stubAdbScreencapBytes(createPngBytes(200, 400, Color.RED));
     runScheduledCapture();
     fakeTicker.advance(Duration.ofNanos(333_333_333));
@@ -411,7 +418,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void capture_afterStop_isDroppedAndNotRescheduled() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
     verify(executorService).schedule(runnableCaptor.capture(), anyLong(), any(TimeUnit.class));
     Runnable pendingCapture = runnableCaptor.getValue();
     assertThat(recorder.stop()).isEmpty();
@@ -426,7 +433,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void captureAndStop_downscalesLargeAndOddDimensionImagesToEvenJpeg() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
 
     // 1441x2561 RGBA image exceeds max dimension 1280 and has odd dimensions.
     stubAdbScreencapBytes(createPngBytes(1441, 2561, Color.GREEN));
@@ -446,7 +453,7 @@ public final class ScreenshotRecorderTest {
   @Test
   public void captureAndStop_portraitThenLandscapeThenPortrait_letterboxesLandscapeFrame()
       throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
 
     stubAdbScreencapBytes(createPngBytes(200, 400, Color.RED));
     runScheduledCapture();
@@ -487,7 +494,7 @@ public final class ScreenshotRecorderTest {
   @Test
   public void captureAndStop_largeSingleAxisPortraitThenLandscape_downscalesAndLetterboxes()
       throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
 
     // 1080x2400 exceeds MAX_DIMENSION (1280) on height only -> locked canvas is 576x1280.
     stubAdbScreencapBytes(createPngBytes(1080, 2400, Color.RED));
@@ -513,7 +520,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void captureAndStop_landscapeThenPortrait_pillarboxesPortraitFrame() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
 
     stubAdbScreencapBytes(createPngBytes(400, 200, Color.RED));
     runScheduledCapture();
@@ -540,7 +547,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void captureAndStop_foldableResize_letterboxesWiderFrameOnLockedCanvas() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
 
     stubAdbScreencapBytes(createPngBytes(200, 400, Color.RED));
     runScheduledCapture();
@@ -562,7 +569,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void captureAndStop_sameOddDimensions_fillsCanvasWithoutBlackBars() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
 
     // 5x101 rounds both odd axes down to 4x100; filling avoids black bars from 4/5 scaling.
     stubAdbScreencapBytes(createPngBytes(5, 101, Color.WHITE));
@@ -587,7 +594,7 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void captureAndStop_minOddDimensions_clampsCanvasToTwoByTwo() throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
 
     stubAdbScreencapBytes(createPngBytes(1, 1, Color.WHITE));
     runScheduledCapture();
@@ -602,7 +609,7 @@ public final class ScreenshotRecorderTest {
   @Test
   public void captureAndStop_extremeAspectRatioAfterFirstFrame_clampsDrawnDimensionsToAtLeastOne()
       throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
 
     stubAdbScreencapBytes(createPngBytes(200, 200, Color.BLUE));
     runScheduledCapture();
@@ -631,14 +638,14 @@ public final class ScreenshotRecorderTest {
 
   @Test
   public void start_afterStop_resetsLockedCanvasDimensions() throws Exception {
-    recorder.start("device_id", "test_id_1", genDir, SPEC);
+    var unusedFirstStart = recorder.start("device_id", "test_id_1", genDir, SPEC);
     stubAdbScreencapBytes(createPngBytes(200, 400, Color.RED));
     runScheduledCapture();
     fakeTicker.advance(Duration.ofSeconds(1));
     assertThat(recorder.stop()).hasSize(2);
 
     Path secondGenDir = tempFolder.newFolder("second_run").toPath();
-    recorder.start("device_id", "test_id_2", secondGenDir, SPEC);
+    var unusedSecondStart = recorder.start("device_id", "test_id_2", secondGenDir, SPEC);
     stubAdbScreencapBytes(createPngBytes(400, 200, Color.BLUE));
     runScheduledCapture();
     fakeTicker.advance(Duration.ofSeconds(1));
@@ -653,7 +660,7 @@ public final class ScreenshotRecorderTest {
   @Test
   public void captureAndStop_firstFrameWriteFfconcatFails_secondFrameLocksCanvas()
       throws Exception {
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
 
     // Block ffconcat.txt creation so Frame 1 fails during commit after JPEG encoding succeeds.
     Path ffconcatPath = screenshotsDir.resolve("ffconcat.txt");
@@ -682,13 +689,20 @@ public final class ScreenshotRecorderTest {
   @Test
   public void stop_whenCaptureFails_returnsEmptyList() throws Exception {
     doThrow(mock(MobileHarnessException.class)).when(adb).run(any(Command.class));
-    recorder.start("device_id", "test_id", genDir, SPEC);
+    var unused = recorder.start("device_id", "test_id", genDir, SPEC);
     runScheduledCapture();
 
     List<Path> result = recorder.stop();
 
     assertThat(result).isEmpty();
     assertThat(Files.exists(screenshotsDir.resolve("ffconcat.txt"))).isFalse();
+  }
+
+  @Test
+  public void start_returnsClockInstant() throws Exception {
+    RecordStartResult result = recorder.start("device_id", "test_id", genDir, SPEC);
+
+    assertThat(result).isEqualTo(RecordStartResult.started(START_TIME));
   }
 
   @Test

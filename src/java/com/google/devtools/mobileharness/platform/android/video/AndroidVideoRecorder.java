@@ -16,14 +16,49 @@
 
 package com.google.devtools.mobileharness.platform.android.video;
 
+import static com.google.common.base.Preconditions.checkNotNull;
+
+import com.google.auto.value.AutoValue;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidVideoDecoratorSpec;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 /** Interface for video recorders. */
 public interface AndroidVideoRecorder {
+
+  /** Result of starting a video recording via {@link #start}. */
+  @AutoValue
+  abstract class RecordStartResult {
+    /** Outcome of a {@link #start} call. */
+    public enum Status {
+      /** A new recording started at {@link #startTime()}. */
+      STARTED,
+      /** A recording was already running, so no new recording was started. */
+      ALREADY_RUNNING,
+    }
+
+    public abstract Status status();
+
+    /** Returns the host launch timestamp when {@link #status()} is {@link Status#STARTED}. */
+    public abstract Optional<Instant> startTime();
+
+    /** Creates a result indicating recording started at {@code startTime} on the host clock. */
+    public static RecordStartResult started(Instant startTime) {
+      checkNotNull(startTime, "startTime must not be null");
+      return new AutoValue_AndroidVideoRecorder_RecordStartResult(
+          Status.STARTED, Optional.of(startTime));
+    }
+
+    /** Creates a result indicating a recording was already running. */
+    public static RecordStartResult alreadyRunning() {
+      return new AutoValue_AndroidVideoRecorder_RecordStartResult(
+          Status.ALREADY_RUNNING, Optional.empty());
+    }
+  }
 
   /**
    * Starts video recording on the device for the given test.
@@ -33,10 +68,14 @@ public interface AndroidVideoRecorder {
    * @param genFileDir the host directory path where generated video/screenshot files should be
    *     stored
    * @param spec configuration specifications for the video decorator
+   * @return a {@link RecordStartResult} with status {@link RecordStartResult.Status#STARTED} and
+   *     the host launch timestamp when recording started, or status {@link
+   *     RecordStartResult.Status#ALREADY_RUNNING} if a recording was already running
    * @throws MobileHarnessException if failed to start the video recording
    * @throws InterruptedException if the current thread is interrupted
    */
-  void start(String deviceId, String testId, Path genFileDir, AndroidVideoDecoratorSpec spec)
+  RecordStartResult start(
+      String deviceId, String testId, Path genFileDir, AndroidVideoDecoratorSpec spec)
       throws MobileHarnessException, InterruptedException;
 
   /**
@@ -51,17 +90,20 @@ public interface AndroidVideoRecorder {
    *     stored
    * @param spec configuration specifications for the video decorator
    * @param maxDuration the maximum duration of the recording, usually the remaining test time
+   * @return a {@link RecordStartResult} with status {@link RecordStartResult.Status#STARTED} and
+   *     the host launch timestamp when recording started, or status {@link
+   *     RecordStartResult.Status#ALREADY_RUNNING} if a recording was already running
    * @throws MobileHarnessException if failed to start the video recording
    * @throws InterruptedException if the current thread is interrupted
    */
-  default void start(
+  default RecordStartResult start(
       String deviceId,
       String testId,
       Path genFileDir,
       AndroidVideoDecoratorSpec spec,
       Duration maxDuration)
       throws MobileHarnessException, InterruptedException {
-    start(deviceId, testId, genFileDir, spec);
+    return start(deviceId, testId, genFileDir, spec);
   }
 
   /**

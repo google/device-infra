@@ -32,7 +32,9 @@ import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidV
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -62,6 +64,7 @@ public class EmulatorConsoleRecorder implements AndroidVideoRecorder {
 
   private final Adb adb;
   private final Sleeper sleeper;
+  private final Clock clock;
   private ScheduledExecutorService executorService;
   private ScheduledFuture<?> rotationFuture;
   private int clipIndex = 0;
@@ -72,20 +75,24 @@ public class EmulatorConsoleRecorder implements AndroidVideoRecorder {
   private String consoleSerial;
 
   @VisibleForTesting
-  EmulatorConsoleRecorder(Adb adb, Sleeper sleeper, ScheduledExecutorService executorService) {
+  EmulatorConsoleRecorder(
+      Adb adb, Sleeper sleeper, Clock clock, ScheduledExecutorService executorService) {
     this.adb = adb;
     this.sleeper = sleeper;
+    this.clock = clock;
     this.executorService = executorService;
   }
 
   @Inject
-  EmulatorConsoleRecorder(Adb adb, Sleeper sleeper) {
+  EmulatorConsoleRecorder(Adb adb, Sleeper sleeper, Clock clock) {
     this.adb = adb;
     this.sleeper = sleeper;
+    this.clock = clock;
   }
 
   @Override
-  public void start(String deviceId, String testId, Path genFileDir, AndroidVideoDecoratorSpec spec)
+  public RecordStartResult start(
+      String deviceId, String testId, Path genFileDir, AndroidVideoDecoratorSpec spec)
       throws MobileHarnessException, InterruptedException {
     logger.atInfo().log("Starting emulator console recorder...");
     long intervalMs = MAX_EMULATOR_SUPPORTED_VIDEO_DURATION.toMillis();
@@ -99,6 +106,7 @@ public class EmulatorConsoleRecorder implements AndroidVideoRecorder {
     // The first clip is started before returning, so that the recording covers the whole test and
     // a failed start command reaches the caller, which can then fall back to another recorder.
     startNewClip(consoleSerial, genFileDir, spec);
+    Instant startedAt = clock.instant();
     isStarted = true;
 
     if (executorService == null) {
@@ -108,6 +116,7 @@ public class EmulatorConsoleRecorder implements AndroidVideoRecorder {
     rotationFuture =
         executor.scheduleAtFixedRate(
             () -> rotateClip(executor, genFileDir, spec), intervalMs, intervalMs, MILLISECONDS);
+    return RecordStartResult.started(startedAt);
   }
 
   @Override

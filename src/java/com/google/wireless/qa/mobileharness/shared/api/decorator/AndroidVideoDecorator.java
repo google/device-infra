@@ -22,6 +22,7 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.api.model.proto.Test.TestResult;
 import com.google.devtools.mobileharness.platform.android.systemsetting.AndroidSystemSettingUtil;
 import com.google.devtools.mobileharness.platform.android.video.AndroidVideoRecorder;
+import com.google.devtools.mobileharness.platform.android.video.AndroidVideoRecorder.RecordStartResult;
 import com.google.devtools.mobileharness.platform.android.video.EmulatorConsoleRecorder;
 import com.google.devtools.mobileharness.platform.android.video.Screenrecord;
 import com.google.devtools.mobileharness.platform.android.video.ScreenshotRecorder;
@@ -38,6 +39,7 @@ import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidV
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -75,6 +77,7 @@ public class AndroidVideoDecorator extends LifecycleDecorator
   private final Screenrecord screenrecord;
   private final AndroidSystemSettingUtil systemSettingUtil;
   private final LocalFileUtil localFileUtil;
+  private final Clock clock;
 
   private VideoOutput.VideoType usedVideoType;
   private Instant startTime;
@@ -87,13 +90,15 @@ public class AndroidVideoDecorator extends LifecycleDecorator
       EmulatorConsoleRecorder emulatorConsoleRecorder,
       Screenrecord screenrecord,
       AndroidSystemSettingUtil systemSettingUtil,
-      LocalFileUtil localFileUtil) {
+      LocalFileUtil localFileUtil,
+      Clock clock) {
     super(decoratedDriver, testInfo);
     this.screenshotRecorder = screenshotRecorder;
     this.emulatorConsoleRecorder = emulatorConsoleRecorder;
     this.screenrecord = screenrecord;
     this.systemSettingUtil = systemSettingUtil;
     this.localFileUtil = localFileUtil;
+    this.clock = clock;
   }
 
   @Override
@@ -136,7 +141,6 @@ public class AndroidVideoDecorator extends LifecycleDecorator
         usedVideoType = VideoOutput.VideoType.STITCHED_SCREENSHOTS;
       }
     }
-    startTime = Instant.now();
     startRecorder(testInfo, device.getDeviceId());
     if (recorder != null) {
       testInfo
@@ -156,6 +160,7 @@ public class AndroidVideoDecorator extends LifecycleDecorator
     TestInfo testInfo = context.testInfo();
     List<Path> generatedFiles = new ArrayList<>();
     if (recorder != null) {
+      Instant endTime = clock.instant();
       try {
         generatedFiles = recorder.stop();
       } catch (MobileHarnessException | RuntimeException e) {
@@ -171,8 +176,6 @@ public class AndroidVideoDecorator extends LifecycleDecorator
         cleanupVideoFiles(testInfo, generatedFiles);
         return;
       }
-
-      Instant endTime = Instant.now();
 
       VideoOutput.Builder outputBuilder =
           VideoOutput.newBuilder()
@@ -215,10 +218,17 @@ public class AndroidVideoDecorator extends LifecycleDecorator
    */
   private void startRecorder(TestInfo testInfo, String deviceId)
       throws MobileHarnessException, InterruptedException {
+    AndroidVideoRecorder primaryRecorder = recorder;
+    // Leave recorder null until start() succeeds so tearDown() skips stop()/VideoOutput after
+    // uncaught failures (e.g., getGenFileDir() throwing or InterruptedException).
+    recorder = null;
     Path genFileDir = Path.of(testInfo.getGenFileDir());
     String testId = testInfo.locator().getId();
     try {
-      recorder.start(deviceId, testId, genFileDir, spec, testInfo.timer().remainingTimeJava());
+      RecordStartResult result =
+          primaryRecorder.start(
+              deviceId, testId, genFileDir, spec, testInfo.timer().remainingTimeJava());
+      applyStartResult(primaryRecorder, result, testInfo);
       return;
     } catch (MobileHarnessException | RuntimeException e) {
       if (usedVideoType == VideoOutput.VideoType.STITCHED_SCREENSHOTS) {
@@ -228,7 +238,6 @@ public class AndroidVideoDecorator extends LifecycleDecorator
             .alsoTo(logger)
             .withCause(e)
             .log("Failed to start %s recorder, skip recording.", usedVideoType);
-        recorder = null;
         return;
       }
       testInfo
@@ -241,10 +250,12 @@ public class AndroidVideoDecorator extends LifecycleDecorator
               usedVideoType, VideoOutput.VideoType.STITCHED_SCREENSHOTS);
     }
 
-    recorder = screenshotRecorder;
     usedVideoType = VideoOutput.VideoType.STITCHED_SCREENSHOTS;
     try {
-      recorder.start(deviceId, testId, genFileDir, spec, testInfo.timer().remainingTimeJava());
+      RecordStartResult result =
+          screenshotRecorder.start(
+              deviceId, testId, genFileDir, spec, testInfo.timer().remainingTimeJava());
+      applyStartResult(screenshotRecorder, result, testInfo);
     } catch (MobileHarnessException | RuntimeException e) {
       testInfo
           .log()
@@ -252,8 +263,26 @@ public class AndroidVideoDecorator extends LifecycleDecorator
           .alsoTo(logger)
           .withCause(e)
           .log("Failed to start %s recorder, skip recording.", usedVideoType);
-      recorder = null;
     }
+  }
+
+  private void applyStartResult(
+      AndroidVideoRecorder targetRecorder, RecordStartResult result, TestInfo testInfo) {
+    recorder =
+        switch (result.status()) {
+          case STARTED -> {
+            startTime = result.startTime().orElseThrow();
+            yield targetRecorder;
+          }
+          case ALREADY_RUNNING -> {
+            testInfo
+                .log()
+                .atWarning()
+                .alsoTo(logger)
+                .log("%s recorder was already running, skip recording.", usedVideoType);
+            yield null;
+          }
+        };
   }
 
   /**

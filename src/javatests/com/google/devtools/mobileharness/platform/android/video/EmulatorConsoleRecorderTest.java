@@ -32,18 +32,22 @@ import static org.mockito.Mockito.when;
 import com.google.devtools.deviceinfra.platform.android.lightning.internal.sdk.adb.Adb;
 import com.google.devtools.mobileharness.api.model.error.AndroidErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
+import com.google.devtools.mobileharness.platform.android.video.AndroidVideoRecorder.RecordStartResult;
 import com.google.devtools.mobileharness.shared.util.time.Sleeper;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidVideoDecoratorSpec;
 import java.io.File;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.Delayed;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -65,8 +69,11 @@ public final class EmulatorConsoleRecorderTest {
   @Rule public final MockitoRule mocks = MockitoJUnit.rule();
   @Rule public final TemporaryFolder tempFolder = new TemporaryFolder();
 
+  private static final Instant DEFAULT_START_TIME = Instant.ofEpochSecond(100);
+
   @Mock private Adb adb;
   @Mock private Sleeper sleeper;
+  @Mock private Clock clock;
   @Mock private ScheduledExecutorService executorService;
 
   private final FakeScheduledFuture<Object> rotationFuture = new FakeScheduledFuture<>();
@@ -94,7 +101,8 @@ public final class EmulatorConsoleRecorderTest {
           }
           return "";
         });
-    recorder = new EmulatorConsoleRecorder(adb, sleeper, executorService);
+    when(clock.instant()).thenReturn(DEFAULT_START_TIME);
+    recorder = new EmulatorConsoleRecorder(adb, sleeper, clock, executorService);
   }
 
   @After
@@ -149,7 +157,7 @@ public final class EmulatorConsoleRecorderTest {
     when(adb.runShell("localhost:12345", "getprop emulator_port")).thenReturn("5554\n");
     AndroidVideoDecoratorSpec spec = AndroidVideoDecoratorSpec.getDefaultInstance();
 
-    recorder.start("localhost:12345", "test_id", tempFolder.getRoot().toPath(), spec);
+    var unused = recorder.start("localhost:12345", "test_id", tempFolder.getRoot().toPath(), spec);
 
     verify(adb).run(eq("emulator-5554"), any(), any(Duration.class));
   }
@@ -159,7 +167,7 @@ public final class EmulatorConsoleRecorderTest {
     when(adb.runShell("localhost:12345", "getprop emulator_port")).thenReturn("");
     AndroidVideoDecoratorSpec spec = AndroidVideoDecoratorSpec.getDefaultInstance();
 
-    recorder.start("localhost:12345", "test_id", tempFolder.getRoot().toPath(), spec);
+    var unused = recorder.start("localhost:12345", "test_id", tempFolder.getRoot().toPath(), spec);
 
     verify(adb).run(eq("localhost:12345"), any(), any(Duration.class));
   }
@@ -303,7 +311,7 @@ public final class EmulatorConsoleRecorderTest {
   @Test
   public void start_afterStop_startsNewRecording() throws Exception {
     // The recorder creates its own executor, which rejects the clip rotation once it is shut down.
-    recorder = new EmulatorConsoleRecorder(adb, sleeper);
+    recorder = new EmulatorConsoleRecorder(adb, sleeper, clock);
     startRecorder();
     writeClip("emulator_video_1.webm");
     var unused = recorder.stop();
@@ -321,7 +329,7 @@ public final class EmulatorConsoleRecorderTest {
         .thenThrow(Mockito.mock(MobileHarnessException.class));
     AndroidVideoDecoratorSpec spec = AndroidVideoDecoratorSpec.getDefaultInstance();
 
-    recorder.start("localhost:12345", "test_id", tempFolder.getRoot().toPath(), spec);
+    var unused = recorder.start("localhost:12345", "test_id", tempFolder.getRoot().toPath(), spec);
 
     assertThrows(MobileHarnessException.class, () -> recorder.stop());
   }
@@ -331,7 +339,7 @@ public final class EmulatorConsoleRecorderTest {
     when(adb.runShell("localhost:12345", "getprop emulator_port")).thenReturn("5554\n");
     AndroidVideoDecoratorSpec spec = AndroidVideoDecoratorSpec.getDefaultInstance();
 
-    recorder.start("localhost:12345", "test_id", tempFolder.getRoot().toPath(), spec);
+    var unused = recorder.start("localhost:12345", "test_id", tempFolder.getRoot().toPath(), spec);
 
     MobileHarnessException exception =
         assertThrows(MobileHarnessException.class, () -> recorder.stop());
@@ -345,7 +353,7 @@ public final class EmulatorConsoleRecorderTest {
     when(adb.runShell("localhost:12345", "getprop emulator_port")).thenReturn("5554\n");
     AndroidVideoDecoratorSpec spec = AndroidVideoDecoratorSpec.getDefaultInstance();
 
-    recorder.start("localhost:12345", "test_id", genDir, spec);
+    var unused = recorder.start("localhost:12345", "test_id", genDir, spec);
 
     // Create empty file
     File emptyFile = genDir.resolve("emulator_video_1.webm").toFile();
@@ -363,7 +371,7 @@ public final class EmulatorConsoleRecorderTest {
     when(adb.runShell("localhost:12345", "getprop emulator_port")).thenReturn("5554\n");
     AndroidVideoDecoratorSpec spec = AndroidVideoDecoratorSpec.getDefaultInstance();
 
-    recorder.start("localhost:12345", "test_id", genDir, spec);
+    var unused = recorder.start("localhost:12345", "test_id", genDir, spec);
 
     // Create non-empty file
     File validFile = genDir.resolve("emulator_video_1.webm").toFile();
@@ -378,7 +386,7 @@ public final class EmulatorConsoleRecorderTest {
 
   @Test
   public void stop_notStarted_returnsNoFiles() throws Exception {
-    EmulatorConsoleRecorder notStartedRecorder = new EmulatorConsoleRecorder(adb, sleeper);
+    EmulatorConsoleRecorder notStartedRecorder = new EmulatorConsoleRecorder(adb, sleeper, clock);
 
     List<Path> generatedFiles = notStartedRecorder.stop();
 
@@ -524,6 +532,29 @@ public final class EmulatorConsoleRecorderTest {
     rotationTask.run();
   }
 
+  @Test
+  public void start_returnsLaunchTimeAfterFirstClip() throws Exception {
+    Instant beforeStartClip = Instant.ofEpochSecond(99);
+    Instant afterStartClip = Instant.ofEpochSecond(100);
+    AtomicReference<Instant> now = new AtomicReference<>(beforeStartClip);
+    when(clock.instant()).thenAnswer(invocation -> now.get());
+    when(adb.runShell("localhost:12345", "getprop emulator_port")).thenReturn("5554\n");
+    when(adb.run(
+            eq("emulator-5554"),
+            aryEq(startClipArgs(genDir().resolve("emulator_video_1.webm"))),
+            eq(Duration.ofSeconds(10))))
+        .thenAnswer(invocation -> {
+          now.set(afterStartClip);
+          return "";
+        });
+
+    RecordStartResult result =
+        recorder.start(
+            "localhost:12345", "test_id", genDir(), AndroidVideoDecoratorSpec.getDefaultInstance());
+
+    assertThat(result).isEqualTo(RecordStartResult.started(afterStartClip));
+  }
+
   private Path genDir() {
     return tempFolder.getRoot().toPath();
   }
@@ -531,8 +562,9 @@ public final class EmulatorConsoleRecorderTest {
   /** Starts the recorder on the emulator whose console serial is {@code emulator-5554}. */
   private void startRecorder() throws Exception {
     when(adb.runShell("localhost:12345", "getprop emulator_port")).thenReturn("5554\n");
-    recorder.start(
-        "localhost:12345", "test_id", genDir(), AndroidVideoDecoratorSpec.getDefaultInstance());
+    var unused =
+        recorder.start(
+            "localhost:12345", "test_id", genDir(), AndroidVideoDecoratorSpec.getDefaultInstance());
   }
 
   /** Returns the console command which starts recording {@code clip} with the default spec. */
