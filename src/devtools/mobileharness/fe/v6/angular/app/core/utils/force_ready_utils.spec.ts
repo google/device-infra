@@ -76,6 +76,36 @@ describe('forceReadyUtils', () => {
       expect(result.screenshot.isReady).toBeTrue();
       expect(result.flash.state.isReady).toBeTrue();
     });
+
+    it('should handle reinitialize action with nested state', () => {
+      const actions = {
+        screenshot: {isReady: false},
+        reinitialize: {
+          state: {isReady: false},
+          factoryResetOnInitialize: true,
+        },
+      };
+
+      const result = updateActions(actions, ['reinitialize']);
+
+      expect(result.screenshot.isReady).toBeFalse();
+      expect(result.reinitialize.state.isReady).toBeTrue();
+    });
+
+    it('should handle reinitialize action with nested state when "*" is forced', () => {
+      const actions = {
+        screenshot: {isReady: false},
+        reinitialize: {
+          state: {isReady: false},
+          factoryResetOnInitialize: false,
+        },
+      };
+
+      const result = updateActions(actions, ['*']);
+
+      expect(result.screenshot.isReady).toBeTrue();
+      expect(result.reinitialize.state.isReady).toBeTrue();
+    });
   });
 
   describe('modifyHostHeaderInfo', () => {

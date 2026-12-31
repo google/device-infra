@@ -72,6 +72,10 @@ import {
   NavItem,
 } from '../../../../shared/components/master_detail_layout/master_detail_layout';
 import {OverflowChipListComponent} from '../../../../shared/components/overflow_chip_list/overflow_chip_list';
+import {
+  type ReinitializeTargetDevice,
+  type SkippedReinitializeDevice,
+} from '../../../../shared/components/reinitialize_devices_dialog/reinitialize_devices_dialog';
 import {useDeviceActions} from '../../../../shared/composables/device_actions';
 import {KeyDescriptionTooltipDirective} from '../../../../shared/directives/key_description_tooltip/key_description_tooltip';
 import {TooltipIfTruncatedDirective} from '../../../../shared/directives/tooltip_if_truncated/tooltip_if_truncated';
@@ -235,6 +239,7 @@ export class HostOverviewPage {
    */
   protected readonly deviceActionsLayout: Array<keyof DeviceActions> = [
     'configuration',
+    'reinitialize',
     'screenshot',
     'logcat',
     'remoteControl',
@@ -340,6 +345,59 @@ export class HostOverviewPage {
       ).length,
   );
 
+  readonly selectedDevicesInTableOrder = computed<DeviceSummary[]>(() => {
+    const selected = this.selectedDevices();
+    if (selected.length === 0) {
+      return [];
+    }
+    const selectedSet = new Set(selected);
+    const ordered = this.deviceDataSource.data.filter((row) =>
+      selectedSet.has(row),
+    );
+    return ordered.length === selectedSet.size ? ordered : selected;
+  });
+
+  readonly showReinitializeToolbarButton = computed<boolean>(() =>
+    this.selectedDevicesInTableOrder().some(
+      (device) =>
+        !!device.actions &&
+        !!this.getAction(device.actions, 'reinitialize')?.visible,
+    ),
+  );
+
+  readonly reinitializableSelectedDevices = computed<DeviceSummary[]>(() =>
+    this.selectedDevicesInTableOrder().filter((device) => {
+      const state = device.actions
+        ? this.getAction(device.actions, 'reinitialize')
+        : undefined;
+      return !!state?.visible && !!state.enabled;
+    }),
+  );
+
+  readonly reinitializeToolbarLabel = computed<string>(() => {
+    const total = this.selectedDevicesInTableOrder().length;
+    const eligible = this.reinitializableSelectedDevices().length;
+    return eligible > 0 && eligible < total
+      ? `Reinitialize (${eligible.toLocaleString()})`
+      : 'Reinitialize';
+  });
+
+  readonly reinitializeToolbarTooltip = computed<string>(() => {
+    const total = this.selectedDevicesInTableOrder().length;
+    const eligible = this.reinitializableSelectedDevices().length;
+    if (eligible === 0) {
+      return total === 1
+        ? "The selected device can't be reinitialized right now"
+        : 'None of the selected devices can be reinitialized right now';
+    }
+    if (eligible === total) {
+      return total === 1
+        ? 'Reinitialize the selected device with its latest config'
+        : 'Reinitialize the selected devices with their latest config';
+    }
+    return `Reinitialize ${eligible.toLocaleString()} of the selected devices with their latest config`;
+  });
+
   private readonly routeUniverse = toSignal(
     this.route?.queryParamMap
       ? this.route.queryParamMap.pipe(map((params) => params.get('universe')))
@@ -403,7 +461,8 @@ export class HostOverviewPage {
   displayedColumns: string[] = [
     ...(this.isGoogleInternal ||
     this.featureEnablementService.isBulkWifiConfigEnabled() ||
-    this.featureEnablementService.isBulkDimensionConfigEnabled()
+    this.featureEnablementService.isBulkDimensionConfigEnabled() ||
+    this.featureEnablementService.isDeviceReinitializeEnabled()
       ? ['select']
       : []),
     'expand',
@@ -814,6 +873,9 @@ export class HostOverviewPage {
       if (actionKey === 'flash') {
         return d.actions?.flash?.state?.isReady || false;
       }
+      if (actionKey === 'reinitialize') {
+        return d.actions?.reinitialize?.state?.isReady || false;
+      }
       const actions = d.actions as
         | Record<string, {isReady?: boolean}>
         | undefined;
@@ -906,6 +968,11 @@ export class HostOverviewPage {
     if (key === 'flash') {
       return elementActions.flash?.state;
     }
+    if (key === 'reinitialize') {
+      return this.featureEnablementService.isDeviceReinitializeEnabled()
+        ? elementActions.reinitialize?.state
+        : undefined;
+    }
     // The device Configuration action is gated by FeatureEnablementService.
     if (
       key === 'configuration' &&
@@ -922,6 +989,9 @@ export class HostOverviewPage {
     switch (actionId) {
       case 'configuration':
         this.configureDevice(element);
+        break;
+      case 'reinitialize':
+        this.reinitializeDevice(element);
         break;
       case 'screenshot':
         this.takeScreenshot(element);
@@ -1012,5 +1082,74 @@ export class HostOverviewPage {
         this.loadDevices();
       },
     });
+  }
+
+  /** Opens the Reinitialize confirmation dialog for a single device row. */
+  reinitializeDevice(element: DeviceSummary): void {
+    this.deviceActions.reinitializeDevices(
+      {
+        hostName: this.localHost().hostName,
+        devices: [
+          {
+            id: element.id,
+            factoryResetOnInitialize:
+              element.actions?.reinitialize?.factoryResetOnInitialize ?? false,
+          },
+        ],
+      },
+      {
+        onSuccess: () => {
+          this.loadDevices();
+        },
+      },
+    );
+  }
+
+  /**
+   * Opens the Reinitialize confirmation dialog for the eligible selected
+   * devices in table order, listing ineligible selected rows as skipped.
+   */
+  reinitializeSelectedDevices(): void {
+    const selected = this.selectedDevicesInTableOrder();
+    const devices: ReinitializeTargetDevice[] = [];
+    const skippedDevices: SkippedReinitializeDevice[] = [];
+
+    for (const device of selected) {
+      const state = device.actions
+        ? this.getAction(device.actions, 'reinitialize')
+        : undefined;
+      if (state?.visible && state.enabled) {
+        devices.push({
+          id: device.id,
+          factoryResetOnInitialize:
+            device.actions?.reinitialize?.factoryResetOnInitialize ?? false,
+        });
+      } else {
+        skippedDevices.push({
+          id: device.id,
+          reason:
+            state?.tooltip || "This device can't be reinitialized right now.",
+        });
+      }
+    }
+
+    if (devices.length === 0) {
+      return;
+    }
+
+    this.deviceActions.reinitializeDevices(
+      {
+        hostName: this.localHost().hostName,
+        devices,
+        skippedDevices: skippedDevices.length > 0 ? skippedDevices : undefined,
+        selectedDeviceIds: selected.map((device) => device.id),
+      },
+      {
+        onSuccess: () => {
+          this.selection.clear();
+          this.loadDevices();
+        },
+      },
+    );
   }
 }

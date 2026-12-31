@@ -34,6 +34,7 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.host.RunTroubleshoo
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.RunTroubleshootScriptRequest.TroubleshootScript;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.RunTroubleshootScriptResponse;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.LabInfoProvider;
+import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.devtools.mobileharness.infra.lab.rpc.stub.DeviceOpsStub;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoResponse;
@@ -54,6 +55,7 @@ public final class TroubleshootScriptHandlerTest {
 
   @Rule public final MockitoRule mocks = MockitoJUnit.rule();
 
+  @Mock private Environment environment;
   @Mock private LabInfoProvider labInfoProvider;
   @Mock private DeviceOpsStubProvider deviceOpsStubProvider;
   @Mock private DeviceOpsStub deviceOpsStub;
@@ -64,7 +66,8 @@ public final class TroubleshootScriptHandlerTest {
 
   @Before
   public void setUp() {
-    handler = new TroubleshootScriptHandler(labInfoProvider, deviceOpsStubProvider);
+    when(environment.isAts()).thenReturn(false);
+    handler = new TroubleshootScriptHandler(environment, labInfoProvider, deviceOpsStubProvider);
     // Default: no devices (empty response)
     when(labInfoProvider.getLabInfoAsync(any(), any()))
         .thenReturn(immediateFuture(GetLabInfoResponse.getDefaultInstance()));
@@ -254,6 +257,36 @@ public final class TroubleshootScriptHandlerTest {
     FeServiceException feEx = (FeServiceException) e.getCause();
     assertThat(feEx.getCode()).isEqualTo(Status.Code.UNIMPLEMENTED);
     assertThat(feEx).hasMessageThat().contains("self universe");
+  }
+
+  @Test
+  public void runTroubleshootScript_atsEnvironment_throwsUnimplemented() {
+    when(environment.isAts()).thenReturn(true);
+    RunTroubleshootScriptRequest request =
+        RunTroubleshootScriptRequest.newBuilder()
+            .setHostName("host")
+            .setScript(TroubleshootScript.RESET_USB_HUB)
+            .build();
+
+    ExecutionException e =
+        assertThrows(
+            ExecutionException.class, () -> handler.runTroubleshootScript(request, UNIVERSE).get());
+    assertThat(e).hasCauseThat().isInstanceOf(FeServiceException.class);
+    assertThat(((FeServiceException) e.getCause()).getCode()).isEqualTo(Status.Code.UNIMPLEMENTED);
+  }
+
+  @Test
+  public void listTroubleshootScripts_atsEnvironment_throwsUnimplemented() {
+    when(environment.isAts()).thenReturn(true);
+    ListTroubleshootScriptsRequest request =
+        ListTroubleshootScriptsRequest.newBuilder().setHostName("host").build();
+
+    ExecutionException e =
+        assertThrows(
+            ExecutionException.class,
+            () -> handler.listTroubleshootScripts(request, UNIVERSE).get());
+    assertThat(e).hasCauseThat().isInstanceOf(FeServiceException.class);
+    assertThat(((FeServiceException) e.getCause()).getCode()).isEqualTo(Status.Code.UNIMPLEMENTED);
   }
 
   private static GetLabInfoResponse buildLabInfoWithBusyDevice() {

@@ -176,7 +176,7 @@ export function updateActions<T>(actions: T, forcedButtons: string[]): T {
       const action = actionMap[key];
       if (!action) continue;
 
-      if (key === 'flash') {
+      if (key === 'flash' || key === 'reinitialize') {
         if (action.state && !action.state.isReady) {
           actionMap[key] = {
             ...action,
@@ -196,7 +196,7 @@ export function updateActions<T>(actions: T, forcedButtons: string[]): T {
       const action = actionMap[btn];
       if (!action) continue;
 
-      if (btn === 'flash') {
+      if (btn === 'flash' || btn === 'reinitialize') {
         actionMap[btn] = {
           ...action,
           state: {...action.state, isReady: true},

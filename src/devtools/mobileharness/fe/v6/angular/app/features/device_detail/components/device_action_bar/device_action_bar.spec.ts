@@ -137,12 +137,17 @@ describe('DeviceActionBar', () => {
     mockEnvironment.isGoogleInternal.and.returnValue(true);
     featureEnablementService = jasmine.createSpyObj(
       'FeatureEnablementService',
-      ['isDeviceConfigEnabled', 'isDeviceDimensionsConfigEnabled'],
+      [
+        'isDeviceConfigEnabled',
+        'isDeviceDimensionsConfigEnabled',
+        'isDeviceReinitializeEnabled',
+      ],
     );
     featureEnablementService.isDeviceConfigEnabled.and.returnValue(true);
     featureEnablementService.isDeviceDimensionsConfigEnabled.and.returnValue(
       false,
     );
+    featureEnablementService.isDeviceReinitializeEnabled.and.returnValue(false);
 
     remoteControlService = jasmine.createSpyObj('RemoteControlService', [
       'startRemoteControl',
@@ -156,6 +161,7 @@ describe('DeviceActionBar', () => {
       'quarantineDevice',
       'changeQuarantine',
       'configureDevice',
+      'reinitializeDevices',
     ]);
     deviceActionService.takeScreenshot.and.returnValue(
       of({} as TakeScreenshotResponse),
@@ -578,5 +584,81 @@ describe('DeviceActionBar', () => {
     expect(getComputedStyle(smEl).display).toBe('none');
     expect(getComputedStyle(xlEl).display).toBe('none');
     expect(getComputedStyle(twoXlEl).display).toBe('flex');
+  });
+
+  describe('ATS reinitialize action', () => {
+    const pageDataWithReinitialize: DeviceOverviewPageData = {
+      ...mockPageData,
+      headerInfo: {
+        ...mockPageData.headerInfo,
+        actions: {
+          ...mockPageData.headerInfo.actions!,
+          reinitialize: {
+            state: {
+              visible: true,
+              enabled: true,
+              isReady: true,
+              tooltip: 'Reinitialize the device with its latest config',
+            },
+            factoryResetOnInitialize: true,
+          },
+        },
+      },
+    };
+
+    it('hides Reinitialize when the feature flag is off', () => {
+      featureEnablementService.isDeviceReinitializeEnabled.and.returnValue(
+        false,
+      );
+      fixture.componentRef.setInput('pageData', pageDataWithReinitialize);
+      fixture.detectChanges();
+
+      expect(component.getAction('reinitialize')).toBeUndefined();
+      expect(
+        fixture.nativeElement.querySelector(
+          '[data-testid="reinitialize-button-2xl"]',
+        ),
+      ).toBeNull();
+    });
+
+    it('renders Reinitialize after Configuration in 2xl, xl, and sm direct views and emits deviceChanged on reload', () => {
+      featureEnablementService.isDeviceReinitializeEnabled.and.returnValue(
+        true,
+      );
+      fixture.componentRef.setInput('pageData', pageDataWithReinitialize);
+      const cdr = fixture.debugElement.injector.get(ChangeDetectorRef);
+      cdr.markForCheck();
+      fixture.detectChanges();
+
+      const button2xl = fixture.nativeElement.querySelector(
+        '[data-testid="reinitialize-button-2xl"]',
+      ) as HTMLButtonElement | null;
+      const buttonXl = fixture.nativeElement.querySelector(
+        '[data-testid="reinitialize-button-xl"]',
+      ) as HTMLButtonElement | null;
+      const buttonSm = fixture.nativeElement.querySelector(
+        '[data-testid="reinitialize-button-sm"]',
+      ) as HTMLButtonElement | null;
+      expect(button2xl).not.toBeNull();
+      expect(buttonXl).not.toBeNull();
+      expect(buttonSm).not.toBeNull();
+
+      const deviceChanged = jasmine.createSpy('deviceChanged');
+      component.deviceChanged.subscribe(deviceChanged);
+
+      button2xl!.click();
+
+      expect(deviceActionService.reinitializeDevices).toHaveBeenCalledOnceWith(
+        {
+          hostName: 'test-host',
+          devices: [{id: 'test-device', factoryResetOnInitialize: true}],
+        },
+        jasmine.any(Function),
+      );
+      const onSuccess =
+        deviceActionService.reinitializeDevices.calls.mostRecent().args[1]!;
+      onSuccess();
+      expect(deviceChanged).toHaveBeenCalledTimes(1);
+    });
   });
 });

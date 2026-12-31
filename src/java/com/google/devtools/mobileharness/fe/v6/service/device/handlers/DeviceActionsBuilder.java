@@ -50,6 +50,7 @@ public class DeviceActionsBuilder {
   private final RemoteControlButtonBuilder remoteControlButtonBuilder;
   private final DeviceDecommissionButtonBuilder decommissionButtonBuilder;
   private final PrepareButtonBuilder prepareButtonBuilder;
+  private final ReinitializeButtonBuilder reinitializeButtonBuilder;
 
   @Inject
   DeviceActionsBuilder(
@@ -60,7 +61,8 @@ public class DeviceActionsBuilder {
       ConfigurationButtonBuilder configurationButtonBuilder,
       RemoteControlButtonBuilder remoteControlButtonBuilder,
       DeviceDecommissionButtonBuilder decommissionButtonBuilder,
-      PrepareButtonBuilder prepareButtonBuilder) {
+      PrepareButtonBuilder prepareButtonBuilder,
+      ReinitializeButtonBuilder reinitializeButtonBuilder) {
     this.flashButtonBuilder = flashButtonBuilder;
     this.logcatButtonBuilder = logcatButtonBuilder;
     this.quarantineButtonBuilder = quarantineButtonBuilder;
@@ -69,19 +71,22 @@ public class DeviceActionsBuilder {
     this.remoteControlButtonBuilder = remoteControlButtonBuilder;
     this.decommissionButtonBuilder = decommissionButtonBuilder;
     this.prepareButtonBuilder = prepareButtonBuilder;
+    this.reinitializeButtonBuilder = reinitializeButtonBuilder;
   }
 
   /** Builds DeviceActions based on device info. */
   public DeviceActions buildDeviceActions(DeviceInfo deviceInfo, UniverseScope universe) {
-    return DeviceActions.newBuilder()
-        .setScreenshot(screenshotButtonBuilder.build(deviceInfo, universe))
-        .setLogcat(logcatButtonBuilder.build(deviceInfo, universe))
-        .setFlash(flashButtonBuilder.build(deviceInfo, universe))
-        .setRemoteControl(remoteControlButtonBuilder.build(deviceInfo, universe))
-        .setQuarantine(quarantineButtonBuilder.build(deviceInfo, universe))
-        .setConfiguration(configurationButtonBuilder.build(deviceInfo, universe))
-        .setDecommission(decommissionButtonBuilder.build(deviceInfo, universe))
-        .setPrepare(prepareButtonBuilder.build(deviceInfo, universe))
-        .build();
+    DeviceActions.Builder builder =
+        DeviceActions.newBuilder()
+            .setScreenshot(screenshotButtonBuilder.build(deviceInfo, universe))
+            .setLogcat(logcatButtonBuilder.build(deviceInfo, universe))
+            .setFlash(flashButtonBuilder.build(deviceInfo, universe))
+            .setRemoteControl(remoteControlButtonBuilder.build(deviceInfo, universe))
+            .setQuarantine(quarantineButtonBuilder.build(deviceInfo, universe))
+            .setConfiguration(configurationButtonBuilder.build(deviceInfo, universe))
+            .setDecommission(decommissionButtonBuilder.build(deviceInfo, universe))
+            .setPrepare(prepareButtonBuilder.build(deviceInfo, universe));
+    reinitializeButtonBuilder.build(deviceInfo, universe).ifPresent(builder::setReinitialize);
+    return builder.build();
   }
 }

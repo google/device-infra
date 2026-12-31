@@ -39,6 +39,14 @@ export declare interface FlashActionInfo {
 }
 
 /**
+ * State of reinitialize action button.
+ */
+export declare interface ReinitializeActionInfo {
+  state: ActionButtonState;
+  factoryResetOnInitialize: boolean;
+}
+
+/**
  * Quarantine information of device.
  */
 export declare interface QuarantineInfo {
@@ -60,6 +68,7 @@ export declare interface DeviceActions {
   // used to decommission device in host overview and device header
   decommission: ActionButtonState;
   prepare?: ActionButtonState;
+  reinitialize?: ReinitializeActionInfo;
 }
 
 /**

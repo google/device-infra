@@ -37,6 +37,11 @@ import {ScreenshotDialog} from '../../features/device_detail/components/screensh
 import {AccessDeniedContent} from '../components/access_denied_content/access_denied_content';
 import {ActionErrorContent} from '../components/action_error_content/action_error_content';
 import {ConfirmDialog} from '../components/confirm_dialog/confirm_dialog';
+import {
+  ReinitializeDevicesDialog,
+  type ReinitializeDevicesDialogData,
+  type ReinitializeDevicesDialogResult,
+} from '../components/reinitialize_devices_dialog/reinitialize_devices_dialog';
 import {formatErrorDetails, getErrorMessage} from '../utils/error_utils';
 import {openInNewTab} from '../utils/safe_dom';
 import {SnackBarService} from './snackbar_service';
@@ -467,6 +472,33 @@ export class DeviceActionService {
         }
       }),
     );
+  }
+
+  /**
+   * Opens the Reinitialize confirmation and progress dialog for one or more
+   * ATS devices on a host. `onSuccess` runs when the dialog closes after
+   * reaching the lab server (every device accepted, partial, or none accepted).
+   */
+  reinitializeDevices(
+    data: ReinitializeDevicesDialogData,
+    onSuccess?: () => void,
+  ): void {
+    this.dialog
+      .open<
+        ReinitializeDevicesDialog,
+        ReinitializeDevicesDialogData,
+        ReinitializeDevicesDialogResult
+      >(ReinitializeDevicesDialog, {
+        data,
+        autoFocus: false,
+      })
+      .afterClosed()
+      .pipe(take(1))
+      .subscribe((result) => {
+        if (result === 'reload') {
+          onSuccess?.();
+        }
+      });
   }
 
   private handleActionError(

@@ -43,6 +43,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.host.PreflightLabSe
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.PreflightLabServerLifecycleResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.PreflightLabServerReleaseRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.PreflightLabServerReleaseResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.ReinitializeDevicesRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.ReinitializeDevicesResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.ReleaseLabServerRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.ReleaseLabServerResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.RemoteControlDevicesRequest;
@@ -111,4 +113,7 @@ public interface HostServiceLogic {
 
   ListenableFuture<BatchReleaseLabServersResponse> batchReleaseLabServers(
       BatchReleaseLabServersRequest request, Optional<String> username);
+
+  ListenableFuture<ReinitializeDevicesResponse> reinitializeDevices(
+      ReinitializeDevicesRequest request);
 }

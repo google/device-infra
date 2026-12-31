@@ -97,4 +97,14 @@ describe('ApplyFailuresTableComponent', () => {
 
     expect(getCells('th')).toEqual(['Host Name', 'Reason']);
   });
+
+  it('uses custom ariaLabel when provided', () => {
+    fixture.componentRef.setInput('ariaLabel', 'Devices that will be skipped');
+    fixture.detectChanges();
+
+    const table = fixture.nativeElement.querySelector('table') as HTMLElement;
+    expect(table.getAttribute('aria-label')).toBe(
+      'Devices that will be skipped',
+    );
+  });
 });

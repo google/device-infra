@@ -28,6 +28,7 @@ import {
   DeviceTarget,
   GetHostDeviceSummariesResponse,
   HostOverviewPageData,
+  ReinitializeDevicesResponse,
   RemoteControlDevicesRequest,
   RemoteControlDevicesResponse,
 } from '../../models/host_overview';
@@ -727,6 +728,19 @@ TX errors 0 dropped 0 overruns 0 carrier 0 collisions 0`,
             'Power cycle smart USB hub ports to recover missing devices.',
         },
       ],
+    }).pipe(delay(1000));
+  }
+
+  override reinitializeDevices(
+    hostName: string,
+    deviceIds: readonly string[],
+  ): Observable<ReinitializeDevicesResponse> {
+    return of({
+      results: deviceIds.map((deviceId) => ({
+        deviceId,
+        status: 'ACCEPTED' as const,
+        message: '',
+      })),
     }).pipe(delay(1000));
   }
 }

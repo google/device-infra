@@ -79,6 +79,7 @@ export class DeviceActionBar implements OnInit {
 
   protected readonly layout2xl: Array<keyof DeviceActions> = [
     'configuration',
+    'reinitialize',
     'screenshot',
     'remoteControl',
     'prepare',
@@ -90,6 +91,7 @@ export class DeviceActionBar implements OnInit {
 
   protected readonly layoutXlDirect: Array<keyof DeviceActions> = [
     'configuration',
+    'reinitialize',
     'screenshot',
     'remoteControl',
     'prepare',
@@ -104,6 +106,7 @@ export class DeviceActionBar implements OnInit {
 
   protected readonly layoutSmDirect: Array<keyof DeviceActions> = [
     'configuration',
+    'reinitialize',
   ];
 
   protected readonly layoutSmMenu: Array<keyof DeviceActions> = [
@@ -120,6 +123,9 @@ export class DeviceActionBar implements OnInit {
     switch (actionId) {
       case 'configuration':
         this.onConfiguration();
+        break;
+      case 'reinitialize':
+        this.onReinitialize();
         break;
       case 'screenshot':
         this.onScreenshot();
@@ -295,6 +301,29 @@ export class DeviceActionBar implements OnInit {
     this.deviceActions.prepareDevice(this.deviceId(), this.hostName());
   };
 
+  readonly onReinitialize = () => {
+    if (!this.featureEnablementService.isDeviceReinitializeEnabled()) {
+      return;
+    }
+    this.deviceActions.reinitializeDevices(
+      {
+        hostName: this.hostName(),
+        devices: [
+          {
+            id: this.deviceId(),
+            factoryResetOnInitialize:
+              this.actions()?.reinitialize?.factoryResetOnInitialize ?? false,
+          },
+        ],
+      },
+      {
+        onSuccess: () => {
+          this.deviceChanged.emit();
+        },
+      },
+    );
+  };
+
   readonly onFlash = () => {
     this.deviceActions.flashDevice(
       this.deviceId(),
@@ -346,6 +375,11 @@ export class DeviceActionBar implements OnInit {
   getAction(key: keyof DeviceActions): ActionButtonState | undefined {
     if (key === 'flash') {
       return this.actions()?.flash?.state;
+    }
+    if (key === 'reinitialize') {
+      return this.featureEnablementService.isDeviceReinitializeEnabled()
+        ? this.actions()?.reinitialize?.state
+        : undefined;
     }
     // The Configuration action is gated by FeatureEnablementService.
     if (

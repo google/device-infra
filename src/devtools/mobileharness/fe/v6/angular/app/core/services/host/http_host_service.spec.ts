@@ -24,6 +24,7 @@ import {
   DeviceSummary,
   HostOverview,
   HostOverviewPageData,
+  ReinitializeDevicesResponse,
 } from '../../models/host_overview';
 
 import {HOST_SERVICE} from './host_service';
@@ -290,5 +291,26 @@ describe('HttpHostService', () => {
       'http://testdomain.com/v6/hosts/test-host/checkRemoteControlEligibility',
     );
     emptyReq.flush({});
+  });
+
+  it('reinitializes devices on the host', () => {
+    const mockResponse: ReinitializeDevicesResponse = {
+      results: [{deviceId: 'dev-1', status: 'ACCEPTED', message: ''}],
+    };
+    let actual: ReinitializeDevicesResponse | undefined;
+
+    service
+      .reinitializeDevices('test-host', ['dev-1', 'dev-2'])
+      .subscribe((res) => {
+        actual = res;
+      });
+    const req = httpMock.expectOne(
+      'http://testdomain.com/v6/hosts/test-host/reinitializeDevices',
+    );
+    req.flush(mockResponse);
+
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({deviceIds: ['dev-1', 'dev-2']});
+    expect(actual).toEqual(mockResponse);
   });
 });

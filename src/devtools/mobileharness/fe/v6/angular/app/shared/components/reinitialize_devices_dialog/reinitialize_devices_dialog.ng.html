@@ -1,0 +1,125 @@
+<app-dialog
+  [dialogTitle]="dialogTitle"
+  width="560px"
+  maxWidth="92vw"
+  maxHeight="88vh"
+  [disableClose]="isSending()"
+  [interceptClose]="true"
+  (closeRequested)="close()"
+>
+  <div
+    class="adt-body"
+    [class.adt-saving]="isSending()"
+    [attr.inert]="isSending() ? '' : null"
+  >
+    @if (phase() === 'result' && resultState(); as result) {
+      <app-config-error-banner>
+        <span headline>{{ result.headline }}</span>
+        @if (result.detail) {
+          {{ result.detail }}
+        }
+      </app-config-error-banner>
+
+      @if (result.showTable) {
+        <app-apply-failures-table
+          [failures]="result.failures"
+          noun="device"
+          ariaLabel="Devices that couldn't be reinitialized"
+        />
+      }
+    } @else {
+      @if (requestFailure(); as failure) {
+        <app-config-error-banner>
+          <span headline>{{ failure.headline }}</span>
+          @if (failure.detail) {
+            {{ failure.detail }}
+          }
+        </app-config-error-banner>
+      }
+
+      @if (selectedDeviceIds.length > 1) {
+        <app-config-selected-targets
+          class="rd-selected-targets"
+          [ids]="selectedDeviceIds"
+          prefix="For"
+          noun="device"
+        />
+      }
+
+      <p class="rd-body-text">{{ bodyText }}</p>
+
+      @if (hasFactoryResetWarning) {
+        <div class="rd-warning-callout" role="note">
+          <mat-icon class="rd-warning-icon" aria-hidden="true">warning</mat-icon>
+          <span>{{ factoryResetWarningText }}</span>
+        </div>
+      }
+
+      @if (skippedFailures.length > 0) {
+        <div class="rd-skipped-section">
+          <p class="rd-skipped-heading">{{ skippedHeadingText }}</p>
+          <app-apply-failures-table
+            class="rd-skipped-table"
+            [failures]="skippedFailures"
+            noun="device"
+            ariaLabel="Devices that will be skipped"
+          />
+        </div>
+      }
+    }
+  </div>
+
+  <ng-template #actionsTemplate>
+    @if (phase() === 'result' && resultState(); as result) {
+      @if (result.footerLabel === 'Done') {
+        <button mat-flat-button type="button" appAutofocus (click)="close()">
+          Done
+        </button>
+      } @else {
+        <button mat-button type="button" appAutofocus (click)="close()">
+          Close
+        </button>
+      }
+    } @else if (phase() === 'failed' && requestFailure(); as failure) {
+      @if (failure.canRetry) {
+        <button mat-button type="button" (click)="close()">Cancel</button>
+        <button
+          mat-flat-button
+          type="button"
+          appAutofocus
+          [class.rd-btn-danger-filled]="hasFactoryResetWarning"
+          (click)="submit()"
+        >
+          Try again
+        </button>
+      } @else {
+        <button mat-button type="button" appAutofocus (click)="close()">
+          Close
+        </button>
+      }
+    } @else {
+      <button
+        mat-button
+        type="button"
+        [appAutofocus]="hasFactoryResetWarning"
+        [disabled]="isSending()"
+        (click)="close()"
+      >
+        Cancel
+      </button>
+      <button
+        mat-flat-button
+        type="button"
+        [appAutofocus]="!hasFactoryResetWarning"
+        [class.rd-btn-danger-filled]="hasFactoryResetWarning"
+        [disabled]="isSending()"
+        (click)="submit()"
+      >
+        @if (isSending()) {
+          <mat-spinner class="adt-btn-spinner" diameter="16" />
+        }
+        {{ primaryButtonLabel }}
+      </button>
+    }
+  </ng-template>
+</app-dialog>

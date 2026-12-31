@@ -1,0 +1,65 @@
+@use '@angular/material' as mat;
+@use '../../styles/config_dialog_theme';
+
+@include config_dialog_theme.base;
+
+$warning-container: #fef7e0;
+$on-warning-container: #421f00;
+
+.rd-selected-targets {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.rd-body-text {
+  @include config_dialog_theme.body-text;
+
+  margin: 0;
+}
+
+.rd-warning-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: $warning-container;
+  color: $on-warning-container;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+}
+
+.rd-warning-icon {
+  flex-shrink: 0;
+  color: $on-warning-container;
+}
+
+.rd-skipped-section {
+  margin-top: 16px;
+}
+
+.rd-skipped-heading {
+  margin: 0;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  color: config_dialog_theme.$on-surface;
+}
+
+.rd-skipped-table {
+  margin-top: 8px;
+}
+
+.rd-btn-danger-filled {
+  @include mat.button-overrides(
+    (
+      filled-container-color: config_dialog_theme.$error,
+      filled-label-text-color: #fff,
+      filled-state-layer-color: #fff,
+    )
+  );
+}

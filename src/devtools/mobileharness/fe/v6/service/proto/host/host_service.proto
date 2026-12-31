@@ -202,6 +202,22 @@ service HostService {
       body: "*"
     };
   }
+
+  // Asks the host's lab server to get the latest config of the given devices
+  // and initialize them again (lab DeviceOpsService.PrepareDevices). It
+  // returns once the lab server has looked the devices up; an accepted device
+  // initializes within seconds if it is idle, or after its current test or
+  // setup ends. Call it only after any config update for these devices has
+  // returned.
+  //
+  // Deployment scope: ATS only (returns UNIMPLEMENTED in 1P).
+  rpc ReinitializeDevices(ReinitializeDevicesRequest)
+      returns (ReinitializeDevicesResponse) {
+    option (google.api.http) = {
+      post: "/v6/hosts/{host_name}/reinitializeDevices"
+      body: "*"
+    };
+  }
 }
 
 // Request message for GetHostHeaderInfo.
@@ -680,6 +696,72 @@ message BatchReleaseLabServersRequest {
 message BatchReleaseLabServersResponse {
   // Tracking URL for the multi-host Legislator rollout.
   string tracking_url = 1;
+}
+
+// Request message for ReinitializeDevices.
+message ReinitializeDevicesRequest {
+  // The host whose lab server runs the devices.
+  string host_name = 1;
+
+  // IDs of the devices to reinitialize, as listed for the host. Must not be
+  // empty; blank and repeated IDs are ignored.
+  repeated string device_ids = 2;
+
+  // The universe of the host. Empty in ATS.
+  string universe = 3;
+}
+
+// Response message for ReinitializeDevices. Exactly one of `results` and
+// `failure` is set.
+message ReinitializeDevicesResponse {
+  // One result per distinct requested device, in request order, when the lab
+  // server answered.
+  repeated DeviceReinitializeResult results = 1;
+
+  // Why no device was sent to a lab server that can reinitialize devices.
+  ReinitializeFailure failure = 2;
+}
+
+// What the lab server did with one device.
+message DeviceReinitializeResult {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    // The lab server will get the latest config and initialize the device.
+    ACCEPTED = 1;
+    // The lab server skipped the device, e.g. it failed to initialize or the
+    // lab server is draining.
+    SKIPPED = 2;
+    // The lab server has no such device, e.g. it is disconnected.
+    NOT_FOUND = 3;
+  }
+
+  string device_id = 1;
+
+  Status status = 2;
+
+  // Why the device was not reinitialized, as one short sentence to show as
+  // is. Empty for ACCEPTED.
+  string message = 3;
+}
+
+// Why a ReinitializeDevices request reached no lab server that could take it.
+message ReinitializeFailure {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    // The lab server did not answer: down, unreachable or timed out. Trying
+    // again can help.
+    LAB_SERVER_UNREACHABLE = 1;
+    // The lab server is too old for this: it has no PrepareDevices RPC, or it
+    // advertises no gRPC port.
+    LAB_SERVER_OUTDATED = 2;
+    // The lab server does not load device config.
+    LAB_SERVER_NO_DEVICE_CONFIG = 3;
+  }
+
+  Reason reason = 1;
+
+  // One or two short sentences to show as is, naming the host.
+  string message = 2;
 }
 
 // The remote control request and response messages are mirrored in

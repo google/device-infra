@@ -15,6 +15,10 @@
   letter-spacing: 0.25px;
 }
 
+mat-icon {
+  flex-shrink: 0;
+}
+
 .ceb-headline {
   font-weight: 500;
   letter-spacing: 0.1px;

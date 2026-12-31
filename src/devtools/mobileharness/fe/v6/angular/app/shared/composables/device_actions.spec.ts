@@ -30,6 +30,7 @@ describe('useDeviceActions', () => {
       'changeQuarantine',
       'configureDevice',
       'prepareDevice',
+      'reinitializeDevices',
     ]);
     remoteControlServiceSpy = jasmine.createSpyObj('RemoteControlService', [
       'startRemoteControl',
@@ -696,5 +697,31 @@ describe('useDeviceActions', () => {
         changeQuarantine('device-1', 'host-1');
       }).not.toThrow();
     });
+  });
+
+  it('reinitializeDevices delegates to DeviceActionService and runs onSuccess until destroyed', () => {
+    const onSuccessSpy = jasmine.createSpy('onSuccess');
+    const data = {
+      hostName: 'host-1',
+      devices: [{id: 'device-1', factoryResetOnInitialize: true}],
+    };
+
+    TestBed.runInInjectionContext(() => {
+      const {reinitializeDevices} = useDeviceActions();
+      reinitializeDevices(data, {onSuccess: onSuccessSpy});
+    });
+
+    expect(actionServiceSpy.reinitializeDevices).toHaveBeenCalledOnceWith(
+      data,
+      jasmine.any(Function),
+    );
+    const onReload =
+      actionServiceSpy.reinitializeDevices.calls.mostRecent().args[1];
+    onReload?.();
+    expect(onSuccessSpy).toHaveBeenCalledTimes(1);
+
+    TestBed.resetTestingModule();
+    onReload?.();
+    expect(onSuccessSpy).toHaveBeenCalledTimes(1);
   });
 });

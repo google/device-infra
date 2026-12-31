@@ -29,6 +29,8 @@ export class ApplyFailuresTableComponent {
   readonly failures = input.required<readonly ApplyFailure[]>();
   /** What could not be updated: it words a header and the table name. */
   readonly noun = input<'device' | 'host'>('device');
+  /** Optional accessible name for the table; defaults to a noun-based label. */
+  readonly ariaLabel = input('');
   /** Whether the failures name the dimension that could not be applied. */
   readonly showsDimension = input(false);
 

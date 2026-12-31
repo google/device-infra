@@ -36,6 +36,7 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.host.RunTroubleshoo
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.RunTroubleshootScriptResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.TroubleshootScriptAction;
 import com.google.devtools.mobileharness.fe.v6.service.shared.providers.LabInfoProvider;
+import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.devtools.mobileharness.infra.lab.rpc.stub.DeviceOpsStub;
 import com.google.devtools.mobileharness.shared.labinfo.proto.LabInfoServiceProto.GetLabInfoRequest;
@@ -53,12 +54,16 @@ public class TroubleshootScriptHandler {
 
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
+  private final Environment environment;
   private final LabInfoProvider labInfoProvider;
   private final DeviceOpsStubProvider deviceOpsStubProvider;
 
   @Inject
   TroubleshootScriptHandler(
-      LabInfoProvider labInfoProvider, DeviceOpsStubProvider deviceOpsStubProvider) {
+      Environment environment,
+      LabInfoProvider labInfoProvider,
+      DeviceOpsStubProvider deviceOpsStubProvider) {
+    this.environment = environment;
     this.labInfoProvider = labInfoProvider;
     this.deviceOpsStubProvider = deviceOpsStubProvider;
   }
@@ -66,6 +71,10 @@ public class TroubleshootScriptHandler {
   /** Runs a troubleshoot script on a host after verifying no devices are BUSY. */
   public ListenableFuture<RunTroubleshootScriptResponse> runTroubleshootScript(
       RunTroubleshootScriptRequest request, UniverseScope universe) {
+    if (environment.isAts()) {
+      return immediateFailedFuture(
+          FeServiceException.unimplemented("Troubleshoot scripts are not supported in ATS."));
+    }
     if (!(universe instanceof UniverseScope.SelfUniverse)) {
       return immediateFailedFuture(
           FeServiceException.unimplemented(
@@ -114,6 +123,10 @@ public class TroubleshootScriptHandler {
   /** Lists available troubleshoot scripts, disabling them if any device is BUSY. */
   public ListenableFuture<ListTroubleshootScriptsResponse> listTroubleshootScripts(
       ListTroubleshootScriptsRequest request, UniverseScope universe) {
+    if (environment.isAts()) {
+      return immediateFailedFuture(
+          FeServiceException.unimplemented("Troubleshoot scripts are not supported in ATS."));
+    }
     if (!(universe instanceof UniverseScope.SelfUniverse)) {
       return immediateFailedFuture(
           FeServiceException.unimplemented(

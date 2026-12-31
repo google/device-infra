@@ -27,6 +27,7 @@ export enum ActionBarAction {
   DEVICE_QUARANTINE = 'DEVICE_QUARANTINE',
   DEVICE_DECOMMISSION = 'DEVICE_DECOMMISSION',
   DEVICE_PREPARE = 'DEVICE_PREPARE',
+  DEVICE_REINITIALIZE = 'DEVICE_REINITIALIZE',
 
   // Job Actions
   JOB_KILL = 'JOB_KILL',
@@ -105,6 +106,9 @@ export const ACTION_BAR_CONFIG: Record<ActionBarAction, ActionMetadata> = {
   },
   [ActionBarAction.DEVICE_PREPARE]: {
     displayName: 'Prepare',
+  },
+  [ActionBarAction.DEVICE_REINITIALIZE]: {
+    displayName: 'Reinitialize',
   },
   [ActionBarAction.JOB_KILL]: {
     displayName: 'Kill Job',
@@ -200,6 +204,12 @@ export const DEVICE_ACTION_UI_CONFIG: Record<
     testIdPrefix: 'prepare',
     loadingLabel: 'Preparing...',
     feature: ActionBarAction.DEVICE_PREPARE,
+  },
+  'reinitialize': {
+    label: 'Reinitialize',
+    icon: 'published_with_changes',
+    testIdPrefix: 'reinitialize',
+    feature: ActionBarAction.DEVICE_REINITIALIZE,
   },
 };
 
