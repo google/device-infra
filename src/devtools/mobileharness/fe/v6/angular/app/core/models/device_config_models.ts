@@ -49,6 +49,8 @@ export declare interface WifiConfig {
   psk: string;
   /** Whether the network is hidden (does not broadcast its SSID). */
   scanSsid: boolean;
+  /** Whether a non-empty password (PSK) is stored for this network. */
+  hasPsk?: boolean;
 }
 
 /**
@@ -148,6 +150,26 @@ export declare interface GetDeviceConfigResult {
    * If omitted or partially provided, the frontend assumes visible=true and editable=true by default.
    */
   uiStatus?: Partial<DeviceConfigUiStatus>;
+  /** Whether the caller can edit this device's configuration (1P only). */
+  editAccess?: ConfigEditAccess;
+  /** Where the returned deviceConfig values come from (1P only). */
+  origin?: DeviceConfigOrigin;
+  /** Summary of the host's default or overriding Wi-Fi network (1P only). */
+  hostDefaultWifi?: HostWifiSummary;
+  /** Config Pusher management scope on the device's host (1P only). */
+  hostConfigPusherScope?: ConfigPusherScope;
+  /** Link to the Config Pusher source files for the host (1P only). */
+  hostConfigSourceUrl?: string;
+  /** Source path recorded for a generated device configuration (1P only). */
+  generatedSourcePath?: string;
+  /** Curated dimensions offered in the dimension editor (1P only). */
+  curatedDimensions?: ConfigurableDimension[];
+  /** Dimension names that cannot be edited in the console (1P only). */
+  blockedDimensionNames?: string[];
+  /** Whether the host has a stored default device config (1P only). */
+  hasHostDefaultConfig?: boolean;
+  /** Authenticated caller username (1P only). */
+  userName?: string;
 }
 
 /**
@@ -163,7 +185,9 @@ export type UpdateErrorCode =
   | 'SELF_LOCKOUT_DETECTED'
   | 'PERMISSION_DENIED'
   | 'VALIDATION_ERROR'
-  | 'UNKNOWN';
+  | 'UNKNOWN'
+  | 'CONFIRMATION_REQUIRED'
+  | 'PUBLIC_ACCESS_DETECTED';
 
 /**
  * Error details for update operations matching config_service.proto UpdateError.
@@ -197,14 +221,32 @@ export enum ConfigSection {
 }
 
 /**
+ * Options for device and host configuration update requests.
+ * Aligns with config_resources.proto UpdateOptions.
+ */
+export declare interface UpdateOptions {
+  overrideSelfLockout?: boolean;
+  /** Allows saving a change that opens access to all users when checked. */
+  overridePublicAccess?: boolean;
+  /** Rejects changes that open access to all users unless overridden. */
+  checkPublicAccess?: boolean;
+}
+
+/**
  * Interface for the request object used when updating a device's configuration.
  */
 export declare interface UpdateDeviceConfigRequest {
   id: string;
   config: DeviceConfig;
-  section: ConfigSection;
-  options?: {overrideSelfLockout?: boolean};
+  section?: ConfigSection;
+  options?: UpdateOptions;
   universe?: string;
+  /** Sections to update in one write; takes precedence over section (1P only). */
+  sections?: ConfigSection[];
+  /** Host name used to disambiguate the device across hosts (1P only). */
+  hostName?: string;
+  /** Copies the host's default device Wi-Fi on the server when updating Wi-Fi (1P only). */
+  copyHostDefaultWifi?: boolean;
 }
 
 
@@ -601,6 +643,11 @@ export declare interface GetBatchConfigDimensionStateResponse {
    * repeats the values of `groups` or `templateSuggestion`.
    */
   otherValueSuggestions?: DimensionValueSuggestion[];
+  /**
+   * Selected devices that cannot be updated, grouped by reason and owner or
+   * managing source (1P only; always empty in ATS).
+   */
+  blockedGroups?: ConfigBlockedGroup[];
 }
 
 /**
@@ -645,6 +692,11 @@ export declare interface PreviewBatchDeviceDimensionConfigUpdateResponse {
   groups?: BatchDimensionChangeGroup[];
   /** Number of selected devices that already have the target. */
   alreadyMatchesCount?: number;
+  /**
+   * Selected devices that cannot be updated, grouped by reason and owner or
+   * managing source (1P only; always empty in ATS).
+   */
+  blockedGroups?: ConfigBlockedGroup[];
 }
 
 /**
@@ -1101,4 +1153,329 @@ export declare interface BatchUpdateHostWifiConfigsResponse {
   updatedHostNames?: string[];
   /** Errors keyed by host name. Empty when every selected host succeeded. */
   errors?: Record<string, UpdateError>;
+}
+
+/**
+ * Reason a device or host configuration cannot be updated in 1P.
+ * Aligns with config_service.proto ConfigBlockedReason.
+ */
+export type ConfigBlockedReason =
+  | 'CONFIG_BLOCKED_REASON_UNSPECIFIED'
+  | 'CONFIG_BLOCKED_REASON_NO_PERMISSION'
+  | 'CONFIG_BLOCKED_REASON_HOST_SHARED_CONFIG'
+  | 'CONFIG_BLOCKED_REASON_CONFIG_PUSHER'
+  | 'CONFIG_BLOCKED_REASON_SAME_ID_ON_OTHER_HOST'
+  | 'CONFIG_BLOCKED_REASON_NOT_REPORTED'
+  | 'CONFIG_BLOCKED_REASON_UNSUPPORTED_DEVICE_ID'
+  | 'CONFIG_BLOCKED_REASON_LOAD_FAILED'
+  | 'CONFIG_BLOCKED_REASON_PRINCIPAL_LIMIT';
+
+/**
+ * Devices or hosts that cannot be updated for the same reason and source.
+ * Aligns with config_service.proto ConfigBlockedGroup.
+ */
+export declare interface ConfigBlockedGroup {
+  reason: ConfigBlockedReason;
+  contacts?: string[];
+  managingHostName?: string;
+  configSourceUrl?: string;
+  devices?: DeviceTarget[];
+  hostNames?: string[];
+}
+
+/**
+ * How a principal change affects unrestricted access on a target.
+ * Aligns with config_service.proto PublicAccessChange.
+ */
+export type PublicAccessChange =
+  | 'PUBLIC_ACCESS_CHANGE_UNSPECIFIED'
+  | 'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION'
+  | 'PUBLIC_ACCESS_CHANGE_OPENS_TESTS'
+  | 'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION_AND_TESTS'
+  | 'PUBLIC_ACCESS_CHANGE_CLOSES';
+
+/**
+ * Edit-access metadata for a single device or host configuration.
+ * Aligns with config_service.proto ConfigEditAccess.
+ */
+export declare interface ConfigEditAccess {
+  editable: boolean;
+  reason?: ConfigBlockedReason;
+  contacts?: string[];
+  managingHostName?: string;
+  configSourceUrl?: string;
+}
+
+/**
+ * Origin of the effective device configuration returned by GetDeviceConfig.
+ * Aligns with config_service.proto DeviceConfigOrigin.
+ */
+export type DeviceConfigOrigin =
+  | 'DEVICE_CONFIG_ORIGIN_UNSPECIFIED'
+  | 'DEVICE_CONFIG_ORIGIN_STORED'
+  | 'DEVICE_CONFIG_ORIGIN_HOST_SHARED'
+  | 'DEVICE_CONFIG_ORIGIN_FOLLOWS_HOST_DEFAULT'
+  | 'DEVICE_CONFIG_ORIGIN_NOT_STORED';
+
+/**
+ * Config Pusher management scope on a 1P host.
+ * Aligns with config_service.proto ConfigPusherScope.
+ */
+export type ConfigPusherScope =
+  | 'CONFIG_PUSHER_SCOPE_UNSPECIFIED'
+  | 'CONFIG_PUSHER_SCOPE_NONE'
+  | 'CONFIG_PUSHER_SCOPE_DEFAULT'
+  | 'CONFIG_PUSHER_SCOPE_SSH_ONLY'
+  | 'CONFIG_PUSHER_SCOPE_SSH_AND_HOST_PROPERTY'
+  | 'CONFIG_PUSHER_SCOPE_INVALID_MODE';
+
+/**
+ * Summary of a host's default or overriding Wi-Fi network for a device dialog.
+ * Aligns with config_service.proto HostWifiSummary.
+ */
+export declare interface HostWifiSummary {
+  ssid: string;
+  scanSsid?: boolean;
+  hasPsk?: boolean;
+  /** Password (PSK), populated only when the caller may edit the host config. */
+  psk?: string;
+  overridesDevice?: boolean;
+}
+
+/**
+ * A list of user or group principals.
+ * Aligns with config_service.proto PrincipalList.
+ */
+export declare interface PrincipalList {
+  principals: string[];
+}
+
+/**
+ * A principal and the number of targets where it appears.
+ * Aligns with config_service.proto PrincipalUsage.
+ */
+export declare interface PrincipalUsage {
+  principal: string;
+  targetCount: number;
+}
+
+/**
+ * Current principal state across the updatable targets of a batch operation.
+ * Aligns with config_service.proto BatchPrincipalState.
+ */
+export declare interface BatchPrincipalState {
+  usages?: PrincipalUsage[];
+  emptyCount?: number;
+  unclaimedCount?: number;
+  sharedList?: PrincipalList;
+  candidatePrincipals?: PrincipalUsage[];
+}
+
+/**
+ * Operation to apply to an owner, executor, or host admin list.
+ * Aligns with config_service.proto BatchPrincipalChange.
+ */
+export declare interface BatchPrincipalChange {
+  add?: PrincipalList;
+  remove?: PrincipalList;
+  replaceAll?: PrincipalList;
+}
+
+/**
+ * Updatable devices or hosts sharing the same current Wi-Fi configuration.
+ * Aligns with config_service.proto BatchWifiGroup.
+ */
+export declare interface BatchWifiGroup {
+  ssid: string;
+  scanSsid?: boolean;
+  hasPsk?: boolean;
+  /** Password (PSK) for the group's updatable targets, when available. */
+  psk?: string;
+  hostCount?: number;
+  devices?: DeviceTarget[];
+  hostNames?: string[];
+}
+
+/**
+ * Marks a Wi-Fi suggestion from the curated preset list.
+ * Aligns with config_service.proto BatchWifiCuratedPreset.
+ */
+export type BatchWifiCuratedPreset = Record<string, never>;
+
+/**
+ * Marks a Wi-Fi suggestion from selected hosts' default device Wi-Fi.
+ * Aligns with config_service.proto BatchWifiHostDefaultSource.
+ */
+export declare interface BatchWifiHostDefaultSource {
+  hostCount: number;
+}
+
+/**
+ * Marks a Wi-Fi suggestion in use across devices.
+ * Aligns with config_service.proto BatchWifiFleetInUse.
+ */
+export declare interface BatchWifiFleetInUse {
+  deviceCount: number;
+}
+
+/**
+ * Suggested Wi-Fi network for a 1P batch Wi-Fi dialog.
+ * Aligns with config_service.proto BatchWifiSuggestion.
+ */
+export declare interface BatchWifiSuggestion {
+  wifi: DeviceWifi;
+  hasPsk?: boolean;
+  curatedPreset?: BatchWifiCuratedPreset;
+  hostDefault?: BatchWifiHostDefaultSource;
+  fleetInUse?: BatchWifiFleetInUse;
+}
+
+/**
+ * Current Wi-Fi state across the updatable targets of a batch operation.
+ * Aligns with config_service.proto BatchWifiState.
+ */
+export declare interface BatchWifiState {
+  groups?: BatchWifiGroup[];
+  suggestions?: BatchWifiSuggestion[];
+}
+
+/**
+ * Updatable devices sharing the same effective reboot limits.
+ * Aligns with config_service.proto BatchRebootLimitGroup.
+ */
+export declare interface BatchRebootLimitGroup {
+  maxConsecutiveFail: number;
+  maxConsecutiveTest: number;
+  hostCount?: number;
+  devices?: DeviceTarget[];
+}
+
+/**
+ * Current reboot-limit state across the updatable devices of a batch operation.
+ * Aligns with config_service.proto BatchRebootLimitState.
+ */
+export declare interface BatchRebootLimitState {
+  minValue: number;
+  maxValue: number;
+  defaultMaxConsecutiveFail: number;
+  defaultMaxConsecutiveTest: number;
+  groups?: BatchRebootLimitGroup[];
+}
+
+/**
+ * Reboot-limit update; unset fields keep each device's current value.
+ * Aligns with config_service.proto BatchRebootLimitChange.
+ */
+export declare interface BatchRebootLimitChange {
+  maxConsecutiveFail?: number;
+  maxConsecutiveTest?: number;
+}
+
+/**
+ * Updatable devices or hosts whose configuration changes in the same way.
+ * Aligns with config_service.proto BatchConfigChangeGroup.
+ */
+export declare interface BatchConfigChangeGroup {
+  keptValues?: string[];
+  removedValues?: string[];
+  addedValues?: string[];
+  hostCount?: number;
+  devices?: DeviceTarget[];
+  hostNames?: string[];
+  removesCallerAccess?: boolean;
+  publicAccessChange?: PublicAccessChange;
+  sharedHostConfig?: boolean;
+  sharedDeviceCount?: number;
+}
+
+/**
+ * Per-device failure returned by a 1P batch or host-level device update.
+ * Aligns with config_service.proto BatchDeviceConfigFailure.
+ */
+export declare interface BatchDeviceConfigFailure {
+  device?: DeviceTarget;
+  error?: UpdateError;
+  retryable?: boolean;
+}
+
+/**
+ * Field configured by the 1P batch device configuration RPCs.
+ * Aligns with config_service.proto BatchDeviceConfigField.
+ */
+export type BatchDeviceConfigField =
+  | 'BATCH_DEVICE_CONFIG_FIELD_UNSPECIFIED'
+  | 'BATCH_DEVICE_CONFIG_FIELD_OWNERS'
+  | 'BATCH_DEVICE_CONFIG_FIELD_EXECUTORS'
+  | 'BATCH_DEVICE_CONFIG_FIELD_WIFI'
+  | 'BATCH_DEVICE_CONFIG_FIELD_REBOOT_LIMITS';
+
+/**
+ * Request for GetBatchDeviceConfigState (1P only).
+ * Aligns with config_service.proto GetBatchDeviceConfigStateRequest.
+ */
+export declare interface GetBatchDeviceConfigStateRequest {
+  devices: DeviceTarget[];
+  field: BatchDeviceConfigField;
+}
+
+/**
+ * Response for GetBatchDeviceConfigState (1P only).
+ * Aligns with config_service.proto GetBatchDeviceConfigStateResponse.
+ */
+export declare interface GetBatchDeviceConfigStateResponse {
+  updatableCount: number;
+  blockedGroups?: ConfigBlockedGroup[];
+  principals?: BatchPrincipalState;
+  wifi?: BatchWifiState;
+  rebootLimits?: BatchRebootLimitState;
+}
+
+/**
+ * Change to preview or apply in a 1P batch device configuration operation.
+ * Aligns with config_service.proto BatchDeviceConfigChange.
+ */
+export declare interface BatchDeviceConfigChange {
+  owners?: BatchPrincipalChange;
+  executors?: BatchPrincipalChange;
+  wifi?: TargetDeviceWifi;
+  rebootLimits?: BatchRebootLimitChange;
+}
+
+/**
+ * Request for PreviewBatchDeviceConfigUpdate (1P only).
+ * Aligns with config_service.proto PreviewBatchDeviceConfigUpdateRequest.
+ */
+export declare interface PreviewBatchDeviceConfigUpdateRequest {
+  devices: DeviceTarget[];
+  change: BatchDeviceConfigChange;
+}
+
+/**
+ * Response for PreviewBatchDeviceConfigUpdate (1P only).
+ * Aligns with config_service.proto PreviewBatchDeviceConfigUpdateResponse.
+ */
+export declare interface PreviewBatchDeviceConfigUpdateResponse {
+  groups?: BatchConfigChangeGroup[];
+  alreadyMatchesCount: number;
+  blockedGroups?: ConfigBlockedGroup[];
+}
+
+/**
+ * Request for BatchUpdateDeviceConfigs (1P only).
+ * Aligns with config_service.proto BatchUpdateDeviceConfigsRequest.
+ */
+export declare interface BatchUpdateDeviceConfigsRequest {
+  devices: DeviceTarget[];
+  change: BatchDeviceConfigChange;
+  acknowledgesAccessLoss?: boolean;
+  acknowledgesPublicAccess?: boolean;
+}
+
+/**
+ * Response for BatchUpdateDeviceConfigs (1P only).
+ * Aligns with config_service.proto BatchUpdateDeviceConfigsResponse.
+ */
+export declare interface BatchUpdateDeviceConfigsResponse {
+  updatedCount: number;
+  failures?: BatchDeviceConfigFailure[];
 }
