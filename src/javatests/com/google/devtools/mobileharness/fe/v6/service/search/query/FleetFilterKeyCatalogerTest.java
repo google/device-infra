@@ -311,6 +311,9 @@ public final class FleetFilterKeyCatalogerTest {
         entryFor(section(browseResponse, "Built-in fields"), "host_field::device_count");
     assertThat(deviceCount.getMetadata().getKeyDisplayName()).isEqualTo("Device Count");
     assertThat(deviceCount.getMetadata().getCanCompareInt()).isTrue();
+    // Device Breakdown is a column only, so the filter catalog never offers it.
+    assertThat(keys(section(browseResponse, "Built-in fields")))
+        .doesNotContain("host_field::device_breakdown");
 
     FleetFilterKeySection hostProperties = section(browseResponse, "Host properties");
     assertThat(keys(hostProperties))
@@ -338,6 +341,15 @@ public final class FleetFilterKeyCatalogerTest {
     assertThat(headings(searchResponse)).containsExactly("Host properties");
     assertThat(keys(section(searchResponse, "Host properties")))
         .containsExactly("host_property::location");
+
+    FleetFilterKeyCatalogResponse breakdownSearch =
+        cataloger.getFilterKeyCatalog(
+            hostCorpus,
+            FleetFilterKeyCatalogRequest.newBuilder()
+                .setEntity(SearchEntity.SEARCH_ENTITY_HOST)
+                .setQuery("breakdown")
+                .build());
+    assertThat(headings(breakdownSearch)).isEmpty();
   }
 
   @Test

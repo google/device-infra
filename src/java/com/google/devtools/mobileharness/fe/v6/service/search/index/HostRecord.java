@@ -23,6 +23,7 @@ import com.google.common.base.Ascii;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.DeviceHealthBreakdown;
 import java.util.Optional;
 
 /**
@@ -72,6 +73,12 @@ public abstract class HostRecord {
   /** The host's devices by utilization, when its data source counts them; not indexed. */
   public abstract Optional<DeviceUtilizationCounts> deviceUtilization();
 
+  /**
+   * How many of the host's devices are in each health category, as the host page's Device Breakdown
+   * shows them; not indexed.
+   */
+  public abstract DeviceHealthBreakdown deviceHealthBreakdown();
+
   public static HostRecord create(
       String hostName, ImmutableMap<String, ImmutableList<String>> values, int deviceCount) {
     return create(hostName, values, deviceCount, Optional.empty());
@@ -83,6 +90,22 @@ public abstract class HostRecord {
       ImmutableMap<String, ImmutableList<String>> values,
       int deviceCount,
       Optional<DeviceUtilizationCounts> deviceUtilization) {
-    return new AutoValue_HostRecord(hostName, values, deviceCount, deviceUtilization);
+    return create(
+        hostName,
+        values,
+        deviceCount,
+        deviceUtilization,
+        DeviceHealthBreakdown.getDefaultInstance());
+  }
+
+  /** Creates a host record that carries the host's device utilization and health breakdown. */
+  public static HostRecord create(
+      String hostName,
+      ImmutableMap<String, ImmutableList<String>> values,
+      int deviceCount,
+      Optional<DeviceUtilizationCounts> deviceUtilization,
+      DeviceHealthBreakdown deviceHealthBreakdown) {
+    return new AutoValue_HostRecord(
+        hostName, values, deviceCount, deviceUtilization, deviceHealthBreakdown);
   }
 }

@@ -90,6 +90,121 @@ describe('SearchCellComponent', () => {
     expect(span.textContent.trim()).toBe('Pixel 9 Pro XL');
   });
 
+  it('should render segmented text cell with emphasis on emphasized segments', () => {
+    host.cell = {
+      text: {
+        value: '4 Needs Manual Repair, 2 In Service (Idle)',
+        segments: [
+          {text: '4', emphasized: true},
+          {text: ' Needs Manual Repair, '},
+          {text: '2', emphasized: true},
+          {text: ' In Service (Idle)'},
+        ],
+      },
+    };
+    host.column = {
+      key: 'host_field::device_breakdown',
+      displayName: 'Device Breakdown',
+    };
+    fixture.detectChanges();
+
+    const span = fixture.nativeElement.querySelector(
+      '.cell-text',
+    ) as HTMLElement;
+    expect(span).toBeTruthy();
+    expect(span.textContent).toBe('4 Needs Manual Repair, 2 In Service (Idle)');
+
+    const segEls = Array.from(span.querySelectorAll('span'));
+    expect(segEls.length).toBe(4);
+    expect(segEls.map((el) => el.textContent)).toEqual([
+      '4',
+      ' Needs Manual Repair, ',
+      '2',
+      ' In Service (Idle)',
+    ]);
+    expect(
+      segEls.map((el) => el.classList.contains('cell-emphasis')),
+    ).toEqual([true, false, true, false]);
+  });
+
+  it('should fall back to plain value when text segments are empty', () => {
+    host.cell = {text: {value: 'No devices', segments: []}};
+    host.column = {
+      key: 'host_field::device_breakdown',
+      displayName: 'Device Breakdown',
+    };
+    fixture.detectChanges();
+
+    const span = fixture.nativeElement.querySelector(
+      '.cell-text',
+    ) as HTMLElement;
+    expect(span).toBeTruthy();
+    expect(span.textContent?.trim()).toBe('No devices');
+    expect(span.querySelectorAll('span').length).toBe(0);
+  });
+
+  it('should render empty dash when text value and segments are empty', () => {
+    host.cell = {text: {value: '', segments: []}};
+    host.column = {
+      key: 'host_field::device_breakdown',
+      displayName: 'Device Breakdown',
+    };
+    fixture.detectChanges();
+
+    const empty = fixture.nativeElement.querySelector(
+      '.rt-empty',
+    ) as HTMLElement;
+    expect(empty).toBeTruthy();
+    expect(empty.textContent?.trim()).toBe('-');
+    expect(fixture.nativeElement.querySelector('.cell-text')).toBeNull();
+  });
+
+  describe('segmented text cell tooltip', () => {
+    /** Renders a segmented text cell `width` wide and hovers `.cell-text`. */
+    function hoverSegmentedText(width: string) {
+      const root = fixture.nativeElement as HTMLElement;
+      root.style.display = 'block';
+      root.style.width = width;
+      host.cell = {
+        text: {
+          value: '4 Needs Manual Repair, 1 Quarantined, 2 In Service (Idle)',
+          segments: [
+            {text: '4', emphasized: true},
+            {text: ' Needs Manual Repair, '},
+            {text: '1', emphasized: true},
+            {text: ' Quarantined, '},
+            {text: '2', emphasized: true},
+            {text: ' In Service (Idle)'},
+          ],
+        },
+      };
+      host.column = {
+        key: 'host_field::device_breakdown',
+        displayName: 'Device Breakdown',
+      };
+      fixture.detectChanges();
+      const cellText = fixture.debugElement.query(By.css('.cell-text'));
+      cellText.nativeElement.dispatchEvent(new MouseEvent('mouseenter'));
+      return cellText;
+    }
+
+    it('shows the full plain value when truncated', () => {
+      const cellText = hoverSegmentedText('120px');
+
+      const tooltip = cellText.injector.get(MatTooltip);
+      expect(tooltip.message).toBe(
+        '4 Needs Manual Repair, 1 Quarantined, 2 In Service (Idle)',
+      );
+      expect(tooltip.disabled).toBeFalse();
+    });
+
+    it('stays off when the segmented text fits', () => {
+      const cellText = hoverSegmentedText('600px');
+
+      expect(cellText.injector.get(MatTooltip).disabled).toBeTrue();
+    });
+  });
+
   it('should render link cell with routerLink and truncation tooltip', () => {
     host.cell = {
       link: {

@@ -54,8 +54,13 @@
     </div>
   }
   @case ('text') {
-    <span class="cell-text" [matTooltip]="cell()!.text!.value" tooltipIfTruncated>
-      {{ cell()!.text!.value || '-' }}
+    @let textObj = cell()!.text!;
+    <span class="cell-text" [matTooltip]="textObj.value" tooltipIfTruncated>
+      @if (textObj.segments?.length) {
+        @for (seg of textObj.segments; track $index) {<span [class.cell-emphasis]="seg.emphasized">{{ seg.text }}</span>}
+      } @else {
+        {{ textObj.value || '-' }}
+      }
     </span>
   }
   @case ('utilization') {
