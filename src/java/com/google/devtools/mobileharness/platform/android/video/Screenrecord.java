@@ -34,7 +34,9 @@ import com.google.devtools.mobileharness.shared.util.concurrent.Callables;
 import com.google.devtools.mobileharness.shared.util.concurrent.MobileHarnessRunnable;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidVideoDecoratorSpec;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
@@ -95,6 +97,7 @@ public class Screenrecord implements AndroidVideoRecorder {
   private final AndroidFileUtil androidFileUtil;
   private final AndroidSystemSettingUtil systemSettingUtil;
   private final Adb adb;
+  private final Clock clock;
 
   private String deviceId;
   private Path hostVideoPath;
@@ -105,21 +108,24 @@ public class Screenrecord implements AndroidVideoRecorder {
       AndroidMediaUtil androidMediaUtil,
       AndroidFileUtil androidFileUtil,
       AndroidSystemSettingUtil systemSettingUtil,
-      Adb adb) {
+      Adb adb,
+      Clock clock) {
     this.androidMediaUtil = androidMediaUtil;
     this.androidFileUtil = androidFileUtil;
     this.systemSettingUtil = systemSettingUtil;
     this.adb = adb;
+    this.clock = clock;
   }
 
   @Override
-  public void start(String deviceId, String testId, Path genFileDir, AndroidVideoDecoratorSpec spec)
+  public RecordStartResult start(
+      String deviceId, String testId, Path genFileDir, AndroidVideoDecoratorSpec spec)
       throws MobileHarnessException, InterruptedException {
-    start(deviceId, testId, genFileDir, spec, MAX_RECORDING_DURATION);
+    return start(deviceId, testId, genFileDir, spec, MAX_RECORDING_DURATION);
   }
 
   @Override
-  public void start(
+  public RecordStartResult start(
       String deviceId,
       String testId,
       Path genFileDir,
@@ -128,7 +134,7 @@ public class Screenrecord implements AndroidVideoRecorder {
       throws MobileHarnessException, InterruptedException {
     if (process != null) {
       logger.atWarning().log("Screenrecord recording is already running, skip starting.");
-      return;
+      return RecordStartResult.alreadyRunning();
     }
     logger.atInfo().log("Starting screenrecord recorder...");
 
@@ -169,6 +175,9 @@ public class Screenrecord implements AndroidVideoRecorder {
     removeDeviceVideoFile(deviceId);
     CommandProcess startedProcess =
         androidMediaUtil.recordScreen(deviceId, args.build(), maxDuration);
+    // Captured before the startup check because recording has already begun; capturing it after
+    // would make start_time late by STARTUP_CHECK_DURATION.
+    Instant startedAt = clock.instant();
     try {
       checkScreenrecordStillRunning(deviceId, startedProcess);
     } catch (MobileHarnessException | RuntimeException | InterruptedException e) {
@@ -178,6 +187,7 @@ public class Screenrecord implements AndroidVideoRecorder {
     this.deviceId = deviceId;
     hostVideoPath = genFileDir.resolve(VIDEO_FILE_NAME);
     process = startedProcess;
+    return RecordStartResult.started(startedAt);
   }
 
   @Override

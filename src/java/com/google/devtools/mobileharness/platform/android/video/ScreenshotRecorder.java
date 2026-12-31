@@ -41,7 +41,9 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
@@ -107,6 +109,7 @@ public class ScreenshotRecorder implements AndroidVideoRecorder {
   private final Adb adb;
   private final LocalFileUtil localFileUtil;
   private final Ticker ticker;
+  private final Clock clock;
   private final Supplier<ScheduledExecutorService> executorServiceFactory;
 
   private final Object lock = new Object();
@@ -156,18 +159,20 @@ public class ScreenshotRecorder implements AndroidVideoRecorder {
   private long startNanos;
 
   @Inject
-  ScreenshotRecorder(Adb adb, LocalFileUtil localFileUtil, Ticker ticker) {
-    this(adb, localFileUtil, ticker, ScreenshotRecorder::newExecutorService);
+  ScreenshotRecorder(Adb adb, LocalFileUtil localFileUtil, Ticker ticker, Clock clock) {
+    this(adb, localFileUtil, ticker, clock, ScreenshotRecorder::newExecutorService);
   }
 
   private ScreenshotRecorder(
       Adb adb,
       LocalFileUtil localFileUtil,
       Ticker ticker,
+      Clock clock,
       Supplier<ScheduledExecutorService> executorServiceFactory) {
     this.adb = adb;
     this.localFileUtil = localFileUtil;
     this.ticker = ticker;
+    this.clock = clock;
     this.executorServiceFactory = executorServiceFactory;
   }
 
@@ -177,8 +182,9 @@ public class ScreenshotRecorder implements AndroidVideoRecorder {
       Adb adb,
       LocalFileUtil localFileUtil,
       Ticker ticker,
+      Clock clock,
       ScheduledExecutorService executorService) {
-    return new ScreenshotRecorder(adb, localFileUtil, ticker, () -> executorService);
+    return new ScreenshotRecorder(adb, localFileUtil, ticker, clock, () -> executorService);
   }
 
   private static ScheduledExecutorService newExecutorService() {
@@ -187,12 +193,14 @@ public class ScreenshotRecorder implements AndroidVideoRecorder {
   }
 
   @Override
-  public void start(String deviceId, String testId, Path genFileDir, AndroidVideoDecoratorSpec spec)
+  public RecordStartResult start(
+      String deviceId, String testId, Path genFileDir, AndroidVideoDecoratorSpec spec)
       throws MobileHarnessException, InterruptedException {
     logger.atInfo().log("Starting screenshot recorder for device %s...", deviceId);
     this.deviceId = deviceId;
     this.hostFolder = genFileDir.resolve(SCREENSHOTS_DIR_NAME);
     localFileUtil.prepareDir(hostFolder.toString());
+    Instant startedAt = clock.instant();
     startNanos = ticker.read();
     synchronized (lock) {
       stopped = false;
@@ -209,6 +217,7 @@ public class ScreenshotRecorder implements AndroidVideoRecorder {
       }
     }
     scheduleNextCapture(Duration.ZERO);
+    return RecordStartResult.started(startedAt);
   }
 
   private void scheduleNextCapture(Duration delay) {

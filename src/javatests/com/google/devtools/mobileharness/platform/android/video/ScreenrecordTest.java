@@ -40,15 +40,19 @@ import com.google.devtools.mobileharness.platform.android.file.AndroidFileUtil;
 import com.google.devtools.mobileharness.platform.android.media.AndroidMediaUtil;
 import com.google.devtools.mobileharness.platform.android.media.ScreenRecordArgs;
 import com.google.devtools.mobileharness.platform.android.systemsetting.AndroidSystemSettingUtil;
+import com.google.devtools.mobileharness.platform.android.video.AndroidVideoRecorder.RecordStartResult;
 import com.google.devtools.mobileharness.shared.util.command.CommandFailureException;
 import com.google.devtools.mobileharness.shared.util.command.CommandProcess;
 import com.google.devtools.mobileharness.shared.util.command.testing.FakeCommandResult;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.decorator.AndroidVideoDecoratorSpec;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -78,6 +82,7 @@ public final class ScreenrecordTest {
   @Mock private AndroidSystemSettingUtil systemSettingUtil;
   @Mock private CommandProcess commandProcess;
   @Mock private Adb adb;
+  @Mock private Clock clock;
 
   @Captor private ArgumentCaptor<ScreenRecordArgs> argsCaptor;
 
@@ -95,7 +100,8 @@ public final class ScreenrecordTest {
     when(commandProcess.await(Screenrecord.STARTUP_CHECK_DURATION))
         .thenThrow(new TimeoutException());
     when(systemSettingUtil.getDeviceSdkVersion(DEVICE_ID)).thenReturn(34);
-    recorder = new Screenrecord(androidMediaUtil, androidFileUtil, systemSettingUtil, adb);
+    when(clock.instant()).thenReturn(Instant.ofEpochSecond(100));
+    recorder = new Screenrecord(androidMediaUtil, androidFileUtil, systemSettingUtil, adb, clock);
   }
 
   @Test
@@ -113,11 +119,12 @@ public final class ScreenrecordTest {
 
   @Test
   public void start_testIdWithSlash_recordsToFixedDevicePath() throws Exception {
-    recorder.start(
-        DEVICE_ID,
-        "root_test_id/device_id",
-        genDir,
-        AndroidVideoDecoratorSpec.getDefaultInstance());
+    var unused =
+        recorder.start(
+            DEVICE_ID,
+            "root_test_id/device_id",
+            genDir,
+            AndroidVideoDecoratorSpec.getDefaultInstance());
 
     ScreenRecordArgs expectedArgs =
         ScreenRecordArgs.builder(DEVICE_VIDEO_PATH)
@@ -141,8 +148,13 @@ public final class ScreenrecordTest {
   public void start_withMaxDuration_usesItAsTimeout() throws Exception {
     Duration maxDuration = Duration.ofMinutes(5);
 
-    recorder.start(
-        DEVICE_ID, TEST_ID, genDir, AndroidVideoDecoratorSpec.getDefaultInstance(), maxDuration);
+    var unused =
+        recorder.start(
+            DEVICE_ID,
+            TEST_ID,
+            genDir,
+            AndroidVideoDecoratorSpec.getDefaultInstance(),
+            maxDuration);
 
     verify(androidMediaUtil)
         .recordScreen(eq(DEVICE_ID), any(ScreenRecordArgs.class), eq(maxDuration));
@@ -171,14 +183,15 @@ public final class ScreenrecordTest {
 
   @Test
   public void start_customConfig_usesBitRateAndResolution() throws Exception {
-    recorder.start(
-        DEVICE_ID,
-        TEST_ID,
-        genDir,
-        hdScreenRecordSpec(
-            AndroidVideoDecoratorSpec.HdScreenRecord.newBuilder()
-                .setBitRate(1_500_000)
-                .setResolution("720x1280")));
+    var unused =
+        recorder.start(
+            DEVICE_ID,
+            TEST_ID,
+            genDir,
+            hdScreenRecordSpec(
+                AndroidVideoDecoratorSpec.HdScreenRecord.newBuilder()
+                    .setBitRate(1_500_000)
+                    .setResolution("720x1280")));
 
     ScreenRecordArgs args = captureRecordScreenArgs();
     assertThat(args.bitRate()).hasValue(1_500_000);
@@ -187,47 +200,52 @@ public final class ScreenrecordTest {
 
   @Test
   public void start_bitRateBelowMin_clampsToMin() throws Exception {
-    recorder.start(
-        DEVICE_ID,
-        TEST_ID,
-        genDir,
-        hdScreenRecordSpec(AndroidVideoDecoratorSpec.HdScreenRecord.newBuilder().setBitRate(1)));
+    var unused =
+        recorder.start(
+            DEVICE_ID,
+            TEST_ID,
+            genDir,
+            hdScreenRecordSpec(
+                AndroidVideoDecoratorSpec.HdScreenRecord.newBuilder().setBitRate(1)));
 
     assertThat(captureRecordScreenArgs().bitRate()).hasValue(Screenrecord.MIN_BIT_RATE);
   }
 
   @Test
   public void start_bitRateAboveMax_clampsToMax() throws Exception {
-    recorder.start(
-        DEVICE_ID,
-        TEST_ID,
-        genDir,
-        hdScreenRecordSpec(
-            AndroidVideoDecoratorSpec.HdScreenRecord.newBuilder()
-                .setBitRate(Screenrecord.MAX_BIT_RATE + 1)));
+    var unused =
+        recorder.start(
+            DEVICE_ID,
+            TEST_ID,
+            genDir,
+            hdScreenRecordSpec(
+                AndroidVideoDecoratorSpec.HdScreenRecord.newBuilder()
+                    .setBitRate(Screenrecord.MAX_BIT_RATE + 1)));
 
     assertThat(captureRecordScreenArgs().bitRate()).hasValue(Screenrecord.MAX_BIT_RATE);
   }
 
   @Test
   public void start_invalidResolution_isIgnored() throws Exception {
-    recorder.start(
-        DEVICE_ID,
-        TEST_ID,
-        genDir,
-        hdScreenRecordSpec(
-            AndroidVideoDecoratorSpec.HdScreenRecord.newBuilder().setResolution("invalid")));
+    var unused =
+        recorder.start(
+            DEVICE_ID,
+            TEST_ID,
+            genDir,
+            hdScreenRecordSpec(
+                AndroidVideoDecoratorSpec.HdScreenRecord.newBuilder().setResolution("invalid")));
 
     assertThat(captureRecordScreenArgs().size()).isAbsent();
   }
 
   @Test
   public void start_fpsSet_isIgnored() throws Exception {
-    recorder.start(
-        DEVICE_ID,
-        TEST_ID,
-        genDir,
-        hdScreenRecordSpec(AndroidVideoDecoratorSpec.HdScreenRecord.newBuilder().setFps(30)));
+    var unused =
+        recorder.start(
+            DEVICE_ID,
+            TEST_ID,
+            genDir,
+            hdScreenRecordSpec(AndroidVideoDecoratorSpec.HdScreenRecord.newBuilder().setFps(30)));
 
     // screenrecord has no frame rate option, so the recording still starts with the defaults.
     ScreenRecordArgs args = captureRecordScreenArgs();
@@ -249,8 +267,10 @@ public final class ScreenrecordTest {
     startWithDefaultSpec();
     clearInvocations(androidMediaUtil, androidFileUtil);
 
-    startWithDefaultSpec();
+    RecordStartResult result =
+        recorder.start(DEVICE_ID, TEST_ID, genDir, AndroidVideoDecoratorSpec.getDefaultInstance());
 
+    assertThat(result).isEqualTo(RecordStartResult.alreadyRunning());
     verifyNoInteractions(androidMediaUtil, androidFileUtil);
   }
 
@@ -697,8 +717,28 @@ public final class ScreenrecordTest {
     verify(androidFileUtil, never()).pull(anyString(), anyString(), anyString());
   }
 
+  @Test
+  public void start_returnsLaunchTimeBeforeStartupCheck() throws Exception {
+    Instant launchTime = Instant.ofEpochSecond(100);
+    Instant afterStartupCheck = Instant.ofEpochSecond(101);
+    AtomicReference<Instant> now = new AtomicReference<>(launchTime);
+    when(clock.instant()).thenAnswer(invocation -> now.get());
+    doAnswer(invocation -> {
+          now.set(afterStartupCheck);
+          throw new TimeoutException();
+        })
+        .when(commandProcess)
+        .await(Screenrecord.STARTUP_CHECK_DURATION);
+
+    RecordStartResult result =
+        recorder.start(DEVICE_ID, TEST_ID, genDir, AndroidVideoDecoratorSpec.getDefaultInstance());
+
+    assertThat(result).isEqualTo(RecordStartResult.started(launchTime));
+  }
+
   private void startWithDefaultSpec() throws Exception {
-    recorder.start(DEVICE_ID, TEST_ID, genDir, AndroidVideoDecoratorSpec.getDefaultInstance());
+    var unused =
+        recorder.start(DEVICE_ID, TEST_ID, genDir, AndroidVideoDecoratorSpec.getDefaultInstance());
   }
 
   private static AndroidVideoDecoratorSpec hdScreenRecordSpec(
