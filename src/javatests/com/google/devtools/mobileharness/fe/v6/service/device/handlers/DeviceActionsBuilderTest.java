@@ -32,6 +32,7 @@
 
 package com.google.devtools.mobileharness.fe.v6.service.device.handlers;
 
+import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.extensions.proto.ProtoTruth.assertThat;
 import static org.mockito.Mockito.when;
 
@@ -39,7 +40,9 @@ import com.google.devtools.mobileharness.api.query.proto.LabQueryProto.DeviceInf
 import com.google.devtools.mobileharness.fe.v6.service.proto.common.ActionButtonState;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.DeviceActions;
 import com.google.devtools.mobileharness.fe.v6.service.proto.device.FlashActionInfo;
+import com.google.devtools.mobileharness.fe.v6.service.proto.device.ReinitializeActionInfo;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
+import java.util.Optional;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -62,6 +65,7 @@ public final class DeviceActionsBuilderTest {
   @Mock private RemoteControlButtonBuilder mockRemoteControlButtonBuilder;
   @Mock private DeviceDecommissionButtonBuilder mockDecommissionButtonBuilder;
   @Mock private PrepareButtonBuilder mockPrepareButtonBuilder;
+  @Mock private ReinitializeButtonBuilder mockReinitializeButtonBuilder;
 
   private DeviceActionsBuilder deviceActionsBuilder;
   private static final UniverseScope UNIVERSE = new UniverseScope.SelfUniverse();
@@ -78,7 +82,8 @@ public final class DeviceActionsBuilderTest {
             mockConfigurationButtonBuilder,
             mockRemoteControlButtonBuilder,
             mockDecommissionButtonBuilder,
-            mockPrepareButtonBuilder);
+            mockPrepareButtonBuilder,
+            mockReinitializeButtonBuilder);
   }
 
   @Test
@@ -99,6 +104,11 @@ public final class DeviceActionsBuilderTest {
     ActionButtonState decommissionState =
         ActionButtonState.newBuilder().setTooltip("decommission").build();
     ActionButtonState prepareState = ActionButtonState.newBuilder().setTooltip("prepare").build();
+    ReinitializeActionInfo reinitializeState =
+        ReinitializeActionInfo.newBuilder()
+            .setState(ActionButtonState.newBuilder().setVisible(true).setTooltip("reinitialize"))
+            .setFactoryResetOnInitialize(true)
+            .build();
 
     when(mockScreenshotButtonBuilder.build(DEVICE_INFO, UNIVERSE)).thenReturn(screenshotState);
     when(mockLogcatButtonBuilder.build(DEVICE_INFO, UNIVERSE)).thenReturn(logcatState);
@@ -110,6 +120,8 @@ public final class DeviceActionsBuilderTest {
         .thenReturn(configurationState);
     when(mockDecommissionButtonBuilder.build(DEVICE_INFO, UNIVERSE)).thenReturn(decommissionState);
     when(mockPrepareButtonBuilder.build(DEVICE_INFO, UNIVERSE)).thenReturn(prepareState);
+    when(mockReinitializeButtonBuilder.build(DEVICE_INFO, UNIVERSE))
+        .thenReturn(Optional.of(reinitializeState));
 
     DeviceActions result = deviceActionsBuilder.buildDeviceActions(DEVICE_INFO, UNIVERSE);
 
@@ -123,8 +135,34 @@ public final class DeviceActionsBuilderTest {
             .setConfiguration(configurationState)
             .setDecommission(decommissionState)
             .setPrepare(prepareState)
+            .setReinitialize(reinitializeState)
             .build();
 
     assertThat(result).isEqualTo(expected);
+  }
+
+  @Test
+  public void buildDeviceActions_withoutReinitialize_leavesFieldUnset() {
+    when(mockScreenshotButtonBuilder.build(DEVICE_INFO, UNIVERSE))
+        .thenReturn(ActionButtonState.getDefaultInstance());
+    when(mockLogcatButtonBuilder.build(DEVICE_INFO, UNIVERSE))
+        .thenReturn(ActionButtonState.getDefaultInstance());
+    when(mockFlashButtonBuilder.build(DEVICE_INFO, UNIVERSE))
+        .thenReturn(FlashActionInfo.getDefaultInstance());
+    when(mockRemoteControlButtonBuilder.build(DEVICE_INFO, UNIVERSE))
+        .thenReturn(ActionButtonState.getDefaultInstance());
+    when(mockQuarantineButtonBuilder.build(DEVICE_INFO, UNIVERSE))
+        .thenReturn(ActionButtonState.getDefaultInstance());
+    when(mockConfigurationButtonBuilder.build(DEVICE_INFO, UNIVERSE))
+        .thenReturn(ActionButtonState.getDefaultInstance());
+    when(mockDecommissionButtonBuilder.build(DEVICE_INFO, UNIVERSE))
+        .thenReturn(ActionButtonState.getDefaultInstance());
+    when(mockPrepareButtonBuilder.build(DEVICE_INFO, UNIVERSE))
+        .thenReturn(ActionButtonState.getDefaultInstance());
+    when(mockReinitializeButtonBuilder.build(DEVICE_INFO, UNIVERSE)).thenReturn(Optional.empty());
+
+    DeviceActions result = deviceActionsBuilder.buildDeviceActions(DEVICE_INFO, UNIVERSE);
+
+    assertThat(result.hasReinitialize()).isFalse();
   }
 }

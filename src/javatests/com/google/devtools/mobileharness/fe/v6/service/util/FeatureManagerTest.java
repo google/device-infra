@@ -106,6 +106,30 @@ public final class FeatureManagerTest {
     assertThat(featureManager.isConfigurationFeatureEnabled()).isFalse();
   }
 
+  @Test
+  public void isDeviceReinitializeFeatureEnabled_atsAndFlagTrue_returnsTrue() {
+    when(mockEnvironment.isAts()).thenReturn(true);
+    flags.set("fe_connect_to_config_server", "true");
+    FeatureManager featureManager = new FeatureManager(mockEnvironment, SELF_UNIVERSE);
+    assertThat(featureManager.isDeviceReinitializeFeatureEnabled()).isTrue();
+  }
+
+  @Test
+  public void isDeviceReinitializeFeatureEnabled_atsAndFlagFalse_returnsFalse() {
+    when(mockEnvironment.isAts()).thenReturn(true);
+    flags.set("fe_connect_to_config_server", "false");
+    FeatureManager featureManager = new FeatureManager(mockEnvironment, SELF_UNIVERSE);
+    assertThat(featureManager.isDeviceReinitializeFeatureEnabled()).isFalse();
+  }
+
+  @Test
+  public void isDeviceReinitializeFeatureEnabled_internalAndFlagTrue_returnsFalse() {
+    when(mockEnvironment.isAts()).thenReturn(false);
+    flags.set("fe_connect_to_config_server", "true");
+    FeatureManager featureManager = new FeatureManager(mockEnvironment, SELF_UNIVERSE);
+    assertThat(featureManager.isDeviceReinitializeFeatureEnabled()).isFalse();
+  }
+
   // --- Other features (Logcat, Quarantine, Screenshot) following similar logic ---
 
   @Test

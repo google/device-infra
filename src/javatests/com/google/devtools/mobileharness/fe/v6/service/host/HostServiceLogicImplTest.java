@@ -53,6 +53,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.host.GetHostHeaderI
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.HostHeaderInfo;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.PreflightLabServerReleaseRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.PreflightLabServerReleaseResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.ReinitializeDevicesRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.ReinitializeDevicesResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.RunTroubleshootScriptRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.RunTroubleshootScriptRequest.TroubleshootScript;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.RunTroubleshootScriptResponse;
@@ -349,6 +351,66 @@ public final class HostServiceLogicImplTest {
             .batchReleaseLabServers(
                 BatchReleaseLabServersRequest.getDefaultInstance(), Optional.empty())
             .get());
+  }
+
+  @Test
+  public void reinitializeDevices_internalEnvironment_returnsUnimplemented() {
+    when(environment.isAts()).thenReturn(false);
+
+    assertUnimplemented(() ->
+        hostServiceLogicImpl
+            .reinitializeDevices(
+                ReinitializeDevicesRequest.newBuilder()
+                    .setHostName("host")
+                    .addDeviceIds("dev-1")
+                    .build())
+            .get());
+  }
+
+  @Test
+  public void reinitializeDevices_atsEnvironment_delegatesToHandler() throws Exception {
+    when(environment.isAts()).thenReturn(true);
+    when(deviceOpsStubProvider.createStubAsync(eq("host"), any()))
+        .thenReturn(immediateFuture(deviceOpsStub));
+    when(deviceOpsStub.prepareDevicesAsync(any()))
+        .thenReturn(
+            immediateFuture(
+                DeviceOpsServ.PrepareDevicesResponse.newBuilder()
+                    .addResults(
+                        DeviceOpsServ.DevicePrepareResult.newBuilder()
+                            .setDeviceId("dev-1")
+                            .setStatus(DeviceOpsServ.DevicePrepareResult.Status.ACCEPTED))
+                    .build()));
+
+    ReinitializeDevicesResponse response =
+        hostServiceLogicImpl
+            .reinitializeDevices(
+                ReinitializeDevicesRequest.newBuilder()
+                    .setHostName("host")
+                    .addDeviceIds("dev-1")
+                    .build())
+            .get();
+
+    assertThat(response.getResultsList()).hasSize(1);
+    assertThat(response.getResults(0).getDeviceId()).isEqualTo("dev-1");
+  }
+
+  @Test
+  public void reinitializeDevices_invalidUniverse_fails() {
+    when(environment.isAts()).thenReturn(true);
+    when(universeFactory.create("invalid")).thenThrow(new IllegalArgumentException("invalid"));
+    ReinitializeDevicesRequest request =
+        ReinitializeDevicesRequest.newBuilder()
+            .setHostName("host")
+            .addDeviceIds("dev-1")
+            .setUniverse("invalid")
+            .build();
+
+    ExecutionException e =
+        assertThrows(
+            ExecutionException.class,
+            () -> hostServiceLogicImpl.reinitializeDevices(request).get());
+    assertThat(e).hasCauseThat().isInstanceOf(IllegalArgumentException.class);
   }
 
   private static void assertUnimplemented(ThrowingRunnable runnable) {
