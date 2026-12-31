@@ -8,6 +8,7 @@ import {DeviceOverview, SubDeviceInfo} from '../../core/models/device_overview';
 import {DeviceSummary} from '../../core/models/host_overview';
 import {ConfirmDialog} from '../components/confirm_dialog/confirm_dialog';
 import {FlashErrorContent} from '../components/flash_error_content/flash_error_content';
+import {type ReinitializeDevicesDialogData} from '../components/reinitialize_devices_dialog/reinitialize_devices_dialog';
 import {RemoteControlDeviceInfo} from '../components/remote_control/remote_control.types';
 import {DeviceActionService} from '../services/device_action_service';
 import {RemoteControlService} from '../services/remote_control_service';
@@ -278,6 +279,27 @@ export function useDeviceActions() {
         },
         error: () => {},
       });
+    },
+
+    /**
+     * Opens the Reinitialize dialog for one or more ATS devices on a host.
+     * `options.onSuccess` runs when the dialog closes after reaching the lab
+     * server, unless the caller is destroyed by then.
+     */
+    reinitializeDevices: (
+      data: ReinitializeDevicesDialogData,
+      options?: {onSuccess?: () => void},
+    ) => {
+      const onSuccess = options?.onSuccess;
+      actionService.reinitializeDevices(
+        data,
+        onSuccess &&
+          (() => {
+            if (!destroyed) {
+              onSuccess();
+            }
+          }),
+      );
     },
   };
 }

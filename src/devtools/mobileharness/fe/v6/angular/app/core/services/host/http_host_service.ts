@@ -26,6 +26,7 @@ import {
   DeviceTarget,
   GetHostDeviceSummariesResponse,
   HostOverviewPageData,
+  ReinitializeDevicesResponse,
   RemoteControlDevicesRequest,
   RemoteControlDevicesResponse,
 } from '../../models/host_overview';
@@ -233,6 +234,18 @@ export class HttpHostService extends HostService {
       {
         hostName,
         universe,
+      },
+    );
+  }
+
+  override reinitializeDevices(
+    hostName: string,
+    deviceIds: readonly string[],
+  ): Observable<ReinitializeDevicesResponse> {
+    return this.http.post<ReinitializeDevicesResponse>(
+      `${this.apiUrl}/${encodeURIComponent(hostName)}/reinitializeDevices`,
+      {
+        'deviceIds': deviceIds,
       },
     );
   }

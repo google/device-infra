@@ -562,4 +562,48 @@ export declare interface HostOverviewPageData {
   readonly overviewContent: HostOverview;
 }
 
-// The remote control request and response types above mirror host_service.proto.
+/**
+ * Per-device outcome status for ReinitializeDevices.
+ */
+export type DeviceReinitializeStatus =
+  | 'STATUS_UNSPECIFIED'
+  | 'ACCEPTED'
+  | 'SKIPPED'
+  | 'NOT_FOUND';
+
+/**
+ * What the lab server did with one device in ReinitializeDevices.
+ */
+export declare interface DeviceReinitializeResult {
+  readonly deviceId: string;
+  readonly status: DeviceReinitializeStatus;
+  readonly message: string;
+}
+
+/**
+ * Why a ReinitializeDevices request reached no lab server that could take it.
+ */
+export type ReinitializeFailureReason =
+  | 'REASON_UNSPECIFIED'
+  | 'LAB_SERVER_UNREACHABLE'
+  | 'LAB_SERVER_OUTDATED'
+  | 'LAB_SERVER_NO_DEVICE_CONFIG';
+
+/**
+ * Request-level failure for ReinitializeDevices.
+ */
+export declare interface ReinitializeFailure {
+  readonly reason: ReinitializeFailureReason;
+  readonly message: string;
+}
+
+/**
+ * Response for ReinitializeDevices API.
+ */
+export declare interface ReinitializeDevicesResponse {
+  readonly results?: DeviceReinitializeResult[];
+  readonly failure?: ReinitializeFailure;
+}
+
+// The remote control and reinitialize request and response types above mirror
+// host_service.proto.

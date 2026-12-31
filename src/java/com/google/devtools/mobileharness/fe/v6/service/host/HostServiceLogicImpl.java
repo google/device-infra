@@ -30,6 +30,7 @@ import com.google.devtools.mobileharness.fe.v6.service.host.handlers.GetHostHead
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.GetHostOverviewHandler;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.PreflightLabServerLifecycleHandler;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.PreflightLabServerReleaseHandler;
+import com.google.devtools.mobileharness.fe.v6.service.host.handlers.ReinitializeDevicesHandler;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.ReleaseLabServerHandler;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.RemoteControlDevicesHandler;
 import com.google.devtools.mobileharness.fe.v6.service.host.handlers.RestartLabServerHandler;
@@ -63,6 +64,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.host.PreflightLabSe
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.PreflightLabServerLifecycleResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.PreflightLabServerReleaseRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.PreflightLabServerReleaseResponse;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.ReinitializeDevicesRequest;
+import com.google.devtools.mobileharness.fe.v6.service.proto.host.ReinitializeDevicesResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.ReleaseLabServerRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.ReleaseLabServerResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.RemoteControlDevicesRequest;
@@ -77,6 +80,7 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.host.StopLabServerR
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.StopLabServerResponse;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.UpdatePassThroughFlagsRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.UpdatePassThroughFlagsResponse;
+import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseFactory;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import java.util.Optional;
@@ -106,6 +110,8 @@ public final class HostServiceLogicImpl implements HostServiceLogic {
   private final UpdatePassThroughFlagsHandler updatePassThroughFlagsHandler;
   private final TroubleshootScriptHandler troubleshootScriptHandler;
   private final GetHostDebugInfoHandler getHostDebugInfoHandler;
+  private final ReinitializeDevicesHandler reinitializeDevicesHandler;
+  private final Environment environment;
   private final UniverseFactory universeFactory;
 
   @Inject
@@ -126,6 +132,8 @@ public final class HostServiceLogicImpl implements HostServiceLogic {
       UpdatePassThroughFlagsHandler updatePassThroughFlagsHandler,
       TroubleshootScriptHandler troubleshootScriptHandler,
       GetHostDebugInfoHandler getHostDebugInfoHandler,
+      ReinitializeDevicesHandler reinitializeDevicesHandler,
+      Environment environment,
       UniverseFactory universeFactory) {
     this.getHostOverviewHandler = getHostOverviewHandler;
     this.getHostDeviceSummariesHandler = getHostDeviceSummariesHandler;
@@ -143,6 +151,8 @@ public final class HostServiceLogicImpl implements HostServiceLogic {
     this.updatePassThroughFlagsHandler = updatePassThroughFlagsHandler;
     this.troubleshootScriptHandler = troubleshootScriptHandler;
     this.getHostDebugInfoHandler = getHostDebugInfoHandler;
+    this.reinitializeDevicesHandler = reinitializeDevicesHandler;
+    this.environment = environment;
     this.universeFactory = universeFactory;
   }
 
@@ -371,5 +381,21 @@ public final class HostServiceLogicImpl implements HostServiceLogic {
       BatchReleaseLabServersRequest request, Optional<String> username) {
     return immediateFailedFuture(
         FeServiceException.unimplemented(BATCH_RELEASE_UNIMPLEMENTED_MESSAGE));
+  }
+
+  @Override
+  public ListenableFuture<ReinitializeDevicesResponse> reinitializeDevices(
+      ReinitializeDevicesRequest request) {
+    if (!environment.isAts()) {
+      return immediateFailedFuture(
+          FeServiceException.unimplemented("ReinitializeDevices is available only in ATS."));
+    }
+    UniverseScope universe;
+    try {
+      universe = universeFactory.create(request.getUniverse());
+    } catch (IllegalArgumentException e) {
+      return immediateFailedFuture(e);
+    }
+    return reinitializeDevicesHandler.reinitializeDevices(request, universe);
   }
 }

@@ -167,4 +167,14 @@ public class FeatureManager {
     // OSS/ATS: availability depends on the flag.
     return Flags.feConnectToConfigServer.getNonNull();
   }
+
+  /**
+   * Checks if the ATS device reinitialize feature is enabled.
+   *
+   * <p>This feature is only available in open-source ATS builds when Lab Console is connected to
+   * the config service.
+   */
+  public boolean isDeviceReinitializeFeatureEnabled() {
+    return environment.isAts() && Flags.feConnectToConfigServer.getNonNull();
+  }
 }

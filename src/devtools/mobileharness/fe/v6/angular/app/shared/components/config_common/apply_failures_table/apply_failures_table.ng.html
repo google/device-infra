@@ -1,7 +1,7 @@
 @let isHost = noun() === 'host';
 <table
   mat-table
-  [attr.aria-label]="isHost ? 'Hosts that could not be updated' : 'Devices that could not be updated'"
+  [attr.aria-label]="ariaLabel() || (isHost ? 'Hosts that could not be updated' : 'Devices that could not be updated')"
   [dataSource]="failures()"
 >
   <ng-container matColumnDef="id">

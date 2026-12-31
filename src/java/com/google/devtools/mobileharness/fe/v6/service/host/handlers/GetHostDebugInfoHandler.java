@@ -24,9 +24,11 @@ import com.google.common.flogger.FluentLogger;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.devtools.mobileharness.fe.v6.service.device.provider.DeviceOpsStubProvider;
+import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.CommandResult;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.GetHostDebugInfoRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.GetHostDebugInfoResponse;
+import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.devtools.mobileharness.infra.lab.rpc.stub.DeviceOpsStub;
 import com.google.protobuf.util.Timestamps;
@@ -40,18 +42,27 @@ import javax.inject.Singleton;
 public final class GetHostDebugInfoHandler {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
+  private final Environment environment;
   private final DeviceOpsStubProvider deviceOpsStubProvider;
   private final InstantSource instantSource;
 
   @Inject
   GetHostDebugInfoHandler(
-      DeviceOpsStubProvider deviceOpsStubProvider, InstantSource instantSource) {
+      Environment environment,
+      DeviceOpsStubProvider deviceOpsStubProvider,
+      InstantSource instantSource) {
+    this.environment = environment;
     this.deviceOpsStubProvider = deviceOpsStubProvider;
     this.instantSource = instantSource;
   }
 
   public ListenableFuture<GetHostDebugInfoResponse> getHostDebugInfo(
       GetHostDebugInfoRequest request, UniverseScope universe) {
+    if (environment.isAts()) {
+      return immediateFailedFuture(
+          FeServiceException.unimplemented("GetHostDebugInfo is not supported in ATS."));
+    }
+
     String hostName = request.getHostName();
 
     // 1. Validate universe

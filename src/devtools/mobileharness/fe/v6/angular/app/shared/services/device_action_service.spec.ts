@@ -21,6 +21,11 @@ import {ScreenshotDialog} from '../../features/device_detail/components/screensh
 import {AccessDeniedContent} from '../components/access_denied_content/access_denied_content';
 import {ActionErrorContent} from '../components/action_error_content/action_error_content';
 import {ConfirmDialog} from '../components/confirm_dialog/confirm_dialog';
+import {
+  ReinitializeDevicesDialog,
+  ReinitializeDevicesDialogData,
+  ReinitializeDevicesDialogResult,
+} from '../components/reinitialize_devices_dialog/reinitialize_devices_dialog';
 import {SnackBar} from '../components/snackbar/snackbar';
 import {DeviceActionService} from './device_action_service';
 import {SnackBarService} from './snackbar_service';
@@ -873,6 +878,52 @@ describe('DeviceActionService', () => {
           },
         }),
       );
+    });
+  });
+
+  describe('reinitializeDevices', () => {
+    const dialogData: ReinitializeDevicesDialogData = {
+      hostName: 'test-host',
+      devices: [{id: 'device-1', factoryResetOnInitialize: false}],
+    };
+
+    it('opens ReinitializeDevicesDialog and calls onSuccess when it closes with reload', () => {
+      const dialogResult = new Subject<ReinitializeDevicesDialogResult>();
+      const reinitializeDialogRef = jasmine.createSpyObj<
+        MatDialogRef<ReinitializeDevicesDialog, ReinitializeDevicesDialogResult>
+      >('MatDialogRef', ['afterClosed']);
+      reinitializeDialogRef.afterClosed.and.returnValue(dialogResult);
+      dialogSpy.open.and.returnValue(reinitializeDialogRef);
+      const onSuccess = jasmine.createSpy('onSuccess');
+
+      service.reinitializeDevices(dialogData, onSuccess);
+
+      expect(dialogSpy.open).toHaveBeenCalledOnceWith(
+        ReinitializeDevicesDialog,
+        {
+          data: dialogData,
+          autoFocus: false,
+        },
+      );
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      dialogResult.next('reload');
+      dialogResult.complete();
+
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not call onSuccess when ReinitializeDevicesDialog closes without reload', () => {
+      const reinitializeDialogRef = jasmine.createSpyObj<
+        MatDialogRef<ReinitializeDevicesDialog, ReinitializeDevicesDialogResult>
+      >('MatDialogRef', ['afterClosed']);
+      reinitializeDialogRef.afterClosed.and.returnValue(of(undefined));
+      dialogSpy.open.and.returnValue(reinitializeDialogRef);
+      const onSuccess = jasmine.createSpy('onSuccess');
+
+      service.reinitializeDevices(dialogData, onSuccess);
+
+      expect(onSuccess).not.toHaveBeenCalled();
     });
   });
 });

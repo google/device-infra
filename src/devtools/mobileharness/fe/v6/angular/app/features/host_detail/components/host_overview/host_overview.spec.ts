@@ -165,12 +165,14 @@ describe('HostOverview Component', () => {
       'isBulkHostWifiConfigEnabled',
       'isBulkDimensionWizardEnabled',
       'isDeviceConfigEnabled',
+      'isDeviceReinitializeEnabled',
     ]);
     featureEnablementSpy.isBulkHostWifiConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkDimensionWizardEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkWifiConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isBulkDimensionConfigEnabled.and.returnValue(false);
     featureEnablementSpy.isDeviceConfigEnabled.and.returnValue(true);
+    featureEnablementSpy.isDeviceReinitializeEnabled.and.returnValue(false);
 
     await TestBed.configureTestingModule({
       imports: [HostOverviewPage, NoopAnimationsModule],
@@ -200,6 +202,7 @@ describe('HostOverview Component', () => {
             'quarantineDevice',
             'configureDevice',
             'prepareDevice',
+            'reinitializeDevices',
           ]),
         },
       ],
@@ -2509,6 +2512,231 @@ describe('HostOverview Component', () => {
       expect(component.devicesMaximized()).toBeFalse();
       expect(deviceListCard().classList).not.toContain('is-maximized');
       expect(maximizeButton()).not.toBeNull();
+    });
+  });
+
+  describe('ATS reinitialize action', () => {
+    function makeAtsDevice(
+      id: string,
+      options: {
+        enabled: boolean;
+        tooltip: string;
+        factoryResetOnInitialize?: boolean;
+      },
+    ): DeviceSummary {
+      return {
+        id,
+        healthState: {
+          health: 'IN_SERVICE_IDLE',
+          title: 'In Service (Idle)',
+          tooltip: '',
+        },
+        types: [{type: 'AndroidRealDevice', isAbnormal: false}],
+        deviceStatus: {
+          status: options.enabled ? 'IDLE' : 'MISSING',
+          isCritical: !options.enabled,
+        },
+        label: '',
+        requiredDims: '',
+        model: 'Pixel 8',
+        version: '14',
+        subDevices: [],
+        actions: {
+          screenshot: {
+            visible: false,
+            enabled: false,
+            isReady: true,
+            tooltip: '',
+          },
+          logcat: {visible: false, enabled: false, isReady: true, tooltip: ''},
+          flash: {
+            state: {visible: false, enabled: false, isReady: true, tooltip: ''},
+            params: {deviceType: '', requiredDimensions: ''},
+          },
+          remoteControl: {
+            visible: false,
+            enabled: false,
+            isReady: true,
+            tooltip: '',
+          },
+          quarantine: {
+            visible: false,
+            enabled: false,
+            isReady: true,
+            tooltip: '',
+          },
+          configuration: {
+            visible: true,
+            enabled: true,
+            isReady: true,
+            tooltip: 'Configure',
+          },
+          decommission: {
+            visible: false,
+            enabled: false,
+            isReady: true,
+            tooltip: '',
+          },
+          reinitialize: {
+            state: {
+              visible: true,
+              enabled: options.enabled,
+              isReady: true,
+              tooltip: options.tooltip,
+            },
+            factoryResetOnInitialize: options.factoryResetOnInitialize ?? false,
+          },
+        },
+      };
+    }
+
+    it('shows the select column when only isDeviceReinitializeEnabled is true in OSS', () => {
+      spyOn(
+        TestBed.inject(EnvUniverseService),
+        'isGoogleInternal',
+      ).and.returnValue(false);
+      featureEnablementSpy.isDeviceReinitializeEnabled.and.returnValue(true);
+
+      const ossFixture = TestBed.createComponent(HostOverviewPage);
+      ossFixture.componentRef.setInput('host', mockHost);
+      ossFixture.detectChanges();
+
+      expect(ossFixture.componentInstance.displayedColumns).toContain('select');
+    });
+
+    it('places reinitialize right after configuration in row actions and reloads on success', () => {
+      featureEnablementSpy.isDeviceReinitializeEnabled.and.returnValue(true);
+      const device = makeAtsDevice('dev-1', {
+        enabled: true,
+        tooltip: 'Reinitialize the device with its latest config',
+        factoryResetOnInitialize: true,
+      });
+      const deviceActionService = TestBed.inject(
+        DeviceActionService,
+      ) as jasmine.SpyObj<DeviceActionService>;
+      const loadDevicesSpy = spyOn(component, 'loadDevices');
+
+      expect(component.getVisibleDeviceActions(device.actions!)).toEqual([
+        'configuration',
+        'reinitialize',
+      ]);
+
+      component.onAction('reinitialize', device);
+
+      expect(deviceActionService.reinitializeDevices).toHaveBeenCalledOnceWith(
+        {
+          hostName: mockHost.hostName,
+          devices: [{id: 'dev-1', factoryResetOnInitialize: true}],
+        },
+        jasmine.any(Function),
+      );
+      const onSuccess =
+        deviceActionService.reinitializeDevices.calls.mostRecent().args[1]!;
+      onSuccess();
+      expect(loadDevicesSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('updates selection toolbar label, tooltip, disabled state, and sends devices in table order', () => {
+      featureEnablementSpy.isDeviceReinitializeEnabled.and.returnValue(true);
+      const dev1 = makeAtsDevice('dev-1', {
+        enabled: true,
+        tooltip: 'Reinitialize the device with its latest config',
+        factoryResetOnInitialize: false,
+      });
+      const dev2 = makeAtsDevice('dev-2', {
+        enabled: false,
+        tooltip: "The device isn't connected to its lab server.",
+      });
+      const dev3 = makeAtsDevice('dev-3', {
+        enabled: true,
+        tooltip: 'Reinitialize the device with its latest config',
+        factoryResetOnInitialize: true,
+      });
+      spyOn(hostService, 'getHostDeviceSummaries').and.returnValue(
+        of({deviceSummaries: [dev1, dev2, dev3]}),
+      );
+      const deviceActionService = TestBed.inject(
+        DeviceActionService,
+      ) as jasmine.SpyObj<DeviceActionService>;
+      fixture.detectChanges();
+
+      // 0. Exactly one eligible device selected uses singular tooltip.
+      component.selection.select(dev1);
+      fixture.detectChanges();
+      expect(component.showReinitializeToolbarButton()).toBeTrue();
+      expect(component.reinitializeToolbarLabel()).toBe('Reinitialize');
+      expect(component.reinitializeToolbarTooltip()).toBe(
+        'Reinitialize the selected device with its latest config',
+      );
+      component.selection.clear();
+
+      // 1. All selected can be reinitialized.
+      component.selection.select(dev3, dev1);
+      fixture.detectChanges();
+      expect(component.showReinitializeToolbarButton()).toBeTrue();
+      expect(component.reinitializeToolbarLabel()).toBe('Reinitialize');
+      expect(component.reinitializeToolbarTooltip()).toBe(
+        'Reinitialize the selected devices with their latest config',
+      );
+
+      // 2. Only some selected can be reinitialized; table order preserved.
+      component.selection.select(dev2);
+      fixture.detectChanges();
+      expect(component.reinitializeToolbarLabel()).toBe('Reinitialize (2)');
+      expect(component.reinitializeToolbarTooltip()).toBe(
+        'Reinitialize 2 of the selected devices with their latest config',
+      );
+
+      const loadDevicesSpy = spyOn(component, 'loadDevices');
+      component.reinitializeSelectedDevices();
+
+      expect(deviceActionService.reinitializeDevices).toHaveBeenCalledOnceWith(
+        {
+          hostName: mockHost.hostName,
+          devices: [
+            {id: 'dev-1', factoryResetOnInitialize: false},
+            {id: 'dev-3', factoryResetOnInitialize: true},
+          ],
+          skippedDevices: [
+            {
+              id: 'dev-2',
+              reason: "The device isn't connected to its lab server.",
+            },
+          ],
+          selectedDeviceIds: ['dev-1', 'dev-2', 'dev-3'],
+        },
+        jasmine.any(Function),
+      );
+      const onSuccess =
+        deviceActionService.reinitializeDevices.calls.mostRecent().args[1]!;
+      onSuccess();
+      expect(component.selection.isEmpty()).toBeTrue();
+      expect(loadDevicesSpy).toHaveBeenCalledTimes(1);
+
+      // 3. Exactly one ineligible device selected uses singular tooltip.
+      component.selection.select(dev2);
+      fixture.detectChanges();
+      expect(component.showReinitializeToolbarButton()).toBeTrue();
+      expect(component.reinitializeToolbarLabel()).toBe('Reinitialize');
+      expect(component.reinitializeToolbarTooltip()).toBe(
+        "The selected device can't be reinitialized right now",
+      );
+      expect(component.reinitializableSelectedDevices().length).toBe(0);
+
+      // 4. Multiple ineligible devices selected use plural tooltip.
+      const dev4 = makeAtsDevice('dev-4', {
+        enabled: false,
+        tooltip:
+          'The device failed to initialize. The lab server retries it on its own.',
+      });
+      component.deviceDataSource.data = [dev1, dev2, dev3, dev4];
+      component.selection.select(dev2, dev4);
+      fixture.detectChanges();
+      expect(component.reinitializeToolbarLabel()).toBe('Reinitialize');
+      expect(component.reinitializeToolbarTooltip()).toBe(
+        'None of the selected devices can be reinitialized right now',
+      );
+      expect(component.reinitializableSelectedDevices().length).toBe(0);
     });
   });
 });

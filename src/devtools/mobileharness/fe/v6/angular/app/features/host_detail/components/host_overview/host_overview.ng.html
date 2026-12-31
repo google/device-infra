@@ -253,7 +253,7 @@
                 }
 
                 @let dimConfig = bulkConfig.dimensionConfig();
-                @if (dimConfig.enabled || isGoogleInternal) {
+                @if (dimConfig.enabled || isGoogleInternal || showReinitializeToolbarButton()) {
                   <div class="separator"></div>
                 }
 
@@ -344,6 +344,20 @@
                       }
                     }
                   </mat-menu>
+                }
+                @if (showReinitializeToolbarButton()) {
+                  <span [matTooltip]="reinitializeToolbarTooltip()">
+                    <button
+                      mat-flat-button
+                      class="action-button"
+                      [disabled]="reinitializableSelectedDevices().length === 0"
+                      [attr.aria-label]="reinitializeToolbarTooltip()"
+                      (click)="reinitializeSelectedDevices()"
+                    >
+                      <mat-icon>published_with_changes</mat-icon>
+                      <span class="action-button-text">{{ reinitializeToolbarLabel() }}</span>
+                    </button>
+                  </span>
                 }
                 @if (isGoogleInternal) {
                   <button mat-flat-button class="action-button" matTooltip="Remote Control" (click)="isDeviceActionReady(selection.selected, 'remoteControl') ? startRemoteControl(selection.selected) : showComingSoonPopup('Remote Control')">

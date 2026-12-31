@@ -168,6 +168,18 @@ export class FeatureEnablementService {
   }
 
   /**
+   * Whether the ATS device Reinitialize action (on the device detail page and
+   * in the Devices table of the host detail page) is enabled: ATS (OSS) build
+   * only, gated behind `force_ready=config` (or `force_all_ready`).
+   */
+  isDeviceReinitializeEnabled(): boolean {
+    return (
+      !this.environment.isGoogleInternal() &&
+      this.isForceReady(ForceReadyFeature.CONFIG)
+    );
+  }
+
+  /**
    * Returns whether the redesigned 1P configuration UI (single-device and
    * single-host configuration dialogs and bulk configuration wizards) is
    * enabled: Google-internal build only, gated behind

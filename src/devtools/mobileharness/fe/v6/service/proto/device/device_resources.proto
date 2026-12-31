@@ -289,6 +289,22 @@ message FlashActionInfo {
   common.ActionButtonState state = 1;
   FlashButtonParams params = 2;
 }
+
+// Reinitialize action of a device: the lab server gets the device's latest
+// config and initializes the device again.
+//
+// Deployment scope: ATS only. Unset in the Google internal build.
+message ReinitializeActionInfo {
+  // Whether the action shows and can be clicked. When `enabled` is false,
+  // `tooltip` is one short sentence saying why; the UI also lists it as the
+  // reason in the batch confirmation.
+  common.ActionButtonState state = 1;
+
+  // Whether the device is factory reset when it initializes, which erases its
+  // data and installed apps. The UI warns before reinitializing it.
+  bool factory_reset_on_initialize = 2;
+}
+
 // Quarantine information of device.
 message QuarantineInfo {
   bool is_quarantined = 1;
@@ -306,6 +322,8 @@ message DeviceActions {
   // used to decommission device from lab
   common.ActionButtonState decommission = 7;
   common.ActionButtonState prepare = 8;
+  // Reinitializes the device with its latest config. ATS only.
+  ReinitializeActionInfo reinitialize = 9;
 }
 
 // Information for device header.

@@ -23,6 +23,7 @@ import {
   DeviceTarget,
   GetHostDeviceSummariesResponse,
   HostOverviewPageData,
+  ReinitializeDevicesResponse,
   RemoteControlDevicesRequest,
   RemoteControlDevicesResponse,
 } from '../../models/host_overview';
@@ -175,4 +176,13 @@ export abstract class HostService {
     hostName: string,
     universe: string,
   ): Observable<ListTroubleshootScriptsResponse>;
+
+  /**
+   * Asks the host's lab server to get the latest config of the given devices
+   * and initialize them again.
+   */
+  abstract reinitializeDevices(
+    hostName: string,
+    deviceIds: readonly string[],
+  ): Observable<ReinitializeDevicesResponse>;
 }
