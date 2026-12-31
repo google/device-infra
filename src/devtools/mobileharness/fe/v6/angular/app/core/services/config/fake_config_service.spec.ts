@@ -1698,4 +1698,725 @@ describe('FakeConfigService', () => {
       },
     });
   });
+
+  describe('1P batch device config', () => {
+    it('reads, previews, and updates batch device configs in memory', async () => {
+      const devices = [
+        {deviceId: '43021FDAQ000UM'},
+        {deviceId: 'missing-device'},
+      ];
+
+      const state = await firstValueFrom(
+        service.getBatchDeviceConfigState({
+          devices,
+          field: 'BATCH_DEVICE_CONFIG_FIELD_REBOOT_LIMITS',
+        }),
+      );
+      const preview = await firstValueFrom(
+        service.previewBatchDeviceConfigUpdate({
+          devices,
+          change: {owners: {add: {principals: ['alice']}}},
+        }),
+      );
+      const updated = await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices,
+          change: {rebootLimits: {maxConsecutiveFail: 9}},
+        }),
+      );
+      const after = await firstValueFrom(
+        service.getBatchDeviceConfigState({
+          devices: [devices[0]],
+          field: 'BATCH_DEVICE_CONFIG_FIELD_REBOOT_LIMITS',
+        }),
+      );
+
+      expect(state.updatableCount).toBe(1);
+      expect(state.blockedGroups).toEqual([
+        {
+          reason: 'CONFIG_BLOCKED_REASON_NOT_REPORTED',
+          devices: [{deviceId: 'missing-device'}],
+        },
+      ]);
+      expect(state.rebootLimits?.groups?.[0]?.hostCount).toBe(0);
+      expect(preview.groups?.[0]?.addedValues).toEqual(['alice']);
+      expect(preview.groups?.[0]?.hostCount).toBe(0);
+      expect(updated.updatedCount).toBe(1);
+      expect(updated.failures).toEqual([
+        {
+          device: {deviceId: 'missing-device'},
+          error: {code: 'VALIDATION_ERROR', message: 'Device not found'},
+          retryable: false,
+        },
+      ]);
+      expect(after.rebootLimits?.groups?.[0]?.maxConsecutiveFail).toBe(9);
+      expect(after.rebootLimits?.groups?.[0]?.maxConsecutiveTest).toBe(10000);
+    });
+
+    it('updates multiple sections in updateDeviceConfig and rejects unknown ones', async () => {
+      const updated = (await firstValueFrom(
+        service.updateDeviceConfig({
+          id: '43021FDAQ000UM',
+          section: ConfigSection.PERMISSIONS,
+          sections: [
+            ConfigSection.WIFI,
+            ConfigSection.STABILITY,
+            ConfigSection.WIFI,
+          ],
+          config: {
+            permissions: {owners: ['only-alice'], executors: []},
+            wifi: {type: 'custom', ssid: 'LabNet', psk: '', scanSsid: false},
+            settings: {maxConsecutiveFail: 7, maxConsecutiveTest: 500},
+          },
+        }),
+      )) as FakeUpdateDeviceConfigResult;
+      const rejected = await firstValueFrom(
+        service.updateDeviceConfig({
+          id: '43021FDAQ000UM',
+          sections: [
+            ConfigSection.STABILITY,
+            ConfigSection.DEVICE_CONFIG_SECTION_UNKNOWN,
+          ],
+          config: {
+            settings: {maxConsecutiveFail: 99, maxConsecutiveTest: 500},
+          },
+        }),
+      );
+      const after = await firstValueFrom(
+        service.getDeviceConfig('43021FDAQ000UM', ''),
+      );
+
+      expect(updated.success).toBeTrue();
+      expect(updated.deviceConfig?.permissions?.owners).toContain('derekchen');
+      expect(updated.deviceConfig?.wifi?.ssid).toBe('LabNet');
+      expect(rejected.success).toBeFalse();
+      expect(rejected.error?.code).toBe('VALIDATION_ERROR');
+      expect(after.deviceConfig?.settings?.maxConsecutiveFail).toBe(7);
+    });
+
+    it('deduplicates and normalizes targets, trims hostCount, and blocks ineligible devices on update', async () => {
+      const devices = [
+        {deviceId: '43021FDAQ000UM', hostName: ' host-a '},
+        {deviceId: '43021FDAQ000UM', hostName: 'host-a'},
+        {deviceId: 'ANDROID-INIT-XYZ', hostName: '   '},
+        {
+          deviceId: 'HOST-DEVICE-001-ineligible-no-acid',
+          hostName: ' host-x.example.com ',
+        },
+        {deviceId: 'LNX-STABLE-A4B1C2', hostName: '   '},
+        {deviceId: 'missing-device', hostName: ' host-missing '},
+        {deviceId: 'android-permission-denied-01', hostName: ' host-err '},
+      ];
+
+      const [wifiState, preview] = await Promise.all([
+        firstValueFrom(
+          service.getBatchDeviceConfigState({
+            devices,
+            field: 'BATCH_DEVICE_CONFIG_FIELD_WIFI',
+          }),
+        ),
+        firstValueFrom(
+          service.previewBatchDeviceConfigUpdate({
+            devices,
+            change: {rebootLimits: {maxConsecutiveFail: 11}},
+          }),
+        ),
+      ]);
+      const updated = await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices,
+          change: {rebootLimits: {maxConsecutiveFail: 11}},
+        }),
+      );
+      const unowned = await firstValueFrom(
+        service.getDeviceConfig('LNX-STABLE-A4B1C2', ''),
+      );
+
+      expect(wifiState.updatableCount).toBe(3);
+      expect(wifiState.wifi?.groups?.map((g) => g.hostCount)).toEqual([
+        1, 1, 0,
+      ]);
+      expect(wifiState.wifi?.groups?.map((g) => g.devices)).toEqual([
+        [{deviceId: '43021FDAQ000UM', hostName: 'host-a'}],
+        [{deviceId: 'android-permission-denied-01', hostName: 'host-err'}],
+        [{deviceId: 'ANDROID-INIT-XYZ'}],
+      ]);
+      expect(Object.keys(wifiState.wifi!.groups![2].devices![0])).toEqual([
+        'deviceId',
+      ]);
+      expect(wifiState.blockedGroups?.map((g) => g.devices)).toEqual([
+        [
+          {
+            deviceId: 'HOST-DEVICE-001-ineligible-no-acid',
+            hostName: 'host-x.example.com',
+          },
+        ],
+        [{deviceId: 'LNX-STABLE-A4B1C2'}],
+        [{deviceId: 'missing-device', hostName: 'host-missing'}],
+      ]);
+      expect(Object.keys(wifiState.blockedGroups![1].devices![0])).toEqual([
+        'deviceId',
+      ]);
+      expect(preview.groups?.[0]?.devices).toEqual([
+        {deviceId: '43021FDAQ000UM', hostName: 'host-a'},
+        {deviceId: 'ANDROID-INIT-XYZ'},
+        {deviceId: 'android-permission-denied-01', hostName: 'host-err'},
+      ]);
+      expect(updated.updatedCount).toBe(2);
+      expect(updated.failures?.map((f) => [f.device, f.error?.code])).toEqual([
+        [
+          {
+            deviceId: 'HOST-DEVICE-001-ineligible-no-acid',
+            hostName: 'host-x.example.com',
+          },
+          'VALIDATION_ERROR',
+        ],
+        [{deviceId: 'LNX-STABLE-A4B1C2'}, 'PERMISSION_DENIED'],
+        [
+          {deviceId: 'missing-device', hostName: 'host-missing'},
+          'VALIDATION_ERROR',
+        ],
+        [
+          {deviceId: 'android-permission-denied-01', hostName: 'host-err'},
+          'PERMISSION_DENIED',
+        ],
+      ]);
+      expect(Object.keys(updated.failures![1].device!)).toEqual(['deviceId']);
+      expect(unowned.deviceConfig?.settings?.maxConsecutiveFail).not.toBe(11);
+    });
+
+    it('detects lockout and public-access transitions and enforces acknowledgments', async () => {
+      const openDevice = [{deviceId: 'ANDROID-INIT-XYZ'}];
+
+      const closePreview = await firstValueFrom(
+        service.previewBatchDeviceConfigUpdate({
+          devices: openDevice,
+          change: {owners: {replaceAll: {principals: ['alice']}}},
+        }),
+      );
+      const lockoutFailure = await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices: openDevice,
+          change: {owners: {replaceAll: {principals: ['alice']}}},
+        }),
+      );
+      const ownedDevice = [{deviceId: '43021FDAQ000UM'}];
+      const openFailure = await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices: ownedDevice,
+          change: {owners: {replaceAll: {principals: []}}},
+        }),
+      );
+      const acknowledgedOpen = await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices: ownedDevice,
+          change: {owners: {replaceAll: {principals: []}}},
+          acknowledgesPublicAccess: true,
+        }),
+      );
+      const acknowledgedLockout = await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices: openDevice,
+          change: {owners: {replaceAll: {principals: ['alice']}}},
+          acknowledgesAccessLoss: true,
+        }),
+      );
+
+      expect(closePreview.groups?.[0]?.removesCallerAccess).toBeTrue();
+      expect(closePreview.groups?.[0]?.publicAccessChange).toBe(
+        'PUBLIC_ACCESS_CHANGE_CLOSES',
+      );
+      expect(lockoutFailure.updatedCount).toBe(0);
+      expect(lockoutFailure.failures?.[0]?.error?.code).toBe(
+        'SELF_LOCKOUT_DETECTED',
+      );
+      expect(openFailure.updatedCount).toBe(0);
+      expect(openFailure.failures?.[0]?.error?.code).toBe(
+        'PUBLIC_ACCESS_DETECTED',
+      );
+      expect(acknowledgedOpen.updatedCount).toBe(1);
+      expect(acknowledgedLockout.updatedCount).toBe(1);
+    });
+
+    it('normalizes current principals when diffing and excludes default executor placeholders', async () => {
+      await firstValueFrom(
+        service.updateDeviceConfig({
+          id: '43021FDAQ000UM',
+          section: ConfigSection.PERMISSIONS,
+          config: {
+            permissions: {
+              owners: ['derekchen', ' derekchen ', 'bob'],
+              executors: ['mobileharness-device-default-executor'],
+            },
+          },
+        }),
+      );
+      const devices = [{deviceId: '43021FDAQ000UM'}];
+
+      const preview = await firstValueFrom(
+        service.previewBatchDeviceConfigUpdate({
+          devices,
+          change: {owners: {add: {principals: ['alice']}}},
+        }),
+      );
+      const execState = await firstValueFrom(
+        service.getBatchDeviceConfigState({
+          devices,
+          field: 'BATCH_DEVICE_CONFIG_FIELD_EXECUTORS',
+        }),
+      );
+
+      expect(preview.groups?.[0]?.keptValues).toEqual(['derekchen', 'bob']);
+      expect(preview.groups?.[0]?.removedValues).toEqual([]);
+      expect(execState.principals?.usages).toEqual([]);
+      expect(execState.principals?.emptyCount).toBe(1);
+    });
+
+    it('treats unclaimed placeholder-owner devices as writable and keeps the placeholder in diffs', async () => {
+      const placeholderOwner = 'mobileharness-device-default-owner';
+      const placeholderExecutor = 'mobileharness-device-default-executor';
+      await Promise.all([
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: '43021FDAQ000UM',
+            section: ConfigSection.ALL,
+            config: {
+              permissions: {
+                owners: [placeholderOwner],
+                executors: [placeholderExecutor],
+              },
+            },
+          }),
+        ),
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: 'ANDROID-INIT-XYZ',
+            section: ConfigSection.ALL,
+            config: {
+              permissions: {
+                owners: [placeholderOwner, 'bob'],
+                executors: [],
+              },
+            },
+          }),
+        ),
+      ]);
+      const unclaimed = [{deviceId: '43021FDAQ000UM'}];
+
+      const [state, preview] = await Promise.all([
+        firstValueFrom(
+          service.getBatchDeviceConfigState({
+            devices: [...unclaimed, {deviceId: 'ANDROID-INIT-XYZ'}],
+            field: 'BATCH_DEVICE_CONFIG_FIELD_OWNERS',
+          }),
+        ),
+        firstValueFrom(
+          service.previewBatchDeviceConfigUpdate({
+            devices: unclaimed,
+            change: {owners: {add: {principals: ['alice']}}},
+          }),
+        ),
+      ]);
+      const rejected = await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices: unclaimed,
+          change: {owners: {add: {principals: ['alice']}}},
+        }),
+      );
+      const updated = await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices: unclaimed,
+          change: {owners: {add: {principals: ['alice']}}},
+          acknowledgesAccessLoss: true,
+        }),
+      );
+      const after = await firstValueFrom(
+        service.getDeviceConfig('43021FDAQ000UM', ''),
+      );
+
+      expect(state.updatableCount).toBe(1);
+      expect(state.principals?.unclaimedCount).toBe(1);
+      expect(state.principals?.emptyCount).toBe(0);
+      expect(state.principals?.usages).toEqual([]);
+      expect(state.blockedGroups).toEqual([
+        {
+          reason: 'CONFIG_BLOCKED_REASON_NO_PERMISSION',
+          contacts: ['bob'],
+          devices: [{deviceId: 'ANDROID-INIT-XYZ'}],
+        },
+      ]);
+      expect(preview.groups?.[0]).toEqual({
+        keptValues: [],
+        removedValues: [placeholderOwner],
+        addedValues: ['alice'],
+        removesCallerAccess: true,
+        publicAccessChange: 'PUBLIC_ACCESS_CHANGE_UNSPECIFIED',
+        devices: unclaimed,
+        hostCount: 0,
+      });
+      expect(rejected.updatedCount).toBe(0);
+      expect(rejected.failures?.[0]?.error?.code).toBe('SELF_LOCKOUT_DETECTED');
+      expect(updated.updatedCount).toBe(1);
+      expect(after.deviceConfig?.permissions).toEqual({
+        owners: ['alice'],
+        executors: [],
+      });
+    });
+
+    it('clears placeholder owner on remove and reports public-access transitions', async () => {
+      const placeholderOwner = 'mobileharness-device-default-owner';
+      const placeholderExecutor = 'mobileharness-device-default-executor';
+      await Promise.all([
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: '43021FDAQ000UM',
+            section: ConfigSection.ALL,
+            config: {
+              permissions: {
+                owners: [placeholderOwner],
+                executors: [placeholderExecutor],
+              },
+            },
+          }),
+        ),
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: 'ANDROID-INIT-XYZ',
+            section: ConfigSection.ALL,
+            config: {
+              permissions: {
+                owners: [placeholderOwner],
+                executors: ['runner'],
+              },
+            },
+          }),
+        ),
+      ]);
+      const removePlaceholder = {
+        owners: {remove: {principals: [placeholderOwner]}},
+      };
+
+      const [openBothPreview, openConfigPreview] = await Promise.all([
+        firstValueFrom(
+          service.previewBatchDeviceConfigUpdate({
+            devices: [{deviceId: '43021FDAQ000UM'}],
+            change: removePlaceholder,
+          }),
+        ),
+        firstValueFrom(
+          service.previewBatchDeviceConfigUpdate({
+            devices: [{deviceId: 'ANDROID-INIT-XYZ'}],
+            change: removePlaceholder,
+          }),
+        ),
+      ]);
+      const rejected = await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices: [{deviceId: '43021FDAQ000UM'}],
+          change: removePlaceholder,
+        }),
+      );
+      const updated = await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices: [{deviceId: '43021FDAQ000UM'}],
+          change: removePlaceholder,
+          acknowledgesPublicAccess: true,
+        }),
+      );
+      const after = await firstValueFrom(
+        service.getDeviceConfig('43021FDAQ000UM', ''),
+      );
+
+      expect(openBothPreview.groups?.[0]?.removedValues).toEqual([
+        placeholderOwner,
+      ]);
+      expect(openBothPreview.groups?.[0]?.addedValues).toEqual([]);
+      expect(openBothPreview.groups?.[0]?.removesCallerAccess).toBeFalse();
+      expect(openBothPreview.groups?.[0]?.publicAccessChange).toBe(
+        'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION_AND_TESTS',
+      );
+      expect(openConfigPreview.groups?.[0]?.publicAccessChange).toBe(
+        'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION',
+      );
+      expect(rejected.updatedCount).toBe(0);
+      expect(rejected.failures?.[0]?.error?.code).toBe(
+        'PUBLIC_ACCESS_DETECTED',
+      );
+      expect(updated.updatedCount).toBe(1);
+      expect(after.deviceConfig?.permissions).toEqual({
+        owners: [],
+        executors: [],
+      });
+    });
+
+    it('omits placeholder executor from diffs and drops it on real executor or owner changes', async () => {
+      const placeholderOwner = 'mobileharness-device-default-owner';
+      const placeholderExecutor = 'mobileharness-device-default-executor';
+      await Promise.all([
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: 'ANDROID-INIT-XYZ',
+            section: ConfigSection.ALL,
+            config: {
+              permissions: {owners: [], executors: [placeholderExecutor]},
+            },
+          }),
+        ),
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: '43021FDAQ000UM',
+            section: ConfigSection.ALL,
+            config: {
+              permissions: {
+                owners: ['derekchen'],
+                executors: [placeholderExecutor],
+              },
+            },
+          }),
+        ),
+      ]);
+      const openDevice = [{deviceId: 'ANDROID-INIT-XYZ'}];
+      const ownedDevice = [{deviceId: '43021FDAQ000UM'}];
+
+      const [clearPreview, addExecPreview, toUnclaimedPreview] =
+        await Promise.all([
+          firstValueFrom(
+            service.previewBatchDeviceConfigUpdate({
+              devices: openDevice,
+              change: {executors: {replaceAll: {principals: []}}},
+            }),
+          ),
+          firstValueFrom(
+            service.previewBatchDeviceConfigUpdate({
+              devices: openDevice,
+              change: {executors: {add: {principals: ['alice']}}},
+            }),
+          ),
+          firstValueFrom(
+            service.previewBatchDeviceConfigUpdate({
+              devices: ownedDevice,
+              change: {owners: {replaceAll: {principals: [placeholderOwner]}}},
+            }),
+          ),
+        ]);
+      const noopClear = await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices: openDevice,
+          change: {executors: {replaceAll: {principals: []}}},
+        }),
+      );
+      const afterNoop = await firstValueFrom(
+        service.getDeviceConfig('ANDROID-INIT-XYZ', ''),
+      );
+      const [addExecResult, addOwnerResult] = await Promise.all([
+        firstValueFrom(
+          service.batchUpdateDeviceConfigs({
+            devices: openDevice,
+            change: {executors: {add: {principals: ['alice']}}},
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateDeviceConfigs({
+            devices: ownedDevice,
+            change: {owners: {add: {principals: ['bob']}}},
+          }),
+        ),
+      ]);
+      const [afterOpen, afterOwned] = await Promise.all([
+        firstValueFrom(service.getDeviceConfig('ANDROID-INIT-XYZ', '')),
+        firstValueFrom(service.getDeviceConfig('43021FDAQ000UM', '')),
+      ]);
+
+      expect(clearPreview.groups).toEqual([]);
+      expect(clearPreview.alreadyMatchesCount).toBe(1);
+      expect(noopClear.updatedCount).toBe(1);
+      expect(noopClear.failures).toEqual([]);
+      expect(afterNoop.deviceConfig?.permissions?.executors).toEqual([
+        placeholderExecutor,
+      ]);
+      expect(addExecPreview.groups?.[0]?.removedValues).toEqual([]);
+      expect(addExecPreview.groups?.[0]?.addedValues).toEqual(['alice']);
+      expect(addExecPreview.groups?.[0]?.publicAccessChange).toBe(
+        'PUBLIC_ACCESS_CHANGE_CLOSES',
+      );
+      expect(toUnclaimedPreview.groups?.[0]?.removesCallerAccess).toBeFalse();
+      expect(toUnclaimedPreview.groups?.[0]?.publicAccessChange).toBe(
+        'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION',
+      );
+      expect(addExecResult.updatedCount).toBe(1);
+      expect(addOwnerResult.updatedCount).toBe(1);
+      expect(afterOpen.deviceConfig?.permissions?.executors).toEqual(['alice']);
+      expect(afterOwned.deviceConfig?.permissions).toEqual({
+        owners: ['derekchen', 'bob'],
+        executors: [],
+      });
+    });
+
+    it('normalizes stored Wi-Fi when grouping and diffing batch device configs', async () => {
+      await Promise.all([
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: 'ANDROID-INIT-XYZ',
+            section: ConfigSection.WIFI,
+            config: {
+              wifi: {
+                type: 'custom',
+                ssid: '',
+                psk: 'stale-empty',
+                scanSsid: true,
+              },
+            },
+          }),
+        ),
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: '43021FDAQ000UM',
+            section: ConfigSection.WIFI,
+            config: {
+              wifi: {
+                type: 'none',
+                ssid: 'OldNet',
+                psk: 'stale-none',
+                scanSsid: true,
+              },
+            },
+          }),
+        ),
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: 'device-id-for-1-hit-1',
+            section: ConfigSection.WIFI,
+            config: {
+              wifi: {
+                type: 'custom',
+                ssid: '  Lab-5G  ',
+                psk: 'test-psk',
+                scanSsid: true,
+              },
+            },
+          }),
+        ),
+      ]);
+      const devices = [
+        {deviceId: 'ANDROID-INIT-XYZ'},
+        {deviceId: '43021FDAQ000UM'},
+        {deviceId: 'EMPTY-CONFIG-DEVICE'},
+        {deviceId: 'device-id-for-1-hit-1'},
+      ];
+
+      const [state, noneOnlyState, clearPreview, matchPreview] =
+        await Promise.all([
+          firstValueFrom(
+            service.getBatchDeviceConfigState({
+              devices,
+              field: 'BATCH_DEVICE_CONFIG_FIELD_WIFI',
+            }),
+          ),
+          firstValueFrom(
+            service.getBatchDeviceConfigState({
+              devices: [{deviceId: '43021FDAQ000UM'}],
+              field: 'BATCH_DEVICE_CONFIG_FIELD_WIFI',
+            }),
+          ),
+          firstValueFrom(
+            service.previewBatchDeviceConfigUpdate({
+              devices,
+              change: {wifi: {clearWifi: {}}},
+            }),
+          ),
+          firstValueFrom(
+            service.previewBatchDeviceConfigUpdate({
+              devices: [{deviceId: 'device-id-for-1-hit-1'}],
+              change: {
+                wifi: {
+                  wifi: {ssid: 'Lab-5G', psk: 'test-psk', scanSsid: true},
+                },
+              },
+            }),
+          ),
+        ]);
+
+      expect(state.wifi?.groups).toEqual([
+        {
+          ssid: 'Lab-5G',
+          scanSsid: true,
+          hasPsk: true,
+          psk: 'test-psk',
+          devices: [{deviceId: 'device-id-for-1-hit-1'}],
+          hostCount: 0,
+        },
+        {
+          ssid: '',
+          scanSsid: false,
+          hasPsk: false,
+          psk: '',
+          devices: [
+            {deviceId: 'ANDROID-INIT-XYZ'},
+            {deviceId: '43021FDAQ000UM'},
+            {deviceId: 'EMPTY-CONFIG-DEVICE'},
+          ],
+          hostCount: 0,
+        },
+      ]);
+      expect(noneOnlyState.wifi?.groups).toEqual([
+        {
+          ssid: '',
+          scanSsid: false,
+          hasPsk: false,
+          psk: '',
+          devices: [{deviceId: '43021FDAQ000UM'}],
+          hostCount: 0,
+        },
+      ]);
+      expect(clearPreview.alreadyMatchesCount).toBe(3);
+      expect(clearPreview.groups).toEqual([
+        {
+          keptValues: [],
+          removedValues: ['Lab-5G'],
+          addedValues: [],
+          devices: [{deviceId: 'device-id-for-1-hit-1'}],
+          hostCount: 0,
+        },
+      ]);
+      expect(matchPreview.alreadyMatchesCount).toBe(1);
+      expect(matchPreview.groups).toEqual([]);
+    });
+
+    it('trims Wi-Fi SSIDs consistently and rejects blank or empty Wi-Fi targets', async () => {
+      const devices = [{deviceId: '43021FDAQ000UM'}];
+
+      await expectAsync(
+        firstValueFrom(
+          service.previewBatchDeviceConfigUpdate({
+            devices,
+            change: {wifi: {wifi: {ssid: '   '}}},
+          }),
+        ),
+      ).toBeRejected();
+      await expectAsync(
+        firstValueFrom(
+          service.batchUpdateDeviceConfigs({
+            devices,
+            change: {wifi: {}},
+          }),
+        ),
+      ).toBeRejected();
+
+      await firstValueFrom(
+        service.batchUpdateDeviceConfigs({
+          devices,
+          change: {wifi: {wifi: {ssid: '  Lab-5G  ', psk: '', scanSsid: false}}},
+        }),
+      );
+      const afterPreview = await firstValueFrom(
+        service.previewBatchDeviceConfigUpdate({
+          devices,
+          change: {wifi: {wifi: {ssid: ' Lab-5G ', psk: '', scanSsid: false}}},
+        }),
+      );
+
+      expect(afterPreview.alreadyMatchesCount).toBe(1);
+      expect(afterPreview.groups).toEqual([]);
+    });
+  });
 });

@@ -13,6 +13,8 @@ import {
   BatchGetDeviceWifiConfigsResponse,
   BatchGetHostWifiConfigsRequest,
   BatchGetHostWifiConfigsResponse,
+  BatchUpdateDeviceConfigsRequest,
+  BatchUpdateDeviceConfigsResponse,
   BatchUpdateDeviceDimensionConfigsRequest,
   BatchUpdateDeviceDimensionConfigsResponse,
   BatchUpdateDeviceWifiConfigsRequest,
@@ -27,6 +29,8 @@ import {
   GetBatchConfigDimensionStateResponse,
   GetBatchConfigOptionsRequest,
   GetBatchConfigOptionsResponse,
+  GetBatchDeviceConfigStateRequest,
+  GetBatchDeviceConfigStateResponse,
   GetDeviceConfigResult,
   GetDeviceConfigTemplateDriftRequest,
   GetDeviceConfigTemplateDriftResponse,
@@ -40,6 +44,8 @@ import {
   GetRecommendedWifiResponse,
   GetWifiSuggestionsRequest,
   GetWifiSuggestionsResponse,
+  PreviewBatchDeviceConfigUpdateRequest,
+  PreviewBatchDeviceConfigUpdateResponse,
   PreviewBatchDeviceDimensionConfigUpdateRequest,
   PreviewBatchDeviceDimensionConfigUpdateResponse,
   PreviewBatchHostWifiConfigUpdateRequest,
@@ -393,6 +399,35 @@ export class HttpConfigService extends ConfigService {
     return this.http.post<UnlockHostPropertiesResponse>(
       `${this.apiUrl}/hosts/${encodeURIComponent(hostName)}/config:unlockHostProperties`,
       {hostName},
+    );
+  }
+
+  // ===== 1P Batch Device Config Methods (1P only) =====
+
+  override getBatchDeviceConfigState(
+    request: GetBatchDeviceConfigStateRequest,
+  ): Observable<GetBatchDeviceConfigStateResponse> {
+    return this.http.post<GetBatchDeviceConfigStateResponse>(
+      `${this.apiUrl}/devices:batchGetConfigState`,
+      request,
+    );
+  }
+
+  override previewBatchDeviceConfigUpdate(
+    request: PreviewBatchDeviceConfigUpdateRequest,
+  ): Observable<PreviewBatchDeviceConfigUpdateResponse> {
+    return this.http.post<PreviewBatchDeviceConfigUpdateResponse>(
+      `${this.apiUrl}/devices:previewBatchConfigUpdate`,
+      request,
+    );
+  }
+
+  override batchUpdateDeviceConfigs(
+    request: BatchUpdateDeviceConfigsRequest,
+  ): Observable<BatchUpdateDeviceConfigsResponse> {
+    return this.http.post<BatchUpdateDeviceConfigsResponse>(
+      `${this.apiUrl}/devices:batchUpdateConfigs`,
+      request,
     );
   }
 }

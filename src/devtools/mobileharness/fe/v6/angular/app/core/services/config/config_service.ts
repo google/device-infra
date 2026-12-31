@@ -9,6 +9,8 @@ import {
   BatchGetDeviceWifiConfigsResponse,
   BatchGetHostWifiConfigsRequest,
   BatchGetHostWifiConfigsResponse,
+  BatchUpdateDeviceConfigsRequest,
+  BatchUpdateDeviceConfigsResponse,
   BatchUpdateDeviceDimensionConfigsRequest,
   BatchUpdateDeviceDimensionConfigsResponse,
   BatchUpdateDeviceWifiConfigsRequest,
@@ -23,6 +25,8 @@ import {
   GetBatchConfigDimensionStateResponse,
   GetBatchConfigOptionsRequest,
   GetBatchConfigOptionsResponse,
+  GetBatchDeviceConfigStateRequest,
+  GetBatchDeviceConfigStateResponse,
   GetDeviceConfigResult,
   GetDeviceConfigTemplateDriftRequest,
   GetDeviceConfigTemplateDriftResponse,
@@ -35,6 +39,8 @@ import {
   GetHostWifiConfigResponse,
   GetWifiSuggestionsRequest,
   GetWifiSuggestionsResponse,
+  PreviewBatchDeviceConfigUpdateRequest,
+  PreviewBatchDeviceConfigUpdateResponse,
   PreviewBatchDeviceDimensionConfigUpdateRequest,
   PreviewBatchDeviceDimensionConfigUpdateResponse,
   PreviewBatchHostWifiConfigUpdateRequest,
@@ -337,4 +343,26 @@ export abstract class ConfigService {
   abstract unlockHostProperties(
     hostName: string,
   ): Observable<UnlockHostPropertiesResponse>;
+
+  // ===== 1P Batch Device Config Methods (1P only) =====
+
+  /**
+   * Returns current state and blocked groups for a 1P batch device config
+   * field.
+   */
+  abstract getBatchDeviceConfigState(
+    request: GetBatchDeviceConfigStateRequest,
+  ): Observable<GetBatchDeviceConfigStateResponse>;
+
+  /**
+   * Previews a 1P batch device config change grouped by diff without writing.
+   */
+  abstract previewBatchDeviceConfigUpdate(
+    request: PreviewBatchDeviceConfigUpdateRequest,
+  ): Observable<PreviewBatchDeviceConfigUpdateResponse>;
+
+  /** Applies a 1P batch device config change to the selected devices. */
+  abstract batchUpdateDeviceConfigs(
+    request: BatchUpdateDeviceConfigsRequest,
+  ): Observable<BatchUpdateDeviceConfigsResponse>;
 }

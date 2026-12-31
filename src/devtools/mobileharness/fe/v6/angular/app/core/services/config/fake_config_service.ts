@@ -4,6 +4,8 @@ import {delay, switchMap} from 'rxjs/operators';
 import {
   ApplyDeviceConfigTemplateRequest,
   ApplyDeviceConfigTemplateResponse,
+  BatchConfigChangeGroup,
+  BatchDeviceConfigFailure,
   BatchDimensionChangeGroup,
   BatchDimensionFailure,
   BatchDimensionValueGroup,
@@ -13,16 +15,24 @@ import {
   BatchGetDeviceWifiConfigsResponse,
   BatchGetHostWifiConfigsRequest,
   BatchGetHostWifiConfigsResponse,
+  BatchPrincipalChange,
+  BatchPrincipalState,
+  BatchRebootLimitGroup,
+  BatchUpdateDeviceConfigsRequest,
+  BatchUpdateDeviceConfigsResponse,
   BatchUpdateDeviceDimensionConfigsRequest,
   BatchUpdateDeviceDimensionConfigsResponse,
   BatchUpdateDeviceWifiConfigsRequest,
   BatchUpdateDeviceWifiConfigsResponse,
   BatchUpdateHostWifiConfigsRequest,
   BatchUpdateHostWifiConfigsResponse,
+  BatchWifiGroup,
   CandidateDimensionValue,
   CandidateHostWifi,
   CandidateWifi,
   CheckDeviceConfigPermissionResult,
+  ConfigBlockedGroup,
+  ConfigBlockedReason,
   ConfigDimensionKey,
   ConfigSection,
   ConfigurableDimension,
@@ -42,6 +52,8 @@ import {
   GetBatchConfigDimensionStateResponse,
   GetBatchConfigOptionsRequest,
   GetBatchConfigOptionsResponse,
+  GetBatchDeviceConfigStateRequest,
+  GetBatchDeviceConfigStateResponse,
   GetDeviceConfigResult,
   GetDeviceConfigTemplateDriftRequest,
   GetDeviceConfigTemplateDriftResponse,
@@ -56,10 +68,13 @@ import {
   GetWifiSuggestionsResponse,
   HostWifiChangeGroup,
   HostWifiGroup,
+  PreviewBatchDeviceConfigUpdateRequest,
+  PreviewBatchDeviceConfigUpdateResponse,
   PreviewBatchDeviceDimensionConfigUpdateRequest,
   PreviewBatchDeviceDimensionConfigUpdateResponse,
   PreviewBatchHostWifiConfigUpdateRequest,
   PreviewBatchHostWifiConfigUpdateResponse,
+  PublicAccessChange,
   RecommendedWifi,
   TargetDeviceWifi,
   TargetDimensionValues,
@@ -102,6 +117,41 @@ import {MockDeviceScenario, MockHostScenario} from '../mock_data/models';
 import {ConfigService} from './config_service';
 
 const CURRENT_USER = 'derekchen';
+const PLACEHOLDER_OWNER = 'mobileharness-device-default-owner';
+const PLACEHOLDER_EXECUTOR = 'mobileharness-device-default-executor';
+const VALID_DEVICE_CONFIG_SECTIONS = new Set<ConfigSection | undefined>([
+  ConfigSection.ALL,
+  ConfigSection.PERMISSIONS,
+  ConfigSection.WIFI,
+  ConfigSection.DIMENSIONS,
+  ConfigSection.STABILITY,
+]);
+
+function isPlaceholderPrincipal(name: string): boolean {
+  return name === PLACEHOLDER_OWNER || name === PLACEHOLDER_EXECUTOR;
+}
+
+function hasRealPrincipal(principals: readonly string[]): boolean {
+  return normalizeValues(principals).some(
+    (principal) => !isPlaceholderPrincipal(principal),
+  );
+}
+
+function isUnclaimedOwners(owners: readonly string[]): boolean {
+  const nonBlank = normalizeValues(owners);
+  return (
+    nonBlank.length > 0 &&
+    nonBlank.every((owner) => owner === PLACEHOLDER_OWNER)
+  );
+}
+
+function isOwnerEmptyOrDefault(owners: readonly string[]): boolean {
+  return normalizeValues(owners).every((owner) => owner === PLACEHOLDER_OWNER);
+}
+
+function dropDefaultExecutor(executors: readonly string[]): string[] {
+  return executors.filter((principal) => principal !== PLACEHOLDER_EXECUTOR);
+}
 
 const DEFAULT_DEVICE_CONFIG_UI_STATUS: DeviceConfigUiStatus = {
   permissions: {visible: true, editability: {editable: true}},
@@ -222,6 +272,239 @@ function describeHostWifiChange(
   return {keptValues: [current.ssid], removedValues, addedValues};
 }
 
+/** Applies a batch principal operation to an existing principal list. */
+function applyPrincipalChange(
+  current: readonly string[],
+  change: BatchPrincipalChange,
+): string[] {
+  if (change.replaceAll) return normalizeValues(change.replaceAll.principals);
+  if (change.add) {
+    return normalizeValues([...current, ...change.add.principals]);
+  }
+  const removed = new Set(normalizeValues(change.remove?.principals ?? []));
+  return normalizeValues(current).filter((item) => !removed.has(item));
+}
+
+/**
+ * Applies an owner change, dropping the default owner placeholder once a real
+ * owner is present and dropping the default executor placeholder when owners
+ * change to include a real owner or clear from non-empty to empty.
+ */
+function applyOwnerChange(
+  currentOwners: readonly string[],
+  currentExecutors: readonly string[],
+  change: BatchPrincipalChange,
+): {owners: string[]; executors: string[]} {
+  const baseOwners = normalizeValues(currentOwners);
+  const baseExecutors = normalizeValues(currentExecutors);
+  let nextOwners = applyPrincipalChange(baseOwners, change);
+  if (hasRealPrincipal(nextOwners)) {
+    nextOwners = nextOwners.filter((owner) => owner !== PLACEHOLDER_OWNER);
+    const ownersChanged = valueSetKey(baseOwners) !== valueSetKey(nextOwners);
+    return {
+      owners: nextOwners,
+      executors: ownersChanged
+        ? dropDefaultExecutor(baseExecutors)
+        : baseExecutors,
+    };
+  }
+  const clearedOwners = nextOwners.length === 0 && baseOwners.length > 0;
+  return {
+    owners: nextOwners,
+    executors: clearedOwners
+      ? dropDefaultExecutor(baseExecutors)
+      : baseExecutors,
+  };
+}
+
+/**
+ * Applies an executor change, dropping the default executor placeholder once a
+ * real executor is present.
+ */
+function applyExecutorChange(
+  currentExecutors: readonly string[],
+  change: BatchPrincipalChange,
+): string[] {
+  const next = applyPrincipalChange(normalizeValues(currentExecutors), change);
+  return hasRealPrincipal(next) ? dropDefaultExecutor(next) : next;
+}
+
+/** Computes how a device owner or executor transition affects open access. */
+function computeDevicePublicAccessChange(
+  beforeOwners: readonly string[],
+  beforeExecutors: readonly string[],
+  afterOwners: readonly string[],
+  afterExecutors: readonly string[],
+): PublicAccessChange {
+  const prevOwners = normalizeValues(beforeOwners);
+  const nextOwners = normalizeValues(afterOwners);
+  const hadRealOwners = hasRealPrincipal(prevOwners);
+  const hasRealOwners = hasRealPrincipal(nextOwners);
+  const nextUnclaimed = isUnclaimedOwners(nextOwners);
+  const hadRealExecutors = hasRealPrincipal(beforeExecutors);
+  const hasRealExecutors = hasRealPrincipal(afterExecutors);
+  if (prevOwners.length > 0 && !hasRealOwners && !nextUnclaimed) {
+    return hasRealExecutors
+      ? 'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION'
+      : 'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION_AND_TESTS';
+  }
+  if (hadRealOwners && !hasRealOwners && nextUnclaimed) {
+    return 'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION';
+  }
+  if (prevOwners.length === 0 && nextOwners.length > 0) {
+    return 'PUBLIC_ACCESS_CHANGE_CLOSES';
+  }
+  if (prevOwners.length === 0 && nextOwners.length === 0) {
+    if (hadRealExecutors && !hasRealExecutors) {
+      return 'PUBLIC_ACCESS_CHANGE_OPENS_TESTS';
+    }
+    if (!hadRealExecutors && hasRealExecutors) {
+      return 'PUBLIC_ACCESS_CHANGE_CLOSES';
+    }
+  }
+  return 'PUBLIC_ACCESS_CHANGE_UNSPECIFIED';
+}
+
+/** Summarizes principal usage counts across updatable targets. */
+function buildPrincipalState(
+  lists: ReadonlyArray<readonly string[]>,
+  isOwners = true,
+): BatchPrincipalState {
+  const counts = new Map<string, number>();
+  let emptyCount = 0;
+  let unclaimedCount = 0;
+  const comparableKeys: string[] = [];
+  let firstReal: string[] = [];
+  for (const list of lists) {
+    const unique = normalizeValues(list);
+    const real = unique.filter(
+      (principal) => !isPlaceholderPrincipal(principal),
+    );
+    if (isOwners) {
+      if (unique.length === 0) {
+        emptyCount++;
+      } else if (real.length === 0 && unique.includes(PLACEHOLDER_OWNER)) {
+        unclaimedCount++;
+      }
+    } else if (real.length === 0) {
+      emptyCount++;
+    }
+    for (const principal of real) {
+      counts.set(principal, (counts.get(principal) ?? 0) + 1);
+    }
+    if (comparableKeys.length === 0) {
+      firstReal = [...real].sort();
+    }
+    comparableKeys.push(valueSetKey(isOwners ? unique : real));
+  }
+  const usages = Array.from(counts.entries(), ([principal, targetCount]) => ({
+    principal,
+    targetCount,
+  })).sort(
+    (a, b) =>
+      b.targetCount - a.targetCount || a.principal.localeCompare(b.principal),
+  );
+  const shared =
+    comparableKeys.length > 0 &&
+    comparableKeys.every((key) => key === comparableKeys[0]);
+  return {
+    usages,
+    emptyCount,
+    unclaimedCount,
+    ...(shared ? {sharedList: {principals: firstReal}} : {}),
+    candidatePrincipals: [],
+  };
+}
+
+/** Counts distinct non-empty trimmed host names across device targets. */
+function countFakeHosts(devices: readonly DeviceTarget[]): number {
+  return new Set(
+    devices
+      .map((d) => d.hostName?.trim())
+      .filter((host): host is string => Boolean(host)),
+  ).size;
+}
+
+/** Maps a blocked device reason to its batch update error. */
+function blockedDeviceError(reason: ConfigBlockedReason): UpdateError {
+  switch (reason) {
+    case 'CONFIG_BLOCKED_REASON_NO_PERMISSION':
+      return {code: 'PERMISSION_DENIED', message: 'Permission denied'};
+    case 'CONFIG_BLOCKED_REASON_HOST_SHARED_CONFIG':
+      return {
+        code: 'VALIDATION_ERROR',
+        message: 'Device uses shared host configuration',
+      };
+    default:
+      return {code: 'VALIDATION_ERROR', message: 'Device not found'};
+  }
+}
+
+/** Returns an error when a principal diff requires an unset acknowledgment. */
+function checkFakeAcknowledgments(
+  diff: BatchConfigChangeGroup | undefined,
+  acknowledgesAccessLoss = false,
+  acknowledgesPublicAccess = false,
+): UpdateError | undefined {
+  if (!diff) return undefined;
+  if (diff.removesCallerAccess && !acknowledgesAccessLoss) {
+    return {
+      code: 'SELF_LOCKOUT_DETECTED',
+      message: 'This change removes your edit access. Confirm before saving.',
+    };
+  }
+  const opensPublic =
+    diff.publicAccessChange === 'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION' ||
+    diff.publicAccessChange === 'PUBLIC_ACCESS_CHANGE_OPENS_TESTS' ||
+    diff.publicAccessChange ===
+      'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION_AND_TESTS';
+  if (opensPublic && !acknowledgesPublicAccess) {
+    return {
+      code: 'PUBLIC_ACCESS_DETECTED',
+      message: 'This change opens access to all users. Confirm before saving.',
+    };
+  }
+  return undefined;
+}
+
+/**
+ * Normalizes a stored WifiConfig for grouping and diffing. Disabled or
+ * blank-SSID entries return empty fields so stale credentials and flags do not
+ * leak into the unset group.
+ */
+function normalizeFakeWifi(
+  wifi: WifiConfig | undefined,
+): Required<DeviceWifi> {
+  if (!wifi || wifi.type === 'none') {
+    return {ssid: '', psk: '', scanSsid: false};
+  }
+  const ssid = wifi.ssid.trim();
+  if (!ssid) {
+    return {ssid: '', psk: '', scanSsid: false};
+  }
+  return {
+    ssid,
+    psk: wifi.psk ?? '',
+    scanSsid: Boolean(wifi.scanSsid),
+  };
+}
+
+/** Converts a parsed DeviceWifi into a stored WifiConfig. */
+function toFakeWifiConfig(next: DeviceWifi): WifiConfig {
+  const ssid = next.ssid.trim();
+  if (!ssid) {
+    return {type: 'none', ssid: '', psk: '', scanSsid: false, hasPsk: false};
+  }
+  const psk = next.psk ?? '';
+  return {
+    type: 'custom',
+    ssid,
+    psk,
+    scanSsid: Boolean(next.scanSsid),
+    hasPsk: Boolean(psk),
+  };
+}
+
 /**
  * A fake implementation of the ConfigService for development and testing.
  * It uses the mock data defined in the central mock_data registry and simulates
@@ -339,7 +622,22 @@ export class FakeConfigService extends ConfigService {
       scenario.configUiStatus ?? DEFAULT_DEVICE_CONFIG_UI_STATUS,
     );
 
-    if (request.section === ConfigSection.ALL) {
+    const sections = request.sections?.length
+      ? [...new Set(request.sections)]
+      : [request.section];
+    if (
+      sections.some((section) => !VALID_DEVICE_CONFIG_SECTIONS.has(section))
+    ) {
+      return of<UpdateDeviceConfigResult>({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Unknown config section',
+        },
+      }).pipe(delay(1000));
+    }
+
+    if (sections.includes(ConfigSection.ALL)) {
       // Magic string 'iam-error' to simulate invalid user ID backend error during full update.
       if ((request.config.permissions?.owners || []).includes('iam-error')) {
         return throwError(() => ({
@@ -360,45 +658,45 @@ export class FakeConfigService extends ConfigService {
       }).pipe(delay(1000));
     }
 
-    switch (request.section) {
-      case ConfigSection.PERMISSIONS:
-        // input `iam-error` to test error handling for the invalid user ID.
-        if ((request.config.permissions?.owners || []).includes('iam-error')) {
-          return throwError(() => ({
-            error: {
-              message:
-                'Failed to update config of device 2A131FDH200MS1, please make sure the provided user IDs in owner/executor fields are correct, or try again later.',
-            },
-          })).pipe(delay(1000));
-        }
-        if (
-          !(request.config.permissions?.owners || []).includes(CURRENT_USER) &&
-          !request.options?.overrideSelfLockout
-        ) {
-          return of<UpdateDeviceConfigResult>({
-            success: false,
-            error: {code: 'SELF_LOCKOUT_DETECTED'},
-          }).pipe(delay(1000));
-        }
-        currentConfig.permissions = deepCopy(request.config.permissions);
-        break;
-      case ConfigSection.WIFI:
-        currentConfig.wifi = deepCopy(request.config.wifi);
-        break;
-      case ConfigSection.DIMENSIONS:
-        currentConfig.dimensions = deepCopy(request.config.dimensions);
-        break;
-      case ConfigSection.STABILITY:
-        currentConfig.settings = deepCopy(request.config.settings);
-        break;
-      default:
-        return of<UpdateDeviceConfigResult>({
-          success: false,
-          error: {
-            code: 'VALIDATION_ERROR',
-            message: 'Unknown config section',
-          },
-        }).pipe(delay(1000));
+    for (const section of sections) {
+      switch (section) {
+        case ConfigSection.PERMISSIONS:
+          // input `iam-error` to test error handling for the invalid user ID.
+          if (
+            (request.config.permissions?.owners || []).includes('iam-error')
+          ) {
+            return throwError(() => ({
+              error: {
+                message:
+                  'Failed to update config of device 2A131FDH200MS1, please make sure the provided user IDs in owner/executor fields are correct, or try again later.',
+              },
+            })).pipe(delay(1000));
+          }
+          if (
+            !(request.config.permissions?.owners || []).includes(
+              CURRENT_USER,
+            ) &&
+            !request.options?.overrideSelfLockout
+          ) {
+            return of<UpdateDeviceConfigResult>({
+              success: false,
+              error: {code: 'SELF_LOCKOUT_DETECTED'},
+            }).pipe(delay(1000));
+          }
+          currentConfig.permissions = deepCopy(request.config.permissions);
+          break;
+        case ConfigSection.WIFI:
+          currentConfig.wifi = deepCopy(request.config.wifi);
+          break;
+        case ConfigSection.DIMENSIONS:
+          currentConfig.dimensions = deepCopy(request.config.dimensions);
+          break;
+        case ConfigSection.STABILITY:
+          currentConfig.settings = deepCopy(request.config.settings);
+          break;
+        default:
+          break;
+      }
     }
 
     this.mockDeviceScenarios[scenarioIndex].config = currentConfig;
@@ -1875,6 +2173,375 @@ export class FakeConfigService extends ConfigService {
     hostName: string,
   ): Observable<UnlockHostPropertiesResponse> {
     return of({success: true}).pipe(delay(1000));
+  }
+
+  // ===== 1P Batch Device Config Methods (1P only) =====
+
+  override getBatchDeviceConfigState(
+    request: GetBatchDeviceConfigStateRequest,
+  ): Observable<GetBatchDeviceConfigStateResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const {writable, blockedGroups} = this.partitionFakeDevices(request.devices);
+    const base = {updatableCount: writable.length, blockedGroups};
+    const emit = (extra: Partial<GetBatchDeviceConfigStateResponse>) =>
+      of({...base, ...extra}).pipe(delay(200));
+    switch (request.field) {
+      case 'BATCH_DEVICE_CONFIG_FIELD_OWNERS':
+      case 'BATCH_DEVICE_CONFIG_FIELD_EXECUTORS': {
+        const isOwners = request.field === 'BATCH_DEVICE_CONFIG_FIELD_OWNERS';
+        const lists = writable.map(
+          ({scenario}) =>
+            (isOwners
+              ? scenario.config?.permissions?.owners
+              : scenario.config?.permissions?.executors) ?? [],
+        );
+        return emit({principals: buildPrincipalState(lists, isOwners)});
+      }
+      case 'BATCH_DEVICE_CONFIG_FIELD_WIFI':
+        return emit({
+          wifi: {
+            groups: this.groupFakeWifi(
+              writable.map(({target, scenario}) => ({
+                wifi: scenario.config?.wifi,
+                device: target,
+              })),
+            ),
+            suggestions: MOCK_RECOMMENDED_WIFIS.map((w) => ({
+              wifi: {ssid: w.ssid, psk: w.psk, scanSsid: false},
+              hasPsk: Boolean(w.psk),
+              curatedPreset: {},
+            })),
+          },
+        });
+      case 'BATCH_DEVICE_CONFIG_FIELD_REBOOT_LIMITS': {
+        const byKey = new Map<
+          string,
+          BatchRebootLimitGroup & {devices: DeviceTarget[]}
+        >();
+        for (const {target, scenario} of writable) {
+          const fail = scenario.config?.settings?.maxConsecutiveFail ?? 5;
+          const test = scenario.config?.settings?.maxConsecutiveTest ?? 10000;
+          const k = `${fail}:${test}`;
+          const g = byKey.get(k) ?? {
+            maxConsecutiveFail: fail,
+            maxConsecutiveTest: test,
+            devices: [],
+          };
+          g.devices.push(target);
+          g.hostCount = countFakeHosts(g.devices);
+          byKey.set(k, g);
+        }
+        return emit({
+          rebootLimits: {
+            minValue: 0,
+            maxValue: 2147483647,
+            defaultMaxConsecutiveFail: 5,
+            defaultMaxConsecutiveTest: 10000,
+            groups: [...byKey.values()],
+          },
+        });
+      }
+      default:
+        return emit({});
+    }
+  }
+
+  override previewBatchDeviceConfigUpdate(
+    request: PreviewBatchDeviceConfigUpdateRequest,
+  ): Observable<PreviewBatchDeviceConfigUpdateResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const parsedWifi = request.change.wifi
+      ? this.parseHostWifiTarget(request.change.wifi)
+      : undefined;
+    if (parsedWifi instanceof Error) return throwError(() => parsedWifi);
+    const {writable, blockedGroups} = this.partitionFakeDevices(request.devices);
+    const byKey = new Map<
+      string,
+      BatchConfigChangeGroup & {devices: DeviceTarget[]}
+    >();
+    let alreadyMatchesCount = 0;
+    for (const {target, scenario} of writable) {
+      const diff = this.computeFakeDeviceDiff(
+        scenario,
+        request.change,
+        parsedWifi,
+      );
+      if (!diff) {
+        alreadyMatchesCount++;
+        continue;
+      }
+      const k = JSON.stringify(diff);
+      const g = byKey.get(k) ?? {...diff, devices: []};
+      g.devices.push(target);
+      g.hostCount = countFakeHosts(g.devices);
+      byKey.set(k, g);
+    }
+    return of({
+      groups: [...byKey.values()],
+      alreadyMatchesCount,
+      blockedGroups,
+    }).pipe(delay(200));
+  }
+
+  override batchUpdateDeviceConfigs(
+    request: BatchUpdateDeviceConfigsRequest,
+  ): Observable<BatchUpdateDeviceConfigsResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const {owners, executors, wifi, rebootLimits} = request.change;
+    const parsedWifi = wifi ? this.parseHostWifiTarget(wifi) : undefined;
+    if (parsedWifi instanceof Error) return throwError(() => parsedWifi);
+    const {writable, blockedGroups} = this.partitionFakeDevices(request.devices);
+    const failures: BatchDeviceConfigFailure[] = [];
+    for (const group of blockedGroups) {
+      for (const device of group.devices) {
+        failures.push({
+          device,
+          error: blockedDeviceError(group.reason),
+          retryable: false,
+        });
+      }
+    }
+    let updatedCount = 0;
+    for (const {target, scenario} of writable) {
+      if (scenario.configUpdateError) {
+        failures.push({
+          device: target,
+          error: deepCopy(scenario.configUpdateError),
+          retryable: false,
+        });
+        continue;
+      }
+      const cfg: DeviceConfig = scenario.config ?? {};
+      if (owners) {
+        const curOwners = cfg.permissions?.owners ?? [];
+        const curExecutors = cfg.permissions?.executors ?? [];
+        const diff = this.diffFakePrincipals(
+          curOwners,
+          owners,
+          true,
+          curExecutors,
+        );
+        if (!diff) {
+          updatedCount++;
+          continue;
+        }
+        const ackError = checkFakeAcknowledgments(
+          diff,
+          request.acknowledgesAccessLoss,
+          request.acknowledgesPublicAccess,
+        );
+        if (ackError) {
+          failures.push({device: target, error: ackError, retryable: false});
+          continue;
+        }
+        const nextPair = applyOwnerChange(curOwners, curExecutors, owners);
+        cfg.permissions = {
+          ...cfg.permissions,
+          owners: nextPair.owners,
+          executors: nextPair.executors,
+        };
+      } else if (executors) {
+        const curOwners = cfg.permissions?.owners ?? [];
+        const curExecutors = cfg.permissions?.executors ?? [];
+        const diff = this.diffFakePrincipals(
+          curExecutors,
+          executors,
+          false,
+          curOwners,
+        );
+        if (!diff) {
+          updatedCount++;
+          continue;
+        }
+        const ackError = checkFakeAcknowledgments(
+          diff,
+          request.acknowledgesAccessLoss,
+          request.acknowledgesPublicAccess,
+        );
+        if (ackError) {
+          failures.push({device: target, error: ackError, retryable: false});
+          continue;
+        }
+        cfg.permissions = {
+          ...cfg.permissions,
+          executors: applyExecutorChange(curExecutors, executors),
+        };
+      } else if (parsedWifi) {
+        cfg.wifi = toFakeWifiConfig(parsedWifi);
+      } else if (rebootLimits) {
+        cfg.settings = {
+          maxConsecutiveFail:
+            rebootLimits.maxConsecutiveFail ??
+            cfg.settings?.maxConsecutiveFail ??
+            5,
+          maxConsecutiveTest:
+            rebootLimits.maxConsecutiveTest ??
+            cfg.settings?.maxConsecutiveTest ??
+            10000,
+        };
+      }
+      scenario.config = cfg;
+      updatedCount++;
+    }
+    return of({updatedCount, failures}).pipe(delay(200));
+  }
+
+  private groupFakeWifi(
+    entries: ReadonlyArray<{wifi?: WifiConfig; device: DeviceTarget}>,
+  ): BatchWifiGroup[] {
+    const byKey = new Map<string, BatchWifiGroup>();
+    for (const {wifi, device} of entries) {
+      const {ssid, psk, scanSsid} = normalizeFakeWifi(wifi);
+      const k = hostWifiKey({ssid, psk, scanSsid});
+      const g = byKey.get(k) ?? {ssid, scanSsid, hasPsk: Boolean(psk), psk};
+      g.devices = [...(g.devices ?? []), device];
+      g.hostCount = countFakeHosts(g.devices);
+      byKey.set(k, g);
+    }
+    const size = (g: BatchWifiGroup) => g.devices?.length ?? 0;
+    return [...byKey.values()].sort(
+      (a, b) => Number(!a.ssid) - Number(!b.ssid) || size(b) - size(a),
+    );
+  }
+
+  private partitionFakeDevices(targets: readonly DeviceTarget[]) {
+    const writable: Array<{
+      target: DeviceTarget;
+      scenario: MockDeviceScenario;
+    }> = [];
+    const blocked = new Map<
+      string,
+      ConfigBlockedGroup & {devices: DeviceTarget[]}
+    >();
+    const addBlocked = (group: ConfigBlockedGroup, target: DeviceTarget) => {
+      const k = JSON.stringify(group);
+      const g = blocked.get(k) ?? {...group, devices: []};
+      g.devices.push(target);
+      blocked.set(k, g);
+    };
+    const seen = new Set<string>();
+    for (const target of targets) {
+      const host = target.hostName?.trim();
+      const targetKey = JSON.stringify([target.deviceId, host ?? '']);
+      if (seen.has(targetKey)) continue;
+      seen.add(targetKey);
+      const normalizedTarget: DeviceTarget = host
+        ? {deviceId: target.deviceId, hostName: host}
+        : {deviceId: target.deviceId};
+      const scenario = this.findDeviceScenario(normalizedTarget);
+      const realOwners = normalizeValues(
+        scenario?.config?.permissions?.owners ?? [],
+      ).filter((owner) => owner !== PLACEHOLDER_OWNER);
+      if (!scenario) {
+        addBlocked(
+          {reason: 'CONFIG_BLOCKED_REASON_NOT_REPORTED'},
+          normalizedTarget,
+        );
+      } else if (scenario.isHostManaged) {
+        addBlocked(
+          {
+            reason: 'CONFIG_BLOCKED_REASON_HOST_SHARED_CONFIG',
+            managingHostName: scenario.overview?.host?.name,
+          },
+          normalizedTarget,
+        );
+      } else if (realOwners.length > 0 && !realOwners.includes(CURRENT_USER)) {
+        addBlocked(
+          {
+            reason: 'CONFIG_BLOCKED_REASON_NO_PERMISSION',
+            contacts: [...realOwners].sort(),
+          },
+          normalizedTarget,
+        );
+      } else {
+        writable.push({target: normalizedTarget, scenario});
+      }
+    }
+    return {writable, blockedGroups: [...blocked.values()]};
+  }
+
+  private diffFakePrincipals(
+    current: readonly string[],
+    change: BatchPrincipalChange,
+    controlsAccess: boolean,
+    companion: readonly string[],
+  ): BatchConfigChangeGroup | undefined {
+    const prev = normalizeValues(current);
+    const nextPair = controlsAccess
+      ? applyOwnerChange(prev, companion, change)
+      : undefined;
+    const next = nextPair
+      ? nextPair.owners
+      : applyExecutorChange(prev, change);
+    // Omit the default executor placeholder while keeping the default owner
+    // placeholder so unclaimed owners format distinctly in diffs.
+    const beforeDiff = dropDefaultExecutor(prev);
+    const afterDiff = dropDefaultExecutor(next);
+    if (this.sameValueSet(beforeDiff, afterDiff)) return undefined;
+    const publicAccessChange = nextPair
+      ? computeDevicePublicAccessChange(
+          prev,
+          companion,
+          nextPair.owners,
+          nextPair.executors,
+        )
+      : computeDevicePublicAccessChange(companion, prev, companion, next);
+    return {
+      ...this.diffValues(beforeDiff, afterDiff),
+      removesCallerAccess:
+        controlsAccess &&
+        hasRealPrincipal(next) &&
+        (isOwnerEmptyOrDefault(prev) || prev.includes(CURRENT_USER)) &&
+        !next.includes(CURRENT_USER),
+      publicAccessChange,
+    };
+  }
+
+  private diffFakeWifi(
+    current: WifiConfig | undefined,
+    next: DeviceWifi,
+  ): BatchConfigChangeGroup | undefined {
+    const cur = normalizeFakeWifi(current);
+    return hostWifiKey(cur) === hostWifiKey(next)
+      ? undefined
+      : describeHostWifiChange(cur, next);
+  }
+
+  private computeFakeDeviceDiff(
+    scenario: MockDeviceScenario,
+    change: PreviewBatchDeviceConfigUpdateRequest['change'],
+    parsedWifi?: DeviceWifi,
+  ): BatchConfigChangeGroup | undefined {
+    if (change.owners) {
+      return this.diffFakePrincipals(
+        scenario.config?.permissions?.owners ?? [],
+        change.owners,
+        true,
+        scenario.config?.permissions?.executors ?? [],
+      );
+    }
+    if (change.executors) {
+      return this.diffFakePrincipals(
+        scenario.config?.permissions?.executors ?? [],
+        change.executors,
+        false,
+        scenario.config?.permissions?.owners ?? [],
+      );
+    }
+    if (parsedWifi) {
+      return this.diffFakeWifi(scenario.config?.wifi, parsedWifi);
+    }
+    if (!change.rebootLimits) return undefined;
+    const curFail = scenario.config?.settings?.maxConsecutiveFail ?? 5;
+    const curTest = scenario.config?.settings?.maxConsecutiveTest ?? 10000;
+    const nextFail = change.rebootLimits.maxConsecutiveFail ?? curFail;
+    const nextTest = change.rebootLimits.maxConsecutiveTest ?? curTest;
+    if (curFail === nextFail && curTest === nextTest) return undefined;
+    return {
+      keptValues: [],
+      removedValues: [`${curFail}`, `${curTest}`],
+      addedValues: [`${nextFail}`, `${nextTest}`],
+    };
   }
 
   // ===== Device Config Template Methods (ATS only) =====

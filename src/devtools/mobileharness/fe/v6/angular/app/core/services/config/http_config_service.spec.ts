@@ -949,4 +949,64 @@ describe('HttpConfigService', () => {
     });
     req.flush(mockResponse);
   });
+
+  describe('1P batch device config', () => {
+    it('posts batch device config state, preview, and update requests', () => {
+      const devices = [{deviceId: 'dev-1', hostName: 'host-1'}];
+      const stateReqBody = {
+        devices,
+        field: 'BATCH_DEVICE_CONFIG_FIELD_OWNERS' as const,
+      };
+      const stateRes = {updatableCount: 1, blockedGroups: []};
+      const previewReqBody = {
+        devices,
+        change: {rebootLimits: {maxConsecutiveFail: 3}},
+      };
+      const previewRes = {groups: [], alreadyMatchesCount: 1};
+      const updateReqBody = {
+        devices,
+        change: {owners: {replaceAll: {principals: []}}},
+        acknowledgesAccessLoss: true,
+        acknowledgesPublicAccess: true,
+      };
+      const updateRes = {updatedCount: 1, failures: []};
+      let actualState: unknown;
+      let actualPreview: unknown;
+      let actualUpdate: unknown;
+
+      service.getBatchDeviceConfigState(stateReqBody).subscribe((res) => {
+        actualState = res;
+      });
+      service
+        .previewBatchDeviceConfigUpdate(previewReqBody)
+        .subscribe((res) => {
+          actualPreview = res;
+        });
+      service.batchUpdateDeviceConfigs(updateReqBody).subscribe((res) => {
+        actualUpdate = res;
+      });
+
+      const stateReq = httpMock.expectOne({
+        method: 'POST',
+        url: 'http://testdomain.com/v6/devices:batchGetConfigState',
+      });
+      expect(stateReq.request.body).toEqual(stateReqBody);
+      stateReq.flush(stateRes);
+      const previewReq = httpMock.expectOne({
+        method: 'POST',
+        url: 'http://testdomain.com/v6/devices:previewBatchConfigUpdate',
+      });
+      expect(previewReq.request.body).toEqual(previewReqBody);
+      previewReq.flush(previewRes);
+      const updateReq = httpMock.expectOne({
+        method: 'POST',
+        url: 'http://testdomain.com/v6/devices:batchUpdateConfigs',
+      });
+      expect(updateReq.request.body).toEqual(updateReqBody);
+      updateReq.flush(updateRes);
+      expect(actualState).toEqual(stateRes);
+      expect(actualPreview).toEqual(previewRes);
+      expect(actualUpdate).toEqual(updateRes);
+    });
+  });
 });
