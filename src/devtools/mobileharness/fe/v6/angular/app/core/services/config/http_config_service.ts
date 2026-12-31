@@ -98,12 +98,15 @@ export class HttpConfigService extends ConfigService {
       params = params.set('host_name', hostName);
     }
     return this.http
-      .get<GetDeviceConfigResult>(`${this.apiUrl}/devices/${deviceId}/config`, {
-        params,
-      })
+      .get<GetDeviceConfigResult>(
+        `${this.apiUrl}/devices/${encodeURIComponent(deviceId)}/config`,
+        {params},
+      )
       .pipe(
         map((result) => {
-          result.deviceConfig = normalizeDeviceConfig(result.deviceConfig!);
+          result.deviceConfig = result.deviceConfig
+            ? normalizeDeviceConfig(result.deviceConfig)
+            : null;
           result.uiStatus = normalizeDeviceConfigUiStatus(result.uiStatus);
           return result;
         }),
@@ -115,7 +118,7 @@ export class HttpConfigService extends ConfigService {
     universe?: string,
   ): Observable<CheckDeviceConfigPermissionResult> {
     return this.http.post<CheckDeviceConfigPermissionResult>(
-      `${this.apiUrl}/devices/${deviceId}/config:checkConfigPermission`,
+      `${this.apiUrl}/devices/${encodeURIComponent(deviceId)}/config:checkConfigPermission`,
       {id: deviceId, universe},
     );
   }
@@ -124,7 +127,7 @@ export class HttpConfigService extends ConfigService {
     request: UpdateDeviceConfigRequest,
   ): Observable<UpdateDeviceConfigResult> {
     return this.http.post<UpdateDeviceConfigResult>(
-      `${this.apiUrl}/devices/${request.id}/config:update`,
+      `${this.apiUrl}/devices/${encodeURIComponent(request.id)}/config:update`,
       request,
     );
   }
@@ -344,7 +347,7 @@ export class HttpConfigService extends ConfigService {
   ): Observable<DeviceConfig | null> {
     return this.http
       .post<GetHostDefaultDeviceConfigResponse>(
-        `${this.apiUrl}/hosts/${hostName}:getDefaultDeviceConfig`,
+        `${this.apiUrl}/hosts/${encodeURIComponent(hostName)}:getDefaultDeviceConfig`,
         {},
       )
       .pipe(map((response) => response.deviceConfig || null));
@@ -352,7 +355,9 @@ export class HttpConfigService extends ConfigService {
 
   override getHostConfig(hostName: string): Observable<GetHostConfigResult> {
     return this.http
-      .get<GetHostConfigResult>(`${this.apiUrl}/hosts/${hostName}/config`)
+      .get<GetHostConfigResult>(
+        `${this.apiUrl}/hosts/${encodeURIComponent(hostName)}/config`,
+      )
       .pipe(
         map((result) => {
           if (result.hostConfig) {
@@ -368,7 +373,7 @@ export class HttpConfigService extends ConfigService {
     universe?: string,
   ): Observable<CheckHostConfigPermissionResult> {
     return this.http.post<CheckHostConfigPermissionResult>(
-      `${this.apiUrl}/hosts/${hostName}/config:checkConfigPermission`,
+      `${this.apiUrl}/hosts/${encodeURIComponent(hostName)}/config:checkConfigPermission`,
       {hostName, universe},
     );
   }
@@ -377,7 +382,7 @@ export class HttpConfigService extends ConfigService {
     request: UpdateHostConfigRequest,
   ): Observable<UpdateHostConfigResult> {
     return this.http.post<UpdateHostConfigResult>(
-      `${this.apiUrl}/hosts/${request.hostName}/config:update`,
+      `${this.apiUrl}/hosts/${encodeURIComponent(request.hostName)}/config:update`,
       request,
     );
   }
@@ -386,7 +391,7 @@ export class HttpConfigService extends ConfigService {
     hostName: string,
   ): Observable<UnlockHostPropertiesResponse> {
     return this.http.post<UnlockHostPropertiesResponse>(
-      `${this.apiUrl}/hosts/${hostName}/config:unlockHostProperties`,
+      `${this.apiUrl}/hosts/${encodeURIComponent(hostName)}/config:unlockHostProperties`,
       {hostName},
     );
   }

@@ -210,6 +210,144 @@ describe('HttpConfigService', () => {
     req.flush(mockHostConfigResult);
   });
 
+  it('returns null deviceConfig when omitted from getDeviceConfig response', () => {
+    let actual: GetDeviceConfigResult | undefined;
+
+    service.getDeviceConfig('test-device', 'test-host').subscribe((result) => {
+      actual = result;
+    });
+    const req = httpMock.expectOne(
+      'http://testdomain.com/v6/devices/test-device/config?host_name=test-host',
+    );
+    req.flush({});
+
+    expect(actual).toBeDefined();
+    expect(actual?.deviceConfig).toBeNull();
+    expect(actual?.uiStatus).toBeDefined();
+  });
+
+  it('normalizes partial deviceConfig in getDeviceConfig response', () => {
+    let actual: GetDeviceConfigResult | undefined;
+
+    service.getDeviceConfig('test-device', 'test-host').subscribe((result) => {
+      actual = result;
+    });
+    const req = httpMock.expectOne(
+      'http://testdomain.com/v6/devices/test-device/config?host_name=test-host',
+    );
+    req.flush({
+      deviceConfig: {
+        permissions: {owners: ['owner-1']},
+      },
+    });
+
+    expect(actual?.deviceConfig).toEqual({
+      permissions: {
+        owners: ['owner-1'],
+        executors: [],
+      },
+      wifi: {
+        type: 'none',
+        ssid: 'GoogleGuest',
+        psk: '',
+        scanSsid: false,
+      },
+      dimensions: {
+        supported: [],
+        required: [],
+      },
+      settings: {
+        maxConsecutiveFail: 5,
+        maxConsecutiveTest: 10000,
+      },
+    });
+  });
+
+  it('encodes device IDs in single-device config request paths', () => {
+    const updateRequest = {
+      id: 'dev/1#a',
+    } as unknown as UpdateDeviceConfigRequest;
+
+    service.getDeviceConfig('192.0.2.1:5555', 'lab/host#1').subscribe();
+    service.getDeviceConfig('dev/1#a', '').subscribe();
+    service.checkDeviceConfigPermission('dev/1#a', 'google_1p').subscribe();
+    service.updateDeviceConfig(updateRequest).subscribe();
+
+    const tcpGetReq = httpMock.expectOne(
+      (req) =>
+        req.url === 'http://testdomain.com/v6/devices/192.0.2.1%3A5555/config',
+    );
+    const getReq = httpMock.expectOne(
+      'http://testdomain.com/v6/devices/dev%2F1%23a/config',
+    );
+    const permReq = httpMock.expectOne(
+      'http://testdomain.com/v6/devices/dev%2F1%23a/config:checkConfigPermission',
+    );
+    const updateReq = httpMock.expectOne(
+      'http://testdomain.com/v6/devices/dev%2F1%23a/config:update',
+    );
+    expect(tcpGetReq.request.method).toBe('GET');
+    expect(tcpGetReq.request.params.get('host_name')).toBe('lab/host#1');
+    expect(getReq.request.method).toBe('GET');
+    expect(permReq.request.method).toBe('POST');
+    expect(permReq.request.body).toEqual({
+      id: 'dev/1#a',
+      universe: 'google_1p',
+    });
+    expect(updateReq.request.method).toBe('POST');
+    expect(updateReq.request.body).toEqual({id: 'dev/1#a'});
+    tcpGetReq.flush({});
+    getReq.flush({});
+    permReq.flush({});
+    updateReq.flush({success: true});
+  });
+
+  it('encodes host names in single-host config request paths', () => {
+    const hostName = 'lab/host#1';
+    const updateRequest = {
+      hostName,
+    } as unknown as UpdateHostConfigRequest;
+
+    service.getHostDefaultDeviceConfig(hostName).subscribe();
+    service.getHostConfig(hostName).subscribe();
+    service.checkHostConfigPermission(hostName, 'google_1p').subscribe();
+    service.updateHostConfig(updateRequest).subscribe();
+    service.unlockHostProperties(hostName).subscribe();
+
+    const defaultReq = httpMock.expectOne(
+      'http://testdomain.com/v6/hosts/lab%2Fhost%231:getDefaultDeviceConfig',
+    );
+    const getReq = httpMock.expectOne(
+      'http://testdomain.com/v6/hosts/lab%2Fhost%231/config',
+    );
+    const permReq = httpMock.expectOne(
+      'http://testdomain.com/v6/hosts/lab%2Fhost%231/config:checkConfigPermission',
+    );
+    const updateReq = httpMock.expectOne(
+      'http://testdomain.com/v6/hosts/lab%2Fhost%231/config:update',
+    );
+    const unlockReq = httpMock.expectOne(
+      'http://testdomain.com/v6/hosts/lab%2Fhost%231/config:unlockHostProperties',
+    );
+    expect(defaultReq.request.method).toBe('POST');
+    expect(defaultReq.request.body).toEqual({});
+    expect(getReq.request.method).toBe('GET');
+    expect(permReq.request.method).toBe('POST');
+    expect(permReq.request.body).toEqual({
+      hostName: 'lab/host#1',
+      universe: 'google_1p',
+    });
+    expect(updateReq.request.method).toBe('POST');
+    expect(updateReq.request.body).toEqual({hostName: 'lab/host#1'});
+    expect(unlockReq.request.method).toBe('POST');
+    expect(unlockReq.request.body).toEqual({hostName: 'lab/host#1'});
+    defaultReq.flush({});
+    getReq.flush({});
+    permReq.flush({});
+    updateReq.flush({success: true});
+    unlockReq.flush({success: true});
+  });
+
   describe('single-host Wi-Fi', () => {
     const hostName = 'lab/host#1';
     const url = 'http://testdomain.com/v6/hosts/lab%2Fhost%231/config/wifi';
