@@ -95,8 +95,27 @@ import {
   WifiConfig,
 } from '../../models/device_config_models';
 import {
+  ApplyHostDefaultDeviceConfigRequest,
+  ApplyHostDefaultDeviceConfigResponse,
+  BatchHostConfigFailure,
+  BatchHostPropertyChange,
+  BatchHostSummary,
+  BatchUpdateHostConfigsRequest,
+  BatchUpdateHostConfigsResponse,
   CheckHostConfigPermissionResult,
+  GetBatchHostConfigStateRequest,
+  GetBatchHostConfigStateResponse,
   GetHostConfigResult,
+  GetHostDefaultDeviceConfigDriftRequest,
+  GetHostDefaultDeviceConfigDriftResponse,
+  HostConfig,
+  HostDefaultConfigItemApplyResult,
+  HostDefaultConfigItemDrift,
+  HostDefaultConfigItemKey,
+  PreviewBatchHostConfigUpdateRequest,
+  PreviewBatchHostConfigUpdateResponse,
+  SwitchHostToPerDeviceConfigRequest,
+  SwitchHostToPerDeviceConfigResponse,
   UnlockHostPropertiesResponse,
   UpdateHostConfigRequest,
   UpdateHostConfigResult,
@@ -365,6 +384,27 @@ function computeDevicePublicAccessChange(
   return 'PUBLIC_ACCESS_CHANGE_UNSPECIFIED';
 }
 
+/** Computes how a host admin transition affects open configuration access. */
+function computeHostPublicAccessChange(
+  beforeAdmins: readonly string[],
+  afterAdmins: readonly string[],
+): PublicAccessChange {
+  const prev = normalizeValues(beforeAdmins);
+  const next = normalizeValues(afterAdmins);
+  const hasRealNext = hasRealPrincipal(next);
+  const nextUnclaimed = isUnclaimedOwners(next);
+  if (
+    (prev.length > 0 && !hasRealNext && !nextUnclaimed) ||
+    (hasRealPrincipal(prev) && !hasRealNext && nextUnclaimed)
+  ) {
+    return 'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION';
+  }
+  if (prev.length === 0 && next.length > 0) {
+    return 'PUBLIC_ACCESS_CHANGE_CLOSES';
+  }
+  return 'PUBLIC_ACCESS_CHANGE_UNSPECIFIED';
+}
+
 /** Summarizes principal usage counts across updatable targets. */
 function buildPrincipalState(
   lists: ReadonlyArray<readonly string[]>,
@@ -503,6 +543,51 @@ function toFakeWifiConfig(next: DeviceWifi): WifiConfig {
     scanSsid: Boolean(next.scanSsid),
     hasPsk: Boolean(psk),
   };
+}
+
+/** Returns distinct, sorted, untrimmed values stored for a host property key. */
+function extractHostPropertyValues(
+  hostConfig: HostConfig | undefined,
+  key: string,
+): string[] {
+  return [
+    ...new Set(
+      (hostConfig?.hostProperties ?? [])
+        .filter((p) => p.key === key)
+        .map((p) => p.value),
+    ),
+  ].sort();
+}
+
+/**
+ * Validates and parses a batch host property change, trimming the key while
+ * keeping exact untrimmed values deduplicated in first-occurrence order.
+ */
+function parseHostPropertyChange(
+  change: BatchHostPropertyChange,
+): {key: string; values: string[]} | Error {
+  const key = change.key.trim();
+  if (!key) {
+    return new Error('Host property key must not be empty.');
+  }
+  if (change.clearValues && !change.valueList) {
+    return {key, values: []};
+  }
+  if (!change.valueList || change.clearValues) {
+    return new Error(
+      'Host property target must be set (clearValues or valueList).',
+    );
+  }
+  const rawValues = change.valueList.values;
+  if (rawValues.length === 0) {
+    return new Error(
+      'valueList must contain at least one non-blank value; use clearValues to clear.',
+    );
+  }
+  if (rawValues.some((raw) => !raw.trim())) {
+    return new Error('Host property values must not be empty or blank.');
+  }
+  return {key, values: [...new Set(rawValues)]};
 }
 
 /**
@@ -2175,7 +2260,7 @@ export class FakeConfigService extends ConfigService {
     return of({success: true}).pipe(delay(1000));
   }
 
-  // ===== 1P Batch Device Config Methods (1P only) =====
+  // ===== 1P Batch and Host Default Config Methods (1P only) =====
 
   override getBatchDeviceConfigState(
     request: GetBatchDeviceConfigStateRequest,
@@ -2386,25 +2471,487 @@ export class FakeConfigService extends ConfigService {
     return of({updatedCount, failures}).pipe(delay(200));
   }
 
+  override getBatchHostConfigState(
+    request: GetBatchHostConfigStateRequest,
+  ): Observable<GetBatchHostConfigStateResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const {writable, blockedGroups, hostSummaries} = this.partitionFakeHosts(
+      request.hostNames,
+    );
+    const emit = (extra: Partial<GetBatchHostConfigStateResponse>) =>
+      of({
+        updatableCount: writable.length,
+        blockedGroups,
+        hostSummaries,
+        ...extra,
+      }).pipe(delay(200));
+    if (request.hostAdmins) {
+      const lists = writable.map(
+        (s) => s.hostConfigResult.hostConfig?.permissions.hostAdmins ?? [],
+      );
+      return emit({principals: buildPrincipalState(lists)});
+    }
+    if (request.defaultWifi) {
+      const entries = writable.map((s) => ({
+        wifi: s.hostConfigResult.hostConfig?.deviceConfig?.wifi,
+        hostName: s.hostName,
+      }));
+      return emit({
+        wifi: {groups: this.groupFakeWifi(entries), suggestions: []},
+      });
+    }
+    if (request.hostPropertyKeys) {
+      const counts = new Map<string, number>();
+      for (const s of writable) {
+        const props = s.hostConfigResult.hostConfig?.hostProperties ?? [];
+        for (const k of new Set(props.map((p) => p.key))) {
+          counts.set(k, (counts.get(k) ?? 0) + 1);
+        }
+      }
+      const suggestions = Array.from(
+        counts.entries(),
+        ([key, selectedHostCount]) => ({key, selectedHostCount}),
+      );
+      return emit({hostPropertyKeys: {suggestions, blockedPropertyKeys: []}});
+    }
+    const propKey = request.hostProperty?.key.trim();
+    if (!propKey) return emit({});
+    const byKey = new Map<string, {values: string[]; hostNames: string[]}>();
+    for (const s of writable) {
+      const values = extractHostPropertyValues(
+        s.hostConfigResult.hostConfig,
+        propKey,
+      );
+      const k = valueSetKey(values);
+      const g = byKey.get(k) ?? {values, hostNames: []};
+      g.hostNames.push(s.hostName);
+      byKey.set(k, g);
+    }
+    return emit({
+      hostProperty: {groups: [...byKey.values()], otherValueSuggestions: []},
+    });
+  }
+
+  override previewBatchHostConfigUpdate(
+    request: PreviewBatchHostConfigUpdateRequest,
+  ): Observable<PreviewBatchHostConfigUpdateResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const {hostAdmins, defaultWifi, hostProperty} = request.change;
+    const parsedWifi = defaultWifi
+      ? this.parseHostWifiTarget(defaultWifi)
+      : undefined;
+    if (parsedWifi instanceof Error) return throwError(() => parsedWifi);
+    const parsedProperty = hostProperty
+      ? parseHostPropertyChange(hostProperty)
+      : undefined;
+    if (parsedProperty instanceof Error) {
+      return throwError(() => parsedProperty);
+    }
+    const {writable, blockedGroups, hostSummaries} = this.partitionFakeHosts(
+      request.hostNames,
+    );
+    const byKey = new Map<
+      string,
+      BatchConfigChangeGroup & {hostNames: string[]; sharedDeviceCount: number}
+    >();
+    let alreadyMatchesCount = 0;
+    for (const s of writable) {
+      const hc = s.hostConfigResult.hostConfig;
+      let diff: BatchConfigChangeGroup | undefined;
+      if (hostAdmins) {
+        diff = this.diffFakeHostAdmins(
+          hc?.permissions.hostAdmins ?? [],
+          hc?.deviceConfig?.permissions?.executors ?? [],
+          hostAdmins,
+          hc?.deviceConfigMode === 'SHARED',
+        ).diff;
+      } else if (parsedWifi) {
+        diff = this.diffFakeWifi(hc?.deviceConfig?.wifi, parsedWifi);
+      } else if (parsedProperty) {
+        const cur = extractHostPropertyValues(hc, parsedProperty.key);
+        if (valueSetKey(cur) !== valueSetKey(parsedProperty.values)) {
+          diff = this.diffValues(cur, [...parsedProperty.values].sort());
+        }
+      }
+      if (!diff) {
+        alreadyMatchesCount++;
+        continue;
+      }
+      const entry = {
+        ...diff,
+        sharedHostConfig: hc?.deviceConfigMode === 'SHARED',
+      };
+      const k = JSON.stringify(entry);
+      const g = byKey.get(k) ?? {
+        ...entry,
+        hostNames: [],
+        sharedDeviceCount: 0,
+      };
+      g.hostNames.push(s.hostName);
+      if (entry.sharedHostConfig) {
+        g.sharedDeviceCount += this.getHostDevices(s.hostName).length;
+      }
+      byKey.set(k, g);
+    }
+    return of({
+      groups: [...byKey.values()],
+      alreadyMatchesCount,
+      blockedGroups,
+      hostSummaries,
+    }).pipe(delay(200));
+  }
+
+  override batchUpdateHostConfigs(
+    request: BatchUpdateHostConfigsRequest,
+  ): Observable<BatchUpdateHostConfigsResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const {hostAdmins, defaultWifi, hostProperty} = request.change;
+    const parsedWifi = defaultWifi
+      ? this.parseHostWifiTarget(defaultWifi)
+      : undefined;
+    if (parsedWifi instanceof Error) return throwError(() => parsedWifi);
+    const parsedProperty = hostProperty
+      ? parseHostPropertyChange(hostProperty)
+      : undefined;
+    if (parsedProperty instanceof Error) {
+      return throwError(() => parsedProperty);
+    }
+    const {writable, blockedGroups} = this.partitionFakeHosts(
+      request.hostNames,
+    );
+    const failures: BatchHostConfigFailure[] = [];
+    for (const group of blockedGroups) {
+      for (const hostName of group.hostNames ?? []) {
+        failures.push({
+          hostName,
+          error: {code: 'UNKNOWN', message: 'Host not found'},
+          retryable: false,
+        });
+      }
+    }
+    const targets: DeviceTarget[] = [];
+    let updatedCount = 0;
+    for (const scenario of writable) {
+      const hostName = scenario.hostName;
+      const hc =
+        scenario.hostConfigResult.hostConfig ?? normalizeHostConfig(null);
+      if (hostAdmins) {
+        const {diff, nextOwners} = this.diffFakeHostAdmins(
+          hc.permissions.hostAdmins,
+          hc.deviceConfig?.permissions?.executors ?? [],
+          hostAdmins,
+          hc.deviceConfigMode === 'SHARED',
+        );
+        if (!diff) {
+          updatedCount++;
+          continue;
+        }
+        const ackError = checkFakeAcknowledgments(
+          diff,
+          request.acknowledgesAccessLoss,
+          request.acknowledgesPublicAccess,
+        );
+        if (ackError) {
+          failures.push({hostName, error: ackError, retryable: false});
+          continue;
+        }
+        hc.permissions.hostAdmins = nextOwners;
+        // Both fields represent default_device_config.owner on the backend.
+        hc.deviceConfig = {
+          ...hc.deviceConfig,
+          permissions: {
+            ...hc.deviceConfig?.permissions,
+            owners: [...nextOwners],
+          },
+        };
+      } else if (parsedWifi) {
+        if (!this.diffFakeWifi(hc.deviceConfig?.wifi, parsedWifi)) {
+          updatedCount++;
+          continue;
+        }
+        hc.deviceConfig = {
+          ...hc.deviceConfig,
+          wifi: toFakeWifiConfig(parsedWifi),
+        };
+        if (hc.deviceConfigMode === 'PER_DEVICE') {
+          targets.push(
+            ...this.getHostDevices(hostName).map((d) => ({
+              deviceId: d.id,
+              hostName,
+            })),
+          );
+        }
+      } else if (parsedProperty) {
+        const {key, values} = parsedProperty;
+        const cur = extractHostPropertyValues(hc, key);
+        if (valueSetKey(cur) === valueSetKey(values)) {
+          updatedCount++;
+          continue;
+        }
+        hc.hostProperties = [
+          ...hc.hostProperties.filter((p) => p.key !== key),
+          ...values.map((value) => ({key, value})),
+        ];
+      }
+      scenario.hostConfigResult.hostConfig = hc;
+      updatedCount++;
+    }
+    return of({
+      updatedCount,
+      failures,
+      perDeviceWifiTargets: targets.slice(0, 1000),
+      perDeviceWifiDeviceCount: targets.length,
+    }).pipe(delay(200));
+  }
+
+  override getHostDefaultDeviceConfigDrift(
+    request: GetHostDefaultDeviceConfigDriftRequest,
+  ): Observable<GetHostDefaultDeviceConfigDriftResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const scenario = this.mockHostScenarios.find(
+      (s) => s.hostName === request.hostName,
+    );
+    if (!scenario) return this.missingHost(request.hostName);
+    const deviceCount = this.getHostDevices(request.hostName).length;
+    const cfg = scenario.hostConfigResult.hostConfig?.deviceConfig;
+    const keys: HostDefaultConfigItemKey[] = request.items?.length
+      ? request.items
+      : [
+          {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_FAIL'},
+          {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_TEST'},
+        ];
+    const items: HostDefaultConfigItemDrift[] = keys.map((item) => ({
+      item,
+      defaultValues: this.readDefaultItemValues(cfg, item),
+      differingDeviceCount: 0,
+      alreadyMatchesCount: deviceCount,
+      ...(request.includeGroups ? {groups: [], blockedGroups: []} : {}),
+    }));
+    return of({
+      deviceCount,
+      volatileIdDeviceCount: 0,
+      differingDeviceCount: 0,
+      items,
+    }).pipe(delay(200));
+  }
+
+  override applyHostDefaultDeviceConfig(
+    request: ApplyHostDefaultDeviceConfigRequest,
+  ): Observable<ApplyHostDefaultDeviceConfigResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const hostScenario = this.mockHostScenarios.find(
+      (s) => s.hostName === request.hostName,
+    );
+    if (!hostScenario) {
+      return this.missingHost(request.hostName);
+    }
+    const hostConfig = hostScenario.hostConfigResult.hostConfig;
+    const defaultConfig = hostConfig?.deviceConfig;
+    const isSharedHost = hostConfig?.deviceConfigMode === 'SHARED';
+    const itemCounts = request.applies.map(() => 0);
+    const applyIndicesByDevice = new Map<string, number[]>();
+    for (const [i, apply] of request.applies.entries()) {
+      for (const deviceId of new Set(apply.deviceIds)) {
+        const indices = applyIndicesByDevice.get(deviceId) ?? [];
+        indices.push(i);
+        applyIndicesByDevice.set(deviceId, indices);
+      }
+    }
+    const allTargets: DeviceTarget[] = Array.from(
+      applyIndicesByDevice.keys(),
+      (deviceId) => ({deviceId, hostName: request.hostName}),
+    );
+    // Partition once up front so host-managed mock devices on PER_DEVICE hosts
+    // stay updatable and an acknowledged OWNERS update does not block later
+    // items for the same device in the same request.
+    const {writable, blockedGroups} = this.partitionFakeDevices(
+      allTargets,
+      /* ignoreHostManaged= */ true,
+      /* requireHostMatch= */ true,
+    );
+    const failures: BatchDeviceConfigFailure[] = [];
+    for (const group of blockedGroups) {
+      const reason: ConfigBlockedReason =
+        isSharedHost && group.reason === 'CONFIG_BLOCKED_REASON_NO_PERMISSION'
+          ? 'CONFIG_BLOCKED_REASON_HOST_SHARED_CONFIG'
+          : group.reason;
+      for (const device of group.devices) {
+        failures.push({
+          device,
+          error: blockedDeviceError(reason),
+          retryable: false,
+        });
+      }
+    }
+    let updatedCount = 0;
+    for (const {target, scenario} of writable) {
+      if (isSharedHost) {
+        failures.push({
+          device: target,
+          error: blockedDeviceError('CONFIG_BLOCKED_REASON_HOST_SHARED_CONFIG'),
+          retryable: false,
+        });
+        continue;
+      }
+      if (scenario.configUpdateError) {
+        failures.push({
+          device: target,
+          error: deepCopy(scenario.configUpdateError),
+          retryable: false,
+        });
+        continue;
+      }
+      const draftScenario: MockDeviceScenario = scenario.config
+        ? {...scenario, config: deepCopy(scenario.config)}
+        : scenario;
+      const eligibleIndices: number[] = [];
+      let partialError: UpdateError | undefined;
+      let aborted = false;
+      for (const index of applyIndicesByDevice.get(target.deviceId) ?? []) {
+        const error = this.applyDefaultItemToScenario(
+          draftScenario,
+          defaultConfig,
+          request.applies[index].item,
+          request.acknowledgesAccessLoss,
+          request.acknowledgesPublicAccess,
+        );
+        if (
+          error?.code === 'SELF_LOCKOUT_DETECTED' ||
+          error?.code === 'PUBLIC_ACCESS_DETECTED'
+        ) {
+          failures.push({device: target, error, retryable: false});
+          aborted = true;
+          break;
+        }
+        if (error) {
+          partialError ??= error;
+        } else {
+          eligibleIndices.push(index);
+        }
+      }
+      if (aborted) continue;
+      if (eligibleIndices.length > 0) {
+        if (scenario.config) {
+          scenario.config = draftScenario.config;
+        }
+        updatedCount++;
+        for (const index of eligibleIndices) {
+          itemCounts[index]++;
+        }
+      }
+      if (partialError) {
+        failures.push({device: target, error: partialError, retryable: false});
+      }
+    }
+    const itemResults: HostDefaultConfigItemApplyResult[] = request.applies.map(
+      (apply, i) => ({item: apply.item, updatedCount: itemCounts[i]}),
+    );
+    return of({updatedCount, itemResults, failures}).pipe(delay(200));
+  }
+
+  override switchHostToPerDeviceConfig(
+    request: SwitchHostToPerDeviceConfigRequest,
+  ): Observable<SwitchHostToPerDeviceConfigResponse> {
+    if (shouldSimulateFailure()) return this.failRpc();
+    const hostIndex = this.mockHostScenarios.findIndex(
+      (s) => s.hostName === request.hostName,
+    );
+    if (hostIndex === -1) return this.missingHost(request.hostName);
+    const scenario = this.mockHostScenarios[hostIndex];
+    const hostConfig = scenario.hostConfigResult.hostConfig;
+    if (!hostConfig || hostConfig.deviceConfigMode !== 'SHARED') {
+      return of({
+        switched: !request.validateOnly,
+        deviceCount: 0,
+        volatileIdDeviceCount: 0,
+        copyTargetCount: 0,
+        copiedDeviceCount: 0,
+        ownedByOthersGroups: [],
+        failures: [],
+        hostUpdateFailed: false,
+      }).pipe(delay(200));
+    }
+    const devices = this.getHostDevices(request.hostName);
+    const {writable, blockedGroups} = this.partitionFakeDevices(
+      devices.map((d) => ({deviceId: d.id, hostName: request.hostName})),
+      true,
+    );
+    if (!request.validateOnly) {
+      const copied = hostConfig.deviceConfig ?? null;
+      const writableSet = new Set(writable.map((entry) => entry.scenario));
+      for (const device of devices) {
+        const idx = this.mockDeviceScenarios.indexOf(device);
+        if (idx !== -1) {
+          this.mockDeviceScenarios[idx] = {
+            ...device,
+            ...(writableSet.has(device) ? {config: deepCopy(copied)} : {}),
+            isHostManaged: false,
+          };
+        }
+      }
+      hostConfig.deviceConfigMode = 'PER_DEVICE';
+      this.mockHostScenarios[hostIndex] = {
+        ...scenario,
+        defaultDeviceConfig: deepCopy(copied),
+      };
+    }
+    return of({
+      switched: !request.validateOnly,
+      deviceCount: devices.length,
+      volatileIdDeviceCount: 0,
+      copyTargetCount: writable.length,
+      copiedDeviceCount: request.validateOnly ? 0 : writable.length,
+      ownedByOthersGroups: blockedGroups.filter(
+        (g) => g.reason === 'CONFIG_BLOCKED_REASON_NO_PERMISSION',
+      ),
+      failures: [],
+      hostUpdateFailed: false,
+    }).pipe(delay(200));
+  }
+
+  private missingHost(hostName: string): Observable<never> {
+    return throwError(
+      () => new Error(`Host '${hostName}' not found in mock data.`),
+    );
+  }
+
+  private getHostDevices(hostName: string): MockDeviceScenario[] {
+    return this.mockDeviceScenarios.filter(
+      (s) => s.overview?.host?.name === hostName,
+    );
+  }
+
   private groupFakeWifi(
-    entries: ReadonlyArray<{wifi?: WifiConfig; device: DeviceTarget}>,
+    entries: ReadonlyArray<{
+      wifi?: WifiConfig;
+      device?: DeviceTarget;
+      hostName?: string;
+    }>,
   ): BatchWifiGroup[] {
     const byKey = new Map<string, BatchWifiGroup>();
-    for (const {wifi, device} of entries) {
+    for (const {wifi, device, hostName} of entries) {
       const {ssid, psk, scanSsid} = normalizeFakeWifi(wifi);
       const k = hostWifiKey({ssid, psk, scanSsid});
       const g = byKey.get(k) ?? {ssid, scanSsid, hasPsk: Boolean(psk), psk};
-      g.devices = [...(g.devices ?? []), device];
-      g.hostCount = countFakeHosts(g.devices);
+      if (device) {
+        g.devices = [...(g.devices ?? []), device];
+        g.hostCount = countFakeHosts(g.devices);
+      }
+      if (hostName) g.hostNames = [...(g.hostNames ?? []), hostName];
       byKey.set(k, g);
     }
-    const size = (g: BatchWifiGroup) => g.devices?.length ?? 0;
+    const size = (g: BatchWifiGroup) =>
+      (g.devices?.length ?? 0) + (g.hostNames?.length ?? 0);
     return [...byKey.values()].sort(
       (a, b) => Number(!a.ssid) - Number(!b.ssid) || size(b) - size(a),
     );
   }
 
-  private partitionFakeDevices(targets: readonly DeviceTarget[]) {
+  private partitionFakeDevices(
+    targets: readonly DeviceTarget[],
+    ignoreHostManaged = false,
+    requireHostMatch = false,
+  ) {
     const writable: Array<{
       target: DeviceTarget;
       scenario: MockDeviceScenario;
@@ -2428,7 +2975,10 @@ export class FakeConfigService extends ConfigService {
       const normalizedTarget: DeviceTarget = host
         ? {deviceId: target.deviceId, hostName: host}
         : {deviceId: target.deviceId};
-      const scenario = this.findDeviceScenario(normalizedTarget);
+      const scenario = this.findDeviceScenario(
+        normalizedTarget,
+        requireHostMatch,
+      );
       const realOwners = normalizeValues(
         scenario?.config?.permissions?.owners ?? [],
       ).filter((owner) => owner !== PLACEHOLDER_OWNER);
@@ -2437,7 +2987,7 @@ export class FakeConfigService extends ConfigService {
           {reason: 'CONFIG_BLOCKED_REASON_NOT_REPORTED'},
           normalizedTarget,
         );
-      } else if (scenario.isHostManaged) {
+      } else if (!ignoreHostManaged && scenario.isHostManaged) {
         addBlocked(
           {
             reason: 'CONFIG_BLOCKED_REASON_HOST_SHARED_CONFIG',
@@ -2458,6 +3008,61 @@ export class FakeConfigService extends ConfigService {
       }
     }
     return {writable, blockedGroups: [...blocked.values()]};
+  }
+
+  private partitionFakeHosts(hostNames: readonly string[]) {
+    const writable: MockHostScenario[] = [];
+    const missing: string[] = [];
+    const hostSummaries: BatchHostSummary[] = [];
+    const seen = new Set<string>();
+    for (const rawHostName of hostNames) {
+      const hostName = rawHostName.trim();
+      if (seen.has(hostName)) continue;
+      seen.add(hostName);
+      const s = this.mockHostScenarios.find((h) => h.hostName === hostName);
+      if (!s) {
+        missing.push(hostName);
+        continue;
+      }
+      writable.push(s);
+      hostSummaries.push({
+        hostName,
+        sharedDeviceConfig:
+          s.hostConfigResult.hostConfig?.deviceConfigMode === 'SHARED',
+        deviceCount: this.getHostDevices(hostName).length,
+      });
+    }
+    const blockedGroups: ConfigBlockedGroup[] = missing.length
+      ? [{reason: 'CONFIG_BLOCKED_REASON_NOT_REPORTED', hostNames: missing}]
+      : [];
+    return {writable, blockedGroups, hostSummaries};
+  }
+
+  private diffFakeHostAdmins(
+    beforeOwners: readonly string[],
+    beforeExecutors: readonly string[],
+    change: BatchPrincipalChange,
+    sharedDeviceConfig: boolean,
+  ): {diff?: BatchConfigChangeGroup; nextOwners: string[]} {
+    const pair = applyOwnerChange(beforeOwners, beforeExecutors, change);
+    const diff = this.diffFakePrincipals(
+      beforeOwners,
+      change,
+      true,
+      beforeExecutors,
+    );
+    if (!diff) return {nextOwners: pair.owners};
+    // Only default_device_config.owner is in the host update mask, so existing
+    // default executors remain stored and drive shared-mode access checks.
+    const publicAccessChange = sharedDeviceConfig
+      ? computeDevicePublicAccessChange(
+          beforeOwners,
+          beforeExecutors,
+          pair.owners,
+          beforeExecutors,
+        )
+      : computeHostPublicAccessChange(beforeOwners, pair.owners);
+    return {diff: {...diff, publicAccessChange}, nextOwners: pair.owners};
   }
 
   private diffFakePrincipals(
@@ -2542,6 +3147,173 @@ export class FakeConfigService extends ConfigService {
       removedValues: [`${curFail}`, `${curTest}`],
       addedValues: [`${nextFail}`, `${nextTest}`],
     };
+  }
+
+  private readDefaultItemValues(
+    config: DeviceConfig | undefined,
+    item: HostDefaultConfigItemKey,
+  ): string[] {
+    switch (item.kind) {
+      case 'HOST_DEFAULT_CONFIG_ITEM_KIND_OWNERS':
+        return [...(config?.permissions?.owners ?? [])];
+      case 'HOST_DEFAULT_CONFIG_ITEM_KIND_EXECUTORS':
+        return [...(config?.permissions?.executors ?? [])];
+      case 'HOST_DEFAULT_CONFIG_ITEM_KIND_WIFI': {
+        const ssid = normalizeFakeWifi(config?.wifi).ssid;
+        return ssid ? [ssid] : [];
+      }
+      case 'HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_FAIL':
+        return [String(config?.settings?.maxConsecutiveFail ?? 5)];
+      case 'HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_TEST':
+        return [String(config?.settings?.maxConsecutiveTest ?? 10000)];
+      case 'HOST_DEFAULT_CONFIG_ITEM_KIND_DIMENSION': {
+        const list =
+          item.dimensionList === DimensionList.DIMENSION_LIST_REQUIRED
+            ? (config?.dimensions?.required ?? [])
+            : (config?.dimensions?.supported ?? []);
+        return list
+          .filter((d) => d.name === item.dimensionName)
+          .map((d) => d.value);
+      }
+      default:
+        return [];
+    }
+  }
+
+  /**
+   * Applies one default device config item to a device scenario. Unstored
+   * devices (`scenario.config` is null) already follow the host's default
+   * device config, so writes are skipped while eligible items still succeed and
+   * count toward updated totals.
+   */
+  private applyDefaultItemToScenario(
+    scenario: MockDeviceScenario,
+    defaultConfig: DeviceConfig | undefined,
+    item: HostDefaultConfigItemKey,
+    acknowledgesAccessLoss = false,
+    acknowledgesPublicAccess = false,
+  ): UpdateError | undefined {
+    switch (item.kind) {
+      case 'HOST_DEFAULT_CONFIG_ITEM_KIND_OWNERS': {
+        const owners = normalizeValues(
+          defaultConfig?.permissions?.owners ?? [],
+        ).filter((principal) => !isPlaceholderPrincipal(principal));
+        if (owners.length === 0) {
+          return {
+            code: 'VALIDATION_ERROR',
+            message: 'This host has no saved default value for owners.',
+          };
+        }
+        if (scenario.config) {
+          const curOwners = scenario.config.permissions?.owners ?? [];
+          const curExecutors = scenario.config.permissions?.executors ?? [];
+          const change: BatchPrincipalChange = {
+            replaceAll: {principals: owners},
+          };
+          const diff = this.diffFakePrincipals(
+            curOwners,
+            change,
+            true,
+            curExecutors,
+          );
+          if (diff) {
+            const ackError = checkFakeAcknowledgments(
+              diff,
+              acknowledgesAccessLoss,
+              acknowledgesPublicAccess,
+            );
+            if (ackError) return ackError;
+            const nextPair = applyOwnerChange(curOwners, curExecutors, change);
+            scenario.config.permissions = {
+              ...scenario.config.permissions,
+              owners: nextPair.owners,
+              executors: nextPair.executors,
+            };
+          }
+        }
+        return undefined;
+      }
+      case 'HOST_DEFAULT_CONFIG_ITEM_KIND_EXECUTORS': {
+        const executors = normalizeValues(
+          defaultConfig?.permissions?.executors ?? [],
+        ).filter((principal) => !isPlaceholderPrincipal(principal));
+        if (executors.length === 0) {
+          return {
+            code: 'VALIDATION_ERROR',
+            message: 'This host has no saved default value for executors.',
+          };
+        }
+        if (scenario.config) {
+          scenario.config.permissions = {
+            ...scenario.config.permissions,
+            executors,
+          };
+        }
+        return undefined;
+      }
+      case 'HOST_DEFAULT_CONFIG_ITEM_KIND_WIFI': {
+        const wifi = defaultConfig?.wifi;
+        if (!wifi || wifi.type === 'none' || !wifi.ssid.trim()) {
+          return {
+            code: 'VALIDATION_ERROR',
+            message: 'This host has no saved default value for Wi-Fi.',
+          };
+        }
+        if (scenario.config) {
+          scenario.config.wifi = deepCopy(wifi);
+        }
+        return undefined;
+      }
+      case 'HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_FAIL':
+        if (scenario.config) {
+          scenario.config.settings = {
+            ...scenario.config.settings,
+            maxConsecutiveFail:
+              defaultConfig?.settings?.maxConsecutiveFail ?? 5,
+          };
+        }
+        return undefined;
+      case 'HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_TEST':
+        if (scenario.config) {
+          scenario.config.settings = {
+            ...scenario.config.settings,
+            maxConsecutiveTest:
+              defaultConfig?.settings?.maxConsecutiveTest ?? 10000,
+          };
+        }
+        return undefined;
+      case 'HOST_DEFAULT_CONFIG_ITEM_KIND_DIMENSION': {
+        const name = item.dimensionName?.trim() ?? '';
+        const list = item.dimensionList;
+        if (
+          !name ||
+          (list !== DimensionList.DIMENSION_LIST_SUPPORTED &&
+            list !== DimensionList.DIMENSION_LIST_REQUIRED)
+        ) {
+          return {
+            code: 'VALIDATION_ERROR',
+            message: 'Dimension name and list are required.',
+          };
+        }
+        if (scenario.config) {
+          this.setScenarioDimensionValues(
+            scenario,
+            name,
+            list,
+            this.readDefaultItemValues(defaultConfig, {
+              ...item,
+              dimensionName: name,
+            }),
+          );
+        }
+        return undefined;
+      }
+      default:
+        return {
+          code: 'VALIDATION_ERROR',
+          message: 'Unsupported default config item kind.',
+        };
+    }
   }
 
   // ===== Device Config Template Methods (ATS only) =====

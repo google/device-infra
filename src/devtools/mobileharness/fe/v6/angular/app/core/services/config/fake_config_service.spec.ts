@@ -10,6 +10,7 @@ import {
   UpdateDeviceConfigResult,
 } from '../../models/device_config_models';
 import {
+  BatchHostPropertyChange,
   HostConfig,
   HostConfigUiStatus,
   UpdateHostConfigRequest,
@@ -1699,7 +1700,7 @@ describe('FakeConfigService', () => {
     });
   });
 
-  describe('1P batch device config', () => {
+  describe('1P batch and host default config', () => {
     it('reads, previews, and updates batch device configs in memory', async () => {
       const devices = [
         {deviceId: '43021FDAQ000UM'},
@@ -2417,6 +2418,1503 @@ describe('FakeConfigService', () => {
 
       expect(afterPreview.alreadyMatchesCount).toBe(1);
       expect(afterPreview.groups).toEqual([]);
+    });
+
+    it('reads, previews, and updates batch host configs in memory', async () => {
+      const hostNames = ['host-basic-editable.example.com', 'missing-host'];
+
+      const state = await firstValueFrom(
+        service.getBatchHostConfigState({hostNames, hostPropertyKeys: {}}),
+      );
+      const preview = await firstValueFrom(
+        service.previewBatchHostConfigUpdate({
+          hostNames,
+          change: {hostAdmins: {add: {principals: ['alice']}}},
+        }),
+      );
+      const updated = await firstValueFrom(
+        service.batchUpdateHostConfigs({
+          hostNames,
+          change: {hostAdmins: {add: {principals: ['alice']}}},
+        }),
+      );
+      const after = await firstValueFrom(
+        service.getBatchHostConfigState({
+          hostNames: [hostNames[0]],
+          hostAdmins: {},
+        }),
+      );
+
+      expect(state.updatableCount).toBe(1);
+      expect(state.hostPropertyKeys?.suggestions).toEqual([
+        {key: 'pool', selectedHostCount: 1},
+      ]);
+      expect(state.blockedGroups).toEqual([
+        {
+          reason: 'CONFIG_BLOCKED_REASON_NOT_REPORTED',
+          hostNames: ['missing-host'],
+        },
+      ]);
+      expect(preview.groups?.[0]?.addedValues).toEqual(['alice']);
+      expect(updated.updatedCount).toBe(1);
+      expect(updated.failures?.[0]?.hostName).toBe('missing-host');
+      expect(after.principals?.sharedList?.principals).toContain('alice');
+    });
+
+    it('returns default drift, applies items, and switches a shared host', async () => {
+      const hostName = 'host-shared-mode.example.com';
+      const item = {
+        kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_FAIL' as const,
+      };
+
+      const drift = await firstValueFrom(
+        service.getHostDefaultDeviceConfigDrift({
+          hostName,
+          items: [item],
+          includeGroups: true,
+        }),
+      );
+      const applied = await firstValueFrom(
+        service.applyHostDefaultDeviceConfig({
+          hostName,
+          applies: [{item, deviceIds: ['43021FDAQ000UM', 'missing-device']}],
+        }),
+      );
+      const validated = await firstValueFrom(
+        service.switchHostToPerDeviceConfig({hostName, validateOnly: true}),
+      );
+      const switched = await firstValueFrom(
+        service.switchHostToPerDeviceConfig({hostName}),
+      );
+      const host = await firstValueFrom(service.getHostConfig(hostName));
+
+      expect(drift.items).toEqual([
+        {
+          item,
+          defaultValues: ['3'],
+          differingDeviceCount: 0,
+          alreadyMatchesCount: 0,
+          groups: [],
+          blockedGroups: [],
+        },
+      ]);
+      expect(applied.updatedCount).toBe(0);
+      expect(applied.failures).toEqual([
+        {
+          device: {deviceId: '43021FDAQ000UM', hostName},
+          error: {code: 'VALIDATION_ERROR', message: 'Device not found'},
+          retryable: false,
+        },
+        {
+          device: {deviceId: 'missing-device', hostName},
+          error: {code: 'VALIDATION_ERROR', message: 'Device not found'},
+          retryable: false,
+        },
+      ]);
+      expect(validated.switched).toBeFalse();
+      expect(switched.switched).toBeTrue();
+      expect(host.hostConfig?.deviceConfigMode).toBe('PER_DEVICE');
+    });
+
+    it('initializes missing host config on batch update and skips non-shared switch', async () => {
+      const hostName = 'host-no-config.example.com';
+
+      const validated = await firstValueFrom(
+        service.switchHostToPerDeviceConfig({hostName, validateOnly: true}),
+      );
+      const switched = await firstValueFrom(
+        service.switchHostToPerDeviceConfig({hostName}),
+      );
+      await expectAsync(
+        firstValueFrom(
+          service.previewBatchHostConfigUpdate({
+            hostNames: [hostName],
+            change: {defaultWifi: {wifi: {ssid: '   '}}},
+          }),
+        ),
+      ).toBeRejected();
+      await expectAsync(
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [hostName],
+            change: {defaultWifi: {wifi: {ssid: '   '}}},
+          }),
+        ),
+      ).toBeRejected();
+      const updated = await firstValueFrom(
+        service.batchUpdateHostConfigs({
+          hostNames: [hostName],
+          change: {hostAdmins: {add: {principals: ['alice']}}},
+          acknowledgesAccessLoss: true,
+        }),
+      );
+      const [host, ownersDrift] = await Promise.all([
+        firstValueFrom(service.getHostConfig(hostName)),
+        firstValueFrom(
+          service.getHostDefaultDeviceConfigDrift({
+            hostName,
+            items: [{kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_OWNERS'}],
+          }),
+        ),
+      ]);
+
+      expect(validated.switched).toBeFalse();
+      expect(switched).toEqual({
+        switched: true,
+        deviceCount: 0,
+        volatileIdDeviceCount: 0,
+        copyTargetCount: 0,
+        copiedDeviceCount: 0,
+        ownedByOthersGroups: [],
+        failures: [],
+        hostUpdateFailed: false,
+      });
+      expect(updated.updatedCount).toBe(1);
+      expect(updated.failures).toEqual([]);
+      expect(host.hostConfig?.permissions.hostAdmins).toContain('alice');
+      expect(host.hostConfig?.deviceConfig?.permissions?.owners).toEqual([
+        'alice',
+      ]);
+      expect(ownersDrift.items?.[0]?.defaultValues).toEqual(['alice']);
+    });
+
+    it('sums sharedDeviceCount across merged shared hosts only', async () => {
+      const hostName = 'host-x.example.com';
+      const change = {
+        hostProperty: {key: 'new_shared_key', valueList: {values: ['v1']}},
+      };
+
+      const [hostResult, beforePreview] = await Promise.all([
+        firstValueFrom(service.getHostConfig(hostName)),
+        firstValueFrom(
+          service.previewBatchHostConfigUpdate({hostNames: [hostName], change}),
+        ),
+      ]);
+      await firstValueFrom(
+        service.updateHostConfig({
+          hostName,
+          config: {...hostResult.hostConfig!, deviceConfigMode: 'SHARED'},
+          scope: {updateMask: {paths: ['device_config_mode']}},
+        }),
+      );
+      const afterPreview = await firstValueFrom(
+        service.previewBatchHostConfigUpdate({
+          hostNames: [
+            hostName,
+            'host-shared-mode.example.com',
+            'host-basic-editable.example.com',
+          ],
+          change,
+        }),
+      );
+
+      expect(beforePreview.groups?.[0]?.sharedHostConfig).toBeFalse();
+      expect(beforePreview.groups?.[0]?.sharedDeviceCount).toBe(0);
+      expect(
+        afterPreview.groups?.map((g) => ({
+          hostNames: g.hostNames,
+          sharedHostConfig: g.sharedHostConfig,
+          sharedDeviceCount: g.sharedDeviceCount,
+        })),
+      ).toEqual([
+        {
+          hostNames: [hostName, 'host-shared-mode.example.com'],
+          sharedHostConfig: true,
+          sharedDeviceCount: 1,
+        },
+        {
+          hostNames: ['host-basic-editable.example.com'],
+          sharedHostConfig: false,
+          sharedDeviceCount: 0,
+        },
+      ]);
+    });
+
+    it('applies host default items to host devices and rejects unset defaults', async () => {
+      const hostName = 'host-x.example.com';
+      const deviceId = 'HOST-DEVICE-001-ineligible-no-acid';
+
+      const applied = await firstValueFrom(
+        service.applyHostDefaultDeviceConfig({
+          hostName,
+          applies: [
+            {
+              item: {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_OWNERS'},
+              deviceIds: [deviceId],
+            },
+            {
+              item: {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_EXECUTORS'},
+              deviceIds: [deviceId],
+            },
+            {
+              item: {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_WIFI'},
+              deviceIds: [deviceId],
+            },
+            {
+              item: {
+                kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_FAIL',
+              },
+              deviceIds: [deviceId],
+            },
+            {
+              item: {
+                kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_DIMENSION',
+                dimensionList: DimensionList.DIMENSION_LIST_SUPPORTED,
+                dimensionName: 'location',
+              },
+              deviceIds: [deviceId],
+            },
+          ],
+        }),
+      );
+      await firstValueFrom(
+        service.batchUpdateHostConfigs({
+          hostNames: [hostName],
+          change: {defaultWifi: {clearWifi: {}}},
+        }),
+      );
+      const unsetWifi = await firstValueFrom(
+        service.applyHostDefaultDeviceConfig({
+          hostName,
+          applies: [
+            {
+              item: {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_WIFI'},
+              deviceIds: [deviceId],
+            },
+          ],
+        }),
+      );
+      const device = await firstValueFrom(
+        service.getDeviceConfig(deviceId, hostName),
+      );
+
+      expect(applied.updatedCount).toBe(1);
+      expect(applied.failures).toEqual([]);
+      expect(applied.itemResults?.map((r) => r.updatedCount)).toEqual([
+        1, 1, 1, 1, 1,
+      ]);
+      expect(unsetWifi.updatedCount).toBe(0);
+      expect(unsetWifi.failures?.[0]?.error?.code).toBe('VALIDATION_ERROR');
+      expect(device.deviceConfig?.permissions).toEqual({
+        owners: ['host-admin', 'derekchen'],
+        executors: ['host-runner'],
+      });
+      expect(device.deviceConfig?.wifi?.ssid).toBe('WL-MobileHarness');
+      expect(device.deviceConfig?.settings).toEqual({
+        maxConsecutiveFail: 3,
+        maxConsecutiveTest: 10000,
+      });
+      expect(device.deviceConfig?.dimensions?.supported).toEqual([
+        {name: 'location', value: 'SH-ABC-123'},
+      ]);
+    });
+
+    it('enforces self-lockout and draft atomicity when applying host defaults', async () => {
+      const hostName = 'host-x.example.com';
+      const deviceId = 'HOST-DEVICE-001-ineligible-no-acid';
+      const placeholderExecutor = 'mobileharness-device-default-executor';
+      const ownersItem = {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_OWNERS' as const};
+      const wifiItem = {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_WIFI' as const};
+      await Promise.all([
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: deviceId,
+            section: ConfigSection.PERMISSIONS,
+            config: {
+              permissions: {
+                owners: ['derekchen'],
+                executors: [placeholderExecutor],
+              },
+            },
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [hostName],
+            change: {hostAdmins: {replaceAll: {principals: ['admin1']}}},
+            acknowledgesAccessLoss: true,
+          }),
+        ),
+      ]);
+
+      const rejected = await firstValueFrom(
+        service.applyHostDefaultDeviceConfig({
+          hostName,
+          applies: [
+            {item: wifiItem, deviceIds: [deviceId]},
+            {item: ownersItem, deviceIds: [deviceId]},
+          ],
+        }),
+      );
+      const afterReject = await firstValueFrom(
+        service.getDeviceConfig(deviceId, hostName),
+      );
+      const accepted = await firstValueFrom(
+        service.applyHostDefaultDeviceConfig({
+          hostName,
+          applies: [
+            {item: ownersItem, deviceIds: [deviceId]},
+            {item: wifiItem, deviceIds: [deviceId]},
+          ],
+          acknowledgesAccessLoss: true,
+        }),
+      );
+      const afterAccept = await firstValueFrom(
+        service.getDeviceConfig(deviceId, hostName),
+      );
+
+      expect(rejected).toEqual({
+        updatedCount: 0,
+        itemResults: [
+          {item: wifiItem, updatedCount: 0},
+          {item: ownersItem, updatedCount: 0},
+        ],
+        failures: [
+          {
+            device: {deviceId, hostName},
+            error: {
+              code: 'SELF_LOCKOUT_DETECTED',
+              message:
+                'This change removes your edit access. Confirm before saving.',
+            },
+            retryable: false,
+          },
+        ],
+      });
+      expect(afterReject.deviceConfig?.permissions).toEqual({
+        owners: ['derekchen'],
+        executors: [placeholderExecutor],
+      });
+      expect(afterReject.deviceConfig?.wifi?.ssid).toBe('');
+      expect(accepted).toEqual({
+        updatedCount: 1,
+        itemResults: [
+          {item: ownersItem, updatedCount: 1},
+          {item: wifiItem, updatedCount: 1},
+        ],
+        failures: [],
+      });
+      expect(afterAccept.deviceConfig?.permissions).toEqual({
+        owners: ['admin1'],
+        executors: [],
+      });
+      expect(afterAccept.deviceConfig?.wifi?.ssid).toBe('WL-MobileHarness');
+    });
+
+    it('checks self-lockout on empty-owner devices and leaves unstored configs null', async () => {
+      const hostName = 'host-x.example.com';
+      const deviceId = 'HOST-DEVICE-001-ineligible-no-acid';
+      const unstoredHost = 'host-z.example.com';
+      const unstoredDeviceId = 'EMPTY-CONFIG-DEVICE-WITH-HOST';
+      const ownersItem = {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_OWNERS' as const};
+      await firstValueFrom(
+        service.batchUpdateHostConfigs({
+          hostNames: [hostName, unstoredHost],
+          change: {hostAdmins: {replaceAll: {principals: ['admin1']}}},
+          acknowledgesAccessLoss: true,
+        }),
+      );
+
+      const [emptyOwnerApplied, unstoredApplied] = await Promise.all([
+        firstValueFrom(
+          service.applyHostDefaultDeviceConfig({
+            hostName,
+            applies: [{item: ownersItem, deviceIds: [deviceId]}],
+          }),
+        ),
+        firstValueFrom(
+          service.applyHostDefaultDeviceConfig({
+            hostName: unstoredHost,
+            applies: [{item: ownersItem, deviceIds: [unstoredDeviceId]}],
+          }),
+        ),
+      ]);
+      const [emptyOwnerDevice, unstoredDevice] = await Promise.all([
+        firstValueFrom(service.getDeviceConfig(deviceId, hostName)),
+        firstValueFrom(
+          service.getDeviceConfig(unstoredDeviceId, unstoredHost),
+        ),
+      ]);
+
+      expect(emptyOwnerApplied).toEqual({
+        updatedCount: 0,
+        itemResults: [{item: ownersItem, updatedCount: 0}],
+        failures: [
+          {
+            device: {deviceId, hostName},
+            error: {
+              code: 'SELF_LOCKOUT_DETECTED',
+              message:
+                'This change removes your edit access. Confirm before saving.',
+            },
+            retryable: false,
+          },
+        ],
+      });
+      expect(emptyOwnerDevice.deviceConfig?.permissions?.owners).toEqual([]);
+      expect(unstoredApplied).toEqual({
+        updatedCount: 1,
+        itemResults: [{item: ownersItem, updatedCount: 1}],
+        failures: [],
+      });
+      expect(unstoredDevice.deviceConfig).toBeNull();
+    });
+
+    it('keeps matching owner order, applies partial items, and deduplicates IDs', async () => {
+      const hostName = 'host-x.example.com';
+      const deviceId = 'HOST-DEVICE-001-ineligible-no-acid';
+      const ownersItem = {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_OWNERS' as const};
+      const wifiItem = {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_WIFI' as const};
+      const failItem = {
+        kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_FAIL' as const,
+      };
+      await Promise.all([
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: deviceId,
+            section: ConfigSection.PERMISSIONS,
+            config: {
+              permissions: {
+                owners: ['derekchen', 'host-admin'],
+                executors: [],
+              },
+            },
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [hostName],
+            change: {defaultWifi: {clearWifi: {}}},
+          }),
+        ),
+      ]);
+
+      const matchingOwners = await firstValueFrom(
+        service.applyHostDefaultDeviceConfig({
+          hostName,
+          applies: [{item: ownersItem, deviceIds: [deviceId, deviceId]}],
+        }),
+      );
+      const partial = await firstValueFrom(
+        service.applyHostDefaultDeviceConfig({
+          hostName,
+          applies: [
+            {item: wifiItem, deviceIds: [deviceId]},
+            {item: failItem, deviceIds: [deviceId, deviceId]},
+          ],
+        }),
+      );
+      const device = await firstValueFrom(
+        service.getDeviceConfig(deviceId, hostName),
+      );
+
+      expect(matchingOwners).toEqual({
+        updatedCount: 1,
+        itemResults: [{item: ownersItem, updatedCount: 1}],
+        failures: [],
+      });
+      expect(partial).toEqual({
+        updatedCount: 1,
+        itemResults: [
+          {item: wifiItem, updatedCount: 0},
+          {item: failItem, updatedCount: 1},
+        ],
+        failures: [
+          {
+            device: {deviceId, hostName},
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'This host has no saved default value for Wi-Fi.',
+            },
+            retryable: false,
+          },
+        ],
+      });
+      expect(device.deviceConfig?.permissions?.owners).toEqual([
+        'derekchen',
+        'host-admin',
+      ]);
+      expect(device.deviceConfig?.settings?.maxConsecutiveFail).toBe(3);
+    });
+
+    it('blocks host default apply for non-owned devices and configUpdateError', async () => {
+      const hostName = 'host-x.example.com';
+      const deviceId = 'HOST-DEVICE-001-ineligible-no-acid';
+      const errorHost = 'host-a-1.example.com';
+      const errorDeviceId = 'android-logical-error-01';
+      const failItem = {
+        kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_FAIL' as const,
+      };
+      const wifiItem = {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_WIFI' as const};
+      await Promise.all([
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: deviceId,
+            section: ConfigSection.PERMISSIONS,
+            config: {permissions: {owners: ['other-owner'], executors: []}},
+            options: {overrideSelfLockout: true},
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [errorHost],
+            change: {
+              defaultWifi: {wifi: {ssid: 'Lab-5G', psk: '', scanSsid: false}},
+            },
+          }),
+        ),
+      ]);
+
+      const [otherOwned, updateErrored] = await Promise.all([
+        firstValueFrom(
+          service.applyHostDefaultDeviceConfig({
+            hostName,
+            applies: [
+              {item: failItem, deviceIds: [deviceId]},
+              {item: wifiItem, deviceIds: [deviceId]},
+            ],
+          }),
+        ),
+        firstValueFrom(
+          service.applyHostDefaultDeviceConfig({
+            hostName: errorHost,
+            applies: [
+              {item: wifiItem, deviceIds: [errorDeviceId]},
+              {item: failItem, deviceIds: [errorDeviceId]},
+            ],
+          }),
+        ),
+      ]);
+      const [otherDevice, errorDevice] = await Promise.all([
+        firstValueFrom(service.getDeviceConfig(deviceId, hostName)),
+        firstValueFrom(service.getDeviceConfig(errorDeviceId, errorHost)),
+      ]);
+
+      expect(otherOwned).toEqual({
+        updatedCount: 0,
+        itemResults: [
+          {item: failItem, updatedCount: 0},
+          {item: wifiItem, updatedCount: 0},
+        ],
+        failures: [
+          {
+            device: {deviceId, hostName},
+            error: {code: 'PERMISSION_DENIED', message: 'Permission denied'},
+            retryable: false,
+          },
+        ],
+      });
+      expect(otherDevice.deviceConfig?.settings?.maxConsecutiveFail).toBe(5);
+      expect(otherDevice.deviceConfig?.wifi?.ssid).toBe('');
+      expect(updateErrored).toEqual({
+        updatedCount: 0,
+        itemResults: [
+          {item: wifiItem, updatedCount: 0},
+          {item: failItem, updatedCount: 0},
+        ],
+        failures: [
+          {
+            device: {deviceId: errorDeviceId, hostName: errorHost},
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'Device offline or unreachable',
+            },
+            retryable: false,
+          },
+        ],
+      });
+      expect(errorDevice.deviceConfig?.wifi?.ssid).toBe('lab-guest-5g');
+      expect(errorDevice.deviceConfig?.settings?.maxConsecutiveFail).toBe(5);
+    });
+
+    it('blocks host default apply on SHARED hosts before ownership checks', async () => {
+      const writableHost = 'host-x.example.com';
+      const writableDeviceId = 'HOST-DEVICE-001-ineligible-no-acid';
+      const otherHost = 'host-a-1.example.com';
+      const otherDeviceId = '43021FDAQ000UM';
+      const failItem = {
+        kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_MAX_CONSECUTIVE_FAIL' as const,
+      };
+      const wifiItem = {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_WIFI' as const};
+      const executorsItem = {
+        kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_EXECUTORS' as const,
+      };
+      const [writableHostInit, otherHostInit] = await Promise.all([
+        firstValueFrom(service.getHostConfig(writableHost)),
+        firstValueFrom(service.getHostConfig(otherHost)),
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: otherDeviceId,
+            section: ConfigSection.PERMISSIONS,
+            config: {permissions: {owners: ['other-owner'], executors: []}},
+            options: {overrideSelfLockout: true},
+          }),
+        ),
+      ]);
+      await Promise.all([
+        firstValueFrom(
+          service.updateHostConfig({
+            hostName: writableHost,
+            config: {
+              ...writableHostInit.hostConfig!,
+              deviceConfigMode: 'SHARED',
+            },
+            scope: {updateMask: {paths: ['device_config_mode']}},
+          }),
+        ),
+        firstValueFrom(
+          service.updateHostConfig({
+            hostName: otherHost,
+            config: {...otherHostInit.hostConfig!, deviceConfigMode: 'SHARED'},
+            scope: {updateMask: {paths: ['device_config_mode']}},
+          }),
+        ),
+      ]);
+
+      const [writableBlocked, otherOwnedBlocked] = await Promise.all([
+        firstValueFrom(
+          service.applyHostDefaultDeviceConfig({
+            hostName: writableHost,
+            applies: [
+              {item: failItem, deviceIds: [writableDeviceId]},
+              {item: wifiItem, deviceIds: [writableDeviceId]},
+            ],
+          }),
+        ),
+        firstValueFrom(
+          service.applyHostDefaultDeviceConfig({
+            hostName: otherHost,
+            applies: [
+              {item: failItem, deviceIds: [otherDeviceId]},
+              {item: executorsItem, deviceIds: [otherDeviceId]},
+            ],
+          }),
+        ),
+      ]);
+      const [writableAfter, otherAfter] = await Promise.all([
+        firstValueFrom(
+          service.getDeviceConfig(writableDeviceId, writableHost),
+        ),
+        firstValueFrom(service.getDeviceConfig(otherDeviceId, otherHost)),
+      ]);
+
+      expect(writableBlocked).toEqual({
+        updatedCount: 0,
+        itemResults: [
+          {item: failItem, updatedCount: 0},
+          {item: wifiItem, updatedCount: 0},
+        ],
+        failures: [
+          {
+            device: {deviceId: writableDeviceId, hostName: writableHost},
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'Device uses shared host configuration',
+            },
+            retryable: false,
+          },
+        ],
+      });
+      expect(otherOwnedBlocked).toEqual({
+        updatedCount: 0,
+        itemResults: [
+          {item: failItem, updatedCount: 0},
+          {item: executorsItem, updatedCount: 0},
+        ],
+        failures: [
+          {
+            device: {deviceId: otherDeviceId, hostName: otherHost},
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'Device uses shared host configuration',
+            },
+            retryable: false,
+          },
+        ],
+      });
+      expect(writableAfter.deviceConfig?.settings?.maxConsecutiveFail).toBe(5);
+      expect(writableAfter.deviceConfig?.wifi?.ssid).toBe('');
+      expect(otherAfter.deviceConfig?.permissions).toEqual({
+        owners: ['other-owner'],
+        executors: [],
+      });
+    });
+
+    it('enforces access-loss and public-access acknowledgments on batch host updates', async () => {
+      const noConfigHost = 'host-no-config.example.com';
+      const basicHost = 'host-basic-editable.example.com';
+      const sharedHost = 'host-shared-mode.example.com';
+
+      const [noConfigRejected, lockoutRejected, openRejected] =
+        await Promise.all([
+          firstValueFrom(
+            service.batchUpdateHostConfigs({
+              hostNames: [noConfigHost],
+              change: {hostAdmins: {add: {principals: ['alice']}}},
+            }),
+          ),
+          firstValueFrom(
+            service.batchUpdateHostConfigs({
+              hostNames: [basicHost],
+              change: {hostAdmins: {replaceAll: {principals: ['alice']}}},
+            }),
+          ),
+          firstValueFrom(
+            service.batchUpdateHostConfigs({
+              hostNames: [sharedHost],
+              change: {hostAdmins: {replaceAll: {principals: []}}},
+            }),
+          ),
+        ]);
+      const [noConfigAfter, basicBefore, sharedBefore] = await Promise.all([
+        firstValueFrom(service.getHostConfig(noConfigHost)),
+        firstValueFrom(service.getHostConfig(basicHost)),
+        firstValueFrom(service.getHostConfig(sharedHost)),
+      ]);
+      const [lockoutAccepted, openAccepted, noopAccepted] = await Promise.all([
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [basicHost],
+            change: {hostAdmins: {replaceAll: {principals: ['alice']}}},
+            acknowledgesAccessLoss: true,
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [sharedHost],
+            change: {hostAdmins: {replaceAll: {principals: []}}},
+            acknowledgesPublicAccess: true,
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [noConfigHost],
+            change: {hostAdmins: {replaceAll: {principals: []}}},
+          }),
+        ),
+      ]);
+      const [basicAfter, sharedAfter, noConfigNoop] = await Promise.all([
+        firstValueFrom(service.getHostConfig(basicHost)),
+        firstValueFrom(service.getHostConfig(sharedHost)),
+        firstValueFrom(service.getHostConfig(noConfigHost)),
+      ]);
+
+      expect(noConfigRejected.updatedCount).toBe(0);
+      expect(noConfigRejected.failures).toEqual([
+        {
+          hostName: noConfigHost,
+          error: {
+            code: 'SELF_LOCKOUT_DETECTED',
+            message:
+              'This change removes your edit access. Confirm before saving.',
+          },
+          retryable: false,
+        },
+      ]);
+      expect(lockoutRejected.failures?.[0]?.error?.code).toBe(
+        'SELF_LOCKOUT_DETECTED',
+      );
+      expect(openRejected.failures?.[0]?.error?.code).toBe(
+        'PUBLIC_ACCESS_DETECTED',
+      );
+      expect(noConfigAfter.hostConfig).toBeUndefined();
+      expect(basicBefore.hostConfig?.permissions.hostAdmins).toEqual([
+        'admin1',
+        'derekchen',
+      ]);
+      expect(
+        basicBefore.hostConfig?.deviceConfig?.permissions?.owners,
+      ).toEqual(['admin1']);
+      expect(sharedBefore.hostConfig?.permissions.hostAdmins).toEqual([
+        'admin1',
+        'derekchen',
+      ]);
+      expect(lockoutAccepted.updatedCount).toBe(1);
+      expect(openAccepted.updatedCount).toBe(1);
+      expect(noopAccepted.updatedCount).toBe(1);
+      expect(basicAfter.hostConfig?.permissions.hostAdmins).toEqual(['alice']);
+      expect(basicAfter.hostConfig?.deviceConfig?.permissions).toEqual({
+        owners: ['alice'],
+        executors: ['user1'],
+      });
+      expect(sharedAfter.hostConfig?.permissions.hostAdmins).toEqual([]);
+      expect(sharedAfter.hostConfig?.deviceConfig?.permissions).toEqual({
+        owners: [],
+        executors: ['shared-user'],
+      });
+      expect(noConfigNoop.hostConfig).toBeUndefined();
+    });
+
+    it('distinguishes shared and per-device host public access and keeps stored executors', async () => {
+      const placeholderExecutor = 'mobileharness-device-default-executor';
+      const basicHost = 'host-basic-editable.example.com';
+      const sharedHost = 'host-shared-mode.example.com';
+      const clearAdmins = {hostAdmins: {replaceAll: {principals: []}}};
+
+      const [basicInit, sharedInit, sharedWithExecPreview] = await Promise.all([
+        firstValueFrom(service.getHostConfig(basicHost)),
+        firstValueFrom(service.getHostConfig(sharedHost)),
+        firstValueFrom(
+          service.previewBatchHostConfigUpdate({
+            hostNames: [sharedHost],
+            change: clearAdmins,
+          }),
+        ),
+      ]);
+      await Promise.all([
+        firstValueFrom(
+          service.updateHostConfig({
+            hostName: basicHost,
+            config: {
+              ...basicInit.hostConfig!,
+              deviceConfig: {
+                ...basicInit.hostConfig!.deviceConfig,
+                permissions: {owners: ['admin1'], executors: []},
+              },
+            },
+            scope: {updateMask: {paths: ['device_config']}},
+          }),
+        ),
+        firstValueFrom(
+          service.updateHostConfig({
+            hostName: sharedHost,
+            config: {
+              ...sharedInit.hostConfig!,
+              deviceConfig: {
+                ...sharedInit.hostConfig!.deviceConfig,
+                permissions: {
+                  owners: ['admin1'],
+                  executors: [placeholderExecutor],
+                },
+              },
+            },
+            scope: {updateMask: {paths: ['device_config']}},
+          }),
+        ),
+      ]);
+      const preview = await firstValueFrom(
+        service.previewBatchHostConfigUpdate({
+          hostNames: [sharedHost, basicHost],
+          change: clearAdmins,
+        }),
+      );
+      const updated = await firstValueFrom(
+        service.batchUpdateHostConfigs({
+          hostNames: [sharedHost],
+          change: clearAdmins,
+          acknowledgesPublicAccess: true,
+        }),
+      );
+      const sharedAfter = await firstValueFrom(
+        service.getHostConfig(sharedHost),
+      );
+
+      expect(sharedWithExecPreview.groups?.[0]?.publicAccessChange).toBe(
+        'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION',
+      );
+      expect(
+        preview.groups?.map((g) => [g.hostNames, g.publicAccessChange]),
+      ).toEqual([
+        [[sharedHost], 'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION_AND_TESTS'],
+        [[basicHost], 'PUBLIC_ACCESS_CHANGE_OPENS_CONFIGURATION'],
+      ]);
+      expect(updated.updatedCount).toBe(1);
+      expect(sharedAfter.hostConfig?.permissions.hostAdmins).toEqual([]);
+      expect(
+        sharedAfter.hostConfig?.deviceConfig?.permissions?.owners,
+      ).toEqual([]);
+      expect(
+        sharedAfter.hostConfig?.deviceConfig?.permissions?.executors,
+      ).toEqual([placeholderExecutor]);
+    });
+
+    it('deduplicates trimmed host names across batch host state, preview, and update', async () => {
+      const hostNames = [
+        ' host-x.example.com ',
+        'host-x.example.com',
+        ' missing-host ',
+        'missing-host',
+      ];
+      const wifiChange = {
+        defaultWifi: {wifi: {ssid: 'Lab-5G', psk: '', scanSsid: false}},
+      };
+
+      const [state, preview, noopPreview] = await Promise.all([
+        firstValueFrom(
+          service.getBatchHostConfigState({hostNames, hostAdmins: {}}),
+        ),
+        firstValueFrom(
+          service.previewBatchHostConfigUpdate({hostNames, change: wifiChange}),
+        ),
+        firstValueFrom(
+          service.previewBatchHostConfigUpdate({
+            hostNames,
+            change: {hostAdmins: {add: {principals: ['derekchen']}}},
+          }),
+        ),
+      ]);
+      const updated = await firstValueFrom(
+        service.batchUpdateHostConfigs({hostNames, change: wifiChange}),
+      );
+
+      expect(state.updatableCount).toBe(1);
+      expect(state.hostSummaries?.map((s) => s.hostName)).toEqual([
+        'host-x.example.com',
+      ]);
+      expect(state.blockedGroups).toEqual([
+        {
+          reason: 'CONFIG_BLOCKED_REASON_NOT_REPORTED',
+          hostNames: ['missing-host'],
+        },
+      ]);
+      expect(preview.groups?.[0]?.hostNames).toEqual(['host-x.example.com']);
+      expect(preview.hostSummaries?.length).toBe(1);
+      expect(noopPreview.alreadyMatchesCount).toBe(1);
+      expect(updated.updatedCount).toBe(1);
+      expect(updated.failures?.map((f) => f.hostName)).toEqual([
+        'missing-host',
+      ]);
+      expect(updated.perDeviceWifiDeviceCount).toBe(1);
+      expect(updated.perDeviceWifiTargets).toEqual([
+        {
+          deviceId: 'HOST-DEVICE-001-ineligible-no-acid',
+          hostName: 'host-x.example.com',
+        },
+      ]);
+    });
+
+    it('skips writes and per-device Wi-Fi targets when defaultWifi already matches', async () => {
+      const perDeviceHost = 'host-x.example.com';
+      const noConfigHost = 'host-no-config.example.com';
+
+      const [noopWifi, clearNoConfig] = await Promise.all([
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [perDeviceHost],
+            change: {
+              defaultWifi: {
+                wifi: {ssid: 'WL-MobileHarness', psk: '', scanSsid: false},
+              },
+            },
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [noConfigHost],
+            change: {defaultWifi: {clearWifi: {}}},
+          }),
+        ),
+      ]);
+      const [perDeviceAfterNoop, noConfigAfterClear] = await Promise.all([
+        firstValueFrom(service.getHostConfig(perDeviceHost)),
+        firstValueFrom(service.getHostConfig(noConfigHost)),
+      ]);
+      const changedWifi = await firstValueFrom(
+        service.batchUpdateHostConfigs({
+          hostNames: [perDeviceHost],
+          change: {
+            defaultWifi: {wifi: {ssid: 'Lab-5G', psk: '', scanSsid: false}},
+          },
+        }),
+      );
+
+      expect(noopWifi).toEqual({
+        updatedCount: 1,
+        failures: [],
+        perDeviceWifiTargets: [],
+        perDeviceWifiDeviceCount: 0,
+      });
+      expect(clearNoConfig).toEqual({
+        updatedCount: 1,
+        failures: [],
+        perDeviceWifiTargets: [],
+        perDeviceWifiDeviceCount: 0,
+      });
+      expect(perDeviceAfterNoop.hostConfig?.deviceConfig?.wifi?.type).toBe(
+        'pre-configured',
+      );
+      expect(noConfigAfterClear.hostConfig).toBeUndefined();
+      expect(changedWifi).toEqual({
+        updatedCount: 1,
+        failures: [],
+        perDeviceWifiTargets: [
+          {
+            deviceId: 'HOST-DEVICE-001-ineligible-no-acid',
+            hostName: perDeviceHost,
+          },
+        ],
+        perDeviceWifiDeviceCount: 1,
+      });
+    });
+
+    it('skips writes when batch hostProperty already matches', async () => {
+      const existingHost = 'host-x.example.com';
+      const basicHost = 'host-basic-editable.example.com';
+      const noConfigHost = 'host-no-config.example.com';
+
+      const [noopExisting, clearNoConfig, changed] = await Promise.all([
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [existingHost],
+            change: {
+              hostProperty: {key: 'lab', valueList: {values: ['main']}},
+            },
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [noConfigHost],
+            change: {hostProperty: {key: 'pool', clearValues: {}}},
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [basicHost],
+            change: {
+              hostProperty: {key: 'pool', valueList: {values: ['a', 'b']}},
+            },
+          }),
+        ),
+      ]);
+      const [existingAfter, noConfigAfter, reorderedNoop] = await Promise.all([
+        firstValueFrom(service.getHostConfig(existingHost)),
+        firstValueFrom(service.getHostConfig(noConfigHost)),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [basicHost],
+            change: {
+              hostProperty: {key: 'pool', valueList: {values: ['b', 'a']}},
+            },
+          }),
+        ),
+      ]);
+      const basicAfter = await firstValueFrom(service.getHostConfig(basicHost));
+
+      expect(noopExisting.updatedCount).toBe(1);
+      expect(noopExisting.failures).toEqual([]);
+      expect(clearNoConfig.updatedCount).toBe(1);
+      expect(clearNoConfig.failures).toEqual([]);
+      expect(changed.updatedCount).toBe(1);
+      expect(reorderedNoop.updatedCount).toBe(1);
+      expect(existingAfter.hostConfig?.hostProperties).toEqual([
+        {key: 'lab', value: 'main'},
+        {key: 'test', value: 'true'},
+      ]);
+      expect(noConfigAfter.hostConfig).toBeUndefined();
+      expect(basicAfter.hostConfig?.hostProperties).toEqual([
+        {key: 'pool', value: 'a'},
+        {key: 'pool', value: 'b'},
+      ]);
+    });
+
+    it('normalizes default Wi-Fi values in host default config drift', async () => {
+      const noConfigHost = 'host-no-config.example.com';
+      const blankWifiHost = 'host-basic-editable.example.com';
+      const paddedWifiHost = 'host-x.example.com';
+      const wifiItem = {kind: 'HOST_DEFAULT_CONFIG_ITEM_KIND_WIFI' as const};
+
+      const [blankInit, paddedInit] = await Promise.all([
+        firstValueFrom(service.getHostConfig(blankWifiHost)),
+        firstValueFrom(service.getHostConfig(paddedWifiHost)),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [noConfigHost],
+            change: {
+              hostProperty: {key: 'tier', valueList: {values: ['gold']}},
+            },
+          }),
+        ),
+      ]);
+      await Promise.all([
+        firstValueFrom(
+          service.updateHostConfig({
+            hostName: blankWifiHost,
+            config: {
+              ...blankInit.hostConfig!,
+              deviceConfig: {
+                ...blankInit.hostConfig!.deviceConfig,
+                wifi: {type: 'custom', ssid: '   ', psk: '', scanSsid: false},
+              },
+            },
+            scope: {updateMask: {paths: ['device_config']}},
+          }),
+        ),
+        firstValueFrom(
+          service.updateHostConfig({
+            hostName: paddedWifiHost,
+            config: {
+              ...paddedInit.hostConfig!,
+              deviceConfig: {
+                ...paddedInit.hostConfig!.deviceConfig,
+                wifi: {
+                  type: 'custom',
+                  ssid: '  Lab-5G  ',
+                  psk: '',
+                  scanSsid: false,
+                },
+              },
+            },
+            scope: {updateMask: {paths: ['device_config']}},
+          }),
+        ),
+      ]);
+      const [initializedHost, noneDrift, blankDrift, paddedDrift] =
+        await Promise.all([
+          firstValueFrom(service.getHostConfig(noConfigHost)),
+          firstValueFrom(
+            service.getHostDefaultDeviceConfigDrift({
+              hostName: noConfigHost,
+              items: [wifiItem],
+            }),
+          ),
+          firstValueFrom(
+            service.getHostDefaultDeviceConfigDrift({
+              hostName: blankWifiHost,
+              items: [wifiItem],
+            }),
+          ),
+          firstValueFrom(
+            service.getHostDefaultDeviceConfigDrift({
+              hostName: paddedWifiHost,
+              items: [wifiItem],
+            }),
+          ),
+        ]);
+
+      expect(initializedHost.hostConfig?.deviceConfig?.wifi).toEqual({
+        type: 'none',
+        ssid: 'GoogleGuest',
+        psk: '',
+        scanSsid: false,
+      });
+      expect(noneDrift.items?.[0]?.defaultValues).toEqual([]);
+      expect(blankDrift.items?.[0]?.defaultValues).toEqual([]);
+      expect(paddedDrift.items?.[0]?.defaultValues).toEqual(['Lab-5G']);
+    });
+
+    it('keeps exact untrimmed hostProperty values, deduplicates, and trims keys', async () => {
+      const hostA = 'host-basic-editable.example.com';
+      const hostB = 'host-x.example.com';
+      const hostC = 'host-no-config.example.com';
+
+      const [tagPreview] = await Promise.all([
+        firstValueFrom(
+          service.previewBatchHostConfigUpdate({
+            hostNames: [hostC],
+            change: {
+              hostProperty: {
+                key: '  tag  ',
+                valueList: {values: ['b', 'b', 'a']},
+              },
+            },
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [hostA],
+            change: {hostProperty: {key: 'pool', valueList: {values: ['a']}}},
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [hostB],
+            change: {hostProperty: {key: 'pool', valueList: {values: ['a']}}},
+          }),
+        ),
+      ]);
+      await Promise.all([
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [hostA],
+            change: {
+              hostProperty: {key: 'other', valueList: {values: ['keep']}},
+            },
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [hostC],
+            change: {
+              hostProperty: {
+                key: '  tag  ',
+                valueList: {values: ['b', 'b', 'a']},
+              },
+            },
+          }),
+        ),
+      ]);
+      const [dupNoopPreview, untrimmedPreview, tagState, hostCAfter] =
+        await Promise.all([
+          firstValueFrom(
+            service.previewBatchHostConfigUpdate({
+              hostNames: [hostA],
+              change: {
+                hostProperty: {
+                  key: '  pool  ',
+                  valueList: {values: ['a', 'a']},
+                },
+              },
+            }),
+          ),
+          firstValueFrom(
+            service.previewBatchHostConfigUpdate({
+              hostNames: [hostB],
+              change: {
+                hostProperty: {
+                  key: '  pool  ',
+                  valueList: {values: [' a ', 'a']},
+                },
+              },
+            }),
+          ),
+          firstValueFrom(
+            service.getBatchHostConfigState({
+              hostNames: [hostC],
+              hostProperty: {key: '  tag  '},
+            }),
+          ),
+          firstValueFrom(service.getHostConfig(hostC)),
+        ]);
+      const [dupNoopUpdate, untrimmedUpdate] = await Promise.all([
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [hostA],
+            change: {
+              hostProperty: {
+                key: '  pool  ',
+                valueList: {values: ['a', 'a']},
+              },
+            },
+          }),
+        ),
+        firstValueFrom(
+          service.batchUpdateHostConfigs({
+            hostNames: [hostB],
+            change: {
+              hostProperty: {
+                key: '  pool  ',
+                valueList: {values: [' a ', 'a']},
+              },
+            },
+          }),
+        ),
+      ]);
+      const [hostAAfter, hostBAfter, poolState] = await Promise.all([
+        firstValueFrom(service.getHostConfig(hostA)),
+        firstValueFrom(service.getHostConfig(hostB)),
+        firstValueFrom(
+          service.getBatchHostConfigState({
+            hostNames: [hostA, hostB],
+            hostProperty: {key: '  pool  '},
+          }),
+        ),
+      ]);
+
+      expect(tagPreview.groups).toEqual([
+        {
+          keptValues: [],
+          removedValues: [],
+          addedValues: ['a', 'b'],
+          sharedHostConfig: false,
+          hostNames: [hostC],
+          sharedDeviceCount: 0,
+        },
+      ]);
+      expect(hostCAfter.hostConfig?.hostProperties).toEqual([
+        {key: 'tag', value: 'b'},
+        {key: 'tag', value: 'a'},
+      ]);
+      expect(tagState.hostProperty?.groups).toEqual([
+        {values: ['a', 'b'], hostNames: [hostC]},
+      ]);
+      expect(dupNoopPreview.alreadyMatchesCount).toBe(1);
+      expect(dupNoopPreview.groups).toEqual([]);
+      expect(dupNoopUpdate.updatedCount).toBe(1);
+      expect(hostAAfter.hostConfig?.hostProperties).toEqual([
+        {key: 'pool', value: 'a'},
+        {key: 'other', value: 'keep'},
+      ]);
+      expect(untrimmedPreview.alreadyMatchesCount).toBe(0);
+      expect(untrimmedPreview.groups).toEqual([
+        {
+          keptValues: ['a'],
+          removedValues: [],
+          addedValues: [' a '],
+          sharedHostConfig: false,
+          hostNames: [hostB],
+          sharedDeviceCount: 0,
+        },
+      ]);
+      expect(untrimmedUpdate.updatedCount).toBe(1);
+      expect(hostBAfter.hostConfig?.hostProperties).toEqual([
+        {key: 'lab', value: 'main'},
+        {key: 'test', value: 'true'},
+        {key: 'pool', value: ' a '},
+        {key: 'pool', value: 'a'},
+      ]);
+      expect(poolState.hostProperty?.groups).toEqual([
+        {values: ['a'], hostNames: [hostA]},
+        {values: [' a ', 'a'], hostNames: [hostB]},
+      ]);
+    });
+
+    it('removes a stored blank hostProperty entry on clearValues', async () => {
+      const hostName = 'host-x.example.com';
+      const initial = await firstValueFrom(service.getHostConfig(hostName));
+      await firstValueFrom(
+        service.updateHostConfig({
+          hostName,
+          config: {
+            ...initial.hostConfig!,
+            hostProperties: [
+              {key: 'pool', value: '   '},
+              {key: 'pool', value: '   '},
+              {key: 'keep', value: '1'},
+            ],
+          },
+          scope: {updateMask: {paths: ['host_properties']}},
+        }),
+      );
+
+      const [stateBefore, preview] = await Promise.all([
+        firstValueFrom(
+          service.getBatchHostConfigState({
+            hostNames: [hostName],
+            hostProperty: {key: 'pool'},
+          }),
+        ),
+        firstValueFrom(
+          service.previewBatchHostConfigUpdate({
+            hostNames: [hostName],
+            change: {hostProperty: {key: '  pool  ', clearValues: {}}},
+          }),
+        ),
+      ]);
+      const updated = await firstValueFrom(
+        service.batchUpdateHostConfigs({
+          hostNames: [hostName],
+          change: {hostProperty: {key: '  pool  ', clearValues: {}}},
+        }),
+      );
+      const after = await firstValueFrom(service.getHostConfig(hostName));
+
+      expect(stateBefore.hostProperty?.groups).toEqual([
+        {values: ['   '], hostNames: [hostName]},
+      ]);
+      expect(preview.alreadyMatchesCount).toBe(0);
+      expect(preview.groups).toEqual([
+        {
+          keptValues: [],
+          removedValues: ['   '],
+          addedValues: [],
+          sharedHostConfig: false,
+          hostNames: [hostName],
+          sharedDeviceCount: 0,
+        },
+      ]);
+      expect(updated.updatedCount).toBe(1);
+      expect(after.hostConfig?.hostProperties).toEqual([
+        {key: 'keep', value: '1'},
+      ]);
+    });
+
+    it('rejects invalid batch hostProperty changes in preview and update', async () => {
+      const hostName = 'host-no-config.example.com';
+      const expectRejected = async (
+        hostProperty: BatchHostPropertyChange,
+        message: string,
+      ) => {
+        await expectAsync(
+          firstValueFrom(
+            service.previewBatchHostConfigUpdate({
+              hostNames: [hostName],
+              change: {hostProperty},
+            }),
+          ),
+        ).toBeRejectedWithError(message);
+        await expectAsync(
+          firstValueFrom(
+            service.batchUpdateHostConfigs({
+              hostNames: [hostName],
+              change: {hostProperty},
+            }),
+          ),
+        ).toBeRejectedWithError(message);
+      };
+
+      await expectRejected(
+        {key: '   ', valueList: {values: ['a']}},
+        'Host property key must not be empty.',
+      );
+      await expectRejected(
+        {key: 'pool', valueList: {values: ['   ']}},
+        'Host property values must not be empty or blank.',
+      );
+      await expectRejected(
+        {key: 'pool', valueList: {values: []}},
+        'valueList must contain at least one non-blank value; use clearValues to clear.',
+      );
+      await expectRejected(
+        {key: 'pool'},
+        'Host property target must be set (clearValues or valueList).',
+      );
+      await expectRejected(
+        {key: 'pool', clearValues: {}, valueList: {values: ['a']}},
+        'Host property target must be set (clearValues or valueList).',
+      );
+
+      const after = await firstValueFrom(service.getHostConfig(hostName));
+      expect(after.hostConfig).toBeUndefined();
+    });
+
+    it('clears isHostManaged on non-owned devices without overwriting config', async () => {
+      const hostName = 'host-x.example.com';
+      const deviceId = 'HOST-DEVICE-001-ineligible-no-acid';
+
+      const [hostResult] = await Promise.all([
+        firstValueFrom(service.getHostConfig(hostName)),
+        firstValueFrom(
+          service.updateDeviceConfig({
+            id: deviceId,
+            section: ConfigSection.PERMISSIONS,
+            config: {permissions: {owners: ['other-owner'], executors: []}},
+            options: {overrideSelfLockout: true},
+          }),
+        ),
+      ]);
+      await firstValueFrom(
+        service.updateHostConfig({
+          hostName,
+          config: {...hostResult.hostConfig!, deviceConfigMode: 'SHARED'},
+          scope: {updateMask: {paths: ['device_config_mode']}},
+        }),
+      );
+      const switched = await firstValueFrom(
+        service.switchHostToPerDeviceConfig({hostName}),
+      );
+      const [deviceAfter, batchState] = await Promise.all([
+        firstValueFrom(service.getDeviceConfig(deviceId, hostName)),
+        firstValueFrom(
+          service.getBatchDeviceConfigState({
+            devices: [{deviceId, hostName}],
+            field: 'BATCH_DEVICE_CONFIG_FIELD_WIFI',
+          }),
+        ),
+      ]);
+
+      expect(switched.switched).toBeTrue();
+      expect(switched.deviceCount).toBe(1);
+      expect(switched.copyTargetCount).toBe(0);
+      expect(switched.copiedDeviceCount).toBe(0);
+      expect(switched.ownedByOthersGroups?.length).toBe(1);
+      expect(deviceAfter.isHostManaged).toBeFalse();
+      expect(deviceAfter.deviceConfig?.permissions?.owners).toEqual([
+        'other-owner',
+      ]);
+      expect(deviceAfter.deviceConfig?.wifi?.ssid).toBe('');
+      expect(batchState.blockedGroups?.[0]?.reason).toBe(
+        'CONFIG_BLOCKED_REASON_NO_PERMISSION',
+      );
     });
   });
 });
