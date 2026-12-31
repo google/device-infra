@@ -1,0 +1,464 @@
+@use '@angular/material' as mat;
+@use '../../../styles/config_dialog_theme';
+
+:host {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  container-type: inline-size;
+  font:
+    400 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.25px;
+  color: config_dialog_theme.$on-surface;
+}
+
+.csl-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+
+  :host(.csl-saving) & {
+    opacity: 0.38;
+    pointer-events: none;
+  }
+}
+
+.csl-rail {
+  flex: none;
+  box-sizing: border-box;
+  width: 248px;
+  padding: 12px;
+  border-right: 1px solid config_dialog_theme.$outline-variant;
+  background: config_dialog_theme.$surface-container-low;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+}
+
+.csl-rail-item {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 8px 0 12px;
+  border: none;
+  border-radius: 20px;
+  background: transparent;
+  color: config_dialog_theme.$on-surface-variant;
+  font:
+    500 14px/20px Roboto,
+    sans-serif;
+  letter-spacing: 0.1px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  &:hover {
+    background: rgba(config_dialog_theme.$on-surface, 0.08);
+  }
+
+  &:focus-visible {
+    outline: 2px solid config_dialog_theme.$primary;
+    outline-offset: 2px;
+  }
+
+  // GM3 secondary container, matching the app navigation indicator.
+  &[aria-current='true'] {
+    background: #c2e7ff;
+    color: #001d35;
+
+    &:hover {
+      background: #b2d7ef;
+    }
+  }
+}
+
+.csl-rail-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+  line-height: 20px;
+}
+
+.csl-rail-label {
+  flex: 1;
+  min-width: 0;
+  margin-right: -4px;
+}
+
+.csl-rail-state {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.csl-state-error {
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  line-height: 18px;
+  color: config_dialog_theme.$error;
+}
+
+.csl-rail-lock {
+  flex: none;
+  width: 20px;
+  height: 18px;
+  font-size: 18px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.csl-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: config_dialog_theme.$primary;
+}
+
+.csl-pane {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 12px 16px 24px 24px;
+  scrollbar-gutter: stable;
+  scroll-padding: 72px 0 24px;
+  // Resets inherited scrollbar-color so the 8px scrollbar rules stay active.
+  scrollbar-color: auto;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border: none;
+    border-radius: 4px;
+    background: #c4c7c5;
+
+    &:hover {
+      border: none;
+    }
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+
+    &:hover {
+      background: transparent;
+    }
+  }
+}
+
+.csl-pane-in {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.csl-pane-head {
+  position: sticky;
+  // Sticky offsets count from inside the 12px padding, so -12px keeps the row in place.
+  top: -12px;
+  z-index: 3;
+  margin-top: -12px;
+  margin-bottom: -8px;
+  padding-top: 12px;
+  padding-bottom: 8px;
+  background: config_dialog_theme.$surface;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+
+  .csl-pane.csl-scrolled & {
+    box-shadow: 0 1px 0 config_dialog_theme.$outline-variant;
+  }
+
+  &:has(> .csl-head-filter:not(:empty)) .csl-pane-title {
+    flex: none;
+  }
+}
+
+.csl-head-start {
+  flex: none;
+  display: flex;
+  align-items: center;
+  margin: 0 -8px 0 -10px;
+
+  &:empty {
+    display: none;
+  }
+}
+
+.csl-pane-title {
+  margin: 0;
+  min-width: 0;
+  font:
+    500 16px/24px Roboto,
+    sans-serif;
+  letter-spacing: 0.15px;
+  color: config_dialog_theme.$on-surface;
+
+  &:focus {
+    outline: none;
+  }
+}
+
+.csl-head-end {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
+  margin-right: -12px;
+
+  &:empty {
+    display: none;
+  }
+
+  &:has(+ .csl-head-filter:not(:empty)) {
+    margin-right: 0;
+  }
+
+  &:not(:empty) + .csl-head-filter {
+    margin-left: 0;
+  }
+}
+
+.csl-head-filter {
+  display: flex;
+  flex: 0 1 240px;
+  align-items: center;
+  min-width: 0;
+  margin-left: auto;
+
+  &:empty {
+    display: none;
+  }
+}
+
+.csl-undo {
+  margin-left: auto;
+  margin-right: -12px;
+
+  &:has(~ .csl-head-end:not(:empty)),
+  &:has(~ .csl-head-filter:not(:empty)) {
+    margin-right: 0;
+  }
+
+  & ~ .csl-head-end,
+  & ~ .csl-head-filter {
+    margin-left: 0;
+  }
+}
+
+.csl-off {
+  visibility: hidden;
+}
+
+.csl-note {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+
+  &:empty {
+    display: none;
+  }
+}
+
+.csl-pane-main {
+  min-width: 0;
+}
+
+.csl-dock {
+  flex: none;
+
+  &:empty {
+    display: none;
+  }
+}
+
+.csl-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 24px 24px;
+  border-top: 1px solid config_dialog_theme.$outline-variant;
+}
+
+.csl-grow {
+  flex: 1;
+}
+
+.csl-foot-status {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  color: config_dialog_theme.$on-surface-variant;
+}
+
+.csl-foot-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csl-sr-only {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.csl-text-btn,
+.csl-filled-btn {
+  @include mat.button-overrides(
+    (
+      text-container-height: 40px,
+      text-container-shape: 20px,
+      text-horizontal-padding: 12px,
+      text-with-icon-horizontal-padding: 12px,
+      text-icon-spacing: 8px,
+      text-label-text-color: config_dialog_theme.$primary,
+      text-label-text-size: 14px,
+      text-label-text-weight: 500,
+      text-label-text-tracking: 0.1px,
+      text-state-layer-color: config_dialog_theme.$primary,
+      text-disabled-label-text-color: rgba(config_dialog_theme.$on-surface, 0.38),
+      filled-container-height: 40px,
+      filled-container-shape: 20px,
+      filled-horizontal-padding: 24px,
+      filled-container-color: config_dialog_theme.$primary,
+      filled-label-text-color: config_dialog_theme.$on-primary,
+      filled-label-text-size: 14px,
+      filled-label-text-weight: 500,
+      filled-label-text-tracking: 0.1px,
+      filled-state-layer-color: config_dialog_theme.$on-primary,
+      filled-disabled-container-color: rgba(config_dialog_theme.$on-surface, 0.12),
+      filled-disabled-label-text-color: rgba(config_dialog_theme.$on-surface, 0.38),
+    )
+  );
+
+  position: relative;
+  flex: none;
+  white-space: nowrap;
+
+  mat-icon {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+    line-height: 18px;
+  }
+}
+
+.csl-fix-btn {
+  @include mat.button-overrides(
+    (
+      text-label-text-color: config_dialog_theme.$error,
+      text-state-layer-color: config_dialog_theme.$error,
+    )
+  );
+
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: -12px;
+}
+
+// stylelint-disable-next-line selector-class-pattern -- the button label wrapper only exists as an MDC class.
+.csl-fix-btn ::ng-deep .mdc-button__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.csl-busy .csl-save-label {
+  opacity: 0;
+}
+
+.csl-spinner {
+  @include mat.progress-spinner-overrides(
+    (
+      active-indicator-color: currentColor,
+    )
+  );
+
+  position: absolute;
+  top: calc(50% - 8px);
+  left: calc(50% - 8px);
+}
+
+@container (max-width: 760px) {
+  .csl-body {
+    flex-direction: column;
+  }
+
+  .csl-rail {
+    width: 100%;
+    flex-flow: row wrap;
+    padding: 8px 12px;
+    border-right: none;
+    border-bottom: 1px solid config_dialog_theme.$outline-variant;
+    overflow: visible;
+  }
+
+  .csl-rail-item {
+    position: relative;
+    width: auto;
+    padding: 0 20px;
+    gap: 4px;
+  }
+
+  .csl-rail-icon {
+    display: none;
+  }
+
+  .csl-rail-label {
+    margin-right: 0;
+  }
+
+  .csl-rail-state {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 16px;
+    height: 16px;
+  }
+
+  .csl-state-error {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+    line-height: 16px;
+  }
+
+  .csl-rail-lock {
+    width: auto;
+    height: 16px;
+    font-size: 16px;
+    line-height: 16px;
+  }
+}
