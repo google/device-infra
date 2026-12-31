@@ -29,6 +29,7 @@ java_library(
         "//src/javatests/com/google/devtools/mobileharness/platform/android/xts/suite:__subpackages__",
     ],
     deps = [
+        ":retry_command_line_args_preserver",
         ":retry_result_merger_helper",
         "//src/devtools/mobileharness/infra/ats/common/proto:session_request_info_java_proto",
         "//src/devtools/mobileharness/infra/ats/console/result/proto:incremental_session_metadata_java_proto",
@@ -91,6 +92,7 @@ java_library(
         "//src/java/com/google/devtools/mobileharness/infra/ats/console/command/parser:command_line_parser",
         "//src/java/com/google/devtools/mobileharness/platform/android/xts/suite:module_arg",
         "//src/java/com/google/devtools/mobileharness/shared/util/logging:google_logger",
+        "//src/java/com/google/devtools/mobileharness/shared/util/shell",
         "@maven//:com_google_guava_guava",
     ],
 )

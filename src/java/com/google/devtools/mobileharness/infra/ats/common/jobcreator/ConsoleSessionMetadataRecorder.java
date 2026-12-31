@@ -91,12 +91,17 @@ final class ConsoleSessionMetadataRecorder {
           .setCommandLineArgs(sessionRequestInfo.getCommandLineArgs())
           .setTestPlan(sessionRequestInfo.getTestPlan())
           .setHasTfModule(thisHasTfModule)
-          .setHasNonTfModule(thisHasNonTfModule);
+          .setHasNonTfModule(thisHasNonTfModule)
+          .addAllPendingTfJobNames(expectedTfJobNames);
       populateSubPlanFilters(sessionRequestInfo, builder);
       return builder.build();
     }
 
-    IncrementalSessionMetadata parentMetadata = readParentMetadata(sessionRequestInfo);
+    Path parentResultDir =
+        XtsDirUtil.getXtsResultsDir(
+                Path.of(sessionRequestInfo.getXtsRootDir()), sessionRequestInfo.getXtsType())
+            .resolve(sessionRequestInfo.getRetrySessionResultDirName());
+    IncrementalSessionMetadata parentMetadata = readParentMetadata(parentResultDir);
     return builder
         .setCommandLineArgs(parentMetadata.getCommandLineArgs())
         .setTestPlan(parentMetadata.getTestPlan())
@@ -107,6 +112,9 @@ final class ConsoleSessionMetadataRecorder {
         .addAllSubplanNonTfIncludeFilters(parentMetadata.getSubplanNonTfIncludeFiltersList())
         .addAllSubplanNonTfExcludeFilters(parentMetadata.getSubplanNonTfExcludeFiltersList())
         .addAllSubplanTfStrictIncludeFilters(parentMetadata.getSubplanTfStrictIncludeFiltersList())
+        .addAllPendingTfJobNames(
+            IncrementalSessionMetadataUtil.resolvePendingTfJobNames(
+                parentMetadata, parentResultDir))
         .addAllFullyRetriedModules(
             retrySubPlan
                 .filter(subPlan -> !mayLimitTestsInModule(sessionRequestInfo))
@@ -142,12 +150,8 @@ final class ConsoleSessionMetadataRecorder {
         .sorted();
   }
 
-  private static IncrementalSessionMetadata readParentMetadata(
-      SessionRequestInfo sessionRequestInfo) throws MobileHarnessException {
-    Path parentResultDir =
-        XtsDirUtil.getXtsResultsDir(
-                Path.of(sessionRequestInfo.getXtsRootDir()), sessionRequestInfo.getXtsType())
-            .resolve(sessionRequestInfo.getRetrySessionResultDirName());
+  private static IncrementalSessionMetadata readParentMetadata(Path parentResultDir)
+      throws MobileHarnessException {
     Path parentMetadataPath = IncrementalSessionMetadataUtil.sessionMetadataPath(parentResultDir);
     try {
       return IncrementalSessionMetadataUtil.readFromFile(parentMetadataPath);

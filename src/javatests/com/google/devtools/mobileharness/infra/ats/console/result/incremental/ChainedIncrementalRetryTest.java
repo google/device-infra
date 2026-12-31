@@ -451,6 +451,129 @@ public final class ChainedIncrementalRetryTest {
             "arm64-v8a " + MCTS_MODULE);
   }
 
+  @Test
+  public void gracefulCancelThenKilledRetryBeforeMcts_recoversMctsAndMobly() throws Exception {
+    Path xtsRootDir =
+        prepareXtsRoot(
+            ImmutableList.of("CtsStaticDone", "CtsStaticFail", MCTS_MODULE),
+            ImmutableList.of("MoblyPending"));
+    Path resultsDir = XtsDirUtil.getXtsResultsDir(xtsRootDir, "cts");
+
+    // Session 1: finishes STATIC_XTS (1 pass, 1 fail), then gracefully cancelled before MCTS and
+    // Mobly start (writes test_result.pb while MCTS has no invocation.pb).
+    String s1Dir = "2026.01.01_00.00.30_0001";
+    Path s1StoreDir = resultsDir.resolve(s1Dir).resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME);
+    SessionRequestInfo s1Req =
+        addModules(
+            SessionRequestInfo.newBuilder()
+                .setTestPlan("cts")
+                .setCommandLineArgs("cts --enable-xts-dynamic-download")
+                .setIsXtsDynamicDownloadEnabled(true)
+                .setXtsType("cts")
+                .setXtsRootDir(xtsRootDir.toString())
+                .setIncrementalResultStoreDir(s1StoreDir.toString()));
+    ImmutableList<JobInfo> s1TfJobs = consoleJobCreator.createXtsTradefedTestJob(s1Req);
+    ImmutableList<JobInfo> s1NonTfJobs = consoleJobCreator.createXtsNonTradefedJobs(s1Req);
+    consoleJobCreator.onMainJobsCreated(s1Req, s1TfJobs, s1NonTfJobs);
+
+    Path s1StaticStore = s1StoreDir.resolve(XtsConstants.STATIC_XTS_JOB_NAME);
+    IncrementalStoreTestHelper.writeInvocationPb(
+        s1StaticStore, TEST_FINGERPRINT, "arm64-v8a CtsStaticDone:1", "arm64-v8a CtsStaticFail:1");
+    IncrementalStoreTestHelper.writeModuleRecord(
+        s1StaticStore,
+        "arm64-v8a",
+        "CtsStaticDone",
+        ImmutableMap.of("android.test.StaticTest#testDone", TestStatus.PASS));
+    IncrementalStoreTestHelper.writeModuleRecord(
+        s1StaticStore,
+        "arm64-v8a",
+        "CtsStaticFail",
+        ImmutableMap.of("android.test.StaticTest#testFail", TestStatus.FAIL));
+    markJobCompleted(s1TfJobs.get(0));
+    processResult(s1Req, ImmutableList.of(s1TfJobs.get(0)));
+
+    // Session 2: plain retry loads S1's test_result.pb + session_metadata.pb; MCTS gets original
+    // first-run scope while STATIC_XTS gets the retry subplan. Killed during STATIC_XTS after
+    // fixing CtsStaticFail, before MCTS and Mobly run.
+    String s2Dir = "2026.01.01_00.00.40_0001";
+    Path s2StoreDir = resultsDir.resolve(s2Dir).resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME);
+    SessionRequestInfo s2Req =
+        addModules(
+            retryRequest(xtsRootDir, s1Dir, s2StoreDir).setIsXtsDynamicDownloadEnabled(true));
+    ImmutableList<JobInfo> s2TfJobs = consoleJobCreator.createXtsTradefedTestJob(s2Req);
+    ImmutableList<JobInfo> s2NonTfJobs = consoleJobCreator.createXtsNonTradefedJobs(s2Req);
+    consoleJobCreator.onMainJobsCreated(s2Req, s2TfJobs, s2NonTfJobs);
+
+    assertThat(getTradefedParam(s2TfJobs.get(0), "xts_test_plan")).isEqualTo("retry");
+    assertThat(getTradefedParam(s2TfJobs.get(1), "xts_test_plan")).isEqualTo("cts");
+
+    Path s2StaticStore = s2StoreDir.resolve(XtsConstants.STATIC_XTS_JOB_NAME);
+    IncrementalStoreTestHelper.writeInvocationPb(s2StaticStore, null, "arm64-v8a CtsStaticFail:1");
+    IncrementalStoreTestHelper.writeModuleRecord(
+        s2StaticStore,
+        "arm64-v8a",
+        "CtsStaticFail",
+        ImmutableMap.of("android.test.StaticTest#testFail", TestStatus.PASS));
+
+    // Session 3: plain retry of killed S2 still restores MCTS and runs it along with Mobly.
+    String s3Dir = "2026.01.01_00.00.50_0001";
+    Path s3ResultDir = resultsDir.resolve(s3Dir);
+    Path s3StoreDir = s3ResultDir.resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME);
+    SessionRequestInfo s3Req =
+        addModules(
+            retryRequest(xtsRootDir, s2Dir, s3StoreDir)
+                .setCommandLineArgs("retry --retry 1")
+                .setRetrySessionIndex(1)
+                .setIsXtsDynamicDownloadEnabled(true));
+    ImmutableList<JobInfo> s3TfJobs = consoleJobCreator.createXtsTradefedTestJob(s3Req);
+    ImmutableList<JobInfo> s3NonTfJobs = consoleJobCreator.createXtsNonTradefedJobs(s3Req);
+    consoleJobCreator.onMainJobsCreated(s3Req, s3TfJobs, s3NonTfJobs);
+
+    assertThat(getTradefedParam(s3TfJobs.get(1), "xts_test_plan")).isEqualTo("cts");
+
+    Path s3DynamicStore = s3StoreDir.resolve(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+    IncrementalStoreTestHelper.writeInvocationPb(
+        s3DynamicStore, null, "arm64-v8a " + MCTS_MODULE + ":1");
+    IncrementalStoreTestHelper.writeModuleRecord(
+        s3DynamicStore,
+        "arm64-v8a",
+        MCTS_MODULE,
+        ImmutableMap.of("android.test.MctsTest#testMcts", TestStatus.PASS));
+    markJobCompleted(s3TfJobs.get(0));
+    markJobCompleted(s3TfJobs.get(1));
+    writePassedMoblyResult(s3NonTfJobs.get(0));
+    processResult(
+        s3Req, ImmutableList.<JobInfo>builder().addAll(s3TfJobs).addAll(s3NonTfJobs).build());
+
+    Path resultXml = s3ResultDir.resolve(SuiteCommon.TEST_RESULT_XML_FILE_NAME);
+    Result parsedXml =
+        compatibilityReportParser.parse(resultXml, /* shallow= */ false).orElseThrow();
+    assertThat(parsedXml.getModuleInfoList().stream().map(Module::getName))
+        .containsExactly("CtsStaticDone", "CtsStaticFail", MCTS_MODULE, "MoblyPending");
+    assertThat(parsedXml.getModuleInfoList().stream().allMatch(Module::getDone)).isTrue();
+    assertThat(parsedXml.getSummary().getPassed()).isEqualTo(4);
+    assertThat(parsedXml.getSummary().getFailed()).isEqualTo(0);
+
+    // Session 4 after MCTS ran clears pending_tf_job_names.
+    Path s4StoreDir =
+        resultsDir
+            .resolve("2026.01.01_00.01.00_0001")
+            .resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME);
+    SessionRequestInfo s4Req =
+        addModules(
+            retryRequest(xtsRootDir, s3Dir, s4StoreDir)
+                .setCommandLineArgs("retry --retry 2")
+                .setRetrySessionIndex(2)
+                .setIsXtsDynamicDownloadEnabled(true));
+    ImmutableList<JobInfo> s4TfJobs = consoleJobCreator.createXtsTradefedTestJob(s4Req);
+    consoleJobCreator.onMainJobsCreated(s4Req, s4TfJobs, ImmutableList.of());
+    assertThat(
+            IncrementalSessionMetadataUtil.readFromStoreDirIfPresent(s4StoreDir)
+                .orElseThrow()
+                .getPendingTfJobNamesList())
+        .isEmpty();
+  }
+
   private static SessionRequestInfo.Builder retryRequest(
       Path xtsRootDir, String parentDirName, Path storeDir) {
     return SessionRequestInfo.newBuilder()
@@ -512,13 +635,16 @@ public final class ChainedIncrementalRetryTest {
   }
 
   private static SubPlan loadTfSubPlan(ImmutableList<JobInfo> tfJobs) throws Exception {
-    String subPlanPath =
-        tfJobs.get(0).scopedSpecs().getAll().values().stream()
-            .filter(obj -> obj.has("subplan_xml"))
-            .map(obj -> obj.get("subplan_xml").getAsString())
-            .findFirst()
-            .orElseThrow();
-    return SessionHandlerHelper.loadSubPlan(new File(subPlanPath));
+    return SessionHandlerHelper.loadSubPlan(
+        new File(getTradefedParam(tfJobs.get(0), "subplan_xml")));
+  }
+
+  private static String getTradefedParam(JobInfo job, String key) {
+    return job.scopedSpecs().getAll().values().stream()
+        .filter(obj -> obj.has(key))
+        .map(obj -> obj.get(key).getAsString())
+        .findFirst()
+        .orElseThrow();
   }
 
   /** Processes the session result as at session end, into the parent of the request's store dir. */

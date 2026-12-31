@@ -16,6 +16,8 @@
 
 package com.google.devtools.mobileharness.infra.ats.console.result.incremental;
 
+import static com.google.common.collect.ImmutableList.toImmutableList;
+
 import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
@@ -149,6 +151,34 @@ public final class IncrementalSessionMetadataUtil {
               .build());
     }
     return builder.clearAttribute().addAllAttribute(attributes).build();
+  }
+
+  /**
+   * Returns the subset of {@code parentMetadata}'s {@code pending_tf_job_names} that still lack an
+   * {@code invocation.pb} in {@code parentResultDir}'s incremental store.
+   */
+  public static ImmutableList<String> resolvePendingTfJobNames(
+      IncrementalSessionMetadata parentMetadata, Path parentResultDir) {
+    Path parentStoreDir = parentResultDir.resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME);
+    // A finished first run (session_end.pb without baseline.pb) ran every job the device needed,
+    // even if an unused job (e.g. MCTS) had no matching modules and wrote no invocation.pb. A
+    // narrowed retry also writes session_end.pb, so baseline.pb keeps its unstarted jobs pending.
+    if (Files.isRegularFile(
+            parentStoreDir.resolve(XtsConstants.INCREMENTAL_SESSION_END_FILE_NAME),
+            LinkOption.NOFOLLOW_LINKS)
+        && !Files.isRegularFile(
+            parentStoreDir.resolve(XtsConstants.INCREMENTAL_BASELINE_FILE_NAME),
+            LinkOption.NOFOLLOW_LINKS)) {
+      return ImmutableList.of();
+    }
+    return parentMetadata.getPendingTfJobNamesList().stream()
+        .filter(jobName ->
+            !Files.isRegularFile(
+                parentStoreDir
+                    .resolve(jobName)
+                    .resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME),
+                LinkOption.NOFOLLOW_LINKS))
+        .collect(toImmutableList());
   }
 
   /**

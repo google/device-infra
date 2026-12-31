@@ -40,12 +40,10 @@ import com.google.devtools.mobileharness.infra.ats.console.util.result.ResultLis
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteCommon;
 import com.google.devtools.mobileharness.shared.util.file.local.LocalFileUtil;
-import com.google.devtools.mobileharness.shared.util.shell.ShellUtils;
 import com.google.devtools.mobileharness.shared.util.shell.ShellUtils.TokenizationException;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import javax.annotation.Nullable;
@@ -221,7 +219,10 @@ public class PreviousResultLoader {
     try {
       // Strip --subplan because CommandLineParser runs without xts_root_dir/xts_type to resolve
       // subplan files, and resolved subplan filters are already persisted in session_metadata.pb.
-      result = injectArgs(result, stripSubplanArgs(metadata.getCommandLineArgs()));
+      result =
+          injectArgs(
+              result,
+              RetryCommandLineArgsPreserver.stripSubplanArgs(metadata.getCommandLineArgs()));
     } catch (TokenizationException | MobileHarnessException e) {
       // Tolerate CLI parse errors so partial incremental results remain resumable.
       logger.atWarning().withCause(e).log(
@@ -265,20 +266,6 @@ public class PreviousResultLoader {
               storeDir, sessionIdentifier),
           e);
     }
-  }
-
-  private static String stripSubplanArgs(String commandLineArgs) throws TokenizationException {
-    ImmutableList<String> tokens = ShellUtils.tokenize(commandLineArgs);
-    List<String> filteredTokens = new ArrayList<>(tokens.size());
-    for (int i = 0; i < tokens.size(); i++) {
-      String token = tokens.get(i);
-      if (token.equals("--subplan")) {
-        i++; // Also skip its value.
-      } else if (!token.startsWith("--subplan=")) {
-        filteredTokens.add(token);
-      }
-    }
-    return ShellUtils.joinTokens(filteredTokens);
   }
 
   /**

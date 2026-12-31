@@ -68,4 +68,8 @@ message IncrementalSessionMetadata {
   // SubPlan Tradefed strict include filters snapshot (from --subplan or SVR
   // subplan).
   repeated string subplan_tf_strict_include_filters = 12;
+
+  // Store dir names of Tradefed jobs that have not yet started (written an
+  // invocation.pb) in this retry lineage.
+  repeated string pending_tf_job_names = 13;
 }

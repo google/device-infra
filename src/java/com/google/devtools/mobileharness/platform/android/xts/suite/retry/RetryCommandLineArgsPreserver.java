@@ -26,6 +26,9 @@ import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
 import com.google.devtools.mobileharness.infra.ats.console.command.parser.CommandLineParser;
 import com.google.devtools.mobileharness.platform.android.xts.suite.ModuleArg;
+import com.google.devtools.mobileharness.shared.util.shell.ShellUtils;
+import com.google.devtools.mobileharness.shared.util.shell.ShellUtils.TokenizationException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -67,6 +70,67 @@ public final class RetryCommandLineArgsPreserver {
     }
 
     clearNonPreservableArgs(previous);
+    SessionRequestInfo merged = mergeWithRetryRequest(previous, retrySessionRequestInfo);
+    logger.atInfo().log(
+        "Retry session args after preserving the previous session's args: module_args=%s,"
+            + " extra_args=%s",
+        merged.getModuleArgsList(), merged.getExtraArgsList());
+    return merged;
+  }
+
+  /**
+   * Returns {@code retrySessionRequestInfo} with the original first-run test scope restored from
+   * {@code previousSessionCommandLineArgs} and non-scope args merged as in {@link
+   * #preservePreviousSessionArgs}, or {@link Optional#empty()} if the command line is empty or
+   * cannot be parsed.
+   */
+  public static Optional<SessionRequestInfo.Builder> restoreFirstRunScopeAndArgs(
+      SessionRequestInfo retrySessionRequestInfo, String previousSessionCommandLineArgs) {
+    String previousCommandLine = previousSessionCommandLineArgs.trim();
+    if (previousCommandLine.isEmpty()) {
+      return Optional.empty();
+    }
+    SessionRequestInfo.Builder previous;
+    try {
+      previous =
+          CommandLineParser.getInstance().parseCommandLine(stripSubplanArgs(previousCommandLine));
+    } catch (TokenizationException | MobileHarnessException | RuntimeException e) {
+      logger.atWarning().withCause(e).log(
+          "Failed to parse the previous session's command line [%s], cannot restore original"
+              + " scope for pending jobs.",
+          previousCommandLine);
+      return Optional.empty();
+    }
+    String originalTestPlan = previous.getTestPlan();
+    if (originalTestPlan.isEmpty()) {
+      return Optional.empty();
+    }
+    clearInvocationArgs(previous);
+    return Optional.of(
+        mergeWithRetryRequest(previous, retrySessionRequestInfo).toBuilder()
+            .setTestPlan(originalTestPlan));
+  }
+
+  /**
+   * Removes {@code --subplan <value>} and {@code --subplan=<value>} options so callers can parse
+   * saved command lines without resolving the original subplan XML file.
+   */
+  public static String stripSubplanArgs(String commandLineArgs) throws TokenizationException {
+    ImmutableList<String> tokens = ShellUtils.tokenize(commandLineArgs);
+    List<String> filteredTokens = new ArrayList<>(tokens.size());
+    for (int i = 0; i < tokens.size(); i++) {
+      String token = tokens.get(i);
+      if (token.equals("--subplan")) {
+        i++; // Also skip its value.
+      } else if (!token.startsWith("--subplan=")) {
+        filteredTokens.add(token);
+      }
+    }
+    return ShellUtils.joinTokens(filteredTokens);
+  }
+
+  private static SessionRequestInfo mergeWithRetryRequest(
+      SessionRequestInfo.Builder previous, SessionRequestInfo retrySessionRequestInfo) {
     // Repeated fields are concatenated by mergeFrom, so drop the previous values the retry command
     // overrides or repeats.
     ImmutableList<String> previousModuleArgs =
@@ -76,13 +140,7 @@ public final class RetryCommandLineArgsPreserver {
     if (previous.getExtraArgsList().equals(retrySessionRequestInfo.getExtraArgsList())) {
       previous.clearExtraArgs();
     }
-
-    SessionRequestInfo merged = previous.mergeFrom(retrySessionRequestInfo).build();
-    logger.atInfo().log(
-        "Retry session args after preserving the previous session's args: module_args=%s,"
-            + " extra_args=%s",
-        merged.getModuleArgsList(), merged.getExtraArgsList());
-    return merged;
+    return previous.mergeFrom(retrySessionRequestInfo).build();
   }
 
   private static void clearNonPreservableArgs(SessionRequestInfo.Builder previous) {
@@ -97,7 +155,10 @@ public final class RetryCommandLineArgsPreserver {
         .clearModuleMetadataIncludeFilters()
         .clearModuleMetadataExcludeFilters()
         .clearExcludeRunners();
-    // Invocation specific args, which come from the retry command.
+    clearInvocationArgs(previous);
+  }
+
+  private static void clearInvocationArgs(SessionRequestInfo.Builder previous) {
     previous.clearRetryType().clearShardCount().clearShardingMode();
   }
 

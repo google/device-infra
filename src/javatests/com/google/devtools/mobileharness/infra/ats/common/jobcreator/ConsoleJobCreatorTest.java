@@ -49,6 +49,7 @@ import com.google.devtools.mobileharness.infra.ats.common.SessionRequestInfoUtil
 import com.google.devtools.mobileharness.infra.ats.common.plan.TestPlanParser;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
 import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.DeviceInfo;
+import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.RetryType;
 import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.ShardingMode;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
@@ -93,6 +94,7 @@ import java.io.FileOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.zip.ZipEntry;
@@ -114,6 +116,7 @@ import org.mockito.junit.MockitoRule;
 public final class ConsoleJobCreatorTest {
 
   private static final String XTS_ROOT_DIR_PATH = "/path/to/xts_root_dir";
+  private static final String PENDING_PARENT_DIR = "2026.01.01_00.00.00";
   private static final ImmutableList<SubDeviceSpec> MOCK_SUB_DEVICE_SPEC_LIST =
       ImmutableList.of(
           SubDeviceSpec.newBuilder()
@@ -2230,6 +2233,7 @@ public final class ConsoleJobCreatorTest {
                 .setCommandLineArgs("cts --shard-count 2")
                 .setTestPlan("cts")
                 .addExpectedTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
+                .addPendingTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
                 .setHasTfModule(true)
                 .setHasNonTfModule(false)
                 .build());
@@ -2476,6 +2480,205 @@ public final class ConsoleJobCreatorTest {
             MobileHarnessException.class,
             () -> jobCreator.createXtsNonTradefedJobs(sessionRequestInfo));
     assertThat(thrown.getErrorId()).isEqualTo(InfraErrorId.XTS_NO_MATCHED_NON_TF_MODULES_TO_RETRY);
+  }
+
+  @Test
+  public void createXtsTradefedTestJob_retryWithPendingMcts_restoresPendingJobScopeAndRetryProps()
+      throws Exception {
+    IncrementalSessionMetadata parentMetadata =
+        pendingMctsMetadata(
+                "cts -m CtsStaticMod -m CtsMctsMod"
+                    + " --module-metadata-include-filter component \"media\""
+                    + " --subplan orig_sub")
+            .setHasNonTfModule(true)
+            .addSubplanTfStrictIncludeFilters("arm64-v8a CtsMctsMod Test#strict")
+            .build();
+    SubPlan retrySubPlan = new SubPlan();
+    retrySubPlan.setPreviousSessionXtsTestPlan("cts");
+    retrySubPlan.setPreviousSessionDeviceBuildFingerprint("[fake device build fingerprint]");
+    retrySubPlan.addIncludeFilter("arm64-v8a CtsStaticMod");
+    Path xtsRootDir = setUpPendingMctsParent(parentMetadata, retrySubPlan);
+    SessionRequestInfo retryRequest =
+        pendingMctsRetryRequest(xtsRootDir).setEnableDefaultLogs(false).build();
+
+    JobInfo mctsJob =
+        jobCreator
+            .createXtsTradefedTestJob(
+                retryRequest, ImmutableSet.of("CtsMctsMod"), /* skipDynamicMctsJob= */ false)
+            .get(1);
+
+    assertThat(mctsJob.params().getOptional("prev_session_xts_test_plan")).isEmpty();
+    String subPlanXml = mctsJob.params().get("subplan_xml");
+    assertThat(subPlanXml).contains("tf_retry_session_orig_");
+    assertThat(SessionHandlerHelper.loadSubPlan(new File(subPlanXml)).getAllStrictIncludeFilters())
+        .containsExactly("arm64-v8a CtsMctsMod Test#strict");
+    assertThat(mctsJob.params().get("run_command_args")).contains("-m CtsMctsMod");
+    assertThat(mctsJob.params().get("run_command_args")).doesNotContain("CtsStaticMod");
+    assertThat(mctsJob.params().get("run_command_args"))
+        .contains("--module-metadata-include-filter \"component\" \"media\"");
+    assertThat(mctsJob.params().get("run_command_args")).contains("--skip-device-info true");
+    assertThat(mctsJob.properties().get(Job.IS_RUN_RETRY)).isEqualTo("true");
+    assertThat(mctsJob.properties().get(Job.PREV_SESSION_HAS_TF_MODULE)).isEqualTo("true");
+    assertThat(mctsJob.properties().get(Job.PREV_SESSION_HAS_NON_TF_MODULE)).isEqualTo("true");
+    assertThat(mctsJob.properties().get(Job.PREV_SESSION_DEVICE_BUILD_FINGERPRINT))
+        .isEqualTo("[fake device build fingerprint]");
+
+    // Include-only subplan filters are also restored when strict_include is absent.
+    when(previousResultLoader.getPrevSessionIncrementalMetadata(any(Path.class), any(), any()))
+        .thenReturn(
+            Optional.of(
+                parentMetadata.toBuilder()
+                    .clearSubplanTfStrictIncludeFilters()
+                    .addSubplanTfIncludeFilters("arm64-v8a CtsMctsMod")
+                    .build()));
+    String includeSubPlanXml =
+        jobCreator
+            .createXtsTradefedTestJob(
+                retryRequest, ImmutableSet.of("CtsMctsMod"), /* skipDynamicMctsJob= */ false)
+            .get(1)
+            .params()
+            .get("subplan_xml");
+    assertThat(
+            SessionHandlerHelper.loadSubPlan(new File(includeSubPlanXml)).getAllTfIncludeFilters())
+        .containsExactly("arm64-v8a CtsMctsMod");
+  }
+
+  @Test
+  public void createXtsTradefedTestJob_narrowedRetryWithPendingMcts_keepsRetryJobsAndPendingName()
+      throws Exception {
+    IncrementalSessionMetadata parentMetadata = pendingMctsMetadata("cts").build();
+    SubPlan retrySubPlan = new SubPlan();
+    retrySubPlan.setPreviousSessionXtsTestPlan("cts");
+    retrySubPlan.addIncludeFilter("arm64-v8a CtsStaticMod Test#fail");
+    Path xtsRootDir = setUpPendingMctsParent(parentMetadata, retrySubPlan);
+    when(previousResultLoader.loadPreviousResult(any(Path.class), any(), eq(PENDING_PARENT_DIR)))
+        .thenReturn(Result.getDefaultInstance());
+
+    SessionRequestInfo failedRetryRequest =
+        pendingMctsRetryRequest(xtsRootDir)
+            .setCommandLineArgs("retry --retry 0 --retry-type failed")
+            .setRetryType(RetryType.FAILED)
+            .build();
+    Path failedRetryStoreDir = Path.of(failedRetryRequest.getIncrementalResultStoreDir());
+
+    ImmutableList<JobInfo> failedJobs =
+        jobCreator.createXtsTradefedTestJob(
+            failedRetryRequest, ImmutableSet.of("CtsMctsMod"), /* skipDynamicMctsJob= */ false);
+    assertThat(failedJobs).hasSize(2);
+    for (JobInfo job : failedJobs) {
+      assertThat(job.params().get("xts_test_plan")).isEqualTo("retry");
+    }
+    jobCreator.onMainJobsCreated(failedRetryRequest, failedJobs, ImmutableList.of());
+    IncrementalSessionMetadata failedRetryMetadata =
+        IncrementalSessionMetadataUtil.readFromStoreDirIfPresent(failedRetryStoreDir).orElseThrow();
+    assertThat(failedRetryMetadata.getPendingTfJobNamesList())
+        .containsExactly(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+
+    // Narrowed retry ended normally (writes session_end.pb alongside baseline.pb written at job
+    // creation); MCTS must remain pending for a later plain retry.
+    Files.createFile(failedRetryStoreDir.resolve(XtsConstants.INCREMENTAL_SESSION_END_FILE_NAME));
+    assertThat(
+            IncrementalSessionMetadataUtil.resolvePendingTfJobNames(
+                failedRetryMetadata, failedRetryStoreDir.getParent()))
+        .containsExactly(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+
+    SessionRequestInfo moduleRetryRequest =
+        pendingMctsRetryRequest(xtsRootDir)
+            .setCommandLineArgs("retry --retry 0 -m CtsMctsMod")
+            .addModuleNames("CtsMctsMod")
+            .build();
+    when(sessionRequestHandlerUtil.getFilteredTradefedModules(eq(moduleRetryRequest), any()))
+        .thenReturn(ImmutableList.of("CtsMctsMod"));
+    ImmutableList<JobInfo> moduleJobs =
+        jobCreator.createXtsTradefedTestJob(
+            moduleRetryRequest, ImmutableSet.of("CtsMctsMod"), /* skipDynamicMctsJob= */ false);
+    assertThat(moduleJobs).hasSize(1);
+    assertThat(moduleJobs.get(0).properties().get(XtsConstants.XTS_JOB_NAME))
+        .isEqualTo(XtsConstants.DYNAMIC_MCTS_JOB_NAME);
+    assertThat(moduleJobs.get(0).params().get("xts_test_plan")).isEqualTo("retry");
+
+    // Finished first run (session_end.pb without baseline.pb) clears unused pending jobs.
+    Path parentStoreDir =
+        xtsRootDir
+            .resolve("android-cts/results")
+            .resolve(PENDING_PARENT_DIR)
+            .resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME);
+    Files.createFile(parentStoreDir.resolve(XtsConstants.INCREMENTAL_SESSION_END_FILE_NAME));
+    assertThat(
+            IncrementalSessionMetadataUtil.resolvePendingTfJobNames(
+                parentMetadata, parentStoreDir.getParent()))
+        .isEmpty();
+  }
+
+  private static IncrementalSessionMetadata.Builder pendingMctsMetadata(String commandLineArgs) {
+    return IncrementalSessionMetadata.newBuilder()
+        .setCommandLineArgs(commandLineArgs)
+        .setTestPlan("cts")
+        .addExpectedTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
+        .addExpectedTfJobNames(XtsConstants.DYNAMIC_MCTS_JOB_NAME)
+        .addPendingTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
+        .addPendingTfJobNames(XtsConstants.DYNAMIC_MCTS_JOB_NAME)
+        .setHasTfModule(true);
+  }
+
+  private SessionRequestInfo.Builder pendingMctsRetryRequest(Path xtsRootDir) throws Exception {
+    return SessionRequestInfo.newBuilder()
+        .setTestPlan("retry")
+        .setCommandLineArgs("retry --retry 0")
+        .setXtsType("cts")
+        .setXtsRootDir(xtsRootDir.toString())
+        .setRetrySessionResultDirName(PENDING_PARENT_DIR)
+        .setIncrementalResultStoreDir(folder.newFolder().toPath().resolve("incremental").toString())
+        .setIsXtsDynamicDownloadEnabled(true);
+  }
+
+  private Path setUpPendingMctsParent(
+      IncrementalSessionMetadata parentMetadata, SubPlan retrySubPlan) throws Exception {
+    Path xtsRootDir = folder.newFolder().toPath();
+    Path parentStoreDir =
+        Files.createDirectories(
+            xtsRootDir
+                .resolve("android-cts/results")
+                .resolve(PENDING_PARENT_DIR)
+                .resolve(XtsConstants.INCREMENTAL_STORE_DIR_NAME));
+    Files.createFile(
+        Files.createDirectories(parentStoreDir.resolve(XtsConstants.STATIC_XTS_JOB_NAME))
+            .resolve(XtsConstants.INCREMENTAL_INVOCATION_FILE_NAME));
+    IncrementalSessionMetadataUtil.writeIfAbsent(
+        parentMetadata,
+        parentStoreDir.resolve(XtsConstants.INCREMENTAL_SESSION_METADATA_FILE_NAME));
+
+    ImmutableList<String> modules = ImmutableList.of("CtsStaticMod", "CtsMctsMod");
+    when(retryGenerator.generateRetrySubPlan(any())).thenReturn(retrySubPlan);
+    when(previousResultLoader.getPrevSessionIncrementalMetadata(any(Path.class), any(), any()))
+        .thenReturn(Optional.of(parentMetadata));
+    doCallRealMethod().when(localFileUtil).prepareDir(any(Path.class));
+    when(sessionRequestHandlerUtil.getFilteredTradefedModules(any(), any(), any()))
+        .thenReturn(modules);
+    when(sessionRequestHandlerUtil.getFilteredTradefedModules(any(), any())).thenReturn(modules);
+    when(sessionRequestHandlerUtil.createJobGenDir(any())).thenReturn(Path.of("/tmp/gen"));
+    Map<String, Map<?, ?>> driverParamsByTag = new HashMap<>();
+    when(sessionRequestHandlerUtil.initializeJobConfig(any(), any(), any(), any()))
+        .thenAnswer(invocation -> {
+          String tag = "tag_" + driverParamsByTag.size();
+          driverParamsByTag.put(tag, invocation.getArgument(1));
+          return JobConfig.newBuilder().setName("job_" + tag).setExecMode(tag).build();
+        });
+    when(sessionRequestHandlerUtil.createXtsTradefedTestJob(any(), any()))
+        .thenAnswer(invocation -> {
+          TradefedJobInfo tfJobInfo = invocation.getArgument(1);
+          JobInfo jobInfo = mock(JobInfo.class);
+          Params params = new Params(new Timing());
+          driverParamsByTag
+              .get(tfJobInfo.jobConfig().getExecMode())
+              .forEach((k, v) -> params.add((String) k, (String) v));
+          when(jobInfo.params()).thenReturn(params);
+          Properties props = new Properties(new Timing());
+          tfJobInfo.extraJobProperties().forEach(props::add);
+          when(jobInfo.properties()).thenReturn(props);
+          return jobInfo;
+        });
+    return xtsRootDir;
   }
 
   private static JobInfo mockJobWithProperties(String... keyValues) {

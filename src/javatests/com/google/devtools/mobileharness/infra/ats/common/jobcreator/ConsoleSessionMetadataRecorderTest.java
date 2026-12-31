@@ -142,6 +142,8 @@ public final class ConsoleSessionMetadataRecorderTest {
             .setTestPlan("cts")
             .addExpectedTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
             .addExpectedTfJobNames(XtsConstants.DYNAMIC_MCTS_JOB_NAME)
+            .addPendingTfJobNames(XtsConstants.STATIC_XTS_JOB_NAME)
+            .addPendingTfJobNames(XtsConstants.DYNAMIC_MCTS_JOB_NAME)
             .addExpectedNonTfModules(
                 PlannedModule.newBuilder()
                     .setAbi("arm64-v8a")

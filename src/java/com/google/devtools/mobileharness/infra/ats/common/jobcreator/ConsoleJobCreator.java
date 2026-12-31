@@ -18,10 +18,14 @@ package com.google.devtools.mobileharness.infra.ats.common.jobcreator;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableSet.toImmutableSet;
+import static com.google.devtools.mobileharness.shared.constant.LogRecordImportance.IMPORTANCE;
+import static com.google.devtools.mobileharness.shared.constant.LogRecordImportance.Importance.IMPORTANT;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ListMultimap;
+import com.google.common.flogger.FluentLogger;
+import com.google.common.io.Files;
 import com.google.devtools.mobileharness.api.model.error.ExtErrorId;
 import com.google.devtools.mobileharness.api.model.error.InfraErrorId;
 import com.google.devtools.mobileharness.api.model.error.MobileHarnessException;
@@ -29,15 +33,18 @@ import com.google.devtools.mobileharness.infra.ats.common.SessionHandlerHelper;
 import com.google.devtools.mobileharness.infra.ats.common.SessionRequestHandlerUtil;
 import com.google.devtools.mobileharness.infra.ats.common.proto.SessionRequestInfo;
 import com.google.devtools.mobileharness.infra.ats.common.proto.XtsCommonProto.RetryType;
+import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataJobUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.incremental.IncrementalSessionMetadataUtil;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.IncrementalSessionMetadata;
 import com.google.devtools.mobileharness.infra.ats.console.result.proto.ReportProto.Result;
 import com.google.devtools.mobileharness.platform.android.xts.common.util.XtsDirUtil;
 import com.google.devtools.mobileharness.platform.android.xts.constant.XtsConstants;
+import com.google.devtools.mobileharness.platform.android.xts.constant.XtsPropertyName;
 import com.google.devtools.mobileharness.platform.android.xts.suite.SuiteTestFilter;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.PreviousResultLoader;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.PreviousResultLoader.TradefedResultFilesBundle;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryArgs;
+import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryCommandLineArgsPreserver;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryGenerator;
 import com.google.devtools.mobileharness.platform.android.xts.suite.retry.RetryResultMergerHelper;
 import com.google.devtools.mobileharness.platform.android.xts.suite.subplan.SubPlan;
@@ -48,6 +55,7 @@ import com.google.wireless.qa.mobileharness.shared.api.spec.TradefedTestSpec;
 import com.google.wireless.qa.mobileharness.shared.model.job.JobInfo;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import javax.annotation.Nullable;
@@ -55,6 +63,16 @@ import javax.inject.Inject;
 
 /** A creator to create XTS jobs for XTS console only. */
 public class ConsoleJobCreator extends XtsJobCreator {
+
+  private static final FluentLogger logger = FluentLogger.forEnclosingClass();
+  private static final ImmutableList<XtsPropertyName.Job> RETRY_JOB_PROPERTIES =
+      ImmutableList.of(
+          XtsPropertyName.Job.IS_RUN_RETRY,
+          XtsPropertyName.Job.PREV_SESSION_HAS_TF_MODULE,
+          XtsPropertyName.Job.PREV_SESSION_HAS_NON_TF_MODULE,
+          XtsPropertyName.Job.PREV_SESSION_DEVICE_BUILD_FINGERPRINT,
+          XtsPropertyName.Job.PREV_SESSION_DEVICE_BUILD_FINGERPRINT_UNALTERED,
+          XtsPropertyName.Job.PREV_SESSION_DEVICE_VENDOR_BUILD_FINGERPRINT);
 
   private final PreviousResultLoader previousResultLoader;
 
@@ -74,6 +92,129 @@ public class ConsoleJobCreator extends XtsJobCreator {
         systemUtil);
 
     this.previousResultLoader = previousResultLoader;
+  }
+
+  @Override
+  public ImmutableList<JobInfo> createXtsTradefedTestJob(
+      SessionRequestInfo sessionRequestInfo,
+      ImmutableSet<String> dynamicMctsModules,
+      boolean skipDynamicMctsJob)
+      throws MobileHarnessException, InterruptedException {
+    ImmutableList<JobInfo> retryJobs =
+        super.createXtsTradefedTestJob(sessionRequestInfo, dynamicMctsModules, skipDynamicMctsJob);
+    if (!SessionHandlerHelper.isRunRetry(sessionRequestInfo.getTestPlan())
+        || !sessionRequestInfo.hasIncrementalResultStoreDir()) {
+      return retryJobs;
+    }
+    Optional<IncrementalSessionMetadata> parentMetadata =
+        getPrevSessionMetadata(sessionRequestInfo);
+    if (parentMetadata.isEmpty()) {
+      return retryJobs;
+    }
+    Path parentResultDir =
+        XtsDirUtil.getXtsResultsDir(
+                Path.of(sessionRequestInfo.getXtsRootDir()), sessionRequestInfo.getXtsType())
+            .resolve(sessionRequestInfo.getRetrySessionResultDirName());
+    ImmutableList<String> pendingTfJobNames =
+        IncrementalSessionMetadataUtil.resolvePendingTfJobNames(
+            parentMetadata.get(), parentResultDir);
+    if (pendingTfJobNames.isEmpty()) {
+      return retryJobs;
+    }
+    if (!isPlainRetry(sessionRequestInfo)) {
+      logger
+          .atInfo()
+          .with(IMPORTANCE, IMPORTANT)
+          .log(
+              "Tradefed job(s) %s have not run yet and are not part of this retry. Run \"retry\""
+                  + " without filters or --retry-type failed to run them.",
+              pendingTfJobNames);
+      return retryJobs;
+    }
+    // A pending job never wrote invocation.pb, so its modules are unknown and omitted from the
+    // retry subplan. Re-create it from the parent's original command line so Tradefed plans those
+    // modules itself.
+    Optional<SessionRequestInfo> restoredRequest =
+        buildRestoredFirstRunRequest(sessionRequestInfo, parentMetadata.get());
+    if (restoredRequest.isEmpty()) {
+      return retryJobs;
+    }
+    ImmutableList<JobInfo> firstRunJobs =
+        super.createXtsTradefedTestJob(
+            restoredRequest.get(), dynamicMctsModules, skipDynamicMctsJob);
+    return replacePendingJobs(retryJobs, firstRunJobs, pendingTfJobNames);
+  }
+
+  private static boolean isPlainRetry(SessionRequestInfo sessionRequestInfo) {
+    return (!sessionRequestInfo.hasRetryType()
+            || sessionRequestInfo.getRetryType() == RetryType.NOT_EXECUTED)
+        && sessionRequestInfo.getModuleNamesList().isEmpty()
+        && !sessionRequestInfo.hasTestName()
+        && sessionRequestInfo.getIncludeFiltersList().isEmpty()
+        && sessionRequestInfo.getExcludeFiltersList().isEmpty()
+        && sessionRequestInfo.getStrictIncludeFiltersList().isEmpty()
+        && sessionRequestInfo.getModuleMetadataIncludeFiltersMap().isEmpty()
+        && sessionRequestInfo.getModuleMetadataExcludeFiltersMap().isEmpty()
+        && sessionRequestInfo.getExcludeRunnersList().isEmpty();
+  }
+
+  private Optional<SessionRequestInfo> buildRestoredFirstRunRequest(
+      SessionRequestInfo retryRequest, IncrementalSessionMetadata parentMetadata)
+      throws MobileHarnessException {
+    Optional<SessionRequestInfo.Builder> restoredOpt =
+        RetryCommandLineArgsPreserver.restoreFirstRunScopeAndArgs(
+            retryRequest, parentMetadata.getCommandLineArgs());
+    if (restoredOpt.isEmpty()) {
+      return Optional.empty();
+    }
+    SessionRequestInfo.Builder restored = restoredOpt.get();
+    if (!restored.hasSkipDeviceInfo()) {
+      restored.setSkipDeviceInfo(true);
+    }
+    if (!parentMetadata.getSubplanTfIncludeFiltersList().isEmpty()
+        || !parentMetadata.getSubplanTfExcludeFiltersList().isEmpty()
+        || !parentMetadata.getSubplanTfStrictIncludeFiltersList().isEmpty()) {
+      SubPlan savedSubPlan = new SubPlan();
+      parentMetadata.getSubplanTfIncludeFiltersList().forEach(savedSubPlan::addIncludeFilter);
+      parentMetadata.getSubplanTfExcludeFiltersList().forEach(savedSubPlan::addExcludeFilter);
+      parentMetadata
+          .getSubplanTfStrictIncludeFiltersList()
+          .forEach(savedSubPlan::addStrictIncludeFilter);
+      Path subPlanPath =
+          serializeRetrySubPlan(
+              XtsDirUtil.getXtsSubPlansDir(
+                  Path.of(retryRequest.getXtsRootDir()), retryRequest.getXtsType()),
+              savedSubPlan,
+              "orig");
+      restored.setSubPlanName(Files.getNameWithoutExtension(subPlanPath.getFileName().toString()));
+    }
+    return Optional.of(restored.build());
+  }
+
+  private static ImmutableList<JobInfo> replacePendingJobs(
+      ImmutableList<JobInfo> retryJobs,
+      ImmutableList<JobInfo> firstRunJobs,
+      ImmutableList<String> pendingTfJobNames) {
+    Map<String, JobInfo> firstRunByName = new HashMap<>();
+    firstRunJobs.forEach(job ->
+        firstRunByName.putIfAbsent(IncrementalSessionMetadataJobUtil.tfJobStoreName(job), job));
+    ImmutableList.Builder<JobInfo> combined = ImmutableList.builder();
+    for (JobInfo retryJob : retryJobs) {
+      String storeName = IncrementalSessionMetadataJobUtil.tfJobStoreName(retryJob);
+      JobInfo firstRunJob =
+          pendingTfJobNames.contains(storeName) ? firstRunByName.get(storeName) : null;
+      if (firstRunJob != null) {
+        RETRY_JOB_PROPERTIES.forEach(key ->
+            retryJob
+                .properties()
+                .getOptional(key)
+                .ifPresent(v -> firstRunJob.properties().add(key, v)));
+        combined.add(firstRunJob);
+      } else {
+        combined.add(retryJob);
+      }
+    }
+    return combined.build();
   }
 
   @Override
