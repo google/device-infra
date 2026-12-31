@@ -37,7 +37,6 @@ import com.google.wireless.qa.mobileharness.shared.api.device.Device;
 import com.google.wireless.qa.mobileharness.shared.comm.message.event.TestMessageEvent;
 import com.google.wireless.qa.mobileharness.shared.model.job.TestInfo;
 import com.google.wireless.qa.mobileharness.shared.model.job.in.spec.SpecConfigable;
-import com.google.wireless.qa.mobileharness.shared.proto.Job;
 import com.google.wireless.qa.mobileharness.shared.proto.spec.driver.NoOpDriverSpec;
 import java.time.Duration;
 import java.util.Locale;
@@ -203,19 +202,13 @@ public class NoOpDriver extends BaseDriver implements SpecConfigable<NoOpDriverS
    */
   public static ImmutableMap<String, String> getSetResultMessage(TestResult testResult) {
     checkNotNull(testResult);
-    return createSetResultMessage(testResult.name());
-  }
-
-  /**
-   * Gets the result setting message of the given test result.
-   *
-   * @deprecated Use {@link #getSetResultMessage(TestResult)} instead.
-   */
-  // TODO: Remove after TestMessageClientPlugin migrates and client MPM rolls out.
-  @Deprecated
-  public static ImmutableMap<String, String> getSetResultMessage(Job.TestResult testResult) {
-    checkNotNull(testResult);
-    return createSetResultMessage(testResult.name());
+    return ImmutableMap.of(
+        "namespace",
+        MESSAGE_NAMESPACE,
+        "type",
+        "set_result",
+        "result",
+        testResult.name().toLowerCase(Locale.ROOT));
   }
 
   @Subscribe
@@ -278,15 +271,5 @@ public class NoOpDriver extends BaseDriver implements SpecConfigable<NoOpDriverS
 
   private void onLeaseExpiration() {
     wakeupFuture.set(WakeupReason.LEASE_EXPIRE);
-  }
-
-  private static ImmutableMap<String, String> createSetResultMessage(String resultName) {
-    return ImmutableMap.of(
-        "namespace",
-        MESSAGE_NAMESPACE,
-        "type",
-        "set_result",
-        "result",
-        resultName.toLowerCase(Locale.ROOT));
   }
 }
