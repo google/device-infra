@@ -1,0 +1,90 @@
+@let line = resolvedSupport();
+@let showClear = canClear();
+<div
+  #chipBoxEl
+  #chipBoxOrigin="matAutocompleteOrigin"
+  matAutocompleteOrigin
+  class="cpi-chipbox"
+  [class.cpi-bounded]="bounded()"
+  [class.cpi-invalid]="isInvalid()"
+  (mousedown)="onBoxMouseDown($event, chipBoxEl)"
+>
+  <span class="cpi-chips">
+    @for (chip of chipViews(); track $index; let i = $index) {
+      <span class="cpi-chip" [attr.title]="chip.title">
+        <span class="cpi-chip-text">{{ chip.label }}</span>
+        <button
+          #chipRemove
+          type="button"
+          class="cpi-chip-remove"
+          [attr.aria-label]="chip.removeAriaLabel"
+          (mousedown)="$event.preventDefault()"
+          (click)="removeAt(i)"
+        >
+          <mat-icon class="material-symbols-outlined" aria-hidden="true">close</mat-icon>
+        </button>
+      </span>
+    }
+  </span>
+  <input
+    #textInput
+    type="text"
+    class="cpi-edit"
+    autocomplete="off"
+    spellcheck="false"
+    [id]="resolvedId()"
+    [placeholder]="placeholder()"
+    [value]="pendingText()"
+    [attr.aria-label]="label()"
+    [attr.aria-describedby]="supportId()"
+    [attr.aria-invalid]="isInvalid() ? 'true' : null"
+    [matAutocomplete]="picker"
+    [matAutocompleteConnectedTo]="chipBoxOrigin"
+    (input)="onInput(textInput.value)"
+    (paste)="onPaste($event, textInput)"
+    (blur)="onBlur()"
+    (keydown)="onKeydown($event)"
+  />
+  <button
+    type="button"
+    class="cpi-clear"
+    [class.cpi-off]="!showClear"
+    [attr.aria-hidden]="showClear ? null : 'true'"
+    [attr.tabindex]="showClear ? null : -1"
+    (mousedown)="$event.preventDefault()"
+    (click)="clearAll()"
+  >
+    Clear values
+  </button>
+  <mat-autocomplete
+    #picker="matAutocomplete"
+    [displayWith]="displayNoOption"
+    (optionSelected)="onOptionSelected($event)"
+  >
+    @for (option of filteredSuggestions(); track option.name) {
+      <mat-option
+        class="cpi-option"
+        [class.cpi-option-has-meta]="!!option.meta"
+        [value]="option.name"
+        (mousedown)="$event.preventDefault()"
+      >
+        <span class="cpi-option-main">{{ option.name }}</span>
+        @if (option.meta) {
+          <span class="cpi-option-meta">{{ option.meta }}</span>
+        }
+      </mat-option>
+    }
+  </mat-autocomplete>
+</div>
+<div
+  class="cpi-support"
+  [id]="supportId()"
+  [class.cpi-error]="line.tone === 'error'"
+  [class.cpi-warn]="line.tone === 'warn'"
+  [attr.title]="line.text || null"
+>
+  @if (line.tone !== 'error') {
+    <span>{{ line.text }}</span>
+  }
+  <span aria-live="polite" aria-atomic="true">{{ line.tone === 'error' ? line.text : '' }}</span>
+</div>
