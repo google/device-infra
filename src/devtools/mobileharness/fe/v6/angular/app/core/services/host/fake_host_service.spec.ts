@@ -1,3 +1,7 @@
+import {
+  BatchPreflightLabServerReleaseResponse,
+  BatchReleaseLabServersResponse,
+} from '../../models/host_action';
 import {GetHostDeviceSummariesResponse} from '../../models/host_overview';
 
 import {FakeHostService} from './fake_host_service';
@@ -116,6 +120,99 @@ describe('FakeHostService', () => {
         'ACTIVE-DEV-4',
       ]);
       expect(response.healthBreakdown?.total).toBe(4);
+    });
+  });
+
+  describe('batch Lab Server release', () => {
+    it('returns candidate versions and deduplicated mixed-state hosts for preflight', () => {
+      const service = new FakeHostService();
+      let response: BatchPreflightLabServerReleaseResponse | undefined;
+
+      service
+        .batchPreflightLabServerRelease({
+          hostNames: [
+            ' sat-1.example.com ',
+            'sat-1.example.com',
+            'denied-1.example.com',
+            'core-1.example.com',
+            '  ',
+          ],
+        })
+        .subscribe((value) => {
+          response = value;
+        });
+      jasmine.clock().tick(300);
+
+      expect(response?.enabled).toBeTrue();
+      expect(response?.releaseConfigs.map((cfg) => cfg.version)).toEqual([
+        '4.395.0',
+        '4.394.0',
+        '4.393.0',
+        '9.99.9',
+      ]);
+      expect(response?.hosts.map((host) => host.hostName)).toEqual([
+        'sat-1.example.com',
+        'denied-1.example.com',
+        'core-1.example.com',
+      ]);
+      expect(response?.hosts[1]).toEqual(
+        jasmine.objectContaining({
+          labType: '',
+          currentVersion: '',
+          eligibilityStatus:
+            'HOST_RELEASE_ELIGIBILITY_STATUS_INELIGIBLE_PERMISSION_DENIED',
+        }),
+      );
+      expect(response?.hosts[2].eligibilityStatus).toBe(
+        'HOST_RELEASE_ELIGIBILITY_STATUS_INELIGIBLE_CORE_LAB',
+      );
+    });
+
+    it('returns disabled preflight for a non-self universe and rejects over 200 hosts', () => {
+      const service = new FakeHostService();
+      const overCap = Array.from(
+        {length: 201},
+        (_, i) => `host-${i}.example.com`,
+      );
+      let disabled: BatchPreflightLabServerReleaseResponse | undefined;
+      let error: unknown;
+
+      service
+        .batchPreflightLabServerRelease({
+          hostNames: ['sat-1.example.com'],
+          universe: 'ats',
+        })
+        .subscribe((value) => {
+          disabled = value;
+        });
+      service
+        .batchPreflightLabServerRelease({hostNames: overCap})
+        .subscribe({error: (err) => (error = err)});
+      jasmine.clock().tick(300);
+
+      expect(disabled).toEqual({enabled: false, releaseConfigs: [], hosts: []});
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('200');
+    });
+
+    it('returns an example tracking URL for batchReleaseLabServers', () => {
+      const service = new FakeHostService();
+      let response: BatchReleaseLabServersResponse | undefined;
+
+      service
+        .batchReleaseLabServers({
+          hostNames: ['sat-1.example.com'],
+          version: '4.395.0',
+        })
+        .subscribe((value) => {
+          response = value;
+        });
+      jasmine.clock().tick(500);
+
+      expect(response).toEqual({
+        trackingUrl:
+          'https://rollouts.corp.example.com/rollouts/prodchange-rollout/batch%2F123%2Frrui',
+      });
     });
   });
 });

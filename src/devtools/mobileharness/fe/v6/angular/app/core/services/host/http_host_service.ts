@@ -5,16 +5,27 @@ import {map} from 'rxjs/operators';
 
 import {APP_DATA, AppData} from '../../models/app_data';
 import {
+  BatchPreflightLabServerReleaseRequest,
+  BatchPreflightLabServerReleaseResponse,
+  BatchReleaseLabServersRequest,
+  BatchReleaseLabServersResponse,
   DecommissionHostResponse,
+  DeployableVersion,
   GetHostDebugInfoResponse,
   GetPopularFlagsResponse,
   HostHeaderInfo,
+  HostLabServerReleaseState,
+  HostReleaseEligibilityStatus,
+  HostReleasePreflightItem,
   LifecycleActionType,
   ListTroubleshootScriptsResponse,
   PreflightLabServerLifecycleResponse,
   PreflightLabServerReleaseResponse,
+  ReleaseDetails,
   ReleaseLabServerRequest,
   ReleaseLabServerResponse,
+  ReleasePort,
+  ReleaseStatus,
   RestartLabServerResponse,
   RunTroubleshootScriptResponse,
   StartLabServerResponse,
@@ -31,6 +42,88 @@ import {
 } from '../../models/host_overview';
 
 import {HostService} from './host_service';
+
+/**
+ * Raw proto3 JSON shape of `DeployableVersion` from the FE v6 HTTP/JSON BFF,
+ * which omits default-valued fields. This OSS-exported Angular client uses
+ * REST/JSON instead of JSPB.
+ */
+declare interface RawDeployableVersion {
+  readonly name?: string;
+  readonly version?: string;
+  readonly status?: ReleaseStatus;
+  readonly buildTime?: string;
+  readonly ports?: ReleasePort[];
+  readonly releaseDetails?: ReleaseDetails;
+  readonly releaseName?: string;
+}
+
+/**
+ * Raw proto3 JSON shape of `HostReleasePreflightItem` from the FE v6 HTTP/JSON
+ * BFF, which omits default-valued fields. This OSS-exported Angular client uses
+ * REST/JSON instead of JSPB.
+ */
+declare interface RawHostReleasePreflightItem {
+  readonly hostName?: string;
+  readonly labType?: string;
+  readonly currentVersion?: string;
+  readonly labServerReleaseState?: HostLabServerReleaseState;
+  readonly eligibilityStatus?: HostReleaseEligibilityStatus;
+  readonly ineligibilityReason?: string;
+}
+
+/**
+ * Raw proto3 JSON shape of `BatchPreflightLabServerReleaseResponse` from the
+ * FE v6 HTTP/JSON BFF, which omits default-valued fields. This OSS-exported
+ * Angular client uses REST/JSON instead of JSPB.
+ */
+declare interface RawBatchPreflightLabServerReleaseResponse {
+  readonly enabled?: boolean;
+  readonly releaseConfigs?: RawDeployableVersion[];
+  readonly hosts?: RawHostReleasePreflightItem[];
+}
+
+/**
+ * Raw proto3 JSON shape of `BatchReleaseLabServersResponse` from the FE v6
+ * HTTP/JSON BFF, which omits default-valued fields. This OSS-exported Angular
+ * client uses REST/JSON instead of JSPB.
+ */
+declare interface RawBatchReleaseLabServersResponse {
+  readonly trackingUrl?: string;
+}
+
+function normalizeDeployableVersion(
+  cfg: RawDeployableVersion,
+): DeployableVersion {
+  return {
+    name: cfg.name ?? '',
+    version: cfg.version ?? '',
+    status: cfg.status || 'VERSION_STATUS_UNSPECIFIED',
+    buildTime: cfg.buildTime ?? '',
+    ...(cfg.ports !== undefined ? {ports: cfg.ports} : {}),
+    ...(cfg.releaseDetails !== undefined
+      ? {releaseDetails: cfg.releaseDetails}
+      : {}),
+    ...(cfg.releaseName !== undefined ? {releaseName: cfg.releaseName} : {}),
+  };
+}
+
+function normalizeHostReleasePreflightItem(
+  item: RawHostReleasePreflightItem,
+): HostReleasePreflightItem {
+  return {
+    hostName: item.hostName ?? '',
+    labType: item.labType ?? '',
+    currentVersion: item.currentVersion ?? '',
+    labServerReleaseState:
+      item.labServerReleaseState ?? 'LAB_SERVER_RELEASE_STATE_UNSPECIFIED',
+    eligibilityStatus:
+      item.eligibilityStatus ?? 'HOST_RELEASE_ELIGIBILITY_STATUS_UNSPECIFIED',
+    ...(item.ineligibilityReason !== undefined
+      ? {ineligibilityReason: item.ineligibilityReason}
+      : {}),
+  };
+}
 
 /** An implementation of the HostService that uses HTTP to fetch data. */
 @Injectable()
@@ -97,6 +190,25 @@ export class HttpHostService extends HostService {
     return this.http.get<PreflightLabServerReleaseResponse>(
       `${this.apiUrl}/${hostName}/preflightLabServerRelease`,
     );
+  }
+
+  override batchPreflightLabServerRelease(
+    req: BatchPreflightLabServerReleaseRequest,
+  ): Observable<BatchPreflightLabServerReleaseResponse> {
+    return this.http
+      .post<RawBatchPreflightLabServerReleaseResponse>(
+        `${this.apiUrl}:batchPreflightLabServerRelease`,
+        req,
+      )
+      .pipe(
+        map((res) => ({
+          enabled: Boolean(res.enabled),
+          releaseConfigs: (res.releaseConfigs ?? []).map(
+            normalizeDeployableVersion,
+          ),
+          hosts: (res.hosts ?? []).map(normalizeHostReleasePreflightItem),
+        })),
+      );
   }
 
   override preflightLabServerLifecycle(
@@ -182,6 +294,17 @@ export class HttpHostService extends HostService {
       `${this.apiUrl}/${hostName}:deploy`,
       req,
     );
+  }
+
+  override batchReleaseLabServers(
+    req: BatchReleaseLabServersRequest,
+  ): Observable<BatchReleaseLabServersResponse> {
+    return this.http
+      .post<RawBatchReleaseLabServersResponse>(
+        `${this.apiUrl}:batchReleaseLabServers`,
+        req,
+      )
+      .pipe(map((res) => ({trackingUrl: res.trackingUrl ?? ''})));
   }
 
   override startLabServer(
