@@ -1,0 +1,46 @@
+@let invalid = hasProblem();
+@let text = supportText();
+<div class="clf-grid">
+  <mat-form-field
+    appearance="outline"
+    floatLabel="always"
+    subscriptSizing="dynamic"
+    class="clf-field"
+    [class.clf-invalid]="invalid"
+  >
+    <mat-label class="clf-label">{{ fieldLabel() }}</mat-label>
+    <input
+      #limitInput
+      matInput
+      type="text"
+      inputmode="numeric"
+      autocomplete="off"
+      spellcheck="false"
+      [id]="resolvedId()"
+      [placeholder]="placeholder()"
+      [value]="rawText()"
+      [attr.aria-describedby]="supportId()"
+      (input)="onInput(limitInput.value)"
+    />
+  </mat-form-field>
+  <button
+    mat-button
+    type="button"
+    class="clf-default"
+    [disabled]="isAtDefault()"
+    (click)="useDefault()"
+  >
+    Use default
+  </button>
+  <div
+    class="clf-support"
+    [id]="supportId()"
+    [class.clf-error]="invalid"
+    [attr.title]="text || null"
+  >
+    @if (!invalid) {
+      <span>{{ text }}</span>
+    }
+    <span aria-live="polite" aria-atomic="true">{{ invalid ? text : '' }}</span>
+  </div>
+</div>
