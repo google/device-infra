@@ -17,12 +17,14 @@
 package com.google.devtools.mobileharness.fe.v6.service.search.query;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
+import static java.util.stream.Collectors.joining;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Ascii;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Iterables;
+import com.google.devtools.mobileharness.fe.v6.service.host.util.DeviceHealthBreakdowns;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Cell;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Column;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.HostRef;
@@ -31,6 +33,7 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.search.LinkCell;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.NavTarget;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.StatusCell;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.TextCell;
+import com.google.devtools.mobileharness.fe.v6.service.proto.search.TextSegment;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.UtilizationCell;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.DeviceUtilizationCounts;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.FleetIndexBuilder;
@@ -50,6 +53,8 @@ import javax.inject.Inject;
  *   <li>{@code host_field::connectivity} as a {@link StatusCell} with semantic color indicator;
  *   <li>the standalone ATS device utilization as a {@link UtilizationCell} of the host's busy, idle
  *       and other device counts, which the frontend renders like the summary page's;
+ *   <li>the device breakdown as a {@link TextCell} that counts the host's devices in each health
+ *       category, those that are not In Service first;
  *   <li>all remaining host fields and host properties as comma-joined {@link TextCell}s.
  * </ul>
  */
@@ -79,6 +84,13 @@ public final class HostCellMapper {
     }
     if (keyId.equals(AtsHostKeys.DEVICE_UTILIZATION.id())) {
       return Cell.newBuilder().setUtilization(utilizationCell(host)).build();
+    }
+    if (keyId.equals(HostKeys.DEVICE_BREAKDOWN.id())) {
+      return Cell.newBuilder()
+          .setText(
+              deviceBreakdownCell(
+                  DeviceHealthBreakdowns.summarizeParts(host.deviceHealthBreakdown())))
+          .build();
     }
     return Cell.newBuilder().setText(textCell(displayValues(host, keyId, snapshot))).build();
   }
@@ -120,6 +132,33 @@ public final class HostCellMapper {
 
   private static TextCell textCell(ImmutableList<String> values) {
     return TextCell.newBuilder().setValue(String.join(", ", values)).build();
+  }
+
+  /**
+   * Builds a {@link TextCell} for a host's device breakdown, emphasizing every category count in
+   * {@code segments} while keeping the space after each count in the plain label segment so bold
+   * digits do not widen the gap. A host with no devices gets plain {@code "No devices"} with no
+   * segments.
+   */
+  private static TextCell deviceBreakdownCell(
+      ImmutableList<DeviceHealthBreakdowns.SummaryPart> parts) {
+    if (parts.isEmpty()) {
+      return TextCell.newBuilder().setValue("No devices").build();
+    }
+    String value =
+        parts.stream().map(part -> part.count() + " " + part.label()).collect(joining(", "));
+    TextCell.Builder builder = TextCell.newBuilder().setValue(value);
+    for (int i = 0; i < parts.size(); i++) {
+      DeviceHealthBreakdowns.SummaryPart part = parts.get(i);
+      builder.addSegments(
+          TextSegment.newBuilder()
+              .setText(String.valueOf(part.count()))
+              .setEmphasized(true)
+              .build());
+      String labelSuffix = (i + 1 < parts.size()) ? " " + part.label() + ", " : " " + part.label();
+      builder.addSegments(TextSegment.newBuilder().setText(labelSuffix).build());
+    }
+    return builder.build();
   }
 
   /**

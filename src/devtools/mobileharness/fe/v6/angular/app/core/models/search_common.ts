@@ -2,7 +2,7 @@
  * @fileoverview Common data models 100% strictly matched with search_common.proto.
  */
 
-/** Structured text segment for rich suggestion rendering. */
+/** Structured text segment for inline styled text in suggestions and cells. */
 export declare interface TextSegment {
   text: string;
   emphasized?: boolean;
@@ -49,9 +49,14 @@ export declare interface Cell {
   utilization?: UtilizationCell;
 }
 
-/** Plain text cell. */
+/** Plain or inline-styled text cell. */
 export declare interface TextCell {
   value: string;
+  /**
+   * Optional inline segments whose `text` fields concatenate to `value`.
+   * Rendered inline when non-empty, with `emphasized` segments in bold.
+   */
+  segments?: TextSegment[];
 }
 
 /** A clickable text cell that navigates to another page. */

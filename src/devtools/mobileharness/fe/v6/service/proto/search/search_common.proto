@@ -31,11 +31,12 @@ option java_outer_classname = "SearchCommonProto";
 // renders generically via switch(cell.kind) without entity-specific logic.
 // =============================================================================
 
-// A structured text segment for rendering rich suggestion text.
+// A structured text segment for rendering styled inline text (such as
+// suggestions and rich TextCell values).
 //
 // The backend returns an ordered list of segments; the frontend concatenates
-// them and applies CSS per segment (e.g. bold + primary color for emphasized
-// parts). This is Angular-safe — no innerHTML / bypassSecurityTrustHtml.
+// them and applies CSS per segment (for example bold for emphasized parts).
+// This is Angular-safe with no innerHTML or bypassSecurityTrustHtml.
 //
 // Example: for the suggestion "Status is DONE", the segments would be:
 //   [{text: "Status is ", emphasized: false}, {text: "DONE", emphasized: true}]
@@ -43,8 +44,7 @@ message TextSegment {
   // The text content of this segment.
   string text = 1;
 
-  // Whether this segment should be visually emphasized (e.g. bold, primary
-  // color). Typically true for the value portion of a suggestion.
+  // Whether this segment should be visually emphasized (for example bold).
   bool emphasized = 2;
 }
 
@@ -117,14 +117,21 @@ message Cell {
   }
 }
 
-// Plain text cell. Used for names, users, durations, timestamps, etc.
+// Plain or inline-styled text cell. Used for names, users, durations,
+// timestamps, and summaries such as host Device Breakdown.
 //
-// Multi-value data that doesn't warrant chip-style rendering is comma-joined
-// by the backend before filling this field — the frontend never joins values.
-// When value is empty, the frontend displays "-" (a rendering convention, not
-// a backend concern).
+// Multi-value data that does not warrant chip-style rendering is comma-joined
+// by the backend before filling `value`; the frontend never joins values. When
+// `value` is empty, the frontend displays "-" (a rendering convention, not a
+// backend concern).
 message TextCell {
   string value = 1;
+
+  // Optional inline segments whose `text` fields concatenate to `value`. When
+  // non-empty, the frontend renders each segment inline and styles segments
+  // with `emphasized = true` in bold. Tooltips, exports, and older frontends
+  // continue to read `value`.
+  repeated TextSegment segments = 2;
 }
 
 // Multi-value chip cell. Rendered as the first value shown in full, with a

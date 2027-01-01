@@ -174,7 +174,7 @@ public final class FleetFilterKeyCataloger {
     ImmutableMap<String, Integer> hostCounts = KeyCounts.entityCounts(corpus.index());
     ImmutableSet<String> appliedKeys =
         request.getFiltersList().stream().map(Filter::getKey).collect(toImmutableSet());
-    HostKeyLists keys = KeyCatalogs.hostKeys(corpus, hostCounts);
+    HostKeyLists keys = KeyCatalogs.hostKeys(corpus, hostCounts).withoutColumnOnly();
 
     FleetFilterKeyCatalogResponse.Builder response = FleetFilterKeyCatalogResponse.newBuilder();
     String query = request.getQuery().trim();
