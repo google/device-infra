@@ -17,10 +17,13 @@
 package com.google.devtools.mobileharness.fe.v6.service.search.query;
 
 import static com.google.common.truth.Truth.assertThat;
+import static java.util.stream.Collectors.joining;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.devtools.mobileharness.api.model.proto.Device.DeviceFeature;
 import com.google.devtools.mobileharness.api.model.proto.Device.DeviceLocator;
+import com.google.devtools.mobileharness.api.model.proto.Device.DeviceStatus;
 import com.google.devtools.mobileharness.api.model.proto.Lab.HostProperties;
 import com.google.devtools.mobileharness.api.model.proto.Lab.HostProperty;
 import com.google.devtools.mobileharness.api.model.proto.Lab.LabLocator;
@@ -51,6 +54,8 @@ import com.google.devtools.mobileharness.fe.v6.service.proto.search.FleetValueLi
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Indicator;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.Row;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.SimpleMatch;
+import com.google.devtools.mobileharness.fe.v6.service.proto.search.TextCell;
+import com.google.devtools.mobileharness.fe.v6.service.proto.search.TextSegment;
 import com.google.devtools.mobileharness.fe.v6.service.proto.search.UtilizationCell;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.CoreFleetRawData;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.DeviceUtilizationCounts;
@@ -58,6 +63,7 @@ import com.google.devtools.mobileharness.fe.v6.service.search.index.FleetIndexBu
 import com.google.devtools.mobileharness.fe.v6.service.search.index.FleetSnapshot;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.HostEnrichment;
 import com.google.devtools.mobileharness.fe.v6.service.search.index.LazyPostings;
+import com.google.devtools.mobileharness.fe.v6.service.search.schema.HostKeys;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.inject.Guice;
 import java.time.Instant;
@@ -201,6 +207,220 @@ public final class HostSearchTest {
     Cell labC = descending.getRows(2).getCells(1);
     assertThat(labC.getKindCase()).isEqualTo(Cell.KindCase.UTILIZATION);
     assertThat(labC.getUtilization()).isEqualTo(UtilizationCell.getDefaultInstance());
+  }
+
+  @Test
+  public void flat_deviceBreakdownColumn_rendersBreakdownTextSortedByDevicesNotInService() {
+    // The synthetic devices are initializing, so none of them is In Service: lab-a has two devices
+    // that are not In Service, lab-b one, and lab-c no devices.
+    ImmutableList<String> columns =
+        ImmutableList.of("host_field::host_name", "host_field::device_breakdown");
+
+    FleetFlatResults descending =
+        flatSearcher.searchFlat(
+            corpus,
+            ImmutableList.of(),
+            columns,
+            FleetColumnSort.newBuilder()
+                .setKey("host_field::device_breakdown")
+                .setAscending(false)
+                .build(),
+            FleetPageRequest.getDefaultInstance());
+    FleetFlatResults ascending =
+        flatSearcher.searchFlat(
+            corpus,
+            ImmutableList.of(),
+            columns,
+            FleetColumnSort.newBuilder()
+                .setKey("host_field::device_breakdown")
+                .setAscending(true)
+                .build(),
+            FleetPageRequest.getDefaultInstance());
+
+    assertThat(rowIds(descending)).containsExactly("lab-a", "lab-b", "lab-c").inOrder();
+    assertThat(rowIds(ascending)).containsExactly("lab-c", "lab-b", "lab-a").inOrder();
+    assertThat(descending.getColumns(1).getDisplayName()).isEqualTo("Device Breakdown");
+    // Each cell counts the host's devices in each health category and emphasizes every count.
+    assertThat(descending.getRows(0).getCells(1).getText())
+        .isEqualTo(
+            TextCell.newBuilder()
+                .setValue("2 In Transition")
+                .addSegments(TextSegment.newBuilder().setText("2").setEmphasized(true))
+                .addSegments(TextSegment.newBuilder().setText(" In Transition"))
+                .build());
+    assertThat(descending.getRows(1).getCells(1).getText())
+        .isEqualTo(
+            TextCell.newBuilder()
+                .setValue("1 In Transition")
+                .addSegments(TextSegment.newBuilder().setText("1").setEmphasized(true))
+                .addSegments(TextSegment.newBuilder().setText(" In Transition"))
+                .build());
+    assertThat(descending.getRows(2).getCells(1).getText())
+        .isEqualTo(TextCell.newBuilder().setValue("No devices").build());
+  }
+
+  @Test
+  public void flat_deviceBreakdownColumn_emphasizesEveryCountAcrossCategories() {
+    LabQueryResult mixedFleet =
+        LabQueryResult.newBuilder()
+            .setLabView(
+                LabQueryResult.LabView.newBuilder()
+                    .setLabTotalCount(1)
+                    .addLabData(
+                        LabData.newBuilder()
+                            .setLabInfo(
+                                LabInfo.newBuilder()
+                                    .setLabLocator(
+                                        LabLocator.newBuilder()
+                                            .setHostName("lab-mixed")
+                                            .setIp("9.9.9.9"))
+                                    .setLabStatus(LabStatus.LAB_RUNNING))
+                            .setDeviceList(
+                                DeviceList.newBuilder()
+                                    .setDeviceTotalCount(4)
+                                    .addDeviceInfo(
+                                        DeviceInfo.newBuilder()
+                                            .setDeviceLocator(
+                                                DeviceLocator.newBuilder().setId("d-missing"))
+                                            .setDeviceStatus(DeviceStatus.MISSING)
+                                            .setDeviceFeature(
+                                                DeviceFeature.newBuilder()
+                                                    .addType("AndroidRealDevice")))
+                                    .addDeviceInfo(
+                                        DeviceInfo.newBuilder()
+                                            .setDeviceLocator(
+                                                DeviceLocator.newBuilder().setId("d-idle-1"))
+                                            .setDeviceStatus(DeviceStatus.IDLE)
+                                            .setDeviceFeature(
+                                                DeviceFeature.newBuilder()
+                                                    .addType("AndroidRealDevice")))
+                                    .addDeviceInfo(
+                                        DeviceInfo.newBuilder()
+                                            .setDeviceLocator(
+                                                DeviceLocator.newBuilder().setId("d-idle-2"))
+                                            .setDeviceStatus(DeviceStatus.IDLE)
+                                            .setDeviceFeature(
+                                                DeviceFeature.newBuilder()
+                                                    .addType("AndroidRealDevice")))
+                                    .addDeviceInfo(
+                                        DeviceInfo.newBuilder()
+                                            .setDeviceLocator(
+                                                DeviceLocator.newBuilder().setId("d-busy"))
+                                            .setDeviceStatus(DeviceStatus.BUSY)
+                                            .setDeviceFeature(
+                                                DeviceFeature.newBuilder()
+                                                    .addType("AndroidRealDevice"))))))
+            .build();
+    FleetSnapshot mixedSnapshot =
+        Guice.createInjector().getInstance(FleetIndexBuilder.class).build(mixedFleet, BUILD_TIME);
+    HostCorpus mixedCorpus =
+        new HostCorpus(mixedSnapshot, LazyPostings.forHosts(mixedSnapshot.hosts()), null);
+
+    FleetFlatResults results =
+        flatSearcher.searchFlat(
+            mixedCorpus,
+            ImmutableList.of(),
+            ImmutableList.of("host_field::host_name", "host_field::device_breakdown"),
+            FleetColumnSort.getDefaultInstance(),
+            FleetPageRequest.getDefaultInstance());
+
+    TextCell cell = results.getRows(0).getCells(1).getText();
+    assertThat(cell.getValue())
+        .isEqualTo("1 Needs Manual Repair, 2 In Service (Idle), 1 In Service (Busy)");
+    assertThat(cell.getSegmentsList())
+        .containsExactly(
+            TextSegment.newBuilder().setText("1").setEmphasized(true).build(),
+            TextSegment.newBuilder().setText(" Needs Manual Repair, ").build(),
+            TextSegment.newBuilder().setText("2").setEmphasized(true).build(),
+            TextSegment.newBuilder().setText(" In Service (Idle), ").build(),
+            TextSegment.newBuilder().setText("1").setEmphasized(true).build(),
+            TextSegment.newBuilder().setText(" In Service (Busy)").build())
+        .inOrder();
+    assertThat(cell.getSegmentsList().stream().map(TextSegment::getText).collect(joining()))
+        .isEqualTo(cell.getValue());
+  }
+
+  @Test
+  public void vocabulary_neverResolvesTheColumnOnlyDeviceBreakdown() {
+    // Device Breakdown is a column only, so neither a typed name nor its id makes it a filter or
+    // group-by key, and long-tail minting refuses to turn its name into a synthetic host property.
+    assertThat(corpus.vocabulary().resolve("Device Breakdown")).isEmpty();
+    assertThat(corpus.vocabulary().describe(HostKeys.DEVICE_BREAKDOWN.id())).isEmpty();
+    assertThat(corpus.vocabulary().discoverableKeys()).doesNotContain(HostKeys.DEVICE_BREAKDOWN);
+    assertThat(corpus.vocabulary().mintLongTailKey("Device Breakdown")).isEmpty();
+    assertThat(corpus.vocabulary().mintLongTailKey("device breakdown")).isEmpty();
+    assertThat(corpus.vocabulary().mintLongTailKey("device_breakdown")).isEmpty();
+    // A key a user can filter on still resolves, and ordinary long-tail names still mint.
+    assertThat(corpus.vocabulary().resolve("Device Count")).containsExactly(HostKeys.DEVICE_COUNT);
+    assertThat(corpus.vocabulary().mintLongTailKey("rack")).isPresent();
+  }
+
+  @Test
+  public void flat_filterOnColumnOnlyDeviceBreakdown_failsClosed() {
+    Filter positive = simple(HostKeys.DEVICE_BREAKDOWN.id(), "2");
+    Filter negated =
+        Filter.newBuilder()
+            .setKey(HostKeys.DEVICE_BREAKDOWN.id())
+            .setSimple(
+                SimpleMatch.newBuilder()
+                    .setNegated(true)
+                    .addValues(FilterValue.newBuilder().setValue("2")))
+            .build();
+
+    FleetFlatResults positiveResults =
+        flatSearcher.searchFlat(
+            corpus,
+            ImmutableList.of(positive),
+            COLUMNS,
+            FleetColumnSort.getDefaultInstance(),
+            FleetPageRequest.getDefaultInstance());
+    FleetFlatResults negatedResults =
+        flatSearcher.searchFlat(
+            corpus,
+            ImmutableList.of(negated),
+            COLUMNS,
+            FleetColumnSort.getDefaultInstance(),
+            FleetPageRequest.getDefaultInstance());
+
+    assertThat(rowIds(positiveResults)).isEmpty();
+    assertThat(rowIds(negatedResults)).isEmpty();
+  }
+
+  @Test
+  public void group_columnOnlyDeviceBreakdown_isDroppedAndForgedGroupIdExpandsEmpty() {
+    FleetGroupedResults grouped =
+        groupSearcher.searchGrouped(
+            corpus,
+            ImmutableList.of(),
+            ImmutableList.of(HostKeys.DEVICE_BREAKDOWN.id()),
+            FleetGroupSort.getDefaultInstance(),
+            FleetPageRequest.getDefaultInstance());
+    assertThat(grouped.getGroupByKeysList()).isEmpty();
+    assertThat(grouped.getGroupsList()).isEmpty();
+
+    String forgedGroupId =
+        FleetGroupSearcher.encodeGroupId(
+            ImmutableList.of(HostKeys.DEVICE_BREAKDOWN.id()),
+            ImmutableList.of(ImmutableList.of("2")));
+    FleetFlatResults expanded =
+        groupSearcher.expandGroup(
+            corpus,
+            ImmutableList.of(),
+            forgedGroupId,
+            COLUMNS,
+            FleetColumnSort.getDefaultInstance(),
+            FleetPageRequest.getDefaultInstance());
+    assertThat(expanded.getRowsList()).isEmpty();
+  }
+
+  @Test
+  public void valueList_columnOnlyDeviceBreakdown_isEmpty() {
+    FleetValueListResponse response =
+        valueLister.listValues(corpus, HostKeys.DEVICE_BREAKDOWN.id(), ImmutableList.of());
+
+    assertThat(response.hasCounted()).isTrue();
+    assertThat(response.getCounted().getValuesList()).isEmpty();
+    assertThat(response.getCounted().hasNoValueEntry()).isFalse();
   }
 
   @Test
@@ -555,11 +775,16 @@ public final class HostSearchTest {
             "host_field::host_ip",
             "host_field::connectivity",
             "host_field::device_count",
+            "host_field::device_breakdown",
             "host_field::lab_server_version");
     // The device count column is offered and named; host catalog entries do not show coverage.
     FleetColumnCatalogEntry deviceCount = entryByKey(builtin, "host_field::device_count");
     assertThat(deviceCount.getDisplayName()).isEqualTo("Device Count");
     assertThat(deviceCount.getCoverage().getDisplayCase()).isEqualTo(DisplayCase.NOT_SHOWN);
+    // The device breakdown column is offered with the description of what it shows.
+    FleetColumnCatalogEntry deviceBreakdown = entryByKey(builtin, "host_field::device_breakdown");
+    assertThat(deviceBreakdown.getDisplayName()).isEqualTo("Device Breakdown");
+    assertThat(deviceBreakdown.getDescription()).contains("not In Service");
   }
 
   @Test

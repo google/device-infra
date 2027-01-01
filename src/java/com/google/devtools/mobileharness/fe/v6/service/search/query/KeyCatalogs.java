@@ -117,7 +117,18 @@ final class KeyCatalogs {
    * </ul>
    */
   record HostKeyLists(
-      ImmutableList<HostKeyDescriptor> builtin, ImmutableList<HostKeyDescriptor> properties) {}
+      ImmutableList<HostKeyDescriptor> builtin, ImmutableList<HostKeyDescriptor> properties) {
+
+    /**
+     * These lists without the column-only keys, which a user can sort by but never filter or group
+     * by.
+     */
+    HostKeyLists withoutColumnOnly() {
+      return new HostKeyLists(
+          builtin.stream().filter(desc -> !desc.isColumnOnly()).collect(toImmutableList()),
+          properties);
+    }
+  }
 
   /** Partitions and sorts the device corpus keys for all key catalog dialogs. */
   static DeviceKeyLists deviceKeys(
