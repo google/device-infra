@@ -1,0 +1,86 @@
+<div class="dct-box">
+  <div class="dct-wrap">
+    <table class="dct-table">
+      <thead>
+        <tr>
+          <th scope="col" class="dct-name">Setting</th>
+          <th scope="col">{{ valueTitle() }}</th>
+          @if (compare()) {
+            <th scope="col" class="dct-state">Devices on this host</th>
+          }
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of rowViews(); track row.item.key) {
+          <tr [attr.data-item]="row.item.key">
+            <th scope="row" class="dct-name">
+              <span class="dct-label" [attr.title]="row.labelTitle">{{ row.item.label }}</span>
+              @if (row.item.hint) {
+                <span class="dct-hint">{{ row.item.hint }}</span>
+              }
+            </th>
+            <td class="dct-value">
+              @if (row.parts.length === 0) {
+                <span [class.dct-bad]="!!row.item.invalid" [class.dct-quiet]="!row.item.invalid">
+                  {{ row.item.none }}
+                </span>
+              } @else {
+                <span
+                  #valueText
+                  class="dct-text"
+                  tabindex="-1"
+                  [attr.data-item-key]="row.item.key"
+                  [attr.title]="row.valueTitle"
+                >
+                  @for (part of row.parts; track $index; let i = $index) {
+                    @if (i > 0) {
+                      {{ ' ' }}
+                    }
+                    <span class="dct-one">{{ part }}</span>
+                  }
+                </span>
+                @if (row.moreLabel) {
+                  <button
+                    mat-button
+                    type="button"
+                    class="dct-more"
+                    [attr.aria-label]="row.moreAriaLabel"
+                    (click)="expand(row.item.key)"
+                  >
+                    {{ row.moreLabel }}
+                  </button>
+                }
+              }
+            </td>
+            @if (compare()) {
+              <td class="dct-state">
+                @if (row.state.kind === 'quiet') {
+                  <span class="dct-quiet">{{ row.state.text }}</span>
+                } @else if (row.state.kind === 'button') {
+                  <button
+                    #stateButton
+                    mat-button
+                    type="button"
+                    class="dct-open"
+                    [attr.data-item-key]="row.item.key"
+                    [attr.aria-label]="row.state.ariaLabel"
+                    (click)="openItem.emit(row.item)"
+                  >
+                    {{ row.state.text }}
+                    <mat-icon
+                      class="material-symbols-outlined"
+                      iconPositionEnd
+                      aria-hidden="true"
+                    >
+                      chevron_right
+                    </mat-icon>
+                  </button>
+                }
+              </td>
+            }
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</div>
