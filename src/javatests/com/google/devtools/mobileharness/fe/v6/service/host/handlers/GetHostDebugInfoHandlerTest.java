@@ -27,9 +27,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.devtools.mobileharness.fe.v6.service.device.provider.DeviceOpsStubProvider;
+import com.google.devtools.mobileharness.fe.v6.service.errors.FeServiceException;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.CommandResult;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.GetHostDebugInfoRequest;
 import com.google.devtools.mobileharness.fe.v6.service.proto.host.GetHostDebugInfoResponse;
+import com.google.devtools.mobileharness.fe.v6.service.util.Environment;
 import com.google.devtools.mobileharness.fe.v6.service.util.UniverseScope;
 import com.google.devtools.mobileharness.infra.lab.rpc.stub.DeviceOpsStub;
 import com.google.inject.Guice;
@@ -37,6 +39,7 @@ import com.google.inject.testing.fieldbinder.Bind;
 import com.google.inject.testing.fieldbinder.BoundFieldModule;
 import com.google.protobuf.util.Timestamps;
 import com.google.wireless.qa.mobileharness.lab.proto.DeviceOpsServ;
+import io.grpc.Status;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.concurrent.ExecutionException;
@@ -55,6 +58,7 @@ public final class GetHostDebugInfoHandlerTest {
 
   @Rule public final MockitoRule mocks = MockitoJUnit.rule();
 
+  @Bind @Mock private Environment environment;
   @Bind @Mock private DeviceOpsStubProvider deviceOpsStubProvider;
   @Bind @Mock private InstantSource instantSource;
 
@@ -68,6 +72,7 @@ public final class GetHostDebugInfoHandlerTest {
   public void setUp() {
     Guice.createInjector(BoundFieldModule.of(this)).injectMembers(this);
 
+    when(environment.isAts()).thenReturn(false);
     when(instantSource.millis()).thenReturn(NOW.toEpochMilli());
     when(deviceOpsStubProvider.createStub(anyString(), any(UniverseScope.class)))
         .thenReturn(deviceOpsStub);
@@ -129,5 +134,20 @@ public final class GetHostDebugInfoHandlerTest {
         assertThrows(
             ExecutionException.class, () -> handler.getHostDebugInfo(request, universe).get());
     assertThat(exception).hasCauseThat().isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void getHostDebugInfo_atsEnvironment_throwsUnimplemented() {
+    when(environment.isAts()).thenReturn(true);
+    GetHostDebugInfoRequest request =
+        GetHostDebugInfoRequest.newBuilder().setHostName("test_host").build();
+
+    ExecutionException exception =
+        assertThrows(
+            ExecutionException.class,
+            () -> handler.getHostDebugInfo(request, UniverseScope.SELF).get());
+    assertThat(exception).hasCauseThat().isInstanceOf(FeServiceException.class);
+    assertThat(((FeServiceException) exception.getCause()).getCode())
+        .isEqualTo(Status.Code.UNIMPLEMENTED);
   }
 }
