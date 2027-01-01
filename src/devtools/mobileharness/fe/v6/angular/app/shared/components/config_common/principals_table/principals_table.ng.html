@@ -1,0 +1,71 @@
+@if (isEmptyOnly()) {
+  <p class="cpt-intro">{{ emptyIntro() }}</p>
+} @else {
+  @let long = isLong();
+  @let canUseAll = showUseAll();
+  @if (long) {
+    <div class="cpt-tools">
+      <app-config-filter-field [label]="filterLabel()" [(value)]="filterValue" />
+    </div>
+  }
+  <div class="cpt-table">
+    <div class="cpt-body" [class.cpt-scroll]="long">
+      <div class="cpt-row cpt-head">
+        <span>{{ headerTitle() }}</span>
+        <span>{{ countHeader() }}</span>
+        <button
+          mat-button
+          type="button"
+          class="cpt-use-all"
+          [class.cpt-off]="!canUseAll"
+          [disabled]="!canUseAll"
+          [attr.aria-label]="useAllAriaLabel()"
+          [attr.aria-hidden]="canUseAll ? null : 'true'"
+          [attr.tabindex]="canUseAll ? null : -1"
+          (click)="onUseAll()"
+        >
+          Use all
+        </button>
+      </div>
+      @for (row of rowViews(); track row.key) {
+        @if (row.interactive) {
+          <button
+            type="button"
+            class="cpt-row"
+            [class.cpt-inert]="row.inert"
+            [class.cpt-used]="row.used"
+            [hidden]="row.hidden"
+            [attr.title]="row.tip"
+            [attr.aria-pressed]="row.used"
+            [attr.aria-disabled]="row.inert"
+            (click)="onRowClick(row)"
+          >
+            <span [class.cpt-unset]="row.isUnset">{{ row.label }}</span>
+            <span class="cpt-count">{{ row.countText }}</span>
+            <span
+              class="cpt-use"
+              [class.cpt-off]="row.inert"
+              [attr.aria-hidden]="row.inert ? 'true' : null"
+            >
+              @if (row.used) {
+                <mat-icon class="material-symbols-outlined" aria-hidden="true">check</mat-icon>
+              } @else {
+                Use
+              }
+            </span>
+          </button>
+        } @else {
+          <div class="cpt-row" [hidden]="row.hidden">
+            <span class="cpt-unset">{{ row.label }}</span>
+            <span class="cpt-count">{{ row.countText }}</span>
+            <span class="cpt-use"></span>
+          </div>
+        }
+      }
+      <p class="cpt-empty" [hidden]="shownCount() > 0">Nothing matches the filter.</p>
+    </div>
+  </div>
+  @if (long) {
+    <p class="cpt-note" aria-live="polite">{{ noteText() }}</p>
+  }
+}
