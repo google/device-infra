@@ -67,9 +67,33 @@
 
   @include common.shared-scrollbar-style();
 
+  &.cst-drawer-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 208px), 1fr));
+    gap: 4px 16px;
+    max-height: 128px;
+    padding: 12px 16px;
+    border-radius: 12px;
+  }
+
   &[hidden] {
     display: none;
   }
+}
+
+.cst-id {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font:
+    400 12px/16px Roboto,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: config_dialog_theme.$on-surface;
+}
+
+.cst-copy-bar {
+  margin: 4px 0 -4px -12px;
 }
 
 .cst-chip {

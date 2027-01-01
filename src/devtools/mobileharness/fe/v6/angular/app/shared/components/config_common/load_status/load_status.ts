@@ -8,7 +8,10 @@ import {
   Component,
   computed,
   input,
+  output,
 } from '@angular/core';
+import {MatButtonModule} from '@angular/material/button';
+import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 
 import {getErrorMessage} from '../../../utils/error_utils';
 
@@ -23,11 +26,22 @@ import {getErrorMessage} from '../../../utils/error_utils';
   templateUrl: './load_status.ng.html',
   styleUrl: './load_status.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: {'[attr.role]': 'hasFailed() ? "alert" : null'},
+  imports: [MatButtonModule, MatProgressSpinnerModule],
+  host: {
+    '[attr.role]': 'hasFailed() ? "alert" : (showSpinner() ? "status" : null)',
+    '[class.cls-spinner]': '!hasFailed() && showSpinner()',
+    '[class.cls-retry]': 'hasFailed() && canRetry()',
+  },
 })
 export class ConfigLoadStatusComponent {
   /** Why loading failed; not set while the content loads. */
   readonly error = input<unknown>();
+  /** Whether to show a Try again button stacked below a failed load. */
+  readonly canRetry = input(false);
+  /** Whether to show a 16px spinner and `role="status"` while loading. */
+  readonly showSpinner = input(false);
+  /** Emits when the user clicks Try again. */
+  readonly retry = output<void>();
 
   /** Whether loading failed. */
   readonly hasFailed = computed(() => this.error() != null);
